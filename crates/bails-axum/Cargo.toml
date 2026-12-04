@@ -12,5 +12,9 @@ publish.workspace = true
 axum.workspace = true
 bails.workspace = true
 
+[dev-dependencies]
+serde.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
 [lints]
 workspace = true
