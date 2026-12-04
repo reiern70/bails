@@ -57,8 +57,9 @@ The first, minimal version is being built. Working already: templates read at co
 components (labels, containers, links, lists, panels, visibility and attribute behaviors), models and lenses into the
 page state (`lens!(Order => lines[key].quantity)`), the page state and its stores (in memory, or sealed into the page),
 and the application as a `tower` service: pages mounted at URLs with typed parameters, events by `POST` with
-post/redirect/get, expired pages and error pages. The rest of the interfaces are `todo!()` until their issues fill them
-in. The Ajax protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router behind tower middleware.
+The rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the
+server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 

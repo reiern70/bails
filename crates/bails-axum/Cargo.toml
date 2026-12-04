@@ -13,8 +13,16 @@ axum.workspace = true
 bails.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
+form_urlencoded.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 serde.workspace = true
-tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util", "time"] }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true, features = ["compression-gzip", "limit", "timeout", "trace"] }
+tracing.workspace = true
 
 [lints]
 workspace = true

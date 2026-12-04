@@ -417,11 +417,14 @@ impl Inner {
             return Ok(Vec::new());
         }
         let collected = Limited::new(body, self.body_limit).collect().await.map_err(|error| {
-            if error.is::<LengthLimitError>() {
+            if is_too_large(&*error) {
                 Failure {
                     error: Error::new(
                         ErrorKind::BadRequest,
-                        format!("the body is larger than the limit of {} bytes", self.body_limit),
+                        format!(
+                            "the body is larger than a limit: the application's of {} bytes, or a middleware's",
+                            self.body_limit
+                        ),
                     ),
                     status: StatusCode::PAYLOAD_TOO_LARGE,
                     allow: None,
@@ -517,6 +520,19 @@ fn parse_event(text: &str) -> Result<(ComponentPath, &str)> {
     Ok((path, name))
 }
 
+/// Whether reading a body failed because it is larger than a limit: the application's own, or one a middleware set
+/// before, such as `tower-http`'s `RequestBodyLimitLayer`, whose error a server may wrap in its own (Axum does).
+fn is_too_large(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cause = Some(error);
+    while let Some(error) = cause {
+        if error.is::<LengthLimitError>() {
+            return true;
+        }
+        cause = error.source();
+    }
+    false
+}
+
 /// The error and its causes, for the log and the developer.
 fn describe(error: &Error) -> String {
     let mut text = error.to_string();
@@ -563,6 +579,21 @@ mod tests {
         for bad in ["click", "form:save.", "form::save.click", "a b.click", "form.sub mit"] {
             assert_eq!(parse_event(bad).unwrap_err().kind(), ErrorKind::BadRequest, "{bad}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_body_over_a_limit_is_found_among_the_causes() {
+        let over = || async {
+            Limited::new(http_body_util::Full::new(Bytes::from("too long")), 4)
+                .collect()
+                .await
+                .unwrap_err()
+        };
+        let wrapped = Error::new(ErrorKind::BadRequest, "cannot read").with_source(over().await);
+
+        assert!(is_too_large(&*over().await));
+        assert!(is_too_large(&wrapped));
+        assert!(!is_too_large(&std::io::Error::other("connection reset")));
     }
 
     #[test]
