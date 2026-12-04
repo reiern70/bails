@@ -53,10 +53,21 @@ cargo test --workspace
 
 ## Status
 
-Step 0 of the first, minimal version is done: the workspace, CI, and the shared interfaces with their documentation.
-Templates read at compile time (`#[template]`) and the built-in components (labels, containers, links, lists, panels,
-visibility and attribute behaviors) work; the rest of the interfaces are `todo!()` until their issues fill them in. The
-Ajax protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the
+built-in components (labels, containers, links, lists, panels, visibility and attribute behaviors), the page state
+and its stores (in memory, or sealed into the page), and the application as a `tower` service: pages mounted at URLs
+with typed parameters, events by `POST` with post/redirect/get, expired pages and error pages. The rest of the
+interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
+[docs/ajax-protocol.md](docs/ajax-protocol.md).
+
+A first page, served by Axum:
+
+```sh
+cargo run -p bails-axum --example hello
+```
+
+Then open <http://127.0.0.1:3000/hello/Ana?times=3>. Changing a page's state from the browser waits for the
+JavaScript client (#18) and the forms (#9).
 
 The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
