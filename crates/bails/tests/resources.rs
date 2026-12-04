@@ -113,7 +113,7 @@ impl Resource for Notes {
     const METHODS: &'static [Method] = &[Method::GET, Method::POST, Method::DELETE];
 
     async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
-        assert!(cx.session().is_some(), "a page's request brings its session");
+        assert!(cx.session_id().is_some(), "a page's request brings its session");
         match cx.method().as_str() {
             "POST" => Ok(Answer::text(format!("noted: {}", String::from_utf8_lossy(cx.body())))),
             "DELETE" => Ok(Answer::redirect(&cx.url_of::<DownloadsPage>(&())?)),
@@ -138,7 +138,7 @@ impl Resource for PaymentHook {
         {
             return Err(Error::new(ErrorKind::Forbidden, "the signature is wrong"));
         }
-        Answer::json(&json!({ "received": cx.body().len(), "session": cx.session().is_some() }))
+        Answer::json(&json!({ "received": cx.body().len(), "session": cx.session_id().is_some() }))
     }
 }
 
@@ -149,7 +149,7 @@ impl Resource for Whoami {
     type Params = ();
 
     async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
-        Ok(Answer::text(match cx.session() {
+        Ok(Answer::text(match cx.session_id() {
             Some(_) => "a session",
             None => "no session",
         }))

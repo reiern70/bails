@@ -88,7 +88,7 @@ impl Inner {
         }
         let body = self.read_body(body).await?;
         if guarded {
-            if exchange.new_session {
+            if exchange.new_session() {
                 return Err(Error::new(ErrorKind::Forbidden, "the request brought no session").into());
             }
             let token = parts
@@ -102,12 +102,19 @@ impl Inner {
                         .flatten()
                         .map(|(_, token)| token.into_owned())
                 });
-            if !token.is_some_and(|token| security::is_request_token(&self.secret, &exchange.session, &token)) {
+            let session = exchange.session_id();
+            if !token.is_some_and(|token| security::is_request_token(&self.secret, &session, &token)) {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
         }
-        let session = (!exchange.new_session).then_some(&exchange.session);
-        let cx = ResourceContext::new(parts, session, &body, &exchange.language, &self.routes, &self.texts);
+        let cx = ResourceContext::new(
+            parts,
+            &exchange.session,
+            &body,
+            &exchange.language,
+            &self.routes,
+            &self.texts,
+        );
         let answer = resource.respond(route, path, query, &cx).await?;
         Ok(answer.into_response(parts)?)
     }

@@ -66,7 +66,8 @@
 //!
 //! The request's `Accept-Language` chooses among the application's languages ([`Texts::negotiate`]): `es-PA` takes
 //! `es` when there is no `es-PA`, and without a match the request gets the default language. The language a user
-//! chose, kept in the session, comes with #28.
+//! chose, kept in the session with [`EventContext::set_language`](crate::EventContext::set_language) (#28), comes
+//! first.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -143,6 +144,20 @@ impl Texts {
             .first()
             .map(|found| Language((**found).clone()))
             .unwrap_or_default()
+    }
+
+    /// The language to answer a request in: `chosen`, the one the user chose, kept in the session (#28), when one of
+    /// the application's languages matches it, `es` for `es-PA` too; else the one `accept_language` asks for, as
+    /// [`negotiate`](Self::negotiate) finds it.
+    pub(crate) fn choose(&self, chosen: Option<&Language>, accept_language: &str) -> Language {
+        let available: Vec<&LanguageIdentifier> = self.languages.iter().map(|bundles| &bundles.language.0).collect();
+        chosen
+            .and_then(|chosen| {
+                negotiate_languages(&[&chosen.0], &available, None, NegotiationStrategy::Lookup)
+                    .first()
+                    .map(|found| Language((**found).clone()))
+            })
+            .unwrap_or_else(|| self.negotiate(accept_language))
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that

@@ -33,6 +33,10 @@
 //! table as the pages, with [`AppBuilder::mount_resource`] (#26). A resource makes no session, and its errors are
 //! answered with the error pages to a request that accepts HTML, and with plain text to the others.
 //!
+//! Each request has its session (#28): its id, in the `bails-session` cookie, binds the pages' states and the request
+//! token to the browser, and what the session keeps is read from its store before the request is handled, and
+//! written after a successful answer, when it changed.
+//!
 //! The paths under `/_bails/` are Bails' own, for its resources: the JavaScript client is at
 //! [`client_url`](crate::ajax::client_url), `/_bails/client-<hash>.js`, with a hash of its content, kept by browsers
 //! for a year. Every page's `<head>` loads it after the meta elements of its tokens.
@@ -65,12 +69,14 @@ use resources::ResourceType;
 use routes::{EVENT_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
+use crate::session::{SessionCell, SessionType, Sessions};
 use crate::{
-    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language, MemoryStore,
-    Mode, Params, Resource, Result, SessionId, StateKey, StateStore, StateToken, StoredState, Texts,
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
+    MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionStore, StateKey,
+    StateStore, StateToken, StoredState, Texts,
 };
 
-/// A Bails application: its pages, its state store and its mode, served as a `tower::Service`.
+/// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
 ///
 /// It answers every request it gets: pages, events, mounted resources, its own resources such as the JavaScript
 /// client, and its error pages. It never fails as a service: errors become error pages. Clones are cheap and share
@@ -141,6 +147,10 @@ pub struct AppBuilder {
     origins: Vec<String>,
     error_pages: Option<Box<dyn ErrorPages>>,
     texts: Texts,
+    session_store: Option<Box<dyn SessionStore>>,
+    session_type: Option<SessionType>,
+    session_idle: Duration,
+    session_absolute: Duration,
 }
 
 impl Default for AppBuilder {
@@ -156,6 +166,10 @@ impl Default for AppBuilder {
             origins: Vec::new(),
             error_pages: None,
             texts: Texts::default(),
+            session_store: None,
+            session_type: None,
+            session_idle: Duration::from_secs(30 * 60),
+            session_absolute: Duration::from_secs(12 * 60 * 60),
         }
     }
 }
@@ -257,6 +271,33 @@ impl AppBuilder {
         self
     }
 
+    /// Keeps `S` in each user's session: a `serde` struct with `Default`, which pages and handlers read and change
+    /// with [`PageContext::session`](crate::PageContext::session) and
+    /// [`EventContext::session`](crate::EventContext::session) (#28). By default the sessions keep no data of the
+    /// application's, only the language the user chose.
+    pub fn session<S: SessionData>(mut self) -> Self {
+        self.session_type = Some(SessionType::of::<S>());
+        self
+    }
+
+    /// Keeps the sessions in `store`. By default they are kept in memory, in a [`MemorySessionStore`].
+    pub fn session_store(mut self, store: impl SessionStore + 'static) -> Self {
+        self.session_store = Some(Box::new(store));
+        self
+    }
+
+    /// How long a session lives without a request, which renews it; 30 minutes by default.
+    pub fn session_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.session_idle = timeout;
+        self
+    }
+
+    /// How long a session lives at most, however often requests renew it; 12 hours by default.
+    pub fn session_absolute_timeout(mut self, timeout: Duration) -> Self {
+        self.session_absolute = timeout;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         let secret = self.secret.unwrap_or_else(|| {
@@ -276,6 +317,14 @@ impl AppBuilder {
                 origins: self.origins,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 texts: self.texts,
+                sessions: Sessions {
+                    store: self
+                        .session_store
+                        .unwrap_or_else(|| Box::new(MemorySessionStore::new())),
+                    ty: self.session_type,
+                    idle: self.session_idle,
+                    absolute: self.session_absolute,
+                },
             }),
         }
     }
@@ -312,21 +361,34 @@ pub(crate) struct Inner {
     origins: Vec<String>,
     error_pages: Box<dyn ErrorPages>,
     pub(crate) texts: Texts,
+    sessions: Sessions,
 }
 
 /// A request being answered.
 pub(crate) struct Exchange {
     pub(crate) parts: Parts,
-    pub(crate) session: SessionId,
-    /// Whether the request brought no session, so a new one was made.
-    new_session: bool,
+    /// The request's session (#28), which its contexts read and change.
+    pub(crate) session: SessionCell,
     pub(crate) ajax: bool,
     /// The page's URL without Bails' own parameters.
     pub(crate) base: String,
     /// Whether the request is for a resource (#26), which makes no session and answers errors by what it accepts.
     resource: bool,
-    /// The language the request is answered in (#11).
+    /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
+    /// (#11, #28).
     pub(crate) language: Language,
+}
+
+impl Exchange {
+    /// The session's id now: a login or a logout gives it a new one.
+    pub(crate) fn session_id(&self) -> SessionId {
+        self.session.lock().id().clone()
+    }
+
+    /// Whether the request brought no session, so a new one was made.
+    fn new_session(&self) -> bool {
+        !self.session.lock().brought()
+    }
 }
 
 /// A request that failed, and how to answer it.
@@ -376,31 +438,42 @@ impl Inner {
         }
         let mounted = self.routes.find(parts.uri.path());
         let resource = mounted.as_ref().is_some_and(|(route, _)| route.is_resource());
-        let found = SessionId::from_cookies(&parts.headers);
-        let new_session = found.is_none();
-        let session = found.unwrap_or_else(SessionId::generate);
+        let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let base = routes::base_url(&parts.uri);
-        let accept_language = parts.headers.get(ACCEPT_LANGUAGE).and_then(|value| value.to_str().ok());
-        let language = self.texts.negotiate(accept_language.unwrap_or_default());
+        let language = self.texts.choose(session.language(), accept_language(&parts));
         let exchange = Exchange {
             parts,
-            session,
-            new_session,
+            session: SessionCell::new(session),
             ajax,
             base,
             language,
             resource,
         };
 
-        let mut response = match self.route(&exchange, mounted, body).await {
+        let answered = match opened {
+            Ok(()) => self.route(&exchange, mounted, body).await,
+            Err(error) => Err(error.into()),
+        };
+        let mut response = match answered {
             Ok(response) => response,
             Err(failure) => self.failure(&exchange, failure),
         };
-        let answered = response.status().is_success() || response.status().is_redirection();
-        if exchange.new_session && !exchange.resource && answered {
-            let cookie = HeaderValue::from_str(&exchange.session.set_cookie()).expect("a session cookie is ASCII");
-            response.headers_mut().append(SET_COOKIE, cookie);
+        // A resource makes no session: what it did to one the request did not bring is not kept.
+        let kept = (response.status().is_success() || response.status().is_redirection())
+            && !(exchange.resource && exchange.new_session());
+        let closing = self.sessions.closing(&exchange.session.lock(), kept);
+        let cookies = match closing {
+            Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await,
+            Err(error) => Err(error),
+        };
+        match cookies {
+            Ok(cookies) => {
+                for cookie in cookies {
+                    response.headers_mut().append(SET_COOKIE, cookie);
+                }
+            }
+            Err(error) => response = self.failure(&exchange, error.into()),
         }
         response
     }
@@ -468,11 +541,12 @@ impl Inner {
         }
         let (target, name) = parse_event(event)?;
         let form = self.read_form(&exchange.parts, body).await?;
-        if exchange.new_session {
+        if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
         }
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
-        if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &exchange.session, token)) {
+        let session = exchange.session_id();
+        if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
             return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
         }
         let token = field(STATE_FIELD)
@@ -532,11 +606,11 @@ impl Inner {
     }
 
     async fn load(&self, exchange: &Exchange, token: &StateToken) -> Result<StoredState> {
-        if exchange.new_session {
+        if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session"));
         }
         self.store
-            .load(&exchange.session, token)
+            .load(&exchange.session_id(), token)
             .await?
             .ok_or_else(|| Error::new(ErrorKind::Expired, "the page's state is gone"))
     }
@@ -642,6 +716,15 @@ fn accepts_html(headers: &http::HeaderMap) -> bool {
             });
             !refused && (kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml"))
         })
+}
+
+/// The request's `Accept-Language` header; empty without one.
+pub(crate) fn accept_language(parts: &Parts) -> &str {
+    parts
+        .headers
+        .get(ACCEPT_LANGUAGE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
 }
 
 /// Reads `e=<path>.<event>`: `form:save.submit`, or `.click` for the page's root.

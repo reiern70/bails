@@ -56,14 +56,7 @@ impl SessionId {
 
     /// The session id in the request's session cookie; `None` when there is none, or it is not one Bails made.
     pub fn from_cookies(headers: &HeaderMap) -> Option<Self> {
-        headers
-            .get_all(COOKIE)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .flat_map(|value| value.split(';'))
-            .filter_map(|pair| pair.trim().split_once('='))
-            .find(|(name, _)| *name == SESSION_COOKIE)
-            .map(|(_, value)| value.trim())
+        cookie(headers, SESSION_COOKIE)
             .filter(|value| value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()))
             .map(Self::new)
     }
@@ -147,6 +140,16 @@ pub trait StateStore: Send + Sync {
     /// `None` when it is gone (expired or evicted) or belongs to another session: the page then shows as expired. A
     /// token that was tampered with is an error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>>;
+
+    /// Forgets every state of `session`, which has ended: at logout, or when a login gave it a new id (#28).
+    ///
+    /// By default it forgets nothing, and the states expire with their `ttl`: a store that keeps them in the page
+    /// cannot reach them, and finds none of them for the session's new id. A store on the server removes them, so
+    /// the ended session's cookie, if someone kept it, finds them no more.
+    fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        let _ = session;
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
@@ -170,6 +173,18 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     postcard::from_bytes(bytes).map_err(|error| {
         Error::new(ErrorKind::Expired, "the stored state no longer fits the page's state").with_source(error)
     })
+}
+
+/// The value of the cookie `name` that the request brings; the first, when it brings several.
+pub(crate) fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
+    headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(found, _)| *found == name)
+        .map(|(_, value)| value.trim())
 }
 
 fn random_bytes<const N: usize>() -> [u8; N] {

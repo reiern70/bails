@@ -4,8 +4,10 @@ use http::request::Parts;
 
 use crate::ajax::Call;
 use crate::app::routes::Routes;
+use crate::app::{Exchange, accept_language};
+use crate::session::SessionCell;
 use crate::text::Scope;
-use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, Texts};
+use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, SessionData, SessionGuard, Texts};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -110,6 +112,7 @@ pub struct EventContext<'r> {
     params: &'r Params,
     texts: &'r Texts,
     language: Language,
+    session: &'r SessionCell,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
     ajax: bool,
@@ -130,23 +133,22 @@ pub(crate) struct Requested {
 
 impl<'r> EventContext<'r> {
     pub(crate) fn new(
-        parts: &'r Parts,
+        exchange: &'r Exchange,
         routes: &'r Routes,
         path: ComponentPath,
         params: &'r Params,
-        ajax: bool,
         texts: &'r Texts,
-        language: Language,
     ) -> Self {
         Self {
-            parts,
+            parts: &exchange.parts,
             routes,
             path,
             params,
             texts,
-            language,
+            language: exchange.language.clone(),
+            session: &exchange.session,
             scope: Scope::default(),
-            ajax,
+            ajax: exchange.ajax,
             redirect: None,
             keep: false,
             updates: Vec::new(),
@@ -168,8 +170,52 @@ impl<'r> EventContext<'r> {
     }
 
     /// The language of the request (#11).
+    /// The language of the request (#11): the one the user chose, kept in the session, or else the one its
+    /// `Accept-Language` asks for (#28).
     pub fn language(&self) -> &Language {
         &self.language
+    }
+
+    /// Keeps `language` in the session as the one the user chose, for this request's texts from now on and for the
+    /// next requests' (#28); `None` forgets the choice, so the request's `Accept-Language` chooses again. A language
+    /// the application does not speak counts as no choice, until it does.
+    pub fn set_language(&mut self, language: Option<Language>) {
+        self.language = self.texts.choose(language.as_ref(), accept_language(self.parts));
+        self.session.lock().set_language(language);
+    }
+
+    /// The session's data, to read and to change: the user's own, kept across the pages of the visit (#28). `S` is
+    /// the type given with [`AppBuilder::session`](crate::AppBuilder::session); a session starts with its default.
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// # #[derive(Default, serde::Serialize, serde::Deserialize)]
+    /// # struct Visit { visits: u32 }
+    /// # fn visit(cx: &mut EventContext<'_>) -> Result<()> {
+    /// cx.session::<Visit>()?.visits += 1;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The guard holds the session while it lives, so it cannot be kept across an `.await`. An error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the application's session data is not an `S`.
+    pub fn session<S: SessionData>(&mut self) -> Result<SessionGuard<'_, S>> {
+        self.session.data()
+    }
+
+    /// Gives the session a new id, keeping its data: at login, against session fixation (#28). The old id's cookie
+    /// then finds nothing, and its pages' states expire; the request token changes with the id. So the browser goes on
+    /// to a page: the one [`redirect`](Self::redirect) names, or the next version of this page, kept under the new id.
+    pub fn renew_session(&mut self) {
+        self.session.lock().renew();
+    }
+
+    /// Ends the session: at logout (#28). Its data, the language the user chose and its pages' states go, and the
+    /// browser gets a new id, with which it goes on to a page, as after [`renew_session`](Self::renew_session). What
+    /// the handler puts into the session after this is kept under the new id.
+    pub fn end_session(&mut self) {
+        self.session.lock().end();
+        self.language = self.texts.choose(None, accept_language(self.parts));
     }
 
     /// The text `key` for the component the event was sent to, in the request's language (#11), as
