@@ -30,6 +30,7 @@ tracing.workspace = true
 unic-langid.workspace = true
 
 [dev-dependencies]
+bails-test.workspace = true
 tokio.workspace = true
 trybuild.workspace = true
 

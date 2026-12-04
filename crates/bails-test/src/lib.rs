@@ -1,21 +1,739 @@
 //! A headless tester for Bails applications, in the spirit of Wicket's `WicketTester` (#8).
 //!
-//! It will send requests through the same `tower` service as a server, in memory, keep cookies, redirects and the
-//! state store between steps, and find components by their path through the `bails:path` attributes that
-//! [`bails::Mode::Development`] keeps in the output.
-#![allow(unused_variables)] // Stubs of #1: #8 fills in the bodies.
+//! A [`Tester`] drives an [`App`] the way a browser does, in memory: each step sends its requests through the same
+//! `tower` service a server mounts, with no network. It keeps the cookies the application sets, so the session and
+//! the pages' states live on between steps, follows redirects, and keeps the current page, the last one a step
+//! arrived at.
+//!
+//! It finds a page's components by their path, `form:name`, through the `bails:path` attributes that
+//! [`Mode::Development`] keeps in the HTML, so the application under test runs in that mode.
+//!
+//! ```
+//! use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, template};
+//! use bails_test::Tester;
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[template("tests/templates/counter.html")]
+//! struct CounterView;
+//!
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Counter {
+//!     count: u32,
+//! }
+//!
+//! struct CounterPage;
+//!
+//! impl Page for CounterPage {
+//!     type Params = ();
+//!     type State = Counter;
+//!
+//!     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+//!         Ok(Counter::default())
+//!     }
+//!
+//!     fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+//!         Box::new(CounterView {
+//!             count: Label::new(|counter: &Counter| counter.count),
+//!             increment: Link::new(|counter: &mut Counter, _| counter.count += 1),
+//!         })
+//!     }
+//! }
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() {
+//! let app = App::builder().mount::<CounterPage>("/counter").mode(Mode::Development).build();
+//! let mut tester = Tester::new(app);
+//!
+//! tester.start::<CounterPage>(()).await;
+//! tester.click("increment").await;
+//!
+//! tester.assert_page::<CounterPage>().assert_text("count", "1");
+//! # }
+//! ```
+//!
+//! The steps that send requests ([`start`](Tester::start), [`get`](Tester::get), [`click`](Tester::click),
+//! [`fire`](Tester::fire)) are `async`, as the application is, and run on the test's own runtime, such as
+//! `#[tokio::test]`'s. The assertions are not; like `assert!`, they panic at the test's line, with the page's HTML.
+//!
+//! An event goes the way the JavaScript client sends it: by `POST` to the URL of the component's
+//! `data-bails-on-<event>` attribute, with the page's state token and the session's request token in the body. So
+//! the tester sends an event only to a component the page shows and lets take it, as a user could; a test that
+//! needs to send what no page offers builds its requests itself.
+//!
+//! Forms (#9) and Ajax (#10) come later: a form's submit will send the form's fields along with the event, and an
+//! Ajax event the `Bails-Ajax` header, with its answer updating the current page instead of replacing it. Both go
+//! through the same step that sends an event.
 
-use bails::App;
+use std::any::type_name;
+use std::fmt;
+use std::future::{Future, poll_fn};
+
+use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
+use bails::{App, Body, ComponentPath, Mode, Page};
+use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
+use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
+use http_body_util::BodyExt;
+use scraper::{ElementRef, Html};
+use tower_service::Service;
+
+pub use http::StatusCode;
+
+/// The host the tester's requests are sent to: their `Host` header.
+pub const HOST_NAME: &str = "bails.test";
+
+/// The origin of the tester's events: their `Origin` header, the host's own.
+const ORIGIN_URL: &str = "http://bails.test";
+
+/// How many redirects in a row a step follows before it gives up.
+const MAX_REDIRECTS: usize = 10;
+
+/// The attribute that [`Mode::Development`] writes with each component's path.
+const PATH_ATTRIBUTE: &str = "bails:path";
 
 /// Drives an application the way a browser does, in memory.
-#[derive(Debug)]
+///
+/// See the [crate's documentation](crate) for an example.
 pub struct Tester {
-    _todo: (),
+    app: App,
+    cookies: Vec<(String, String)>,
+    extensions: Vec<AddExtension>,
+    current: Option<Answer>,
+}
+
+/// Puts a value into a request's extensions.
+type AddExtension = Box<dyn Fn(&mut Extensions) + Send + Sync>;
+
+/// An answer of the application: the current page.
+struct Answer {
+    url: String,
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+/// What a component's path finds on the current page.
+enum Found {
+    Element(Element),
+    /// The placeholder of a hidden component.
+    Placeholder,
+    Missing,
+}
+
+impl fmt::Debug for Tester {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tester")
+            .field("app", &self.app)
+            .field(
+                "cookies",
+                &self.cookies.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            )
+            .field("url", &self.current.as_ref().map(|page| &page.url))
+            .field("status", &self.current.as_ref().map(|page| page.status))
+            .finish_non_exhaustive()
+    }
 }
 
 impl Tester {
-    /// A tester for `app`, which should run in [`bails::Mode::Development`].
+    /// A tester for `app`, which runs in [`Mode::Development`] so the tester can find its components. A test of what
+    /// [`Mode::Production`] does can still send requests and assert statuses and HTML, but not find components.
     pub fn new(app: App) -> Self {
-        todo!("#8")
+        Self {
+            app,
+            cookies: Vec::new(),
+            extensions: Vec::new(),
+            current: None,
+        }
+    }
+
+    /// Puts `value` into every request's extensions, as a `tower` layer in front of a server would: a database pool
+    /// that the pages read with [`PageContext::extension`](bails::PageContext::extension).
+    pub fn with_extension<T: Clone + Send + Sync + 'static>(mut self, value: T) -> Self {
+        self.extensions.push(Box::new(move |extensions: &mut Extensions| {
+            extensions.insert(value.clone());
+        }));
+        self
+    }
+
+    /// The application under test.
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+
+    // The steps.
+
+    /// Opens page `P` with `params`, as a bookmark would: a fresh visit to its bookmarkable URL.
+    ///
+    /// # Panics
+    ///
+    /// When `P` is not mounted or `params` do not fit its path.
+    #[track_caller]
+    pub fn start<P: Page>(&mut self, params: P::Params) -> impl Future<Output = &mut Self> {
+        match self.app.url_of::<P>(&params) {
+            Ok(url) => self.go(url),
+            Err(error) => panic!("cannot start {}: {error}", type_name::<P>()),
+        }
+    }
+
+    /// Goes to `url`, a path with its query, as one typed into the address bar: a `GET`, whose redirects are
+    /// followed. The answer, an error page too, becomes the current page.
+    pub fn get(&mut self, url: &str) -> impl Future<Output = &mut Self> {
+        self.go(url.to_owned())
+    }
+
+    /// Loads the current page's URL again: the same version of its state, as the browser's reload button does.
+    ///
+    /// # Panics
+    ///
+    /// When there is no current page yet.
+    #[track_caller]
+    pub fn reload(&mut self) -> impl Future<Output = &mut Self> {
+        let url = self.current().url.clone();
+        self.go(url)
+    }
+
+    /// Clicks the component at `path`: sends it a `click` event, as [`fire`](Self::fire) does.
+    ///
+    /// # Panics
+    ///
+    /// When the current page shows no such component, or does not let it be clicked, as a disabled link.
+    #[track_caller]
+    pub fn click(&mut self, path: &str) -> impl Future<Output = &mut Self> {
+        self.fire(path, "click")
+    }
+
+    /// Sends `event` to the component at `path`, as the JavaScript client does: by `POST` to the URL of the
+    /// element's `data-bails-on-<event>` attribute, with the page's tokens. The redirect that follows is followed,
+    /// and its page becomes the current one.
+    ///
+    /// # Panics
+    ///
+    /// When the current page shows no such component, or the component's element has no attribute for `event`: it
+    /// takes no such events, or it is disabled.
+    #[track_caller]
+    pub fn fire(&mut self, path: &str, event: &str) -> impl Future<Output = &mut Self> {
+        let fields = match self.tokens() {
+            Ok(fields) => fields,
+            Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+        };
+        let url = match self.event_url(path, event) {
+            Ok(url) => url,
+            Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+        };
+        async move {
+            self.post_event(url, fields).await;
+            self
+        }
+    }
+
+    // What the current page shows.
+
+    /// The current page's URL, after the redirects that led to it: `/counter?s=7f3a.4`.
+    #[track_caller]
+    pub fn url(&self) -> &str {
+        &self.current().url
+    }
+
+    /// The status of the current page's answer.
+    #[track_caller]
+    pub fn status(&self) -> StatusCode {
+        self.current().status
+    }
+
+    /// The headers of the current page's answer.
+    #[track_caller]
+    pub fn headers(&self) -> &HeaderMap {
+        &self.current().headers
+    }
+
+    /// The current page's HTML, or whatever else its answer holds, as text.
+    #[track_caller]
+    pub fn html(&self) -> &str {
+        &self.current().body
+    }
+
+    /// The value of the cookie `name` the application has set; `None` when it has set none, or removed it.
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookies
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The parameters of the current page, which must be a `P`.
+    ///
+    /// # Panics
+    ///
+    /// As [`assert_page`](Self::assert_page).
+    #[track_caller]
+    pub fn params<P: Page>(&self) -> P::Params {
+        let page = self.current();
+        if !page.status.is_success() {
+            self.fail(format_args!(
+                "expected the page {}, but the answer is a {}",
+                type_name::<P>(),
+                page.status
+            ));
+        }
+        match self.app.params_of::<P>(&page.url) {
+            Ok(params) => params,
+            Err(error) => self.fail(format_args!("expected the page {}: {error}", type_name::<P>())),
+        }
+    }
+
+    /// The element of the component at `path` on the current page; `None` when the page does not show it.
+    ///
+    /// A component whose markup writes no element of its own, as a `<bails:container>`, cannot be found; its
+    /// children can.
+    ///
+    /// # Panics
+    ///
+    /// When there is no current page, `path` is not a component's path, or the application does not run in
+    /// [`Mode::Development`].
+    #[track_caller]
+    pub fn element(&self, path: &str) -> Option<Element> {
+        match self.find(path) {
+            Found::Element(element) => Some(element),
+            Found::Placeholder | Found::Missing => None,
+        }
+    }
+
+    // The assertions.
+
+    /// Asserts that the current page's answer has `status`.
+    #[track_caller]
+    pub fn assert_status(&self, status: StatusCode) -> &Self {
+        let actual = self.current().status;
+        if actual != status {
+            self.fail(format_args!("expected the status {status}, but it is {actual}"));
+        }
+        self
+    }
+
+    /// Asserts that the current page is a `P`: its answer is a success, and its URL one of `P`'s.
+    #[track_caller]
+    pub fn assert_page<P: Page>(&self) -> &Self {
+        self.params::<P>();
+        self
+    }
+
+    /// Asserts that the component at `path` shows `text`: its element's text, with each run of white space made one
+    /// space and none at the ends, as [`Element::text`] gives it.
+    #[track_caller]
+    pub fn assert_text(&self, path: &str, text: &str) -> &Self {
+        let element = self.shown(path);
+        if element.text() != text {
+            self.fail(format_args!(
+                "expected `{path}` to show {text:?}, but it shows {:?}",
+                element.text()
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the current page shows the component at `path`.
+    #[track_caller]
+    pub fn assert_visible(&self, path: &str) -> &Self {
+        self.shown(path);
+        self
+    }
+
+    /// Asserts that the current page does not show the component at `path`: it has no element there, or only the
+    /// placeholder of a hidden component.
+    #[track_caller]
+    pub fn assert_invisible(&self, path: &str) -> &Self {
+        if let Found::Element(_) = self.find(path) {
+            self.fail(format_args!("expected `{path}` to be hidden, but the page shows it"));
+        }
+        self
+    }
+
+    /// Asserts that the element of the component at `path` has the attribute `name` with `value`. A flag without a
+    /// value, as `disabled`, has the empty value.
+    #[track_caller]
+    pub fn assert_attribute(&self, path: &str, name: &str, value: &str) -> &Self {
+        match self.shown(path).attribute(name) {
+            Some(actual) if actual == value => {}
+            Some(actual) => self.fail(format_args!(
+                "expected `{path}` to have {name}={value:?}, but it has {name}={actual:?}"
+            )),
+            None => self.fail(format_args!(
+                "expected `{path}` to have {name}={value:?}, but it has no {name}"
+            )),
+        }
+        self
+    }
+
+    /// Asserts that the element of the component at `path` has no attribute `name`.
+    #[track_caller]
+    pub fn assert_no_attribute(&self, path: &str, name: &str) -> &Self {
+        if let Some(actual) = self.shown(path).attribute(name) {
+            self.fail(format_args!(
+                "expected `{path}` to have no {name}, but it has {name}={actual:?}"
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the current page's HTML holds `html`, as the application wrote it, escaped.
+    #[track_caller]
+    pub fn assert_contains(&self, html: &str) -> &Self {
+        if !self.current().body.contains(html) {
+            self.fail(format_args!("expected the page to contain {html:?}"));
+        }
+        self
+    }
+
+    /// Asserts that the current page's HTML does not hold `html`.
+    #[track_caller]
+    pub fn assert_not_contains(&self, html: &str) -> &Self {
+        if self.current().body.contains(html) {
+            self.fail(format_args!("expected the page not to contain {html:?}"));
+        }
+        self
+    }
+
+    // How it works.
+
+    #[track_caller]
+    fn current(&self) -> &Answer {
+        match &self.current {
+            Some(page) => page,
+            None => panic!("there is no current page yet: open one with `start` or `get`"),
+        }
+    }
+
+    /// Panics with `message` and the current page.
+    #[track_caller]
+    fn fail(&self, message: fmt::Arguments<'_>) -> ! {
+        match &self.current {
+            Some(page) => panic!(
+                "{message}\n\nThe current page, `{}`, answered {}:\n{}",
+                page.url, page.status, page.body
+            ),
+            None => panic!("{message}"),
+        }
+    }
+
+    /// The element of the component at `path`, which the page must show.
+    #[track_caller]
+    fn shown(&self, path: &str) -> Element {
+        match self.find(path) {
+            Found::Element(element) => element,
+            Found::Placeholder => self.fail(format_args!(
+                "expected `{path}` to be shown, but it is hidden: the page has only its placeholder"
+            )),
+            Found::Missing => self.fail(format_args!("the page shows no component at `{path}`")),
+        }
+    }
+
+    #[track_caller]
+    fn find(&self, path: &str) -> Found {
+        let page = self.current();
+        if let Err(error) = ComponentPath::parse(path) {
+            panic!("`{path}` is not a component's path: {error}");
+        }
+        if self.app.mode() != Mode::Development {
+            panic!(
+                "the tester finds components by the `{PATH_ATTRIBUTE}` attributes that only Mode::Development \
+                 writes: build the application with `.mode(Mode::Development)`"
+            );
+        }
+        let document = Html::parse_document(&page.body);
+        let mut found = Found::Missing;
+        for element in document.tree.nodes().filter_map(ElementRef::wrap) {
+            if element.value().attr(PATH_ATTRIBUTE) != Some(path) {
+                continue;
+            }
+            if element.value().name() == "template" && element.value().attr("data-bails-placeholder").is_some() {
+                found = Found::Placeholder;
+            } else {
+                return Found::Element(Element::of(element));
+            }
+        }
+        found
+    }
+
+    /// The URL that sends `event` to the component at `path`, from its element's attribute; why there is none.
+    #[track_caller]
+    fn event_url(&self, path: &str, event: &str) -> Result<String, String> {
+        let element = match self.find(path) {
+            Found::Element(element) => element,
+            Found::Placeholder => return Err("it is hidden".into()),
+            Found::Missing => return Err("the page shows no such component".into()),
+        };
+        let attribute = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
+        match element.attribute(&attribute) {
+            Some(url) => Ok(url.to_owned()),
+            None if element.attribute("aria-disabled") == Some("true") || element.attribute("disabled").is_some() => {
+                Err("it is disabled".into())
+            }
+            None => Err(format!("it takes no such events: its element has no {attribute}")),
+        }
+    }
+
+    /// The fields every event sends: the page's state token and the session's request token, from the page's
+    /// `<meta>` elements; why there are none.
+    #[track_caller]
+    fn tokens(&self) -> Result<Vec<(String, String)>, String> {
+        let document = Html::parse_document(&self.current().body);
+        let meta = |name: &str| {
+            document
+                .tree
+                .nodes()
+                .filter_map(ElementRef::wrap)
+                .find(|element| element.value().name() == "meta" && element.value().attr("name") == Some(name))
+                .and_then(|meta| meta.value().attr("content"))
+                .map(|content| (name.to_owned(), content.to_owned()))
+                .ok_or_else(|| {
+                    format!("the current page has no <meta name=\"{name}\">, so it is no page of the application")
+                })
+        };
+        Ok(vec![meta(STATE_FIELD)?, meta(TOKEN_FIELD)?])
+    }
+
+    /// Goes to `url` with a `GET`, and keeps where it arrives.
+    async fn go(&mut self, url: String) -> &mut Self {
+        self.navigate(Method::GET, url, None).await;
+        self
+    }
+
+    /// Posts an event to `url` with `fields`, and keeps where its answer sends the browser.
+    ///
+    /// The forms (#9) add the form's fields here, and Ajax (#10) the `Bails-Ajax` header, with an answer that
+    /// updates the current page instead of replacing it.
+    async fn post_event(&mut self, url: String, fields: Vec<(String, String)>) {
+        let form = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        self.navigate(Method::POST, url, Some(form)).await;
+    }
+
+    /// Sends a request and follows its redirects; where it arrives becomes the current page.
+    async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<String>) {
+        for _ in 0..=MAX_REDIRECTS {
+            let answer = self.send(&method, &url, form.clone()).await;
+            let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
+            let Some(location) = location else {
+                self.current = Some(answer);
+                return;
+            };
+            let location = location
+                .to_str()
+                .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text"));
+            url = resolve(&url, location);
+            if answer.status != StatusCode::TEMPORARY_REDIRECT && answer.status != StatusCode::PERMANENT_REDIRECT {
+                method = Method::GET;
+                form = None;
+            }
+        }
+        panic!("more than {MAX_REDIRECTS} redirects in a row, the last to `{url}`");
+    }
+
+    /// Sends one request through the application, with the cookies, and keeps the cookies of its answer.
+    async fn send(&mut self, method: &Method, url: &str, form: Option<String>) -> Answer {
+        let mut request = Request::builder()
+            .method(method.clone())
+            .uri(url)
+            .header(HOST, HOST_NAME);
+        if !self.cookies.is_empty() {
+            let cookies: Vec<String> = self
+                .cookies
+                .iter()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect();
+            request = request.header(COOKIE, cookies.join("; "));
+        }
+        let body = match form {
+            Some(form) => {
+                request = request
+                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(ORIGIN, ORIGIN_URL);
+                Body::from(form)
+            }
+            None => Body::empty(),
+        };
+        let mut request = request
+            .body(body)
+            .unwrap_or_else(|error| panic!("cannot send a request to `{url}`: {error}"));
+        for extend in &self.extensions {
+            extend(request.extensions_mut());
+        }
+
+        let app = &mut self.app;
+        let response = match poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx)).await {
+            Ok(()) => app.call(request).await,
+            Err(never) => match never {},
+        };
+        let (parts, body) = match response {
+            Ok(response) => response.into_parts(),
+            Err(never) => match never {},
+        };
+        for cookie in parts.headers.get_all(SET_COOKIE) {
+            self.keep_cookie(cookie);
+        }
+        let body = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(never) => match never {},
+        };
+        Answer {
+            url: url.to_owned(),
+            status: parts.status,
+            headers: parts.headers,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        }
+    }
+
+    /// Keeps the cookie a `Set-Cookie` header sets, or forgets it when the header removes it (`Max-Age=0`). The
+    /// tester is one site, so the cookie's path, domain and flags do not matter.
+    fn keep_cookie(&mut self, header: &HeaderValue) {
+        let Ok(text) = header.to_str() else {
+            return;
+        };
+        let mut parts = text.split(';');
+        let Some((name, value)) = parts.next().and_then(|pair| pair.split_once('=')) else {
+            return;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        let removed = parts.any(|attribute| {
+            attribute.split_once('=').is_some_and(|(key, age)| {
+                key.trim().eq_ignore_ascii_case("max-age") && age.trim().parse::<i64>().is_ok_and(|age| age <= 0)
+            })
+        });
+        self.cookies.retain(|(n, _)| n != name);
+        if !removed {
+            self.cookies.push((name.to_owned(), value.to_owned()));
+        }
+    }
+}
+
+/// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the
+/// application's own URLs.
+fn resolve(from: &str, location: &str) -> String {
+    if location.starts_with('/') && !location.starts_with("//") {
+        return location.to_owned();
+    }
+    if location.starts_with('?') {
+        let path = from.split('?').next().unwrap_or_default();
+        return format!("{path}{location}");
+    }
+    for scheme in ["http://", "https://"] {
+        if let Some(rest) = location.strip_prefix(scheme)
+            && let Some(path) = rest.strip_prefix(HOST_NAME)
+            && (path.is_empty() || path.starts_with('/') || path.starts_with('?'))
+        {
+            return if path.starts_with('/') {
+                path.to_owned()
+            } else {
+                format!("/{path}")
+            };
+        }
+    }
+    panic!("the application sends the browser from `{from}` to `{location}`: the tester follows only its own URLs")
+}
+
+/// A component's element on the current page, as a browser read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Element {
+    name: String,
+    attributes: Vec<(String, String)>,
+    text: String,
+    html: String,
+}
+
+impl Element {
+    fn of(element: ElementRef<'_>) -> Self {
+        let text: String = element.text().collect();
+        Self {
+            name: element.value().name().to_owned(),
+            attributes: element
+                .value()
+                .attrs()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect(),
+            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            html: element.html(),
+        }
+    }
+
+    /// The element's name, in lower case: `span`.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The value of the attribute `name`, unescaped; the empty value for a flag without one, as `disabled`. `None`
+    /// when the element has no such attribute.
+    pub fn attribute(&self, name: &str) -> Option<&str> {
+        self.attributes
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The element's attributes, in order.
+    pub fn attributes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.attributes
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
+    /// The element's text, its own and its descendants', unescaped, with each run of white space made one space and
+    /// none at the ends: what a reader sees.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The element's outer HTML, as the browser would write it back.
+    pub fn html(&self) -> &str {
+        &self.html
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirects_go_to_the_applications_own_urls() {
+        assert_eq!(resolve("/counter?e=x.click", "/counter?s=1.1"), "/counter?s=1.1");
+        assert_eq!(resolve("/counter?e=x.click", "?s=1.1"), "/counter?s=1.1");
+        assert_eq!(resolve("/a", "http://bails.test/b?c=d"), "/b?c=d");
+        assert_eq!(resolve("/a", "https://bails.test"), "/");
+        assert_eq!(resolve("/a", "https://bails.test?x=1"), "/?x=1");
+    }
+
+    #[test]
+    #[should_panic(expected = "the tester follows only its own URLs")]
+    fn a_redirect_out_of_the_application_is_not_followed() {
+        resolve("/a", "https://bails.test.evil/b");
+    }
+
+    #[test]
+    #[should_panic(expected = "the tester follows only its own URLs")]
+    fn a_redirect_to_another_host_without_a_scheme_is_not_followed() {
+        resolve("/a", "//elsewhere.test/b");
+    }
+
+    #[test]
+    fn cookies_are_kept_replaced_and_removed() {
+        let mut tester = Tester::new(App::builder().build());
+
+        tester.keep_cookie(&HeaderValue::from_static("a=1; Path=/; HttpOnly"));
+        tester.keep_cookie(&HeaderValue::from_static("b = 2"));
+        tester.keep_cookie(&HeaderValue::from_static("a=3"));
+        assert_eq!((tester.cookie("a"), tester.cookie("b")), (Some("3"), Some("2")));
+
+        tester.keep_cookie(&HeaderValue::from_static("a=; Max-Age=0; Path=/"));
+        assert_eq!(tester.cookie("a"), None);
+        tester.keep_cookie(&HeaderValue::from_static("no pair"));
+        assert_eq!(tester.cookies.len(), 1);
+    }
+
+    #[test]
+    fn steps_can_move_between_threads() {
+        fn is_send<T: Send>(_: &T) {}
+        let mut tester = Tester::new(App::builder().build()).with_extension(42_u32);
+
+        is_send(&tester.get("/"));
+        is_send(&tester);
     }
 }
