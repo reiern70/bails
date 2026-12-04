@@ -63,6 +63,13 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `updates`, `focus` and
 `calls`.
 
+The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
+behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, `focus` and `calls`: the rest of the page stays as
+it is. A component the handler hid is updated to its placeholder. An event whose handler asks for none of that, or adds
+the page itself, is answered with `redirect` to the page's new version, which the browser loads whole, as it does
+without JavaScript; so is one whose handler sends the browser to another page. A state that is gone is answered with
+`reload`.
+
 Any other status, or no answer at all, is an error: the client leaves the page as it is, drops the requests that wait,
 takes the veil away and shows a message.
 

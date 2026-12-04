@@ -6,18 +6,20 @@
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
 //! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], [`RepeatingView`]
-//!   (#31), and [`ComponentExt`] for visibility and attribute behaviors (#3).
+//!   (#31), and [`ComponentExt`] for visibility, attribute behaviors (#3) and Ajax behaviors (#10).
 //! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
 //! - [`model`]: the [`Model`] and [`Lens`] traits, the [`lens!`] macro and [`Keyed`] list items (#4).
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
 //! - [`page`]: the [`Page`] trait, and [`DataPage`] for pages with data loaded for each request and never stored, whose
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
-//! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
+//! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
+//!   (#6, #9, #10).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
 //!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
-//!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
+//!   events by `POST`, post/redirect/get, Ajax answers that update single components (#10), expired pages and error
+//!   pages (#6).
 //! - [`resource`]: files, images, downloads and JSON at URLs of their own: a [`Resource`] mounted like a page, and the
 //!   [`Answer`] it gives (#26).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,

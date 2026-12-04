@@ -444,7 +444,22 @@ async fn an_ajax_event_is_answered_with_json() {
 
     let answer = browser.post_with("/customers/42?e=nothing.click", &form, &ajax).await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
-    assert_eq!(answer.body, "Not Found");
+    assert_eq!(answer.headers[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(
+        answer.body, "Not Found: no component at `nothing`",
+        "the details, in development"
+    );
+
+    let mut browser = Browser::new(builder().build());
+    let page = browser.get("/customers/42").await;
+    let tokens = [
+        ("bails-state", page.meta("bails-state")),
+        ("bails-token", page.meta("bails-token")),
+    ];
+    let form: Vec<(&str, &str)> = tokens.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    let answer = browser.post_with("/customers/42?e=nothing.click", &form, &ajax).await;
+    assert_eq!(answer.status, StatusCode::NOT_FOUND);
+    assert_eq!(answer.body, "Not Found", "no details in production");
 }
 
 #[tokio::test]

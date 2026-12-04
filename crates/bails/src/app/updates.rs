@@ -1,0 +1,283 @@
+//! The Ajax answer to an event whose handler keeps the page (#10): the components it added, each rendered alone from
+//! the state it left, the element to focus and the functions to call.
+//!
+//! A component renders alone as it renders within the whole page: the walk down to it finds the templates it sits in,
+//! for its texts (#11), and whether a component around it is disabled, so that it writes no event URLs then.
+
+use crate::ajax::{AjaxResponse, Call, Update};
+use crate::app::routes::Routes;
+use crate::component::unescape;
+use crate::event::Requested;
+use crate::text::Scope;
+use crate::{
+    Component, ComponentPath, Error, ErrorKind, EventUrls, Language, Markup, Mode, RenderContext, Result, Texts,
+};
+
+/// How the page renders: what a [`RenderContext`] needs besides the component.
+pub(crate) struct Rendering<'a> {
+    pub(crate) mode: Mode,
+    pub(crate) urls: &'a dyn EventUrls,
+    pub(crate) routes: &'a Routes,
+    pub(crate) texts: &'a Texts,
+    pub(crate) language: &'a Language,
+}
+
+/// What a handler asked the answer for, with its paths read.
+pub(crate) struct Wanted {
+    /// The components to render, none within another one.
+    updates: Vec<ComponentPath>,
+    focus: Option<ComponentPath>,
+    calls: Vec<Call>,
+}
+
+impl Wanted {
+    /// Reads the paths of `requested`; `None` when it adds the page's root: the whole page, which the browser loads as
+    /// the page's new version.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when a path is malformed.
+    pub(crate) fn read(requested: Requested) -> Result<Option<Self>> {
+        let updates = requested
+            .updates
+            .iter()
+            .map(|path| read(path))
+            .collect::<Result<Vec<_>>>()?;
+        if updates.iter().any(ComponentPath::is_root) {
+            return Ok(None);
+        }
+        let focus = requested.focus.as_deref().map(read).transpose()?;
+        Ok(Some(Self {
+            updates: outermost(updates),
+            focus,
+            calls: requested.calls,
+        }))
+    }
+
+    /// The answer, with the components rendered from `root` and `state`, as the page has them now.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when a path names no component, or one that writes no
+    /// element of its own; the errors of rendering.
+    pub(crate) fn answer<S>(
+        self,
+        root: &dyn Component<S>,
+        state: &S,
+        rendering: &Rendering<'_>,
+    ) -> Result<AjaxResponse> {
+        let mut updates = Vec::with_capacity(self.updates.len());
+        for path in &self.updates {
+            updates.extend(update(root, state, path, rendering)?);
+        }
+        let focus = match &self.focus {
+            Some(path) => focus(root, state, path)?,
+            None => None,
+        };
+        Ok(AjaxResponse {
+            updates,
+            focus,
+            calls: self.calls,
+            ..AjaxResponse::default()
+        })
+    }
+}
+
+fn read(path: &str) -> Result<ComponentPath> {
+    ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
+}
+
+/// The paths that no other one holds, once each, in the order they came.
+fn outermost(paths: Vec<ComponentPath>) -> Vec<ComponentPath> {
+    let mut kept: Vec<ComponentPath> = Vec::with_capacity(paths.len());
+    for path in &paths {
+        let held = paths.iter().any(|other| other != path && path.is_within(other));
+        if !held && !kept.contains(path) {
+            kept.push(path.clone());
+        }
+    }
+    kept
+}
+
+/// The update of the component at `path`; `None` when the page does not show it, because a component around it is
+/// hidden.
+fn update<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    path: &ComponentPath,
+    rendering: &Rendering<'_>,
+) -> Result<Option<Update>> {
+    let parent = path.parent().unwrap_or_default();
+    let mut found = None;
+    walk(root, state, path, &mut |leaf| {
+        let Some(leaf) = leaf else {
+            return Ok(());
+        };
+        let cx = RenderContext::new(parent.clone(), rendering.mode, rendering.urls)
+            .with_texts(rendering.texts, rendering.language.clone())
+            .with_routes(rendering.routes)
+            .at_parent(leaf.scope, leaf.parent, leaf.enabled);
+        let (html, id) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
+        let id = id.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the component at `{path}` writes no element of its own, so Ajax cannot update it: update a \
+                     component around it, such as a Container"
+                ),
+            )
+        })?;
+        found = Some(Update { id, html });
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The markup id of the element of the component at `path`, to focus; `None` when the page does not show it.
+fn focus<S>(root: &dyn Component<S>, state: &S, path: &ComponentPath) -> Result<Option<String>> {
+    let mut found = None;
+    walk(root, state, path, &mut |leaf| {
+        if let Some(leaf) = leaf
+            && leaf.component.is_visible(state)
+        {
+            let own = leaf
+                .markup
+                .element()
+                .filter(|_| leaf.markup.has_tag())
+                .and_then(|element| element.attribute("id"));
+            found = Some(own.map_or_else(|| path.markup_id(), unescape));
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The component at the end of a walk, with what rendering it alone needs.
+struct Leaf<'a, S> {
+    id: &'a str,
+    component: &'a dyn Component<S>,
+    markup: &'a Markup,
+    /// The markup of the component around it.
+    parent: &'a Markup,
+    /// Whether the components around it are all enabled.
+    enabled: bool,
+    /// The templates it sits in.
+    scope: Scope,
+}
+
+/// Walks from the page's `root` down to the component at `path`, which is not the root, and calls `found` with it, or
+/// with `None` when a component on the way is hidden, so the page does not show it.
+///
+/// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at `path`.
+fn walk<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    path: &ComponentPath,
+    found: &mut dyn FnMut(Option<Leaf<'_, S>>) -> Result<()>,
+) -> Result<()> {
+    let segments: Vec<&str> = path.segments().collect();
+    if segments.is_empty() {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            "in the Ajax answer: the page itself has no element of its own",
+        ));
+    }
+    let way = Way {
+        path,
+        state,
+        scope: Scope::default(),
+        enabled: true,
+    };
+    way.down(root, Markup::empty(), &segments, found)
+}
+
+/// Where a walk is: the templates it went through, and whether every component on the way is enabled.
+struct Way<'p, S> {
+    path: &'p ComponentPath,
+    state: &'p S,
+    scope: Scope,
+    enabled: bool,
+}
+
+impl<S> Way<'_, S> {
+    /// Goes from `component`, at `markup`, down the segments of `rest`, which are not none.
+    fn down(
+        mut self,
+        component: &dyn Component<S>,
+        markup: &Markup,
+        rest: &[&str],
+        found: &mut dyn FnMut(Option<Leaf<'_, S>>) -> Result<()>,
+    ) -> Result<()> {
+        if !component.is_visible(self.state) {
+            return found(None);
+        }
+        self.enabled = self.enabled && component.is_enabled(self.state);
+        let Some((id, rest)) = rest.split_first() else {
+            return found(None);
+        };
+        let Some(child) = component.child(markup, self.state, id) else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("the Ajax answer names `{}`, but there is no component there", self.path),
+            ));
+        };
+        self.scope.down(markup, child.markup());
+        if rest.is_empty() {
+            // The templates the child sits in, but not the child itself: rendering it goes down to it.
+            self.scope.pop();
+            return found(Some(Leaf {
+                id,
+                component: child.component(),
+                markup: child.markup(),
+                parent: markup,
+                enabled: self.enabled,
+                scope: self.scope,
+            }));
+        }
+        self.down(child.component(), child.markup(), rest, found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(texts: &[&str]) -> Vec<ComponentPath> {
+        texts.iter().map(|text| ComponentPath::parse(text).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_component_within_another_one_renders_with_it_once() {
+        assert_eq!(
+            outermost(paths(&[
+                "form:name",
+                "count",
+                "form",
+                "count",
+                "form:buttons:save",
+                "formal"
+            ])),
+            paths(&["count", "form", "formal"])
+        );
+    }
+
+    #[test]
+    fn the_root_asks_for_the_whole_page() {
+        let requested = Requested {
+            updates: vec!["count".into(), String::new()],
+            focus: None,
+            calls: Vec::new(),
+        };
+
+        assert!(Wanted::read(requested).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_malformed_path_is_an_internal_error() {
+        let requested = Requested {
+            updates: vec!["form::name".into()],
+            focus: None,
+            calls: Vec::new(),
+        };
+
+        let error = Wanted::read(requested).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.to_string().contains("form::name"), "{error}");
+    }
+}

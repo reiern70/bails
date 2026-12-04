@@ -1,11 +1,11 @@
 //! Texts and languages (#11): Fluent bundles read from a directory at startup, looked up by component path from the
 //! page down through its panels to the application's bundle, in the language the request's `Accept-Language` asks
-//! for; for components while they render, for handlers while they handle an event, and for the templates'
-//! `<bails:message>`s.
+//! for; for components while they render, alone in an Ajax update too (#10), for handlers while they handle an event,
+//! and for the templates' `<bails:message>`s.
 
 use bails::{
-    App, Args, Component, Container, EventContext, Label, Link, ListView, Markup, Mode, Page, PageContext,
-    RenderContext, Result, Texts, template,
+    App, Args, Component, ComponentExt, Container, EventContext, Label, Link, ListView, Markup, Mode, Page,
+    PageContext, RenderContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
@@ -89,7 +89,11 @@ impl Page for ShopPage {
 
     fn build(_state: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ShopView {
-            title: Text("label"),
+            title: Text("label").on("click", |_shop: &mut Shop, cx| {
+                for path in ["form:name", "delivery:note", "items:pen:name", "count"] {
+                    cx.add(path);
+                }
+            }),
             form: Container::new(shop_view::Form { name: Text("label") }),
             delivery: ParcelPanel {
                 street: Text("label"),
@@ -207,6 +211,34 @@ async fn a_handler_finds_its_texts_where_its_component_sits() {
 
     tester.set_header(ACCEPT_LANGUAGE, "en").click("delivery:confirm").await;
     tester.assert_text("message", "The delivery of Bails is confirmed");
+}
+
+#[tokio::test]
+async fn a_component_updated_by_ajax_finds_its_texts_where_it_sits() {
+    for language in ["es", "en"] {
+        let mut tester = browser(Some(language));
+        tester.start::<ShopPage>(()).await;
+        let paths = ["form:name", "delivery:note", "items:pen:name", "count"];
+        let before: Vec<String> = paths
+            .iter()
+            .map(|path| tester.element(path).expect("the page shows it").html().to_owned())
+            .collect();
+
+        tester.click("title").await;
+
+        for (path, html) in paths.iter().zip(&before) {
+            tester.assert_updated(path);
+            assert_eq!(tester.element(path).unwrap().html(), html, "`{path}` in {language}");
+        }
+    }
+    let mut tester = browser(Some("en"));
+    tester.start::<ShopPage>(()).await;
+    tester.click("title").await;
+    tester
+        .assert_text("form:name", "Your name")
+        .assert_text("delivery:note", "A note for the courier")
+        .assert_text("items:pen:name", "Item pen")
+        .assert_text("count", "2 items");
 }
 
 #[tokio::test]

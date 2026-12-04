@@ -17,6 +17,15 @@
 //!   (`bails-state`) in the form body. The handler changes the state, which is stored as the page's next version,
 //!   and the answer sends the browser there with a `303` (post/redirect/get), or to the page the handler chose.
 //!
+//! # Ajax
+//!
+//! The JavaScript client sends the events with the header `Bails-Ajax: 1`, and the answers are JSON
+//! ([`AjaxResponse`], `docs/ajax-protocol.md`). When the handler [adds](crate::EventContext::add) components, or
+//! otherwise keeps the page, the answer holds the new version's state token and URL and the components added, each
+//! rendered alone from the changed state, with the data of a [`DataPage`] loaded again for it (#10). Otherwise it
+//! sends the browser to the new version, as the `303` does. An Ajax event for a state that is gone is answered with
+//! `reload`, and other errors with their status and a line of text, which in [`Mode::Development`] holds the details.
+//!
 //! A page whose state is gone, expired or evicted, answers with the "page expired" page, which links to the page's
 //! bookmarkable URL to start again. The error pages can be replaced with [`AppBuilder::error_pages`].
 //!
@@ -34,6 +43,7 @@ mod pages;
 mod resources;
 pub(crate) mod routes;
 mod security;
+mod updates;
 
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -575,7 +585,13 @@ impl Inner {
                 ..AjaxResponse::default()
             })
         } else if plain {
-            let mut response = Response::new(Body::from(status.canonical_reason().unwrap_or("Error")));
+            let reason = status.canonical_reason().unwrap_or("Error");
+            let text = if exchange.ajax && !exchange.resource && self.mode == Mode::Development {
+                format!("{reason}: {details}")
+            } else {
+                reason.to_owned()
+            };
+            let mut response = Response::new(Body::from(text));
             *response.status_mut() = status;
             let headers = response.headers_mut();
             headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
@@ -673,7 +689,7 @@ pub(crate) fn html_response(status: StatusCode, html: String) -> Response<Body> 
     response
 }
 
-fn json_response(answer: &AjaxResponse) -> Response<Body> {
+pub(crate) fn json_response(answer: &AjaxResponse) -> Response<Body> {
     let json = serde_json::to_vec(answer).expect("an Ajax answer is JSON");
     let mut response = Response::new(Body::from(json));
     let headers = response.headers_mut();
