@@ -1,20 +1,36 @@
-//! Pages: a state, the parameters of a bookmarkable URL, and the component tree built from the state (#5, #6).
+//! Pages: a state, the parameters of a bookmarkable URL, the data loaded for each request, and the component tree
+//! built from them (#5, #6, #29).
+//!
+//! A page keeps only its [state](Page::State) between requests: ids and choices, such as customer 42, page 3, sorted
+//! by name. What it shows of the database, the customer's name or the rows of page 3, is its
+//! [data](DataPage::Data): loaded for each request from the state, never stored, and dropped with the request, as
+//! Wicket's `LoadableDetachableModel` is. So the stored state stays small, and the page shows what the database holds
+//! now.
+//!
+//! A page without data implements [`Page`]; a page with data implements [`DataPage`], whose tree is built over
+//! [`Loaded`]: the state and its data together. Every `Page` is a `DataPage` that loads nothing, so the application
+//! mounts both.
 
-use std::future::Future;
+use std::future::{Future, ready};
+use std::ops::{Deref, DerefMut};
 
 use http::request::Parts;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::{Component, Result};
+use crate::{
+    BoxFuture, Child, Component, Event, EventContext, Lens, Markup, Model, RenderContext, Result, WithChildren,
+};
 
-/// A page, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
+/// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
 ///
 /// A fresh visit to the page's URL makes its state with [`init`](Self::init), from the URL's parameters alone, so the
 /// page is bookmarkable. From then on the state is stored (#5), and each request loads it, builds the tree from it
 /// with [`build`](Self::build), sends the event to the component it is for (which may change the state), builds the
 /// tree again from the changed state, and renders it (#6).
+///
+/// A page that shows data loaded for each request, such as rows of a database, implements [`DataPage`] instead.
 pub trait Page: Send + Sync + 'static {
     /// The typed parameters of the page's URL, from its path (`/customers/{id}`) and query, through `serde`; `()` for
     /// a page without any.
@@ -33,7 +49,283 @@ pub trait Page: Send + Sync + 'static {
     fn build(state: &Self::State) -> Box<dyn Component<Self::State>>;
 }
 
-/// What a page's [`init`](Page::init) can see of the request.
+/// A page with data loaded for each request and never stored (#29): the customer whose id the state keeps, the rows of
+/// the page of a list the state is on.
+///
+/// Its requests go as a [`Page`]'s do, with [`load`](Self::load) after the state is there: after [`init`](Self::init)
+/// on a fresh visit, and after the stored state is read on the others. On an event the handler can read the data, and
+/// once it has changed the state, the data is loaded again before anything renders: with post/redirect/get, by the
+/// request that shows the new version. The tree is built over [`Loaded`], the state and the data together: models read
+/// both, handlers change the state and read the data, and lenses, through [`InState`], read and write the state alone.
+///
+/// The data is dropped with the request, so the stored state does not grow with it, and the page shows what the
+/// database holds now.
+///
+/// ```
+/// use bails::{
+///     Component, DataPage, Error, ErrorKind, InState, Label, Link, Loaded, PageContext, Result, lens, template,
+/// };
+/// use serde::{Deserialize, Serialize};
+///
+/// # #[derive(Clone)]
+/// # struct Db;
+/// # impl Db { async fn customer(&self, _id: u64) -> Option<Customer> { None } }
+/// struct Customer {
+///     name: String,
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Shown {
+///     id: u64,
+///     visits: u32,
+/// }
+///
+/// #[derive(Serialize, Deserialize)]
+/// struct Id {
+///     id: u64,
+/// }
+///
+/// // <h1 bails:id="name">Name</h1> <span bails:id="visits">0</span> <a href="#" bails:id="visit">Visit</a>
+/// #[template("tests/templates/visits.html")]
+/// struct CustomerView;
+///
+/// type View = Loaded<Shown, Customer>;
+///
+/// struct CustomerPage;
+///
+/// impl DataPage for CustomerPage {
+///     type Params = Id;
+///     type State = Shown;
+///     type Data = Customer;
+///
+///     async fn init(params: Id, _cx: &PageContext<'_>) -> Result<Shown> {
+///         Ok(Shown { id: params.id, visits: 0 })
+///     }
+///
+///     async fn load(state: &Shown, cx: &PageContext<'_>) -> Result<Customer> {
+///         let db = cx.extension::<Db>().expect("the application adds the database");
+///         db.customer(state.id)
+///             .await
+///             .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("there is no customer {}", state.id)))
+///     }
+///
+///     fn build(_page: &View) -> Box<dyn Component<View>> {
+///         Box::new(CustomerView {
+///             name: Label::new(|page: &View| page.data().name.clone()),
+///             visits: Label::new(InState(lens!(Shown => visits))),
+///             visit: Link::new(|page: &mut View, _| page.visits += 1),
+///         })
+///     }
+/// }
+/// ```
+pub trait DataPage: Send + Sync + 'static {
+    /// The typed parameters of the page's URL, as [`Page::Params`].
+    type Params: Serialize + DeserializeOwned + Send + 'static;
+
+    /// Everything the page keeps between requests, as [`Page::State`]: the ids of its data, not the data.
+    type State: Serialize + DeserializeOwned + Send + Sync + 'static;
+
+    /// What [`load`](Self::load) reads for each request. Never stored.
+    type Data: Send + Sync + 'static;
+
+    /// The state of a fresh visit, from the URL's parameters, as [`Page::init`].
+    fn init(params: Self::Params, cx: &PageContext<'_>) -> impl Future<Output = Result<Self::State>> + Send;
+
+    /// The data for `state`, read for each request: from a database pool the application put into the request's
+    /// [extensions](PageContext::extension), say. An error of kind [`NotFound`](crate::ErrorKind::NotFound) when the
+    /// state points at nothing, such as a customer deleted since: the page answers "not found" (404), as for
+    /// [`init`](Self::init).
+    fn load(state: &Self::State, cx: &PageContext<'_>) -> impl Future<Output = Result<Self::Data>> + Send;
+
+    /// The component tree for the state and its data, as [`Page::build`]: it lives for one request and must not keep
+    /// references into them; models read them when the tree renders.
+    fn build(page: &Loaded<Self::State, Self::Data>) -> Box<dyn Component<Loaded<Self::State, Self::Data>>>;
+}
+
+/// A [`Page`] is a [`DataPage`] that loads nothing, whose tree reads the state alone.
+impl<P: Page> DataPage for P {
+    type Params = P::Params;
+    type State = P::State;
+    type Data = ();
+
+    fn init(params: P::Params, cx: &PageContext<'_>) -> impl Future<Output = Result<P::State>> + Send {
+        P::init(params, cx)
+    }
+
+    fn load(_state: &P::State, _cx: &PageContext<'_>) -> impl Future<Output = Result<()>> + Send {
+        ready(Ok(()))
+    }
+
+    fn build(page: &Loaded<P::State, ()>) -> Box<dyn Component<Loaded<P::State, ()>>> {
+        Box::new(InState(Held(Child::owned(P::build(&page.state), Markup::empty()))))
+    }
+}
+
+/// A page's state with the data loaded for it in this request: what the tree of a [`DataPage`] reads.
+///
+/// It dereferences to the state, which handlers change: `page.visits += 1`. The data is read with
+/// [`data`](Self::data), and cannot be changed: it is loaded again after a handler, and never stored.
+///
+/// Models and components written for the state alone, and lenses into it, work in such a tree through [`InState`].
+#[derive(Clone, Debug)]
+pub struct Loaded<S, D> {
+    pub(crate) state: S,
+    data: D,
+}
+
+impl<S, D> Loaded<S, D> {
+    /// A state with its data: what the application makes for each request, and tests of components make by hand.
+    pub fn new(state: S, data: D) -> Self {
+        Self { state, data }
+    }
+
+    /// The data loaded for the state.
+    pub fn data(&self) -> &D {
+        &self.data
+    }
+}
+
+impl<S, D> Deref for Loaded<S, D> {
+    type Target = S;
+
+    fn deref(&self) -> &S {
+        &self.state
+    }
+}
+
+impl<S, D> DerefMut for Loaded<S, D> {
+    fn deref_mut(&mut self) -> &mut S {
+        &mut self.state
+    }
+}
+
+/// A model, a lens or a component written for a page's state `S`, put to work in the tree of a [`DataPage`], which is
+/// built over [`Loaded<S, D>`]: it reads, and writes, the state alone.
+///
+/// ```
+/// # use bails::{InState, Label, Loaded, lens};
+/// # struct Shown { visits: u32 }
+/// # struct Customer;
+/// let visits = Label::new(InState(lens!(Shown => visits)));
+/// # fn of<C: bails::Component<Loaded<Shown, Customer>>>(_: C) {}
+/// # of(visits);
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InState<T>(pub T);
+
+impl<S, D, M: Model<S>> Model<Loaded<S, D>> for InState<M> {
+    type Value = M::Value;
+
+    fn get(&self, page: &Loaded<S, D>) -> M::Value {
+        self.0.get(&page.state)
+    }
+}
+
+impl<S, D, L: Lens<S>> Lens<Loaded<S, D>> for InState<L> {
+    type Target = L::Target;
+
+    fn get<'s>(&self, page: &'s Loaded<S, D>) -> Option<&'s L::Target> {
+        self.0.get(&page.state)
+    }
+
+    fn get_mut<'s>(&self, page: &'s mut Loaded<S, D>) -> Option<&'s mut L::Target> {
+        self.0.get_mut(&mut page.state)
+    }
+}
+
+impl<C: WithChildren> WithChildren for InState<C> {
+    type Children = C::Children;
+}
+
+impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
+    fn render(&self, markup: &Markup, page: &Loaded<S, D>, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.0.render(markup, &page.state, cx)
+    }
+
+    fn is_visible(&self, page: &Loaded<S, D>) -> bool {
+        self.0.is_visible(&page.state)
+    }
+
+    fn is_enabled(&self, page: &Loaded<S, D>) -> bool {
+        self.0.is_enabled(&page.state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.0.placeholder()
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, page: &Loaded<S, D>, id: &str) -> Option<Child<'a, Loaded<S, D>>> {
+        let child = self.0.child(markup, &page.state, id)?;
+        let markup = child.markup();
+        Some(Child::owned(Box::new(InState(Held(child))), markup))
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        page: &Loaded<S, D>,
+        visit: &mut dyn FnMut(&str, Child<'_, Loaded<S, D>>) -> Result<()>,
+    ) -> Result<()> {
+        self.0.for_each_child(markup, &page.state, &mut |id, child| {
+            let markup = child.markup();
+            visit(id, Child::owned(Box::new(InState(Held(child))), markup))
+        })
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        page: &'a mut Loaded<S, D>,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.on_event(event, &mut page.state, cx)
+    }
+}
+
+/// A child, held as a component of its own, so [`InState`] can wrap it.
+struct Held<'a, S>(Child<'a, S>);
+
+impl<S> Component<S> for Held<'_, S> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.0.component().render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.0.component().is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.0.component().is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.0.component().placeholder()
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.0.component().child(markup, state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.0.component().for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.0.component().on_event(event, state, cx)
+    }
+}
+
+/// What a page's [`init`](Page::init) and [`load`](DataPage::load) can see of the request.
 pub struct PageContext<'r> {
     parts: &'r Parts,
 }

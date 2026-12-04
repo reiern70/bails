@@ -4,7 +4,7 @@ use http::request::Parts;
 
 use crate::app::routes::Routes;
 use crate::text::Scope;
-use crate::{Args, ComponentPath, Language, Page, Result, Texts};
+use crate::{Args, ComponentPath, DataPage, Language, Result, Texts};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,7 +178,7 @@ impl<'r> EventContext<'r> {
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `P` is not mounted or `params` do not fit its
     /// path.
-    pub fn redirect<P: Page>(&mut self, params: P::Params) -> Result<()> {
+    pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
         Ok(())
     }

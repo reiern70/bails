@@ -11,7 +11,8 @@
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
 //! - [`model`]: the [`Model`] and [`Lens`] traits, the [`lens!`] macro and [`Keyed`] list items (#4).
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
-//! - [`page`]: the [`Page`] trait (#5, #6).
+//! - [`page`]: the [`Page`] trait, and [`DataPage`] for pages with data loaded for each request and never stored, whose
+//!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
 //! - [`text`]: the application's [`Texts`], Fluent bundles looked up by component path, in a [`Language`] (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
@@ -52,7 +53,7 @@ pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use html::{HtmlWriter, TrustedHtml};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
-pub use page::{Page, PageContext};
+pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,

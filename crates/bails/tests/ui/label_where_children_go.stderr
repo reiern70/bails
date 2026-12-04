@@ -6,22 +6,12 @@ error[E0277]: the trait bound `Label<Constant<&str>>: WithChildren` is not satis
    |     |
    |     required by a bound introduced by this call
    |
-help: the following other types implement trait `WithChildren`
-  --> src/components.rs
-   |
-   |   impl<C> WithChildren for Container<C> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `bails::Container<C>`
-...
-   |   impl<F, C> WithChildren for Link<F, C> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Link<F, C>`
-...
-   | / impl<S, K, R, C> WithChildren for ListView<S, K, R>
-   | | where
-   | |     R: Fn(K) -> C,
-   | |__________________^ `ListView<S, K, R>`
-...
-   |   impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Decorated<S, C>`
+   = help: the following other types implement trait `WithChildren`:
+             Decorated<S, C>
+             InState<C>
+             Link<F, C>
+             ListView<S, K, R>
+             bails::Container<C>
 note: required for `FormView<Label<Constant<&str>>>` to implement `Children<()>`
   --> tests/ui/label_where_children_go.rs:3:1
    |

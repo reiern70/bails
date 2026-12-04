@@ -11,7 +11,7 @@ use serde::{Deserializer, Serialize};
 
 use super::pages::PageHandler;
 use crate::ajax::RESOURCES_PATH;
-use crate::{Error, ErrorKind, Page, Result};
+use crate::{DataPage, Error, ErrorKind, Result};
 
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
 pub(crate) const STATE_PARAM: &str = "s";
@@ -74,7 +74,7 @@ enum Segment {
 impl Routes {
     /// Mounts page `P` at `pattern`; panics on a mistake of the code, as [`AppBuilder::mount`](super::AppBuilder::mount)
     /// documents.
-    pub(crate) fn mount<P: Page>(&mut self, pattern: &str, page: Box<dyn PageHandler>) {
+    pub(crate) fn mount<P: DataPage>(&mut self, pattern: &str, page: Box<dyn PageHandler>) {
         let segments =
             parse_pattern(pattern).unwrap_or_else(|problem| panic!("cannot mount at `{pattern}`: {problem}"));
         if let Some(other) = self.routes.iter().find(|route| route.same_shape(&segments)) {
@@ -125,7 +125,7 @@ impl Routes {
     }
 
     /// The bookmarkable URL of page `P` with `params`.
-    pub(crate) fn url_of<P: Page>(&self, params: &P::Params) -> Result<String> {
+    pub(crate) fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
         let index = self
             .by_type
             .get(&TypeId::of::<P>())
@@ -136,7 +136,7 @@ impl Routes {
     /// The parameters of page `P` in `url`, a path with its query, as a request for `url` would give them to `P`. An
     /// error of kind [`NotFound`](ErrorKind::NotFound) when such a request would not go to `P`, and of kind
     /// [`BadRequest`](ErrorKind::BadRequest) when the parameters do not convert.
-    pub(crate) fn params_of<P: Page>(&self, url: &str) -> Result<P::Params> {
+    pub(crate) fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
         let other = || {
             Error::new(
                 ErrorKind::NotFound,

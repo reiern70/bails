@@ -69,7 +69,7 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
-use bails::{App, Body, ComponentPath, Mode, Page};
+use bails::{App, Body, ComponentPath, DataPage, Mode};
 use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
 use http_body_util::BodyExt;
@@ -167,7 +167,7 @@ impl Tester {
     ///
     /// When `P` is not mounted or `params` do not fit its path.
     #[track_caller]
-    pub fn start<P: Page>(&mut self, params: P::Params) -> impl Future<Output = &mut Self> {
+    pub fn start<P: DataPage>(&mut self, params: P::Params) -> impl Future<Output = &mut Self> {
         match self.app.url_of::<P>(&params) {
             Ok(url) => self.go(url),
             Err(error) => panic!("cannot start {}: {error}", type_name::<P>()),
@@ -265,7 +265,7 @@ impl Tester {
     ///
     /// As [`assert_page`](Self::assert_page).
     #[track_caller]
-    pub fn params<P: Page>(&self) -> P::Params {
+    pub fn params<P: DataPage>(&self) -> P::Params {
         let page = self.current();
         if !page.status.is_success() {
             self.fail(format_args!(
@@ -311,7 +311,7 @@ impl Tester {
 
     /// Asserts that the current page is a `P`: its answer is a success, and its URL one of `P`'s.
     #[track_caller]
-    pub fn assert_page<P: Page>(&self) -> &Self {
+    pub fn assert_page<P: DataPage>(&self) -> &Self {
         self.params::<P>();
         self
     }
