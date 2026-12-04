@@ -1,0 +1,471 @@
+//! Session data (#28): what a user's visit keeps across its pages, read and changed by pages and handlers, kept only
+//! when there is something to keep and written only when it changed; a new id at login, nothing left at logout; its
+//! timeouts; the session sealed into a cookie that cannot be changed; and the language the user chose (#11).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use bails::session::SESSION_DATA_COOKIE;
+use bails::state::SESSION_COOKIE;
+use bails::{
+    Answer, App, AppBuilder, BoxFuture, Component, DataPage, Label, Language, Link, Loaded, MemorySessionStore, Mode,
+    PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionStore, Texts,
+    template,
+};
+use bails_test::{StatusCode, Tester};
+use bytes::Bytes;
+use http::header::ACCEPT_LANGUAGE;
+use serde::{Deserialize, Serialize};
+
+// The page: who is logged in, how many visits, in which language.
+
+#[template("templates/session.html")]
+struct HomeView;
+
+/// What the application keeps in each session.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Visit {
+    user: Option<String>,
+    visits: u32,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Home {
+    /// What a handler said, in the language of the request.
+    said: String,
+}
+
+/// What the page shows of the session, which its `load` reads.
+struct Seen {
+    user: Option<String>,
+    visits: u32,
+    language: String,
+}
+
+type View = Loaded<Home, Seen>;
+
+struct HomePage;
+
+impl DataPage for HomePage {
+    type Params = ();
+    type State = Home;
+    type Data = Seen;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Home> {
+        Ok(Home::default())
+    }
+
+    async fn load(_state: &Home, cx: &PageContext<'_>) -> Result<Seen> {
+        let (user, visits) = {
+            let visit = cx.session::<Visit>()?;
+            (visit.user.clone(), visit.visits)
+        };
+        Ok(Seen {
+            user,
+            visits,
+            language: cx.language().to_string(),
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(HomeView {
+            user: Label::new(|page: &View| page.data().user.clone().unwrap_or_else(|| "nobody".into())),
+            visits: Label::new(|page: &View| page.data().visits),
+            language: Label::new(|page: &View| page.data().language.clone()),
+            said: Label::new(|page: &View| page.said.clone()),
+            visit: Link::new(|_page: &mut View, cx| {
+                cx.session::<Visit>().expect("the session").visits += 1;
+                cx.add("visits");
+            }),
+            login: Link::new(|_page: &mut View, cx| {
+                cx.renew_session();
+                cx.session::<Visit>().expect("the session").user = Some("ana".into());
+                cx.add("user");
+            }),
+            logout: Link::new(|_page: &mut View, cx| {
+                cx.end_session();
+                cx.redirect::<HomePage>(()).expect("the page is mounted");
+            }),
+            spanish: Link::new(|page: &mut View, cx| {
+                cx.set_language(Language::parse("es"));
+                page.said = cx.text("greeting").expect("the text");
+                cx.add("said");
+            }),
+            browser: Link::new(|page: &mut View, cx| {
+                cx.set_language(None);
+                page.said = cx.text("greeting").expect("the text");
+            }),
+        })
+    }
+}
+
+/// The end of a login through another site: a `GET` that logs the user in, and goes on to the home page.
+struct Welcome;
+
+impl Resource for Welcome {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        cx.renew_session()?;
+        cx.session::<Visit>()?.user = Some("luis".into());
+        Ok(Answer::redirect(&cx.url_of::<HomePage>(&())?))
+    }
+}
+
+fn texts() -> Texts {
+    Texts::builder()
+        .add("en", "greeting = Hello")
+        .add("es", "greeting = Hola")
+        .default_language("en")
+        .build()
+        .expect("the texts read")
+}
+
+fn builder() -> AppBuilder {
+    App::builder()
+        .mount::<HomePage>("/home")
+        .mount_resource::<Welcome>("/welcome")
+        .session::<Visit>()
+        .texts(texts())
+        .mode(Mode::Development)
+}
+
+/// A store that counts how often a session is written.
+#[derive(Default)]
+struct Counting {
+    store: MemorySessionStore,
+    saves: AtomicUsize,
+}
+
+impl Counting {
+    fn saves(&self) -> usize {
+        self.saves.load(Ordering::Relaxed)
+    }
+}
+
+impl SessionStore for Counting {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.saves.fetch_add(1, Ordering::Relaxed);
+        self.store.save(id, session, ttl)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        self.store.load(id, carried)
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.store.remove(id)
+    }
+}
+
+/// The content of the page's `<meta name="…">` element.
+fn meta(tester: &Tester, name: &str) -> String {
+    let start = format!("<meta name=\"{name}\" content=\"");
+    let html = tester.html();
+    let from = html.find(&start).unwrap_or_else(|| panic!("no meta {name} in {html}")) + start.len();
+    html[from..].split('"').next().unwrap().to_owned()
+}
+
+/// Sleeps on the test's thread, the only one its runtime has, so the session's time passes.
+fn wait(millis: u64) {
+    std::thread::sleep(Duration::from_millis(millis));
+}
+
+// The tests.
+
+#[tokio::test]
+async fn the_session_keeps_its_data_across_requests_and_pages() {
+    let store = Arc::new(MemorySessionStore::new());
+    let mut tester = Tester::new(builder().session_store(Arc::clone(&store)).build());
+
+    tester
+        .start::<HomePage>(())
+        .await
+        .assert_text("user", "nobody")
+        .assert_text("visits", "0");
+    assert!(store.is_empty(), "a visit with nothing to keep keeps no session");
+
+    tester.click("visit").await.assert_text("visits", "1");
+    tester.click("visit").await.assert_text("visits", "2");
+
+    assert_eq!(store.len(), 1);
+    tester.start::<HomePage>(()).await.assert_text("visits", "2");
+    tester.reload().await.assert_text("visits", "2");
+}
+
+#[tokio::test]
+async fn a_session_is_written_only_when_it_changed() {
+    let store = Arc::new(Counting::default());
+    let mut tester = Tester::new(builder().session_store(Arc::clone(&store)).build());
+
+    tester.start::<HomePage>(()).await;
+    assert_eq!(store.saves(), 0);
+
+    tester.click("visit").await;
+    assert_eq!(store.saves(), 1);
+
+    tester.reload().await;
+    tester.start::<HomePage>(()).await.assert_text("visits", "1");
+    assert_eq!(store.saves(), 1, "reading it writes nothing");
+
+    tester.click("visit").await;
+    assert_eq!(store.saves(), 2);
+}
+
+#[tokio::test]
+async fn an_ajax_answer_shows_the_changed_session_and_a_login_or_a_language_loads_the_page_whole() {
+    let mut tester = Tester::new(builder().build());
+    tester.start::<HomePage>(()).await;
+    let token = meta(&tester, "bails-token");
+
+    tester
+        .click("visit")
+        .await
+        .assert_updated("visits")
+        .assert_text("visits", "1");
+
+    tester.click("login").await.assert_text("user", "ana");
+    assert!(tester.ajax_answer().is_none_or(|answer| answer.updates.is_empty()));
+    assert_ne!(
+        meta(&tester, "bails-token"),
+        token,
+        "the page has the new session's token"
+    );
+
+    tester
+        .click("spanish")
+        .await
+        .assert_text("said", "Hola")
+        .assert_text("language", "es");
+    assert!(tester.ajax_answer().is_none_or(|answer| answer.updates.is_empty()));
+}
+
+#[tokio::test]
+async fn a_login_renews_the_id_and_keeps_the_data() {
+    let mut tester = Tester::new(builder().build());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let before = tester.url().to_owned();
+    let (old_id, old_token) = (
+        tester.cookie(SESSION_COOKIE).unwrap().to_owned(),
+        meta(&tester, "bails-token"),
+    );
+
+    tester
+        .click("login")
+        .await
+        .assert_page::<HomePage>()
+        .assert_text("user", "ana")
+        .assert_text("visits", "1");
+
+    let id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    assert_ne!(id, old_id, "a new id");
+    assert_ne!(meta(&tester, "bails-token"), old_token, "a new request token");
+    tester.click("visit").await.assert_text("visits", "2");
+    tester.get(&before).await.assert_status(StatusCode::GONE);
+
+    // The old id's cookie finds nothing: neither the session nor its pages.
+    let mut kept = Tester::new(tester.app().clone());
+    kept.set_cookie(SESSION_COOKIE, &old_id);
+    kept.get(&before).await.assert_status(StatusCode::GONE);
+    kept.start::<HomePage>(())
+        .await
+        .assert_text("user", "nobody")
+        .assert_text("visits", "0");
+}
+
+#[tokio::test]
+async fn a_logout_ends_the_session_with_its_data_and_its_pages() {
+    let store = Arc::new(MemorySessionStore::new());
+    let mut tester = Tester::new(builder().session_store(Arc::clone(&store)).build());
+    tester.start::<HomePage>(()).await;
+    tester.click("login").await;
+    tester.click("spanish").await.assert_text("language", "es");
+    let page = tester.url().to_owned();
+    let id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+
+    tester
+        .click("logout")
+        .await
+        .assert_page::<HomePage>()
+        .assert_text("user", "nobody")
+        .assert_text("visits", "0")
+        .assert_text("language", "en");
+
+    assert_ne!(tester.cookie(SESSION_COOKIE).unwrap(), id, "a new id");
+    assert!(store.is_empty());
+    tester.get(&page).await.assert_status(StatusCode::GONE);
+
+    let mut kept = Tester::new(tester.app().clone());
+    kept.set_cookie(SESSION_COOKIE, &id);
+    kept.get(&page).await.assert_status(StatusCode::GONE);
+    kept.start::<HomePage>(()).await.assert_text("user", "nobody");
+}
+
+#[tokio::test]
+async fn a_resource_logs_in_with_a_new_id_but_makes_no_session() {
+    let mut tester = Tester::new(builder().build());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let old_id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+
+    tester
+        .get("/welcome")
+        .await
+        .assert_page::<HomePage>()
+        .assert_text("user", "luis")
+        .assert_text("visits", "1");
+    assert_ne!(tester.cookie(SESSION_COOKIE).unwrap(), old_id);
+
+    let mut stranger = Tester::new(tester.app().clone());
+    let fetched = stranger.fetch::<Welcome>(()).await;
+    assert_eq!(fetched.status(), StatusCode::SEE_OTHER);
+    assert_eq!(stranger.cookie(SESSION_COOKIE), None, "a resource makes no session");
+    stranger.get("/welcome").await.assert_text("user", "nobody");
+}
+
+#[tokio::test]
+async fn a_session_expires_when_idle_and_each_request_renews_it() {
+    let mut tester = Tester::new(builder().session_idle_timeout(Duration::from_millis(600)).build());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+
+    for _ in 0..4 {
+        wait(300);
+        tester.start::<HomePage>(()).await.assert_text("visits", "1");
+    }
+    wait(700);
+
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+}
+
+#[tokio::test]
+async fn a_session_expires_at_its_absolute_timeout_however_busy() {
+    let mut tester = Tester::new(
+        builder()
+            .session_idle_timeout(Duration::from_secs(3600))
+            .session_absolute_timeout(Duration::from_millis(500))
+            .build(),
+    );
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+
+    wait(300);
+    tester.start::<HomePage>(()).await.assert_text("visits", "1");
+    wait(300);
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+}
+
+#[tokio::test]
+async fn the_session_can_be_sealed_into_a_cookie() {
+    let store = SealedSessionStore::encrypted(vec![SealingKey::generate(1)]);
+    let mut tester = Tester::new(builder().session_store(store).build());
+
+    tester.start::<HomePage>(()).await;
+    assert_eq!(tester.cookie(SESSION_DATA_COOKIE), None, "nothing to keep");
+
+    tester.click("visit").await.assert_text("visits", "1");
+    let visited = tester
+        .cookie(SESSION_DATA_COOKIE)
+        .expect("the session's cookie")
+        .to_owned();
+    tester.start::<HomePage>(()).await.assert_text("visits", "1");
+
+    tester
+        .click("login")
+        .await
+        .assert_text("user", "ana")
+        .assert_text("visits", "1");
+    assert_ne!(tester.cookie(SESSION_DATA_COOKIE).unwrap(), visited);
+
+    tester.click("logout").await.assert_text("user", "nobody");
+    assert_eq!(tester.cookie(SESSION_DATA_COOKIE), None, "the cookie is removed");
+}
+
+#[tokio::test]
+async fn a_changed_session_cookie_is_refused_and_removed() {
+    let store = SealedSessionStore::signed(vec![SealingKey::generate(1)]);
+    let mut tester = Tester::new(builder().session_store(store).build());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let mut cookie: Vec<char> = tester.cookie(SESSION_DATA_COOKIE).unwrap().chars().collect();
+    let middle = cookie.len() / 2;
+    cookie[middle] = if cookie[middle] == 'A' { 'B' } else { 'A' };
+    tester.set_cookie(SESSION_DATA_COOKIE, &cookie.into_iter().collect::<String>());
+
+    tester.start::<HomePage>(()).await.assert_status(StatusCode::FORBIDDEN);
+
+    assert_eq!(tester.cookie(SESSION_DATA_COOKIE), None);
+    tester
+        .start::<HomePage>(())
+        .await
+        .assert_status(StatusCode::OK)
+        .assert_text("visits", "0");
+}
+
+#[tokio::test]
+async fn the_language_the_user_chose_is_kept_in_the_session() {
+    let mut tester = Tester::new(builder().build());
+    tester.set_header(ACCEPT_LANGUAGE, "en-US,en;q=0.9");
+    tester.start::<HomePage>(()).await.assert_text("language", "en");
+
+    tester
+        .click("spanish")
+        .await
+        .assert_text("language", "es")
+        .assert_text("said", "Hola");
+    tester.start::<HomePage>(()).await.assert_text("language", "es");
+
+    tester
+        .click("browser")
+        .await
+        .assert_text("language", "en")
+        .assert_text("said", "Hello");
+}
+
+#[tokio::test]
+async fn a_chosen_language_the_application_does_not_speak_counts_as_none() {
+    let mut tester = Tester::new(
+        builder()
+            .texts(Texts::builder().add("en", "greeting = Hello").build().unwrap())
+            .build(),
+    );
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<HomePage>(()).await;
+
+    tester
+        .click("spanish")
+        .await
+        .assert_text("language", "en")
+        .assert_text("said", "Hello");
+}
+
+#[tokio::test]
+async fn a_session_of_another_type_or_none_is_an_internal_error() {
+    let mut tester = Tester::new(
+        App::builder()
+            .mount::<HomePage>("/home")
+            .mode(Mode::Development)
+            .build(),
+    );
+
+    tester
+        .start::<HomePage>(())
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("AppBuilder::session");
+
+    let mut tester = Tester::new(
+        App::builder()
+            .mount::<HomePage>("/home")
+            .session::<String>()
+            .mode(Mode::Development)
+            .build(),
+    );
+    tester
+        .start::<HomePage>(())
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("is `alloc::string::String`, not `session::Visit`");
+}

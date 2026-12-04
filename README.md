@@ -31,6 +31,9 @@ Dropped:
 - The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
 - Storing state is a trait, `StateStore`: in memory, or signed (and optionally encrypted) in the page itself, with
   PostgreSQL and Redis to follow. Small state makes running several servers behind one load balancer easy.
+- A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
+  user chose, in a `SessionStore` of the same kinds: in memory, or sealed into a cookie. It gets a new id at login,
+  and ends at logout or after its idle and absolute timeouts.
 - The browser talks to the server over plain HTTP by default. Server-sent events for push and WebSockets come later,
   with the same update protocol.
 - A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
@@ -77,12 +80,14 @@ Axum router behind tower middleware, resources mounted beside the pages (files, 
 answered with `304` to a conditional `GET`), pages with data loaded for each request and never stored (`DataPage`, after
 Wicket's `LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a
 browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
-which sends the pages' events by Ajax and applies the answers, and texts in [Fluent](https://projectfluent.org) bundles,
-the application's and each template's, one per language, looked up by component path in the language the request's
-`Accept-Language` asks for, by components (`cx.text("title")`) and by templates (`<bails:message key="title">`), with a
-check for the tests that every language has the same texts and the templates' texts are there (`Texts::check`). The rest
-of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is
-in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+which sends the pages' events by Ajax and applies the answers, texts in [Fluent](https://projectfluent.org) bundles, the
+application's and each template's, one per language, looked up by component path in the language the user chose or the
+request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
+(`<bails:message key="title">`), with a check for the tests that every language has the same texts and the templates'
+texts are there (`Texts::check`), and the session data (`cx.session::<Visit>()`): kept in memory or sealed into a
+cookie, written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout
+(`cx.end_session()`) and after its timeouts. The rest of the interfaces are `todo!()` until their issues fill them in.
+The Ajax protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 

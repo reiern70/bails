@@ -11,7 +11,9 @@
 //! or a [download](Answer::download), with the caching the resource chooses. Errors are answered with their status:
 //! with the error pages to a request that accepts HTML, a browser's, and with plain text to the others.
 //!
-//! A resource makes no session: it reads the one the request brings, if any ([`ResourceContext::session`]).
+//! A resource makes no session: it reads and changes the one the request brings, if any
+//! ([`ResourceContext::session`]), and can renew it at login or end it at logout, as a handler can (#28), such as at
+//! the end of a login through another site. What it puts into a session the request did not bring is not kept.
 //!
 //! A component answers requests at its page's URL in the same way, reading the page's state:
 //! [`Component::on_resource`](crate::Component::on_resource) gives an [`Answer`] too, with a [`ResourceContext`] (#27).
@@ -78,8 +80,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::app::routes::Routes;
+use crate::session::SessionCell;
 use crate::text::Scope;
-use crate::{Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, Result, SessionId, Texts};
+use crate::{
+    Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, Result, SessionData, SessionGuard, SessionId,
+    Texts,
+};
 
 /// The request header that brings the session's request token to a resource, for the requests that change things:
 /// `Bails-Token: <request token>`, the content of the page's `<meta name="bails-token">`.
@@ -143,7 +149,9 @@ pub enum Callers {
 /// can see of the request it answers.
 pub struct ResourceContext<'r> {
     parts: &'r Parts,
-    session: Option<&'r SessionId>,
+    session: &'r SessionCell,
+    /// The id of the session the request brings.
+    id: Option<SessionId>,
     body: &'r Bytes,
     language: &'r Language,
     routes: &'r Routes,
@@ -157,15 +165,20 @@ pub struct ResourceContext<'r> {
 impl<'r> ResourceContext<'r> {
     pub(crate) fn new(
         parts: &'r Parts,
-        session: Option<&'r SessionId>,
+        session: &'r SessionCell,
         body: &'r Bytes,
         language: &'r Language,
         routes: &'r Routes,
         texts: &'r Texts,
     ) -> Self {
+        let id = {
+            let session = session.lock();
+            session.brought().then(|| session.id().clone())
+        };
         Self {
             parts,
             session,
+            id,
             body,
             language,
             routes,
@@ -209,9 +222,33 @@ impl<'r> ResourceContext<'r> {
         self.parts.extensions.get::<T>()
     }
 
-    /// The session the request brings in its cookie; `None` when it brings none. A resource makes none.
-    pub fn session(&self) -> Option<&'r SessionId> {
-        self.session
+    /// The id of the session the request brings in its cookie; `None` when it brings none. A resource makes none.
+    pub fn session_id(&self) -> Option<&SessionId> {
+        self.id.as_ref()
+    }
+
+    /// The session's data, to read and to change, as [`PageContext::session`](crate::PageContext::session) gives it
+    /// (#28). A request that brings no session has the default, and what the resource puts into it is not kept.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when the application's session data is not an `S`, or the
+    /// guard of an earlier call lives still.
+    pub fn session<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
+        self.session.data()
+    }
+
+    /// Gives the session a new id, keeping its data, as
+    /// [`EventContext::renew_session`](crate::EventContext::renew_session) does at login (#28). An error of kind
+    /// [`Internal`](ErrorKind::Internal) while a guard of the session lives.
+    pub fn renew_session(&self) -> Result<()> {
+        self.session.borrow()?.renew();
+        Ok(())
+    }
+
+    /// Ends the session, as [`EventContext::end_session`](crate::EventContext::end_session) does at logout (#28). An
+    /// error of kind [`Internal`](ErrorKind::Internal) while a guard of the session lives.
+    pub fn end_session(&self) -> Result<()> {
+        self.session.borrow()?.end();
+        Ok(())
     }
 
     /// The request's body, read whole up to the application's [limit](crate::AppBuilder::body_limit); empty for a
@@ -220,7 +257,8 @@ impl<'r> ResourceContext<'r> {
         self.body
     }
 
-    /// The language the request asks for among the application's texts (#11).
+    /// The language the request is answered in: the one the user chose, kept in the session, or else the one its
+    /// `Accept-Language` asks for among the application's texts (#11, #28).
     pub fn language(&self) -> &'r Language {
         self.language
     }

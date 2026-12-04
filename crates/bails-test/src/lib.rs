@@ -193,6 +193,25 @@ impl Tester {
         self
     }
 
+    /// Sends the cookie `name` with `value` from now on, in place of the value the application set: as a user could
+    /// change it, or someone who kept another's session cookie could send it, such as after a logout (#28).
+    ///
+    /// # Panics
+    ///
+    /// When `name` or `value` cannot be a cookie's.
+    pub fn set_cookie(&mut self, name: &str, value: &str) -> &mut Self {
+        let fits = |text: &str| {
+            text.bytes()
+                .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\'))
+        };
+        if name.is_empty() || name.contains('=') || !fits(name) || !fits(value) {
+            panic!("`{name}={value}` cannot be a cookie");
+        }
+        self.cookies.retain(|(n, _)| n != name);
+        self.cookies.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
     /// The application under test.
     pub fn app(&self) -> &App {
         &self.app

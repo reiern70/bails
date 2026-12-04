@@ -217,6 +217,17 @@ impl StateStore for MemoryStore {
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
         Box::pin(ready(Ok(self.load_now(session, token))))
     }
+
+    fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        let mut inner = self.lock();
+        if inner.sessions.contains_key(session) {
+            let pages: Vec<PageKey> = inner.pages.keys().filter(|(s, _)| s == session).cloned().collect();
+            for page in &pages {
+                inner.remove(page);
+            }
+        }
+        Box::pin(ready(Ok(())))
+    }
 }
 
 #[cfg(test)]
@@ -340,6 +351,26 @@ mod tests {
             load(&store, &luis, &other).await.is_some(),
             "another session keeps its pages"
         );
+    }
+
+    #[tokio::test]
+    async fn an_ended_session_takes_its_pages_along() {
+        let store = MemoryStore::new();
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        let first = store.save(&key(&ana, 1, 1), state("1"), HOUR).await.unwrap();
+        let second = store.save(&key(&ana, 2, 1), state("2"), HOUR).await.unwrap();
+        let other = store.save(&key(&luis, 1, 1), state("luis"), HOUR).await.unwrap();
+
+        store.remove_session(&ana).await.unwrap();
+
+        assert_eq!(load(&store, &ana, &first).await, None);
+        assert_eq!(load(&store, &ana, &second).await, None);
+        assert!(
+            load(&store, &luis, &other).await.is_some(),
+            "another session keeps its pages"
+        );
+        assert_eq!(store.len(), 1);
+        store.remove_session(&ana).await.unwrap();
     }
 
     #[tokio::test]

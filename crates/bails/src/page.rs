@@ -19,9 +19,11 @@ use http::request::Parts;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::app::Exchange;
+use crate::session::SessionCell;
 use crate::{
-    Answer, BoxFuture, Child, Component, Event, EventContext, Lens, Markup, Model, Params, RenderContext,
-    ResourceContext, Result, WithChildren,
+    Answer, BoxFuture, Child, Component, Event, EventContext, Language, Lens, Markup, Model, Params, RenderContext,
+    ResourceContext, Result, SessionData, SessionGuard, WithChildren,
 };
 
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
@@ -346,14 +348,47 @@ impl<S> Component<S> for Held<'_, S> {
     }
 }
 
-/// What a page's [`init`](Page::init) and [`load`](DataPage::load) can see of the request.
+/// What a page's [`init`](Page::init) and [`load`](DataPage::load) can see of the request: its headers and
+/// extensions, its language, and its session (#28).
 pub struct PageContext<'r> {
     parts: &'r Parts,
+    session: &'r SessionCell,
+    language: &'r Language,
 }
 
 impl<'r> PageContext<'r> {
-    pub(crate) fn new(parts: &'r Parts) -> Self {
-        Self { parts }
+    pub(crate) fn new(exchange: &'r Exchange) -> Self {
+        Self {
+            parts: &exchange.parts,
+            session: &exchange.session,
+            language: &exchange.language,
+        }
+    }
+
+    /// The language the request is answered in: the one the user chose, kept in the session, or else the one its
+    /// `Accept-Language` asks for (#11, #28). The page's data can be loaded in it.
+    pub fn language(&self) -> &'r Language {
+        self.language
+    }
+
+    /// The session's data, to read and to change: the user's own, kept across the pages of the visit (#28). `S` is
+    /// the type given with [`AppBuilder::session`](crate::AppBuilder::session); a session starts with its default.
+    ///
+    /// ```
+    /// # use bails::{PageContext, Result};
+    /// # #[derive(Default, serde::Serialize, serde::Deserialize)]
+    /// # struct Visit { user: Option<String> }
+    /// # fn user(cx: &PageContext<'_>) -> Result<Option<String>> {
+    /// let user = cx.session::<Visit>()?.user.clone();
+    /// # Ok(user)
+    /// # }
+    /// ```
+    ///
+    /// The guard holds the session while it lives, so it cannot be kept across an `.await`. An error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the application's session data is not an `S`, or the guard of
+    /// an earlier call lives still.
+    pub fn session<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
+        self.session.data()
     }
 
     /// The request's headers.

@@ -46,6 +46,9 @@ pub(crate) trait PageHandler: Send + Sync {
     /// An Ajax event whose handler keeps the page (#10) is answered with the new version's state and URL and the
     /// components the handler added, rendered from the changed state with its data loaded again here, before anything
     /// renders.
+    ///
+    /// After a login or a logout (#28), which give the session a new id and the page new tokens, or a change of the
+    /// language, the browser goes on to the new version, by Ajax too: the whole page renders anew.
     fn event<'a>(
         &'a self,
         app: &'a Inner,
@@ -77,11 +80,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let params = route.params::<P::Params>(path, query)?;
-            let cx = PageContext::new(&exchange.parts);
+            let cx = PageContext::new(exchange);
             let state = P::init(params, &cx).await?;
             let page = load::<P>(state, &cx).await?;
             let key = StateKey {
-                session: exchange.session.clone(),
+                session: exchange.session_id(),
                 instance: InstanceId::generate(),
                 version: 0,
             };
@@ -100,7 +103,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let state = open::<P>(route, &stored.state)?;
-            let page = load::<P>(state, &PageContext::new(&exchange.parts)).await?;
+            let page = load::<P>(state, &PageContext::new(exchange)).await?;
             render::<P>(app, exchange, &page, &token)
         })
     }
@@ -116,18 +119,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let state = open::<P>(route, &stored.state)?;
-            let mut page = load::<P>(state, &PageContext::new(&exchange.parts)).await?;
+            let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
-            let mut cx = EventContext::new(
-                &exchange.parts,
-                &app.routes,
-                target.clone(),
-                event.params(),
-                exchange.ajax,
-                &app.texts,
-                exchange.language.clone(),
-            );
+            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), event.params(), &app.texts);
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
@@ -140,15 +135,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             .await?;
             let redirect = cx.take_redirect();
             let requested = cx.take_requested().filter(|_| exchange.ajax);
+            let language = cx.language().clone();
             drop(cx);
             drop(root);
 
             if let Some(url) = redirect {
                 return app.redirect(exchange, &url);
             }
-            let wanted = requested.map(Wanted::read).transpose()?.flatten();
+            // After a login or a logout, the next version is kept under the session's new id, and the whole page
+            // renders anew, with the new tokens, as after a change of the language.
+            let anew = exchange.session.lock().moved() || language != exchange.language;
+            let wanted = requested.filter(|_| !anew).map(Wanted::read).transpose()?.flatten();
             let key = StateKey {
-                session: exchange.session.clone(),
+                session: exchange.session_id(),
                 instance: stored.key.instance,
                 version: stored.key.version.wrapping_add(1),
             };
@@ -158,7 +157,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 return app.redirect(exchange, &url);
             };
 
-            let page = load::<P>(page.state, &PageContext::new(&exchange.parts)).await?;
+            let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let urls = PageUrls { base: &exchange.base };
             let rendering = Rendering {
@@ -264,7 +263,7 @@ fn render<P: DataPage>(
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes);
     root.render(Markup::empty(), page, &mut cx)?;
-    let request_token = security::request_token(&app.secret, &exchange.session);
+    let request_token = security::request_token(&app.secret, &exchange.session_id());
     let html = with_meta(cx.finish(), token.as_str(), &request_token);
     Ok(html_response(StatusCode::OK, html))
 }

@@ -15,6 +15,8 @@
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
+//! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
+//!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
 //!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
@@ -41,6 +43,7 @@ pub mod model;
 pub mod page;
 pub mod path;
 pub mod resource;
+pub mod session;
 pub mod state;
 pub mod text;
 
@@ -63,6 +66,7 @@ pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
+pub use session::{MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionStore};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
 };

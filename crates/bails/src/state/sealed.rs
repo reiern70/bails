@@ -17,8 +17,12 @@ use crate::{BoxFuture, Error, ErrorKind, Result};
 
 type HmacSha256 = Hmac<Sha256>;
 
+// The first byte of a token: what it seals, and how. A session's cookie (#28) is sealed as a page's state is, but
+// with formats of its own, so neither can stand in for the other.
 const SIGNED: u8 = 1;
 const ENCRYPTED: u8 = 2;
+const SESSION_SIGNED: u8 = 3;
+const SESSION_ENCRYPTED: u8 = 4;
 const TAG_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 
@@ -80,6 +84,8 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 pub struct SealedStore {
     keys: Vec<SealingKey>,
     encrypt: bool,
+    /// Whether it seals sessions (#28) rather than pages' states.
+    sessions: bool,
 }
 
 impl SealedStore {
@@ -110,10 +116,32 @@ impl SealedStore {
                 key.id
             );
         }
-        Self { keys, encrypt }
+        Self {
+            keys,
+            encrypt,
+            sessions: false,
+        }
     }
 
-    fn seal(&self, key: &StateKey, state: &[u8], ttl: Duration) -> StateToken {
+    /// A store of the same keys for sessions (#28), whose tokens no store of pages' states opens, nor it theirs.
+    pub(crate) fn for_sessions(keys: Vec<SealingKey>, encrypt: bool) -> Self {
+        Self {
+            sessions: true,
+            ..Self::with(keys, encrypt)
+        }
+    }
+
+    /// The first byte of its tokens.
+    fn format(&self) -> u8 {
+        match (self.sessions, self.encrypt) {
+            (false, false) => SIGNED,
+            (false, true) => ENCRYPTED,
+            (true, false) => SESSION_SIGNED,
+            (true, true) => SESSION_ENCRYPTED,
+        }
+    }
+
+    pub(crate) fn seal(&self, key: &StateKey, state: &[u8], ttl: Duration) -> StateToken {
         let sealing = &self.keys[0];
         let expires = now_millis().saturating_add(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX));
         let session = key.session.as_str().as_bytes();
@@ -125,7 +153,7 @@ impl SealedStore {
         payload.extend_from_slice(session);
         payload.extend_from_slice(state);
 
-        let header = [if self.encrypt { ENCRYPTED } else { SIGNED }, sealing.id];
+        let header = [self.format(), sealing.id];
         let mut token = header.to_vec();
         if self.encrypt {
             let nonce: [u8; NONCE_LEN] = random_bytes();
@@ -151,12 +179,12 @@ impl SealedStore {
         StateToken::new(URL_SAFE_NO_PAD.encode(token))
     }
 
-    fn open(&self, session: &SessionId, token: &StateToken) -> Result<Option<StoredState>> {
+    pub(crate) fn open(&self, session: &SessionId, token: &StateToken) -> Result<Option<StoredState>> {
         let bytes = URL_SAFE_NO_PAD.decode(token.as_str()).map_err(|_| tampered())?;
         let [format, key_id, rest @ ..] = bytes.as_slice() else {
             return Err(tampered());
         };
-        if *format != if self.encrypt { ENCRYPTED } else { SIGNED } {
+        if *format != self.format() {
             return Err(tampered());
         }
         let Some(key) = self.keys.iter().find(|key| key.id == *key_id) else {
