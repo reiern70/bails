@@ -1,8 +1,12 @@
 # Bails
 
-Bails is a server-side component framework for Rust, built on the ideas of [Apache Wicket](https://wicket.apache.org):
-plain HTML templates, typed reusable components, forms with conversion and validation, Ajax that updates single
-components, and a headless tester.
+Bails is a server-side component framework for Rust, built on the ideas of [Apache Wicket](https://wicket.apache.org).
+It is for developers who know Wicket, JSF or Phoenix LiveView and move to Rust, for teams building back offices and
+internal tools in Rust without a JavaScript front end, and for htmx users who want components, form validation and tests
+on top of their server-rendered pages. What sets it apart: plain HTML templates checked at compile time, pages that keep
+their state without holding a socket open, forms with conversion and validation, Ajax that updates single components
+over plain HTTP, a headless tester, and no inline JavaScript, so pages work under a strict Content Security Policy.
+[Who Bails is for](docs/audience.md) says more, and what of it works today.
 
 It is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
 
