@@ -7,8 +7,8 @@
 //! Then open <http://127.0.0.1:3000/>, or `/hello/Ana?times=3`. `BAILS_ADDR` changes the address, such as
 //! `BAILS_ADDR=0.0.0.0:3000` to open it from another machine.
 //!
-//! Links and forms that change a page's state need the JavaScript client (#18) and the forms (#9); the counter and
-//! guestbook examples of #12 come with them.
+//! Links that change a page's state work through the JavaScript client (#18); forms need #9. The counter and guestbook
+//! examples of #12 come with them.
 
 use axum::Router;
 use bails::{App, Component, Label, Mode, Page, PageContext, Result, template};

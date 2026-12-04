@@ -67,6 +67,10 @@ async fn serves_below_admin(router: Router) {
     assert!(page.text().contains(">1</span>"), "{}", page.text());
 
     assert_eq!(browser.get("/admin/nowhere").await.status, StatusCode::NOT_FOUND);
+
+    let client = browser.get(bails::ajax::client_url()).await;
+    assert_eq!(client.status, StatusCode::OK, "the page's script, at the site's root");
+    assert_eq!(client.headers[CONTENT_TYPE], "text/javascript; charset=utf-8");
 }
 
 #[tokio::test]
@@ -79,7 +83,8 @@ async fn an_application_below_a_prefix_beside_another_fallback() {
     let admin = app("/admin");
     let router = Router::new()
         .route_service("/admin", admin.clone())
-        .route_service("/admin/{*rest}", admin)
+        .route_service("/admin/{*rest}", admin.clone())
+        .route_service("/_bails/{*rest}", admin)
         .fallback(|| async { "the rest of the site" });
 
     serves_below_admin(router.clone()).await;

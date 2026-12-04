@@ -19,7 +19,12 @@
 //!
 //! A page whose state is gone, expired or evicted, answers with the "page expired" page, which links to the page's
 //! bookmarkable URL to start again. The error pages can be replaced with [`AppBuilder::error_pages`].
+//!
+//! The paths under `/_bails/` are Bails' own, for its resources: the JavaScript client is at
+//! [`client_url`](crate::ajax::client_url), `/_bails/client-<hash>.js`, with a hash of its content, kept by browsers
+//! for a year. Every page's `<head>` loads it after the meta elements of its tokens.
 
+pub(crate) mod client;
 mod errors;
 mod pages;
 pub(crate) mod routes;
@@ -322,6 +327,9 @@ impl Inner {
         B::Error: Into<BoxError>,
     {
         let (parts, body) = request.into_parts();
+        if routes::is_bails_path(parts.uri.path()) {
+            return client::answer(&parts);
+        }
         let found = SessionId::from_cookies(&parts.headers);
         let new_session = found.is_none();
         let session = found.unwrap_or_else(SessionId::generate);

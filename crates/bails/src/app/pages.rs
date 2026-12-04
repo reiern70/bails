@@ -9,7 +9,7 @@ use http::{Response, StatusCode};
 
 use super::routes::{EVENT_PARAM, Route, STATE_PARAM, with_param};
 use super::{Exchange, Inner, html_response, security};
-use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::{
     Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
     InstanceId, Loaded, Markup, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
@@ -241,8 +241,9 @@ fn render<P: DataPage>(
     Ok(html_response(StatusCode::OK, html))
 }
 
-/// Puts the page's state token and the session's request token into the page's `<head>`, for the JavaScript client:
-/// before `</head>`; without one, after the doctype, where the browser puts them into the head it makes.
+/// Puts the page's state token, the session's request token and the JavaScript client's `<script>` into the page's
+/// `<head>`: before `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The
+/// script is not deferred, so the page's scripts after it find `window.Bails`.
 fn with_meta(mut html: String, state: &str, request_token: &str) -> String {
     let mut meta = HtmlWriter::new();
     for (name, content) in [(STATE_FIELD, state), (TOKEN_FIELD, request_token)] {
@@ -251,6 +252,9 @@ fn with_meta(mut html: String, state: &str, request_token: &str) -> String {
         meta.attribute("content", content);
         meta.markup(">");
     }
+    meta.markup("<script");
+    meta.attribute("src", client_url());
+    meta.markup("></script>");
     let lower = html.to_ascii_lowercase();
     let at = lower.find("</head>").unwrap_or_else(|| {
         let start = lower.len() - lower.trim_start().len();
@@ -305,28 +309,42 @@ impl PageHandler for () {
 mod tests {
     use super::*;
 
+    /// The client's `<script>`, as the pages get it.
+    fn script() -> String {
+        format!("<script src=\"{}\"></script>", client_url())
+    }
+
     #[test]
-    fn the_tokens_go_into_the_head() {
+    fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
         let html = with_meta(page.to_owned(), "1.2", "t&k");
 
         assert_eq!(
             html,
-            "<!DOCTYPE html><html><HEAD><title>x</title><meta name=\"bails-state\" content=\"1.2\">\
-             <meta name=\"bails-token\" content=\"t&amp;k\"></HEAD><body></body></html>"
+            format!(
+                "<!DOCTYPE html><html><HEAD><title>x</title><meta name=\"bails-state\" content=\"1.2\">\
+                 <meta name=\"bails-token\" content=\"t&amp;k\">{}</HEAD><body></body></html>",
+                script()
+            )
         );
     }
 
     #[test]
-    fn without_a_head_the_tokens_go_after_the_doctype() {
+    fn without_a_head_the_tokens_and_the_client_go_after_the_doctype() {
         assert_eq!(
             with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t"),
-            "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\"><p>x</p>"
+            format!(
+                "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
+                script()
+            )
         );
         assert_eq!(
             with_meta("<p>x</p>".to_owned(), "1", "t"),
-            "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\"><p>x</p>"
+            format!(
+                "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
+                script()
+            )
         );
     }
 }
