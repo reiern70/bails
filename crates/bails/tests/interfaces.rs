@@ -1,5 +1,6 @@
 //! Checks that the shared interfaces fit together, by compiling a small counter page against them by hand: what the
-//! template macro (#2), the components (#3) and the lenses (#4) will later write for us.
+//! template macro (#2), the components (#3) and the lenses (#4) will later write for us, with a text in the page's
+//! language (#11).
 //!
 //! Nothing here runs a stub: compiling it is the test. Once the stubs are filled in, #12's examples take its place.
 
@@ -7,8 +8,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use bails::{
-    App, Body, BoxFuture, Child, Component, ComponentPath, Constant, Event, EventContext, Lens, Markup, Mode, Model,
-    Page, PageContext, RenderContext, Result, SessionId, StateKey, StateStore, StateToken, StoredState,
+    App, Args, Body, BoxFuture, Child, Component, ComponentPath, Constant, Event, EventContext, Language, Lens, Markup,
+    Mode, Model, Page, PageContext, RenderContext, Result, SessionId, StateKey, StateStore, StateToken, StoredState,
+    Texts,
 };
 use bytes::Bytes;
 use http::{Request, Response};
@@ -49,14 +51,17 @@ impl<M: Model<Counter, Value = u32>> Component<Counter> for CountLabel<M> {
     }
 }
 
-/// A link that adds one by Ajax and updates the label.
+/// A link that adds one by Ajax and updates the label; its title is a text, `{ $count }` in Fluent.
 struct Increment;
 
 impl Component<Counter> for Increment {
-    fn render(&self, _markup: &Markup, _state: &Counter, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn render(&self, _markup: &Markup, state: &Counter, cx: &mut RenderContext<'_>) -> Result<()> {
         let url = cx.event_url("click");
+        let title = cx.text_with("increment-title", &Args::new().with("count", state.count))?;
+        let _: &Language = cx.language();
         cx.out().markup("<a href=\"#\"");
         cx.out().attribute("data-bails-on-click", &url);
+        cx.out().attribute("title", &title);
         cx.out().markup(">More</a>");
         Ok(())
     }
@@ -72,6 +77,7 @@ impl Component<Counter> for Increment {
                 let count = CountLens.get(state).copied().unwrap_or_default();
                 CountLens.set(state, count + 1);
                 cx.add(ComponentPath::parse("count").expect("a valid path"));
+                let _: String = cx.text("incremented")?;
             }
             Ok(())
         })
@@ -153,6 +159,7 @@ fn app() -> App {
         .mount::<CounterPage>("/counter")
         .store(Forgetful)
         .mode(Mode::Development)
+        .texts(Texts::default())
         .build()
 }
 

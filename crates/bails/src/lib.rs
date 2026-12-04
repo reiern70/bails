@@ -13,6 +13,7 @@
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
 //! - [`page`]: the [`Page`] trait (#5, #6).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
+//! - [`text`]: the application's [`Texts`], Fluent bundles looked up by component path, in a [`Language`] (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it (#10, #18).
@@ -33,6 +34,7 @@ pub mod model;
 pub mod page;
 pub mod path;
 pub mod state;
+pub mod text;
 
 // The code the macros write names `::bails`, which inside this crate is the crate itself.
 extern crate self as bails;
@@ -55,6 +57,7 @@ pub use path::{ComponentPath, PathError};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
 };
+pub use text::{Arg, Args, Language, Texts};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

@@ -18,7 +18,10 @@ use std::future::ready;
 
 pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
-use crate::{BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Mode, Result};
+use crate::text::Scope;
+use crate::{
+    Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Result, Texts,
+};
 
 /// A piece of a page that renders HTML and may answer events.
 ///
@@ -240,11 +243,10 @@ pub trait EventUrls: Send + Sync {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String;
 }
 
-/// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], and
-/// the URLs of events.
+/// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
+/// URLs of events, and the texts in the request's language (#11).
 ///
-/// Later issues add what they need, each through a pull request of its own: feedback messages and raw input (#9),
-/// texts and the locale (#11).
+/// Later issues add what they need, each through a pull request of its own: feedback messages and raw input (#9).
 pub struct RenderContext<'r> {
     path: ComponentPath,
     mode: Mode,
@@ -252,6 +254,13 @@ pub struct RenderContext<'r> {
     out: HtmlWriter,
     enabled: bool,
     changes: Vec<AttributeChange>,
+    texts: &'r Texts,
+    language: Language,
+    /// The templates the component being rendered sits in, for its texts.
+    scope: Scope,
+    /// The address of the markup of the component being rendered, which tells a repeater's items: they render into
+    /// their repeater's own markup.
+    markup: usize,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -273,7 +282,10 @@ pub(crate) enum ChangeKind {
 impl<'r> RenderContext<'r> {
     /// A context that renders the component at `path`: the root for a whole page, or one component for an Ajax
     /// update (#10).
+    ///
+    /// It has no texts until [`with_texts`](Self::with_texts) gives it the application's.
     pub fn new(path: ComponentPath, mode: Mode, urls: &'r dyn EventUrls) -> Self {
+        let scope = Scope::at(path.depth());
         Self {
             path,
             mode,
@@ -281,7 +293,38 @@ impl<'r> RenderContext<'r> {
             out: HtmlWriter::new(),
             enabled: true,
             changes: Vec::new(),
+            texts: Texts::none(),
+            language: Language::default(),
+            scope,
+            markup: 0,
         }
+    }
+
+    /// Looks texts up in `texts`, in `language`, as the request layer (#6) does with the application's texts and the
+    /// request's language (#11).
+    pub fn with_texts(mut self, texts: &'r Texts, language: Language) -> Self {
+        self.texts = texts;
+        self.language = language;
+        self
+    }
+
+    /// The language the page is rendered in (#11).
+    pub fn language(&self) -> &Language {
+        &self.language
+    }
+
+    /// The text `key` for the component being rendered, in the page's language (#11): a Fluent message, `title`, or
+    /// one of its attributes, `email.placeholder`. The [`text`](crate::text) module says where it is looked up.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
+    pub fn text(&self, key: &str) -> Result<String> {
+        self.texts.find(&self.language, &self.scope, &self.path, key, None)
+    }
+
+    /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
+    pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
+        self.texts
+            .find(&self.language, &self.scope, &self.path, key, Some(args))
     }
 
     /// The path of the component being rendered.
@@ -322,6 +365,9 @@ impl<'r> RenderContext<'r> {
 
     /// Renders the child `id` into its `markup`: goes down to its path, renders it if it is visible (or a placeholder,
     /// when it asks for one), and comes back up.
+    ///
+    /// A child rendered into the markup of the component that renders it is an item of a repeater, such as a
+    /// [`ListView`](crate::ListView)'s row: its id is left out of the keys of texts (#11).
     pub fn render_child<S>(
         &mut self,
         id: &str,
@@ -333,6 +379,9 @@ impl<'r> RenderContext<'r> {
             .push(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
+        let address = address(markup);
+        self.scope.push(address == self.markup);
+        let parent = std::mem::replace(&mut self.markup, address);
         let result = if component.is_visible(state) {
             let enabled = self.enabled;
             self.enabled = enabled && component.is_enabled(state);
@@ -345,13 +394,30 @@ impl<'r> RenderContext<'r> {
             }
             Ok(())
         };
+        self.markup = parent;
+        self.scope.pop();
         self.changes.clear();
         self.path.pop();
         result
     }
 
     /// Renders a body: its static chunks as they are, and each nested id with its component from `children`.
+    ///
+    /// The body of a template's root is the template's: what it renders finds its texts in the template's bundle
+    /// (#11).
     pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
+        let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
+        if template {
+            self.scope.enter(markup);
+        }
+        let result = self.render_nodes(markup, children, state);
+        if template {
+            self.scope.leave();
+        }
+        result
+    }
+
+    fn render_nodes<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
         for node in markup.body() {
             match node {
                 Node::Text(text) => self.out.markup(text),
@@ -505,6 +571,11 @@ impl<'r> RenderContext<'r> {
         }
         self.out.push_raw("></template>");
     }
+}
+
+/// The address of `markup`, to tell whether two components render into the same markup.
+fn address(markup: &Markup) -> usize {
+    std::ptr::from_ref(markup).addr()
 }
 
 fn is_bails(name: &str) -> bool {
