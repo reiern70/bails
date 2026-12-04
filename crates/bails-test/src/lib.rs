@@ -133,6 +133,8 @@
 //!     .assert_value("form:country", "PA");
 //! # }
 //! ```
+//!
+//! A [`StateStore`](bails::state::StateStore) is checked with the [`stores`] suite (#15), which every store passes.
 
 use std::any::type_name;
 use std::fmt;
@@ -152,6 +154,7 @@ use tower_service::Service;
 pub use http::StatusCode;
 
 mod markup;
+pub mod stores;
 
 /// The host the tester's requests are sent to: their `Host` header.
 pub const HOST_NAME: &str = "bails.test";
