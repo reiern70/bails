@@ -1,0 +1,543 @@
+//! Resources: files, images, downloads and JSON at URLs of their own, mounted like pages (#26), as Wicket's
+//! `mountResource` mounts them.
+//!
+//! A [`Resource`] is mounted at a path with [`AppBuilder::mount_resource`](crate::AppBuilder::mount_resource), in the
+//! same table as the pages and by the same rules: `/files/{name}`, where a literal segment wins over a `{…}` one, and a
+//! path is a page's or a resource's, never both. Its typed [`Params`](Resource::Params) come from the path and the
+//! query, as a page's do, and its URL from them with [`App::url_of_resource`](crate::App::url_of_resource), or from a
+//! handler or a component with the contexts' `url_of_resource`.
+//!
+//! Its [`respond`](Resource::respond) gives an [`Answer`]: bytes with their content type, text, JSON through `serde`,
+//! or a [download](Answer::download), with the caching the resource chooses. Errors are answered with their status:
+//! with the error pages to a request that accepts HTML, a browser's, and with plain text to the others.
+//!
+//! A resource makes no session: it reads the one the request brings, if any ([`ResourceContext::session`]).
+//!
+//! # Caching
+//!
+//! An answer with an [entity tag](Answer::etag) or a [time of last change](Answer::last_modified) is answered with
+//! `304 Not Modified` and no body to a conditional `GET` (`If-None-Match`, `If-Modified-Since`) that names the same
+//! version. Its `Cache-Control` is the resource's choice ([`Answer::cache_control`]); by default `private, no-cache`
+//! when the answer has such a validator, so the browser keeps its copy and asks each time whether it is still the
+//! current one, and `no-store` when it has none.
+//!
+//! # Methods
+//!
+//! A resource takes `GET` and `HEAD` by default; [`Resource::METHODS`] adds others, such as `POST`, `PUT` or `DELETE`,
+//! and a request of any other method is answered with `405` and the `Allow` header. Requests of other methods than
+//! `GET` and `HEAD` change things, so by default they must come from the application's own pages, as events do: from
+//! the page's own site (`Origin`), with the session's request token in the [`TOKEN_HEADER`] header, or, in a form's
+//! body, in the `bails-token` field. A resource for other clients, such as a webhook or an API with its own
+//! credentials, takes them from anyone instead ([`Callers::Anyone`]) and checks the credentials itself.
+//!
+//! ```
+//! use bails::{Answer, ErrorKind, Error, Resource, ResourceContext, Result};
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Serialize, Deserialize)]
+//! struct Year {
+//!     year: u16,
+//! }
+//!
+//! /// The sales of a year as a spreadsheet, at `/reports/{year}`.
+//! struct SalesReport;
+//!
+//! impl Resource for SalesReport {
+//!     type Params = Year;
+//!
+//!     async fn respond(params: Year, _cx: &ResourceContext<'_>) -> Result<Answer> {
+//!         if params.year < 2000 {
+//!             return Err(Error::new(ErrorKind::NotFound, format!("no sales in {}", params.year)));
+//!         }
+//!         let csv = format!("month,sales\n1,{}\n", params.year);
+//!         Ok(Answer::bytes("text/csv; charset=utf-8", csv)
+//!             .download(&format!("sales-{}.csv", params.year))
+//!             .etag(format!("sales-{}-v1", params.year)))
+//!     }
+//! }
+//!
+//! let app = bails::App::builder().mount_resource::<SalesReport>("/reports/{year}").build();
+//! assert_eq!(app.url_of_resource::<SalesReport>(&Year { year: 2026 }).unwrap(), "/reports/2026");
+//! ```
+
+use std::future::Future;
+use std::time::{Duration, SystemTime};
+
+use bytes::Bytes;
+use http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, LOCATION,
+    X_CONTENT_TYPE_OPTIONS,
+};
+use http::request::Parts;
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::app::routes::Routes;
+use crate::{Body, DataPage, Error, ErrorKind, Language, Result, SessionId};
+
+/// The request header that brings the session's request token to a resource, for the requests that change things:
+/// `Bails-Token: <request token>`, the content of the page's `<meta name="bails-token">`.
+pub const TOKEN_HEADER: &str = "Bails-Token";
+
+/// What a browser keeps a resource for when its URL changes with its content: a year, without asking again.
+const CACHE_FOREVER: &str = "public, max-age=31536000, immutable";
+
+/// What a file name's `filename*` percent-encodes: all but the characters RFC 8187 lets stand.
+const ATTR_CHAR: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'!')
+    .remove(b'#')
+    .remove(b'$')
+    .remove(b'&')
+    .remove(b'+')
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'^')
+    .remove(b'_')
+    .remove(b'`')
+    .remove(b'|')
+    .remove(b'~');
+
+/// A file, an image, a download or JSON at a URL of its own, mounted with
+/// [`AppBuilder::mount_resource`](crate::AppBuilder::mount_resource); see the [module](self) for an example.
+///
+/// Each request for its URL converts the path's `{…}` segments and the query into its [`Params`](Self::Params) and
+/// asks [`respond`](Self::respond) for the answer. Nothing is kept between requests.
+pub trait Resource: Send + Sync + 'static {
+    /// The typed parameters of the resource's URL, from its path (`/files/{name}`) and query, through `serde`, as a
+    /// page's; `()` for a resource without any.
+    type Params: Serialize + DeserializeOwned + Send + 'static;
+
+    /// The methods the resource takes: `GET` by default. `HEAD` is taken wherever `GET` is. Requests of other methods
+    /// are answered with `405 Method Not Allowed`.
+    const METHODS: &'static [Method] = &[Method::GET];
+
+    /// Who may send the requests of other methods than `GET` and `HEAD`, which change things: the application's own
+    /// pages by default.
+    const CALLERS: Callers = Callers::Pages;
+
+    /// The answer to a request with `params`. An error of kind [`NotFound`](ErrorKind::NotFound) when they point at
+    /// nothing, as for a page; every error is answered with its status.
+    fn respond(params: Self::Params, cx: &ResourceContext<'_>) -> impl Future<Output = Result<Answer>> + Send;
+}
+
+/// Who may send a [`Resource`] the requests of other methods than `GET` and `HEAD`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Callers {
+    /// The application's own pages, as events: the request comes from the page's own site (`Origin`), with the
+    /// request's session and its request token, in the [`TOKEN_HEADER`] header or the `bails-token` field of a form's
+    /// body. Others are answered with `403 Forbidden`.
+    #[default]
+    Pages,
+    /// Any client, such as a webhook or an API's: Bails checks nothing, and the resource checks the credentials the
+    /// request brings, such as a signature.
+    Anyone,
+}
+
+/// What a [`Resource`] can see of the request it answers.
+pub struct ResourceContext<'r> {
+    parts: &'r Parts,
+    session: Option<&'r SessionId>,
+    body: &'r Bytes,
+    language: &'r Language,
+    routes: &'r Routes,
+}
+
+impl<'r> ResourceContext<'r> {
+    pub(crate) fn new(
+        parts: &'r Parts,
+        session: Option<&'r SessionId>,
+        body: &'r Bytes,
+        language: &'r Language,
+        routes: &'r Routes,
+    ) -> Self {
+        Self {
+            parts,
+            session,
+            body,
+            language,
+            routes,
+        }
+    }
+
+    /// The request's method: `GET`, or one of [`Resource::METHODS`].
+    pub fn method(&self) -> &'r Method {
+        &self.parts.method
+    }
+
+    /// The request's headers.
+    pub fn headers(&self) -> &'r HeaderMap {
+        &self.parts.headers
+    }
+
+    /// A value the application put into the request's extensions, such as a database pool added with a `tower`
+    /// layer; `None` when there is none of type `T`.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
+        self.parts.extensions.get::<T>()
+    }
+
+    /// The session the request brings in its cookie; `None` when it brings none. A resource makes none.
+    pub fn session(&self) -> Option<&'r SessionId> {
+        self.session
+    }
+
+    /// The request's body, read whole up to the application's [limit](crate::AppBuilder::body_limit); empty for a
+    /// `GET`.
+    pub fn body(&self) -> &'r Bytes {
+        self.body
+    }
+
+    /// The language the request asks for among the application's texts (#11).
+    pub fn language(&self) -> &'r Language {
+        self.language
+    }
+
+    /// The bookmarkable URL of page `P` with `params`, as [`App::url_of`](crate::App::url_of) gives it.
+    pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
+        self.routes.url_of::<P>(params)
+    }
+
+    /// The URL of resource `R` with `params`, as [`App::url_of_resource`](crate::App::url_of_resource) gives it.
+    pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
+        self.routes.url_of_resource::<R>(params)
+    }
+}
+
+/// The answer of a [`Resource`]: a status, a body with its content type, and the headers that say how to keep it.
+///
+/// ```
+/// # use bails::Answer;
+/// # use std::time::{Duration, UNIX_EPOCH};
+/// let logo = Answer::bytes("image/png", vec![0x89, b'P', b'N', b'G'])
+///     .etag("logo-3")
+///     .last_modified(UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+///     .cache_control("public, max-age=3600");
+/// ```
+#[derive(Debug)]
+pub struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Bytes,
+    etag: Option<String>,
+    last_modified: Option<SystemTime>,
+    cache_control: Option<HeaderValue>,
+    /// What a builder method was given that cannot be a header's value; the answer is then an internal error.
+    fault: Option<String>,
+}
+
+impl Answer {
+    /// `bytes`, of `content_type`: `image/png`, `text/csv; charset=utf-8`.
+    pub fn bytes(content_type: &str, bytes: impl Into<Bytes>) -> Self {
+        let mut answer = Self::with_body(StatusCode::OK, bytes.into());
+        answer.set(CONTENT_TYPE, "content type", content_type);
+        answer
+    }
+
+    /// Plain text, `text/plain; charset=utf-8`.
+    pub fn text(text: impl Into<String>) -> Self {
+        Self::bytes("text/plain; charset=utf-8", text.into())
+    }
+
+    /// `value` as JSON, `application/json`. An error of kind [`Internal`](ErrorKind::Internal) when `serde` cannot
+    /// write it, as a map whose keys are not text.
+    pub fn json<T: Serialize + ?Sized>(value: &T) -> Result<Self> {
+        let json =
+            serde_json::to_vec(value).map_err(|error| Error::internal("cannot write the answer as JSON", error))?;
+        Ok(Self::bytes("application/json", json))
+    }
+
+    /// No content: `204`, for a request that changed something and has nothing to say.
+    pub fn no_content() -> Self {
+        Self::with_body(StatusCode::NO_CONTENT, Bytes::new())
+    }
+
+    /// Sends the browser to `url` with a `303 See Other`, as after a form's `POST`.
+    pub fn redirect(url: &str) -> Self {
+        let mut answer = Self::with_body(StatusCode::SEE_OTHER, Bytes::new());
+        answer.set(LOCATION, "redirect URL", url);
+        answer
+    }
+
+    /// The same answer with `status` in place of its own.
+    pub fn with_status(mut self, status: StatusCode) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// The same answer, saved by the browser as a file named `file_name` instead of shown: `Content-Disposition:
+    /// attachment`. A name of any language is kept (`filename*`), with a plain ASCII one for old browsers.
+    pub fn download(mut self, file_name: &str) -> Self {
+        let value = content_disposition(file_name);
+        self.headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_str(&value).expect("a content disposition is written in ASCII"),
+        );
+        self
+    }
+
+    /// The same answer with the header `name` set to `value`, in place of the value it had.
+    pub fn header(mut self, name: HeaderName, value: HeaderValue) -> Self {
+        self.headers.insert(name, value);
+        self
+    }
+
+    /// The same answer, with `tag` naming its version: a hash of its content, or a version number. A conditional
+    /// `GET` whose `If-None-Match` names it is answered with `304 Not Modified`. Written as a strong entity tag, in
+    /// quotes; it holds no quotes, spaces or control characters.
+    pub fn etag(mut self, tag: impl Into<String>) -> Self {
+        let tag = tag.into();
+        if tag.bytes().all(|byte| byte == 0x21 || (0x23..=0x7e).contains(&byte)) {
+            self.etag = Some(format!("\"{tag}\""));
+        } else {
+            self.fault = Some(format!("`{tag}` cannot be an entity tag"));
+        }
+        self
+    }
+
+    /// The same answer, last changed at `time`. A conditional `GET` whose `If-Modified-Since` is that time or later,
+    /// and that has no `If-None-Match`, is answered with `304 Not Modified`. HTTP keeps whole seconds.
+    pub fn last_modified(mut self, time: SystemTime) -> Self {
+        self.last_modified = Some(time);
+        self
+    }
+
+    /// The same answer with `Cache-Control: value`, such as `public, max-age=3600`, in place of the default the
+    /// [module](self) describes.
+    pub fn cache_control(mut self, value: &str) -> Self {
+        match HeaderValue::from_str(value) {
+            Ok(value) => self.cache_control = Some(value),
+            Err(_) => self.fault = Some(format!("`{value}` cannot be a Cache-Control header")),
+        }
+        self
+    }
+
+    /// The same answer, kept by browsers and proxies for a year without asking again: for a URL that changes with
+    /// the content, such as one with a hash of it, as the JavaScript client's.
+    pub fn cache_forever(mut self) -> Self {
+        self.cache_control = Some(HeaderValue::from_static(CACHE_FOREVER));
+        self
+    }
+
+    fn with_body(status: StatusCode, body: Bytes) -> Self {
+        Self {
+            status,
+            headers: HeaderMap::new(),
+            body,
+            etag: None,
+            last_modified: None,
+            cache_control: None,
+            fault: None,
+        }
+    }
+
+    /// Sets the header `name` to `value`, or notes that `value` cannot be one, as the `what` it is.
+    fn set(&mut self, name: HeaderName, what: &str, value: &str) {
+        match HeaderValue::from_str(value) {
+            Ok(value) => {
+                self.headers.insert(name, value);
+            }
+            Err(_) => self.fault = Some(format!("`{value}` cannot be a {what}")),
+        }
+    }
+
+    /// The response to the request of `parts`: `304 Not Modified`, without the body, when it is a conditional `GET`
+    /// that names this version. An error of kind [`Internal`](ErrorKind::Internal) when a builder method was given what
+    /// cannot be a header's value.
+    pub(crate) fn into_response(self, parts: &Parts) -> Result<Response<Body>> {
+        if let Some(fault) = self.fault {
+            return Err(Error::new(ErrorKind::Internal, fault));
+        }
+        let mut headers = self.headers;
+        if let Some(etag) = &self.etag {
+            headers.insert(ETAG, HeaderValue::from_str(etag).expect("an entity tag was checked"));
+        }
+        if let Some(time) = self.last_modified {
+            let date = httpdate::fmt_http_date(time);
+            headers.insert(LAST_MODIFIED, HeaderValue::from_str(&date).expect("a date is ASCII"));
+        }
+        let validated = self.etag.is_some() || self.last_modified.is_some();
+        let cache = self
+            .cache_control
+            .unwrap_or_else(|| HeaderValue::from_static(if validated { "private, no-cache" } else { "no-store" }));
+        headers.insert(CACHE_CONTROL, cache);
+        headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+
+        let reads = parts.method == Method::GET || parts.method == Method::HEAD;
+        let not_modified = reads
+            && self.status == StatusCode::OK
+            && is_not_modified(&parts.headers, self.etag.as_deref(), self.last_modified);
+        let mut response = if not_modified {
+            headers.remove(CONTENT_DISPOSITION);
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::NOT_MODIFIED;
+            response
+        } else {
+            let mut response = Response::new(Body::from(self.body));
+            *response.status_mut() = self.status;
+            response
+        };
+        *response.headers_mut() = headers;
+        Ok(response)
+    }
+}
+
+/// Whether the browser's copy, which the request's conditional headers describe, is the version of `etag` and
+/// `last_modified`. `If-None-Match` decides when the request has it; `If-Modified-Since` only when it has not.
+fn is_not_modified(request: &HeaderMap, etag: Option<&str>, last_modified: Option<SystemTime>) -> bool {
+    if request.contains_key(IF_NONE_MATCH) {
+        return etag.is_some_and(|etag| is_fresh(request, etag));
+    }
+    let since = request
+        .get(IF_MODIFIED_SINCE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| httpdate::parse_http_date(value).ok());
+    match (since, last_modified) {
+        (Some(since), Some(modified)) => whole_seconds(modified) <= whole_seconds(since),
+        _ => false,
+    }
+}
+
+/// Whether the request's `If-None-Match` names `etag`, so the browser's copy is the current one. It compares weakly,
+/// as `If-None-Match` does: `W/"a"` names `"a"`.
+pub(crate) fn is_fresh(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .any(|tag| tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == etag)
+}
+
+/// The seconds since 1970 of `time`, as an HTTP date keeps it; 0 before.
+fn whole_seconds(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs()
+}
+
+/// `Content-Disposition: attachment` with `file_name`: a plain ASCII `filename`, and, when it is not the same, the
+/// whole name in UTF-8 as `filename*`. Neither has a path separator in it.
+fn content_disposition(file_name: &str) -> String {
+    let name: String = file_name
+        .chars()
+        .map(|c| if c == '/' || c == '\\' { '_' } else { c })
+        .collect();
+    let ascii: String = name
+        .chars()
+        .map(|c| {
+            if c == ' ' || (c.is_ascii_graphic() && c != '"') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut value = format!("attachment; filename=\"{ascii}\"");
+    if ascii != name {
+        value.push_str("; filename*=UTF-8''");
+        value.extend(utf8_percent_encode(&name, ATTR_CHAR));
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use http::Request;
+
+    use super::*;
+
+    fn get(headers: &[(&str, &str)]) -> Parts {
+        let mut request = Request::get("/logo");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(()).unwrap().into_parts().0
+    }
+
+    #[test]
+    fn a_file_name_is_kept_whole_with_a_plain_one_for_old_browsers() {
+        assert_eq!(
+            content_disposition("sales 2026.csv"),
+            "attachment; filename=\"sales 2026.csv\""
+        );
+        assert_eq!(
+            content_disposition("Año \"2026\".csv"),
+            "attachment; filename=\"A_o _2026_.csv\"; filename*=UTF-8''A%C3%B1o%20%222026%22.csv"
+        );
+        assert_eq!(
+            content_disposition("../etc/passwd"),
+            "attachment; filename=\".._etc_passwd\""
+        );
+    }
+
+    #[test]
+    fn if_none_match_is_read_as_a_list_of_tags() {
+        let fresh = |value: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(IF_NONE_MATCH, HeaderValue::from_str(value).unwrap());
+            is_fresh(&headers, "\"abc\"")
+        };
+
+        assert!(fresh("\"abc\""));
+        assert!(fresh("\"x\", W/\"abc\""));
+        assert!(fresh("*"));
+        assert!(!fresh("\"abd\""));
+        assert!(!is_fresh(&HeaderMap::new(), "\"abc\""));
+    }
+
+    #[test]
+    fn if_none_match_decides_before_if_modified_since() {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_millis(1_700_000_000_500);
+        let date = httpdate::fmt_http_date(time);
+        let earlier = httpdate::fmt_http_date(time - Duration::from_secs(1));
+        let modified = |headers: &[(&str, &str)]| is_not_modified(&get(headers).headers, Some("\"v1\""), Some(time));
+
+        assert!(modified(&[("if-modified-since", &date)]), "the same second");
+        assert!(!modified(&[("if-modified-since", &earlier)]));
+        assert!(!modified(&[("if-modified-since", "yesterday")]));
+        assert!(!modified(&[("if-none-match", "\"v0\""), ("if-modified-since", &date)]));
+        assert!(modified(&[
+            ("if-none-match", "\"v1\""),
+            ("if-modified-since", &earlier)
+        ]));
+        assert!(!modified(&[]));
+        assert!(!is_not_modified(&get(&[("if-none-match", "*")]).headers, None, None));
+    }
+
+    #[test]
+    fn an_answer_is_kept_as_its_validators_say() {
+        let headers = |answer: Answer| answer.into_response(&get(&[])).unwrap().headers().clone();
+
+        let plain = headers(Answer::text("hi"));
+        assert_eq!(plain[CACHE_CONTROL], "no-store");
+        assert_eq!(plain[CONTENT_TYPE], "text/plain; charset=utf-8");
+        assert_eq!(plain[X_CONTENT_TYPE_OPTIONS], "nosniff");
+
+        let tagged = headers(Answer::text("hi").etag("v1"));
+        assert_eq!(tagged[CACHE_CONTROL], "private, no-cache");
+        assert_eq!(tagged[ETAG], "\"v1\"");
+
+        let dated = headers(Answer::text("hi").last_modified(SystemTime::UNIX_EPOCH));
+        assert_eq!(dated[LAST_MODIFIED], "Thu, 01 Jan 1970 00:00:00 GMT");
+
+        assert_eq!(
+            headers(Answer::text("hi").etag("v1").cache_forever())[CACHE_CONTROL],
+            CACHE_FOREVER
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_a_header_is_an_internal_error() {
+        for answer in [
+            Answer::text("hi").etag("a \"b\""),
+            Answer::bytes("text/plain\n", "hi"),
+            Answer::redirect("/a\nb"),
+            Answer::text("hi").cache_control("max-age=1\r\n"),
+        ] {
+            let error = answer.into_response(&get(&[])).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Internal, "{error}");
+        }
+    }
+}

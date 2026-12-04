@@ -18,6 +18,8 @@
 //!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
+//! - [`resource`]: files, images, downloads and JSON at URLs of their own: a [`Resource`] mounted like a page, and the
+//!   [`Answer`] it gives (#26).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,
 //!   which the application serves (#10, #18).
 //!
@@ -36,6 +38,7 @@ pub mod markup;
 pub mod model;
 pub mod page;
 pub mod path;
+pub mod resource;
 pub mod state;
 pub mod text;
 
@@ -57,6 +60,7 @@ pub use html::{HtmlWriter, TrustedHtml};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
+pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
 };

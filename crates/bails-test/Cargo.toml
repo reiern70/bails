@@ -13,11 +13,13 @@ bails.workspace = true
 form_urlencoded.workspace = true
 http.workspace = true
 http-body-util.workspace = true
+percent-encoding.workspace = true
 scraper.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tower-service.workspace = true
 
 [dev-dependencies]
-serde.workspace = true
 tokio.workspace = true
 
 [lints]

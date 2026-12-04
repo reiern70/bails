@@ -16,11 +16,13 @@
 use std::borrow::Cow;
 use std::future::ready;
 
+use crate::app::routes::Routes;
 pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
 use crate::{
-    Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Result, Texts,
+    Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Resource,
+    Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -244,7 +246,7 @@ pub trait EventUrls: Send + Sync {
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
-/// URLs of events, and the texts in the request's language (#11).
+/// URLs of events and of mounted resources (#26), and the texts in the request's language (#11).
 ///
 /// Later issues add what they need, each through a pull request of its own: feedback messages and raw input (#9).
 pub struct RenderContext<'r> {
@@ -261,6 +263,8 @@ pub struct RenderContext<'r> {
     /// The address of the markup of the component being rendered, which tells a repeater's items: they render into
     /// their repeater's own markup.
     markup: usize,
+    /// Where the application's pages and resources are mounted; none outside an application.
+    routes: Option<&'r Routes>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -297,7 +301,14 @@ impl<'r> RenderContext<'r> {
             language: Language::default(),
             scope,
             markup: 0,
+            routes: None,
         }
+    }
+
+    /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
+    pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
+        self.routes = Some(routes);
+        self
     }
 
     /// Looks texts up in `texts`, in `language`, as the request layer (#6) does with the application's texts and the
@@ -345,6 +356,21 @@ impl<'r> RenderContext<'r> {
     /// The URL that sends `event` to the component being rendered.
     pub fn event_url(&self, event: &str) -> String {
         self.urls.event_url(&self.path, event)
+    }
+
+    /// The URL of resource `R` with `params` (#26), for the component to write into its markup:
+    /// `<img src="/photos/42">`.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `R` is not mounted, when `params` do not fit its path,
+    /// or when the component is rendered outside an application, as by a test of the component alone.
+    pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
+        let routes = self.routes.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the URLs of resources are known only in an application's pages",
+            )
+        })?;
+        routes.url_of_resource::<R>(params)
     }
 
     /// Whether the component being rendered and all its ancestors are enabled, so its events may be sent.

@@ -51,9 +51,13 @@
 //! # }
 //! ```
 //!
+//! A resource (#26), such as a download, an image or JSON, is fetched with [`fetch`](Tester::fetch), as a link or an
+//! `<img>` fetches it: its answer, a [`Fetched`], is returned, and the current page stays.
+//!
 //! The steps that send requests ([`start`](Tester::start), [`get`](Tester::get), [`click`](Tester::click),
-//! [`fire`](Tester::fire)) are `async`, as the application is, and run on the test's own runtime, such as
-//! `#[tokio::test]`'s. The assertions are not; like `assert!`, they panic at the test's line, with the page's HTML.
+//! [`fire`](Tester::fire), [`fetch`](Tester::fetch)) are `async`, as the application is, and run on the test's own
+//! runtime, such as `#[tokio::test]`'s. The assertions are not; like `assert!`, they panic at the test's line, with the
+//! page's HTML.
 //!
 //! An event goes the way the JavaScript client sends it: by `POST` to the URL of the component's
 //! `data-bails-on-<event>` attribute, with the page's state token and the session's request token in the body. So
@@ -69,12 +73,14 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
-use bails::{App, Body, ComponentPath, DataPage, Mode};
+use bails::{App, Body, ComponentPath, DataPage, Mode, Resource};
 use http::header::HeaderName;
-use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
+use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
 use http_body_util::BodyExt;
+use percent_encoding::percent_decode_str;
 use scraper::{ElementRef, Html};
+use serde::de::DeserializeOwned;
 use tower_service::Service;
 
 pub use http::StatusCode;
@@ -237,6 +243,36 @@ impl Tester {
         async move {
             self.post_event(url, fields).await;
             self
+        }
+    }
+
+    /// Fetches resource `R` with `params` by `GET`, as a link to a download or an `<img>` does (#26). Its answer is
+    /// returned as it is, an error or a redirect too, and the current page stays.
+    ///
+    /// # Panics
+    ///
+    /// When `R` is not mounted or `params` do not fit its path.
+    #[track_caller]
+    pub fn fetch<R: Resource>(&mut self, params: R::Params) -> impl Future<Output = Fetched> {
+        let url = match self.app.url_of_resource::<R>(&params) {
+            Ok(url) => url,
+            Err(error) => panic!("cannot fetch {}: {error}", type_name::<R>()),
+        };
+        self.fetch_url(url)
+    }
+
+    /// Fetches `url`, a path with its query, by `GET`, as [`fetch`](Self::fetch) does: the `href` of a link or the
+    /// `src` of an image the current page shows.
+    pub fn fetch_url(&mut self, url: impl Into<String>) -> impl Future<Output = Fetched> {
+        let url = url.into();
+        async move {
+            let (status, headers, body) = self.send(&Method::GET, &url, None).await;
+            Fetched {
+                url,
+                status,
+                headers,
+                body,
+            }
         }
     }
 
@@ -526,7 +562,13 @@ impl Tester {
     /// Sends a request and follows its redirects; where it arrives becomes the current page.
     async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<String>) {
         for _ in 0..=MAX_REDIRECTS {
-            let answer = self.send(&method, &url, form.clone()).await;
+            let (status, headers, body) = self.send(&method, &url, form.clone()).await;
+            let answer = Answer {
+                url: url.clone(),
+                status,
+                headers,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            };
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
             let Some(location) = location else {
                 self.current = Some(answer);
@@ -544,8 +586,9 @@ impl Tester {
         panic!("more than {MAX_REDIRECTS} redirects in a row, the last to `{url}`");
     }
 
-    /// Sends one request through the application, with the cookies, and keeps the cookies of its answer.
-    async fn send(&mut self, method: &Method, url: &str, form: Option<String>) -> Answer {
+    /// Sends one request through the application, with the cookies, and keeps the cookies of its answer: its status,
+    /// headers and body.
+    async fn send(&mut self, method: &Method, url: &str, form: Option<String>) -> (StatusCode, HeaderMap, Vec<u8>) {
         let mut request = Request::builder()
             .method(method.clone())
             .uri(url)
@@ -593,12 +636,7 @@ impl Tester {
             Ok(collected) => collected.to_bytes(),
             Err(never) => match never {},
         };
-        Answer {
-            url: url.to_owned(),
-            status: parts.status,
-            headers: parts.headers,
-            body: String::from_utf8_lossy(&body).into_owned(),
-        }
+        (parts.status, parts.headers, body.to_vec())
     }
 
     /// Keeps the cookie a `Set-Cookie` header sets, or forgets it when the header removes it (`Max-Age=0`). The
@@ -647,6 +685,99 @@ fn resolve(from: &str, location: &str) -> String {
         }
     }
     panic!("the application sends the browser from `{from}` to `{location}`: the tester follows only its own URLs")
+}
+
+/// The answer to a [`fetch`](Tester::fetch): a resource's file, image or JSON, or the error it was answered with.
+#[derive(Clone, Debug)]
+pub struct Fetched {
+    url: String,
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Fetched {
+    /// The URL fetched.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The answer's status.
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The answer's headers.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The value of the answer's header `name`; `None` when it has none, or it is not text.
+    pub fn header(&self, name: impl http::header::AsHeaderName) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+
+    /// The answer's `Content-Type`: `text/csv; charset=utf-8`.
+    pub fn content_type(&self) -> Option<&str> {
+        self.header(CONTENT_TYPE)
+    }
+
+    /// The name of the file a browser saves a download as: from the `Content-Disposition` header's `filename*`, in
+    /// UTF-8, or else its `filename`. `None` when the answer is no download.
+    pub fn file_name(&self) -> Option<String> {
+        let disposition = self.header(CONTENT_DISPOSITION)?;
+        let params: Vec<(&str, &str)> = disposition
+            .split(';')
+            .skip(1)
+            .filter_map(|param| param.trim().split_once('='))
+            .collect();
+        let param = |name: &str| {
+            params
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, value)| *value)
+        };
+        if let Some(encoded) = param("filename*").and_then(|value| value.strip_prefix("UTF-8''")) {
+            return percent_decode_str(encoded)
+                .decode_utf8()
+                .ok()
+                .map(|name| name.into_owned());
+        }
+        param("filename").map(|value| value.trim_matches('"').to_owned())
+    }
+
+    /// The answer's body.
+    pub fn bytes(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// The answer's body as text.
+    ///
+    /// # Panics
+    ///
+    /// When it is not UTF-8.
+    #[track_caller]
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.body)
+            .unwrap_or_else(|error| panic!("the answer from `{}` is not UTF-8 text: {error}", self.url))
+    }
+
+    /// The answer's body read from JSON into a `T`.
+    ///
+    /// # Panics
+    ///
+    /// When it is not JSON that fits `T`.
+    #[track_caller]
+    pub fn json<T: DeserializeOwned>(&self) -> T {
+        serde_json::from_slice(&self.body).unwrap_or_else(|error| {
+            panic!(
+                "the answer from `{}` is not JSON of {}: {error}\n{}",
+                self.url,
+                type_name::<T>(),
+                String::from_utf8_lossy(&self.body)
+            )
+        })
+    }
 }
 
 /// A component's element on the current page, as a browser read it.

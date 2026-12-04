@@ -106,6 +106,7 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "httpdate",
  "inventory",
  "percent-encoding",
  "postcard",
@@ -155,8 +156,10 @@ dependencies = [
  "form_urlencoded",
  "http",
  "http-body-util",
+ "percent-encoding",
  "scraper",
  "serde",
+ "serde_json",
  "tokio",
  "tower-service",
 ]
