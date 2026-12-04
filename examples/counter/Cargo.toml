@@ -1,0 +1,29 @@
+[package]
+name = "counter"
+description = "A Bails example: a counter, with a label and links"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `counter`, run with `cargo run --example counter`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "counter"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "examples/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 bails = { path = "crates/bails", version = "0.1.0" }
+bails-axum = { path = "crates/bails-axum", version = "0.1.0" }
 bails-macros = { path = "crates/bails-macros", version = "0.1.0" }
 bails-test = { path = "crates/bails-test", version = "0.1.0" }
 axum = "0.8"
