@@ -30,7 +30,23 @@
 //! refer to the application's messages and terms (`{ -brand }`). Placeables are not wrapped in Unicode isolation
 //! marks, which would end up in the page's text; `<bdi>` isolates a right-to-left name in HTML.
 //!
-//! [`Texts::check`], called from a test, finds the keys one language has and another lacks.
+//! [`Texts::check`], called from a test, finds the keys one language has and another lacks, and the texts the
+//! templates use that are missing.
+//!
+//! # In templates
+//!
+//! A template writes a text with `<bails:message key="…">`: the text `key` of the component whose markup holds it,
+//! escaped. What the element holds only previews the template, and is left out. It goes in `<title>` and
+//! `<textarea>` too:
+//!
+//! ```html
+//! <title><bails:message key="title">Orders</bails:message></title>
+//! <form bails:id="form"><bails:message key="intro"/> …</form>
+//! ```
+//!
+//! `title`, at the root of the template, is a text of the component the template renders, the page or the panel;
+//! `intro` is a text of `form`, so in the template's bundle `form-intro` comes before `intro`. A text with
+//! arguments is written by a component, with [`RenderContext::text_with`](crate::RenderContext::text_with).
 //!
 //! # Where a text is looked up
 //!
@@ -64,6 +80,7 @@ use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
+use crate::markup::{Message, Node};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
 /// The application's texts, in every language it speaks: Fluent bundles read at startup by a [`TextsBuilder`].
@@ -128,8 +145,10 @@ impl Texts {
             .unwrap_or_default()
     }
 
-    /// Checks that every language has the same keys, in the application's bundle and in each template's: an error
-    /// that names the keys each language lacks, and in which bundle. Meant for a test of the application:
+    /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
+    /// every language has each text a template uses with `<bails:message>`: an error that names the keys each
+    /// language lacks, and in which bundle, and the texts missing where a template uses them. Meant for a test of
+    /// the application:
     ///
     /// ```no_run
     /// #[test]
@@ -138,6 +157,10 @@ impl Texts {
     ///     texts.check().unwrap();
     /// }
     /// ```
+    ///
+    /// The templates checked are those of the program the check runs in, such as the test's. A template's text must
+    /// be found without the page it sits in: in the template's own bundle, after the path from the template's root
+    /// or alone, or in the application's bundle.
     pub fn check(&self) -> Result<()> {
         let mut names: BTreeSet<Option<&str>> = BTreeSet::from([None]);
         for bundles in &self.languages {
@@ -171,14 +194,83 @@ impl Texts {
                 }
             }
         }
-        if problems.is_empty() {
+        let mut report = Vec::new();
+        if !problems.is_empty() {
+            report.push(format!("the languages have different texts:\n{}", problems.join("\n")));
+        }
+        let missing = self.missing(
+            inventory::iter::<private::TemplateTexts>
+                .into_iter()
+                .map(|texts| texts.0),
+        );
+        if !missing.is_empty() {
+            report.push(format!(
+                "the templates use texts that are missing:\n{}",
+                missing.join("\n")
+            ));
+        }
+        if report.is_empty() {
             Ok(())
         } else {
-            Err(Error::new(
-                ErrorKind::Internal,
-                format!("the languages have different texts:\n{}", problems.join("\n")),
-            ))
+            Err(Error::new(ErrorKind::Internal, report.join("\n")))
         }
+    }
+
+    /// The texts `templates` use that some language lacks, one line each, by template and in the order of each
+    /// template.
+    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> Vec<String> {
+        let mut templates: Vec<&'static Markup> = templates.collect();
+        templates.sort_by_key(|markup| markup.location());
+        let mut found = Vec::new();
+        for markup in templates {
+            let name = name(markup.location());
+            let mut uses = Vec::new();
+            messages(markup, &mut Vec::new(), &mut uses);
+            for (prefix, message) in uses {
+                let key = message.key();
+                let mut candidates = Vec::new();
+                if !prefix.is_empty() {
+                    candidates.push((Some(name), format!("{prefix}-{key}")));
+                }
+                candidates.push((Some(name), key.to_owned()));
+                candidates.push((None, key.to_owned()));
+                let no_keys = BTreeSet::new();
+                let lacking: Vec<String> = self
+                    .languages
+                    .iter()
+                    .filter(|bundles| {
+                        !candidates
+                            .iter()
+                            .any(|(template, key)| bundles.keys(*template, &no_keys).contains(key))
+                    })
+                    .map(|bundles| bundles.language.to_string())
+                    .collect();
+                if lacking.is_empty() && !self.languages.is_empty() {
+                    continue;
+                }
+                let what = if self.languages.is_empty() {
+                    "and there are no texts".to_owned()
+                } else {
+                    format!("missing in {}", lacking.join(", "))
+                };
+                let tried: Vec<String> = candidates
+                    .iter()
+                    .map(|(template, key)| match template {
+                        Some(name) => format!("`{key}` in `{name}`"),
+                        None => format!("`{key}` in the application's texts"),
+                    })
+                    .collect();
+                let line = format!(
+                    "{} uses the text `{key}`, {what}; looked for {}",
+                    message.location(),
+                    tried.join(", ")
+                );
+                if !found.contains(&line) {
+                    found.push(line);
+                }
+            }
+        }
+        found
     }
 
     /// The text `key` for the component at `path`, in `language`, with `args`; `scope` holds the templates the
@@ -818,9 +910,50 @@ fn name(location: &'static str) -> &'static str {
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
 }
 
+/// The `<bails:message>`s of `markup` and of the markup nested in it, each with the path to the component whose markup
+/// holds it, its ids joined by `-`: the key's prefix in the template's bundle. `ids` holds the ids down to `markup`.
+fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Vec<(String, &'static Message)>) {
+    for node in markup.body() {
+        match node {
+            Node::Message(message) => found.push((ids.join("-"), message)),
+            Node::Child(child) => {
+                ids.push(child.id());
+                messages(child, ids, found);
+                ids.pop();
+            }
+            Node::Text(_) => {}
+        }
+    }
+}
+
+/// What the code of the `#[template]` macro names: not part of the API.
+#[doc(hidden)]
+pub mod __private {
+    pub use inventory;
+
+    pub use super::private::TemplateTexts;
+}
+
+mod private {
+    use crate::Markup;
+
+    /// A template that uses texts, registered by the code of the `#[template]` macro: its root markup.
+    pub struct TemplateTexts(pub(super) &'static Markup);
+
+    impl TemplateTexts {
+        /// The template whose root markup is `markup`.
+        pub const fn new(markup: &'static Markup) -> Self {
+            Self(markup)
+        }
+    }
+
+    inventory::collect!(TemplateTexts);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::markup::{Element, ElementKind};
 
     #[test]
     fn a_template_is_named_after_its_file() {
@@ -1301,5 +1434,70 @@ title = La dirección de { -brand }
         assert_eq!(line_column("ab", 0), (1, 1));
         assert_eq!(line_column("añ", 2), (1, 2), "inside a character");
         assert_eq!(line_column("ab", 99), (1, 3));
+    }
+
+    // The texts the templates use.
+
+    static FORM_BODY: [Node; 2] = [
+        Node::Message(Message::new("intro", "templates/order.html:2:20")),
+        Node::Text(" "),
+    ];
+    static FORM: Markup = Markup::new(
+        "form",
+        Element::new("form", &[], ElementKind::Normal),
+        &FORM_BODY,
+        "templates/order.html:2:1",
+    );
+    static ORDER_BODY: [Node; 4] = [
+        Node::Message(Message::new("title", "templates/order.html:1:5")),
+        Node::Child(&FORM),
+        Node::Message(Message::new("hint", "templates/order.html:3:1")),
+        Node::Message(Message::new("hint", "templates/order.html:3:1")),
+    ];
+    static ORDER: Markup = Markup::root(&ORDER_BODY, "templates/order.html");
+    static EMPTY_BODY: [Node; 1] = [Node::Text("<p>Nothing</p>")];
+    static NOTHING: Markup = Markup::root(&EMPTY_BODY, "templates/nothing.html");
+
+    #[test]
+    fn the_messages_of_a_template_are_found_with_the_path_to_their_component() {
+        let mut found = Vec::new();
+        messages(&ORDER, &mut Vec::new(), &mut found);
+
+        let found: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(prefix, message)| (prefix.as_str(), message.key()))
+            .collect();
+        assert_eq!(found, [("", "title"), ("form", "intro"), ("", "hint"), ("", "hint")]);
+    }
+
+    #[test]
+    fn the_check_finds_the_texts_a_template_uses_that_are_missing() {
+        let texts = Texts::builder()
+            .add("en", "title = Orders")
+            .add("es", "other = Otro")
+            .add_template("order", "en", "form-intro = Fill it in")
+            .add_template("order", "es", "intro = Llénelo")
+            .default_language("en")
+            .build()
+            .unwrap();
+
+        assert_eq!(
+            texts.missing([&ORDER, &NOTHING].into_iter()),
+            [
+                "templates/order.html:1:5 uses the text `title`, missing in es; looked for `title` in `order`, \
+                 `title` in the application's texts",
+                "templates/order.html:3:1 uses the text `hint`, missing in en, es; looked for `hint` in `order`, \
+                 `hint` in the application's texts",
+            ],
+            "found in the template's bundle after the path or alone, or in the application's; each use once"
+        );
+        let none = Texts::default().missing([&ORDER].into_iter());
+        assert_eq!(none.len(), 3);
+        assert_eq!(
+            none[1],
+            "templates/order.html:2:20 uses the text `intro`, and there are no texts; looked for `form-intro` in \
+             `order`, `intro` in `order`, `intro` in the application's texts"
+        );
+        assert!(texts.missing([&NOTHING].into_iter()).is_empty());
     }
 }

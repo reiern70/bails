@@ -3,6 +3,9 @@
 //! A template is split into static chunks of HTML and the elements that carry a `bails:id`. Each such element becomes a
 //! [`Markup`]: the element as the template wrote it, and its body, which is again static chunks and nested
 //! [`Markup`]s. All of it is `'static` data written by the macro; nothing is parsed at runtime.
+//!
+//! A `<bails:message key="…">` becomes a [`Message`] node: the text `key`, in the page's language, of the component
+//! whose markup holds it (#11).
 
 use std::fmt;
 
@@ -23,6 +26,16 @@ pub enum Node {
     Text(&'static str),
     /// The markup of a nested component.
     Child(&'static Markup),
+    /// A `<bails:message key="…">`: a text of the component whose markup holds it, in the page's language (#11).
+    Message(Message),
+}
+
+/// A `<bails:message key="…">` of a template: written as the text `key` of the component whose markup holds it, in the
+/// page's language, escaped (#11). What the template wrote inside it only previews the template.
+#[derive(Debug)]
+pub struct Message {
+    key: &'static str,
+    location: &'static str,
 }
 
 /// The element of a `bails:id`, as the template wrote it.
@@ -112,7 +125,7 @@ impl Markup {
     pub fn children(&self) -> impl Iterator<Item = &'static Markup> + use<> {
         self.body.iter().filter_map(|node| match node {
             Node::Child(child) => Some(*child),
-            Node::Text(_) => None,
+            Node::Text(_) | Node::Message(_) => None,
         })
     }
 
@@ -173,6 +186,24 @@ impl Element {
     /// Whether the element is named `name`, compared without case.
     pub fn is(&self, name: &str) -> bool {
         self.name.eq_ignore_ascii_case(name)
+    }
+}
+
+impl Message {
+    /// The message of the text `key`, a Fluent message or one of its attributes (`email.placeholder`). `location` is
+    /// where the element starts: `counter.html:3:5`.
+    pub const fn new(key: &'static str, location: &'static str) -> Self {
+        Self { key, location }
+    }
+
+    /// The key of the text.
+    pub fn key(&self) -> &'static str {
+        self.key
+    }
+
+    /// Where the element starts in its template, `counter.html:3:5`.
+    pub fn location(&self) -> &'static str {
+        self.location
     }
 }
 

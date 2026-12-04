@@ -2,7 +2,8 @@
 //!
 //! It reads tags, attributes, text, comments, doctypes, CDATA, void elements and the raw text of `<script>`, `<style>`,
 //! `<textarea>` and `<title>`, keeping the byte offsets of everything so the template's static chunks can be copied as
-//! they were written. It is stricter than a browser: every element but the void ones must be closed explicitly and
+//! they were written. In the text of `<title>` and `<textarea>` it reads `<bails:message>`s too, so a template can
+//! write its title in the page's language. It is stricter than a browser: every element but the void ones must be closed explicitly and
 //! in order, since the template macro must know where each element ends.
 
 /// A parse error at a byte offset of the source.
@@ -72,6 +73,9 @@ const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
 ];
 const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title"];
+/// The raw text elements whose text is text, not code: the `<bails:message>`s in them are read.
+const ESCAPABLE_RAW_TEXT: &[&str] = &["textarea", "title"];
+const MESSAGE: &str = "bails:message";
 
 fn is_one_of(name: &str, names: &[&str]) -> bool {
     names.iter().any(|n| n.eq_ignore_ascii_case(name))
@@ -211,6 +215,47 @@ impl Parser<'_> {
     }
 
     fn start_tag(&mut self, at: usize) -> Result<(), Error> {
+        let (name, attributes, self_closing) = self.tag(at)?;
+        self.flush_text(at);
+        let void = is_one_of(&name, VOID);
+        let mut element = Element {
+            name,
+            start: at,
+            start_tag_end: self.pos,
+            attributes,
+            self_closing,
+            void,
+            children: Vec::new(),
+            end_tag: None,
+        };
+        self.text_start = self.pos;
+        if void || self_closing {
+            self.add(Node::Element(element));
+        } else if is_one_of(&element.name, RAW_TEXT) {
+            let content_start = self.pos;
+            let end = self
+                .raw_text_end(content_start, &element.name)
+                .ok_or_else(|| Error::at(at, format!("<{}> is never closed", element.name)))?;
+            if is_one_of(&element.name, ESCAPABLE_RAW_TEXT) {
+                element.children = self.escapable_raw_text(content_start, end)?;
+            } else if content_start < end {
+                element.children.push(Node::Text {
+                    start: content_start,
+                    end,
+                });
+            }
+            self.text_start = end;
+            self.pos = end;
+            self.stack.push(element);
+            self.end_tag(end)?;
+        } else {
+            self.stack.push(element);
+        }
+        Ok(())
+    }
+
+    /// Reads a start tag at `at`, up to its `>`: its name, its attributes and whether it is written `<x/>`.
+    fn tag(&mut self, at: usize) -> Result<(String, Vec<Attribute>, bool), Error> {
         let name_end = self.name_end(at + 1);
         let name = self.source[at + 1..name_end].to_owned();
         self.pos = name_end;
@@ -242,40 +287,75 @@ impl Parser<'_> {
                 }
             }
         };
-        self.flush_text(at);
-        let void = is_one_of(&name, VOID);
-        let mut element = Element {
-            name,
-            start: at,
-            start_tag_end: self.pos,
-            attributes,
-            self_closing,
-            void,
-            children: Vec::new(),
-            end_tag: None,
-        };
-        self.text_start = self.pos;
-        if void || self_closing {
-            self.add(Node::Element(element));
-        } else if is_one_of(&element.name, RAW_TEXT) {
-            let content_start = self.pos;
-            let end = self
-                .raw_text_end(content_start, &element.name)
-                .ok_or_else(|| Error::at(at, format!("<{}> is never closed", element.name)))?;
-            if content_start < end {
-                element.children.push(Node::Text {
-                    start: content_start,
-                    end,
+        Ok((name, attributes, self_closing))
+    }
+
+    /// The nodes of the text of a `<title>` or a `<textarea>`, from `start` to `end`: the `<bails:message>`s, each
+    /// with its text, and the text around them.
+    fn escapable_raw_text(&mut self, start: usize, end: usize) -> Result<Vec<Node>, Error> {
+        let lower = self.source[..end].to_ascii_lowercase();
+        let open = format!("<{MESSAGE}");
+        let close = format!("</{MESSAGE}");
+        let mut nodes = Vec::new();
+        let mut text_start = start;
+        let mut search = start;
+        while let Some(at) = lower[search..].find(&open).map(|at| search + at) {
+            let after = lower.as_bytes().get(at + open.len());
+            if !after.is_some_and(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>') {
+                search = at + 1;
+                continue;
+            }
+            if text_start < at {
+                nodes.push(Node::Text {
+                    start: text_start,
+                    end: at,
                 });
             }
-            self.text_start = end;
-            self.pos = end;
-            self.stack.push(element);
-            self.end_tag(end)?;
-        } else {
-            self.stack.push(element);
+            let (name, attributes, self_closing) = self.tag(at)?;
+            if self.pos > end {
+                return Err(Error::at(at, format!("the start tag <{name}> is not closed with `>`")));
+            }
+            let mut element = Element {
+                name,
+                start: at,
+                start_tag_end: self.pos,
+                attributes,
+                self_closing,
+                void: false,
+                children: Vec::new(),
+                end_tag: None,
+            };
+            if !self_closing {
+                let content_start = self.pos;
+                let end_tag = lower[content_start..]
+                    .find(&close)
+                    .map(|found| content_start + found)
+                    .ok_or_else(|| Error::at(at, format!("<{}> is never closed", element.name)))?;
+                if content_start < end_tag {
+                    element.children.push(Node::Text {
+                        start: content_start,
+                        end: end_tag,
+                    });
+                }
+                self.pos = end_tag + close.len();
+                self.skip_whitespace();
+                if self.pos >= end || self.bytes.get(self.pos) != Some(&b'>') {
+                    return Err(Error::at(
+                        end_tag,
+                        format!("the end tag </{}> is not closed with `>`", element.name),
+                    ));
+                }
+                self.pos += 1;
+                element.end_tag = Some((end_tag, self.pos));
+            }
+            nodes.push(Node::Element(element));
+            text_start = self.pos;
+            search = self.pos;
         }
-        Ok(())
+        if text_start < end {
+            nodes.push(Node::Text { start: text_start, end });
+        }
+        Ok(nodes)
     }
 
     /// Where the end tag of a raw-text element starts: the first `</name` followed by whitespace, `/` or `>`.
@@ -433,6 +513,50 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["script", "style", "textarea"]);
+    }
+
+    #[test]
+    fn messages_are_read_in_titles_and_text_areas_but_not_in_scripts() {
+        let source = "<title>Shop · <BAILS:MESSAGE key=\"title\">Orders <b></BAILS:MESSAGE ></title>\
+                      <textarea><bails:message key=\"t\"/><bails:messages></textarea>\
+                      <script>'<bails:message key=\"x\"/>'</script>";
+        let nodes = parse(source).unwrap();
+
+        let title = element(&nodes, 0);
+        assert_eq!(title.children.len(), 2);
+        let message = element(&title.children, 1);
+        assert!(message.is("bails:message"));
+        assert_eq!(message.attributes[0].value.as_deref(), Some("title"));
+        let Node::Text { start, end } = message.children[0] else {
+            panic!("the message holds text");
+        };
+        assert_eq!(&source[start..end], "Orders <b>");
+        let (start, end) = message.end_tag.unwrap();
+        assert_eq!(&source[start..end], "</BAILS:MESSAGE >");
+        let textarea = element(&nodes, 1);
+        assert!(element(&textarea.children, 0).self_closing);
+        assert!(
+            matches!(textarea.children[1], Node::Text { .. }),
+            "<bails:messages> is text"
+        );
+        let script = element(&nodes, 2);
+        assert!(matches!(script.children[..], [Node::Text { .. }]));
+    }
+
+    #[test]
+    fn a_broken_message_in_a_title_is_refused() {
+        assert_eq!(
+            error("<title><bails:message key=\"a\">x</title>").2,
+            "<bails:message> is never closed"
+        );
+        assert_eq!(
+            error("<title><bails:message key=\"a></title>\"></title>").2,
+            "the start tag <bails:message> is not closed with `>`"
+        );
+        assert_eq!(
+            error("<title><bails:message key=\"a\">x</bails:message</title>").2,
+            "the end tag </bails:message> is not closed with `>`"
+        );
     }
 
     #[test]

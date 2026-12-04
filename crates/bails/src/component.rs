@@ -401,10 +401,11 @@ impl<'r> RenderContext<'r> {
         result
     }
 
-    /// Renders a body: its static chunks as they are, and each nested id with its component from `children`.
+    /// Renders a body: its static chunks as they are, each `<bails:message>` as its text, and each nested id with its
+    /// component from `children`.
     ///
     /// The body of a template's root is the template's: what it renders finds its texts in the template's bundle
-    /// (#11).
+    /// (#11). A `<bails:message>` is a text of the component being rendered, the one whose markup holds it.
     pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
         let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
         if template {
@@ -429,6 +430,12 @@ impl<'r> RenderContext<'r> {
                         )
                     })?;
                     self.render_child(child.id(), component, child, state)?;
+                }
+                Node::Message(message) => {
+                    let text = self.text(message.key()).map_err(|error| {
+                        Error::new(error.kind(), format!("at {}: {}", message.location(), error.message()))
+                    })?;
+                    self.out.text(&text);
                 }
             }
         }

@@ -1,4 +1,5 @@
-//! Reads a template: static chunks of HTML, and the elements with a `bails:id`, nested as in the file.
+//! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, and the
+//! `<bails:message>`s.
 
 use crate::html::{self, Element, Error, Node};
 
@@ -17,6 +18,12 @@ pub struct Slot {
 pub enum Piece {
     Text(String),
     Slot(Slot),
+    /// A `<bails:message key="…">`: the text `key`, where the element starts.
+    Message {
+        key: String,
+        line: usize,
+        column: usize,
+    },
 }
 
 /// The element of a slot, with its attributes ready to be written between double quotes.
@@ -40,7 +47,16 @@ impl Slot {
     pub fn children(&self) -> impl Iterator<Item = &Slot> {
         self.body.iter().filter_map(|piece| match piece {
             Piece::Slot(slot) => Some(slot),
-            Piece::Text(_) => None,
+            Piece::Text(_) | Piece::Message { .. } => None,
+        })
+    }
+
+    /// Whether this slot, or one nested in it, holds a `<bails:message>`.
+    pub fn has_messages(&self) -> bool {
+        self.body.iter().any(|piece| match piece {
+            Piece::Message { .. } => true,
+            Piece::Slot(slot) => slot.has_messages(),
+            Piece::Text(_) => false,
         })
     }
 
@@ -53,6 +69,7 @@ impl Slot {
 const ID: &str = "bails:id";
 const CONTAINER: &str = "bails:container";
 const PANEL: &str = "bails:panel";
+const MESSAGE: &str = "bails:message";
 
 /// Reads a template. When it holds a `<bails:panel>`, only what is inside it counts: the rest lets the file be
 /// previewed in a browser.
@@ -128,6 +145,9 @@ impl Reader<'_> {
         out: &mut Vec<Piece>,
         siblings: &mut Vec<(String, usize)>,
     ) -> Result<(), Error> {
+        if element.is(MESSAGE) {
+            return self.message(element, out);
+        }
         let mut id = None;
         for attribute in &element.attributes {
             if !is_bails(&attribute.name) {
@@ -160,7 +180,7 @@ impl Reader<'_> {
                 "<bails:panel> cannot be inside another <bails:panel>".to_owned()
             } else {
                 format!(
-                    "unknown element <{}>: Bails knows <bails:container> and <bails:panel>",
+                    "unknown element <{}>: Bails knows <bails:container>, <bails:message> and <bails:panel>",
                     element.name
                 )
             };
@@ -243,6 +263,62 @@ impl Reader<'_> {
         }));
         Ok(())
     }
+
+    /// Reads a `<bails:message key="…">`: it takes only `key`, the key of a text, and what it holds only previews the
+    /// template, so it holds no `bails:` markup.
+    fn message(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        let mut key = None;
+        for attribute in &element.attributes {
+            if !attribute.name.eq_ignore_ascii_case("key") {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: format!("<bails:message> takes only `key`, not `{}`", attribute.name),
+                });
+            }
+            let value = attribute.value.as_deref().unwrap_or("");
+            if !is_key(value) {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: format!(
+                        "`{value}` is not the key of a text: a Fluent identifier, which starts with a letter and holds \
+                         only ASCII letters, digits, `_` and `-`, with an attribute after a `.`"
+                    ),
+                });
+            }
+            key = Some(value.to_owned());
+        }
+        let Some(key) = key else {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:message> needs the `key` of its text".into(),
+            });
+        };
+        if let Some(offset) = bails_markup(&element.children) {
+            return Err(Error {
+                offset,
+                message: "a <bails:message> is replaced by its text: what it holds only previews the template, and \
+                          cannot be a bails:id or a <bails:…> element"
+                    .into(),
+            });
+        }
+        let (line, column) = html::line_column(self.source, element.start);
+        out.push(Piece::Message { key, line, column });
+        Ok(())
+    }
+}
+
+/// Where the first `bails:` element or attribute among `nodes` and what they hold starts.
+fn bails_markup(nodes: &[Node]) -> Option<usize> {
+    nodes.iter().find_map(|node| match node {
+        Node::Text { .. } => None,
+        Node::Element(element) if is_bails(&element.name) => Some(element.start),
+        Node::Element(element) => element
+            .attributes
+            .iter()
+            .find(|attribute| is_bails(&attribute.name))
+            .map(|attribute| attribute.offset)
+            .or_else(|| bails_markup(&element.children)),
+    })
 }
 
 fn push_text(out: &mut Vec<Piece>, text: &str) {
@@ -257,6 +333,21 @@ fn push_text(out: &mut Vec<Piece>, text: &str) {
 
 fn is_bails(name: &str) -> bool {
     name.len() > 6 && name[..6].eq_ignore_ascii_case("bails:")
+}
+
+/// The key of a text, as `bails::Texts` looks it up: a Fluent identifier, `[a-zA-Z][a-zA-Z0-9_-]*`, with an
+/// attribute after a `.`.
+fn is_key(key: &str) -> bool {
+    let identifier = |text: &str| {
+        text.starts_with(|c: char| c.is_ascii_alphabetic())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    };
+    match key.split_once('.') {
+        Some((id, attribute)) => identifier(id) && identifier(attribute),
+        None => identifier(key),
+    }
 }
 
 /// A `bails:id`: a path segment that also makes a Rust name, so it starts with a letter.
@@ -275,6 +366,7 @@ mod tests {
             .map(|piece| match piece {
                 Piece::Text(text) => text.clone(),
                 Piece::Slot(slot) => format!("[{}]", slot.id),
+                Piece::Message { key, line, column } => format!("{{{key} at {line}:{column}}}"),
             })
             .collect()
     }
@@ -369,7 +461,10 @@ mod tests {
         assert!(refused(r#"<b bails:id="a:b"></b>"#).starts_with("bails:id `a:b` must start"));
         assert!(refused(r#"<b bails:id></b>"#).starts_with("bails:id `` must start"));
         assert!(refused(r#"<b bails:foo="x"></b>"#).starts_with("unknown attribute `bails:foo`"));
-        assert!(refused(r#"<bails:thing></bails:thing>"#).starts_with("unknown element <bails:thing>"));
+        assert_eq!(
+            refused(r#"<bails:thing></bails:thing>"#),
+            "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message> and <bails:panel>"
+        );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
             "<bails:container> needs a bails:id"
@@ -386,5 +481,58 @@ mod tests {
             refused("<bails:panel class=\"x\"></bails:panel>"),
             "<bails:panel> takes no attributes"
         );
+    }
+
+    #[test]
+    fn a_message_is_the_key_of_its_text_and_drops_what_it_holds() {
+        let template = read(
+            "<h1><bails:message key=\"title\">Orders</bails:message></h1>\n\
+             <form bails:id=\"f\"><bails:message key=\"email.placeholder\"/> <b>x</b></form>\n\
+             <BAILS:MESSAGE KEY=\"intro\"><p>Some <i>preview</i></p></BAILS:MESSAGE>",
+        )
+        .unwrap();
+
+        assert_eq!(
+            texts_and_ids(&template),
+            ["<h1>", "{title at 1:5}", "</h1>\n", "[f]", "\n", "{intro at 3:1}"]
+        );
+        let form = template.children().next().unwrap();
+        assert_eq!(texts_and_ids(form), ["{email.placeholder at 2:20}", " <b>x</b>"]);
+        assert!(template.has_messages());
+        assert!(form.has_messages());
+        assert!(!read(r#"<b bails:id="b"></b>"#).unwrap().has_messages());
+    }
+
+    #[test]
+    fn bad_messages_are_refused() {
+        assert_eq!(
+            refused("<bails:message>Title</bails:message>"),
+            "<bails:message> needs the `key` of its text"
+        );
+        for bad in ["", "2nd", "-brand", "a.b.c", "title.", "na me", "a:b"] {
+            let message = refused(&format!("<bails:message key=\"{bad}\"/>"));
+            assert!(
+                message.starts_with(&format!("`{bad}` is not the key of a text")),
+                "{bad}: {message}"
+            );
+        }
+        assert_eq!(
+            refused(r#"<bails:message key="a" bails:id="m"/>"#),
+            "<bails:message> takes only `key`, not `bails:id`"
+        );
+        assert_eq!(
+            refused(r#"<bails:message key="a" class="x"/>"#),
+            "<bails:message> takes only `key`, not `class`"
+        );
+        for holding in [
+            r#"<bails:message key="a">Hi <b bails:id="name"></b></bails:message>"#,
+            r#"<bails:message key="a"><p><bails:message key="b"/></p></bails:message>"#,
+            r#"<bails:message key="a"><bails:container bails:id="c"></bails:container></bails:message>"#,
+        ] {
+            assert!(
+                refused(holding).starts_with("a <bails:message> is replaced by its text"),
+                "{holding}"
+            );
+        }
     }
 }

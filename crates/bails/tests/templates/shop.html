@@ -1,12 +1,14 @@
 <!DOCTYPE html>
 <html>
-<head><title>Shop</title></head>
+<head><title><bails:message key="heading">Shop</bails:message></title></head>
 <body>
 <h1 bails:id="title">Title</h1>
-<form bails:id="form"><label bails:id="name">Name</label></form>
+<h2><bails:message key="heading">Shop</bails:message></h2>
+<form bails:id="form"><p class="intro"><bails:message key="intro">Fill it in</bails:message></p><label bails:id="name">Name</label></form>
 <div bails:id="delivery"></div>
-<ul><li bails:id="items"><span bails:id="name">Item</span></li></ul>
+<ul><li bails:id="items"><i><bails:message key="each"/></i> <span bails:id="name">Item</span></li></ul>
 <p bails:id="count">Count</p>
 <p bails:id="message">Message</p>
+<footer><bails:message key="footer">Terms</bails:message></footer>
 </body>
 </html>
