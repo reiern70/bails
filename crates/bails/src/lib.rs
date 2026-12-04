@@ -1,0 +1,65 @@
+//! Bails: a server-side component framework for Rust, after the ideas of [Apache Wicket](https://wicket.apache.org).
+//!
+//! This is step 0 of the milestone 0.1: the shared interfaces are in place as signatures and documentation, and the
+//! issues of the next steps fill in their bodies. Each item names the issue that owns it. Until then most bodies are
+//! `todo!()`; the data types ([`ComponentPath`], [`Error`], [`Body`], [`AjaxResponse`], the state keys and the event
+//! parameters) are already complete.
+//!
+//! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
+//! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
+//! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
+//! - [`model`]: the [`Model`] and [`Lens`] traits (#4).
+//! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
+//! - [`page`]: the [`Page`] trait (#5, #6).
+//! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
+//! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types (#6).
+//! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it (#10, #18).
+//!
+//! The shared interfaces change only through a pull request of their own, merged before the lanes that need the
+//! change go on (#19).
+
+pub mod ajax;
+pub mod app;
+pub mod body;
+pub mod component;
+pub mod error;
+pub mod event;
+pub mod html;
+pub mod model;
+pub mod page;
+pub mod path;
+pub mod state;
+
+use std::future::Future;
+use std::pin::Pin;
+
+pub use ajax::AjaxResponse;
+pub use app::{App, AppBuilder};
+pub use bails_macros::{lens, template};
+pub use body::Body;
+pub use component::{Child, Component, EventUrls, Markup, RenderContext};
+pub use error::{Error, ErrorKind, Result};
+pub use event::{Event, EventContext, Params};
+pub use html::{HtmlWriter, TrustedHtml};
+pub use model::{Constant, Lens, Model};
+pub use page::{Page, PageContext};
+pub use path::{ComponentPath, PathError};
+pub use state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+
+/// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A boxed error that can move between threads.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// How the application runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// For users: the `bails:` attributes are stripped from the output and error pages show no details.
+    #[default]
+    Production,
+    /// For development and tests: the `bails:` attributes stay in the output, each component's element also gets a
+    /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and error pages
+    /// show details.
+    Development,
+}

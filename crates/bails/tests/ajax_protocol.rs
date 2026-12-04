@@ -1,0 +1,80 @@
+//! The answers of the Ajax protocol, read from the fixtures in `docs/ajax/` that `docs/ajax-protocol.md` describes.
+
+use bails::ajax::{AjaxResponse, Call, PROTOCOL_VERSION, Update};
+use serde_json::{Value, json};
+
+const UPDATE: &str = include_str!("../../../docs/ajax/update.json");
+const REDIRECT: &str = include_str!("../../../docs/ajax/redirect.json");
+const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
+
+fn read(fixture: &str) -> AjaxResponse {
+    serde_json::from_str(fixture).expect("the fixture is an answer of the protocol")
+}
+
+/// Writing an answer back gives the fixture again, key for key, so the server writes what the document says.
+fn assert_round_trip(fixture: &str) {
+    let written = serde_json::to_value(read(fixture)).unwrap();
+    let expected: Value = serde_json::from_str(fixture).unwrap();
+    assert_eq!(written, expected);
+}
+
+#[test]
+fn an_answer_with_updates_focus_and_calls() {
+    let answer = read(UPDATE);
+
+    assert_eq!(answer.version, PROTOCOL_VERSION);
+    assert_eq!(answer.state.as_deref(), Some("7f3a.4"));
+    assert_eq!(answer.url.as_deref(), Some("/counter?s=7f3a.4"));
+    assert_eq!(
+        answer.updates[0],
+        Update {
+            id: "bails-count".into(),
+            html: r#"<span id="bails-count">5</span>"#.into()
+        }
+    );
+    assert_eq!(answer.updates.len(), 2);
+    assert_eq!(answer.focus.as_deref(), Some("bails-form:name"));
+    assert_eq!(
+        answer.calls,
+        [
+            Call {
+                name: "scrollToTop".into(),
+                args: vec![]
+            },
+            Call {
+                name: "highlight".into(),
+                args: vec![json!("bails-count"), json!(300)]
+            },
+        ]
+    );
+    assert!(!answer.reload);
+    assert_eq!(answer.redirect, None);
+    assert_round_trip(UPDATE);
+}
+
+#[test]
+fn an_answer_that_redirects() {
+    let answer = read(REDIRECT);
+
+    assert_eq!(answer.redirect.as_deref(), Some("/customers/42"));
+    assert!(answer.updates.is_empty());
+    assert_round_trip(REDIRECT);
+}
+
+#[test]
+fn an_answer_that_reloads() {
+    assert!(read(RELOAD).reload);
+    assert_round_trip(RELOAD);
+}
+
+#[test]
+fn an_empty_answer_holds_only_the_version() {
+    let written = serde_json::to_value(AjaxResponse::default()).unwrap();
+
+    assert_eq!(written, json!({ "v": 1 }));
+}
+
+#[test]
+fn an_answer_without_a_version_is_refused() {
+    assert!(serde_json::from_str::<AjaxResponse>(r#"{ "reload": true }"#).is_err());
+}

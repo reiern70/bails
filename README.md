@@ -43,10 +43,26 @@ Dropped:
 - `bails-axum`: the Axum adapter.
 - `bails-test`: the headless tester.
 
+The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
 ## Status
 
-Design stage. The work toward the first, minimal version is tracked in the milestone
-[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1).
+Step 0 of the first, minimal version is done: the workspace, CI, and the shared interfaces as stubs, with their
+documentation. Their bodies are `todo!()` until the issues of the next steps fill them in. The Ajax protocol between the
+browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+
+The work toward the first version is tracked in the milestone
+[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
+parallel, in [#19](https://github.com/reiern70/bails/issues/19). Each issue has its branch, `issue-<number>-<topic>`.
+The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
+`Page`, the application's service and the Ajax protocol) change only through a pull request of their own, merged before
+the lanes that need the change go on.
 
 ## License
 
