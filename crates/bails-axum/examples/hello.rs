@@ -12,6 +12,7 @@
 
 use axum::Router;
 use bails::{App, Component, Label, Mode, Page, PageContext, Result, template};
+use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
 
 #[template("hello.html")]
@@ -83,7 +84,7 @@ async fn main() -> std::io::Result<()> {
         .mount::<Hello>("/hello/{name}")
         .mode(Mode::Development)
         .build();
-    let router = Router::new().fallback_service(app);
+    let router = Router::new().bails(app);
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;

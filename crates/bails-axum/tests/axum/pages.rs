@@ -1,0 +1,78 @@
+//! The pages the tests serve.
+
+use std::time::Duration;
+
+use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, template};
+use serde::{Deserialize, Serialize};
+
+#[template("counter.html")]
+struct CounterView;
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Counter {
+    count: u32,
+}
+
+/// A counter, with a link that counts.
+struct CounterPage;
+
+impl Page for CounterPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter::default())
+    }
+
+    fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+        Box::new(CounterView {
+            count: Label::new(|counter: &Counter| counter.count),
+            increment: Link::new(|counter: &mut Counter, _| counter.count += 1),
+        })
+    }
+}
+
+/// The application's first page, at its prefix.
+struct HomePage;
+
+impl Page for HomePage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter { count: 100 })
+    }
+
+    fn build(state: &Counter) -> Box<dyn Component<Counter>> {
+        CounterPage::build(state)
+    }
+}
+
+/// A page that takes a minute to make.
+struct SlowPage;
+
+impl Page for SlowPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        Ok(Counter::default())
+    }
+
+    fn build(state: &Counter) -> Box<dyn Component<Counter>> {
+        CounterPage::build(state)
+    }
+}
+
+/// An application with its pages below `prefix`, such as `/admin` (or `` for none): the home page at the prefix
+/// itself, the counter at `<prefix>/counter` and the slow page at `<prefix>/slow`.
+pub fn app(prefix: &str) -> App {
+    let home = if prefix.is_empty() { "/" } else { prefix };
+    App::builder()
+        .mount::<HomePage>(home)
+        .mount::<CounterPage>(&format!("{prefix}/counter"))
+        .mount::<SlowPage>(&format!("{prefix}/slow"))
+        .mode(Mode::Development)
+        .build()
+}
