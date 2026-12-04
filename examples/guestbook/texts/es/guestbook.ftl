@@ -11,3 +11,4 @@ remove = Quitar
 newer = Más recientes
 older = Más antiguas
 position = Página { $page } de { $pages }
+download = Descargar las entradas en JSON

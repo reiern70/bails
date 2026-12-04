@@ -6,7 +6,8 @@ The messages visitors left, newest first, a page at a time, in English and Spani
 cargo run --example guestbook
 ```
 
-Then open <http://127.0.0.1:3000/>. The browser's languages choose between English and Spanish; any other gets English.
+Then open <http://127.0.0.1:3000/>. The browser's languages choose between English and Spanish, any other getting
+English, until the links at the top choose one.
 `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
 
 ## What it shows
@@ -26,15 +27,18 @@ Then open <http://127.0.0.1:3000/>. The browser's languages choose between Engli
 - Texts in [Fluent](https://projectfluent.org) bundles, in [`texts/`](texts/): the application's in `en.ftl` and
   `es.ftl`, and those of the template [`src/guestbook.html`](src/guestbook.html) in `en/guestbook.ftl` and
   `es/guestbook.ftl`. The template writes most of them with `<bails:message key="…">`; those with a number, such as
-  `{ $count } entries`, are written by a small component, `Text` ([`src/text.rs`](src/text.rs)). Each request gets the
-  language its `Accept-Language` header asks for.
+  `{ $count } entries`, are written by a small component, `Text` ([`src/text.rs`](src/text.rs)).
+- The language: each request gets the one the user chose with the page's links, English or Español, which the session
+  keeps (`cx.set_language`), or else the one its `Accept-Language` header asks for.
+- A resource mounted at a URL of its own, `/entries.json`: the entries as JSON, to download, read from the same
+  guestbook the page reads.
 
 ## Tests
 
 [`tests/guestbook.rs`](tests/guestbook.rs) drives the application with the tester, in memory, with a guestbook of its
 own in the requests' extensions: the order of the entries, the pages, removing entries, what the Ajax answers update,
-the same without JavaScript, changes made to the guestbook meanwhile, both languages, and that both have every text the
-template uses (`Texts::check`).
+the same without JavaScript, changes made to the guestbook meanwhile, both languages, the language chosen, the download,
+and that both languages have every text the template uses (`Texts::check`).
 
 ```sh
 cargo test -p guestbook

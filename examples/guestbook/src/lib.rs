@@ -11,8 +11,11 @@
 //!
 //! Its texts are in Fluent bundles, in `texts/`: the application's in `en.ftl` and `es.ftl`, and those of the
 //! template `guestbook.html` in `en/guestbook.ftl` and `es/guestbook.ftl`. The template writes most of them with
-//! `<bails:message>`; those with a number are written by [`Text`]. Each request gets the language its
-//! `Accept-Language` asks for, English when it asks for neither.
+//! `<bails:message>`; those with a number are written by [`Text`]. Each request gets the language the user chose with
+//! the page's links, which the session keeps, or else the one its `Accept-Language` asks for, English when it asks for
+//! neither.
+//!
+//! The entries can also be downloaded as JSON, from [`EntriesJson`], a resource mounted at a URL of its own.
 //!
 //! `main.rs` serves the application on Axum, and `tests/guestbook.rs` drives it with the tester.
 
@@ -20,8 +23,8 @@ mod store;
 mod text;
 
 use bails::{
-    App, Args, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Label, Link, ListView, Loaded, Mode,
-    PageContext, Result, Texts, template,
+    Answer, App, Args, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Label, Language, Link, ListView,
+    Loaded, Mode, PageContext, Resource, ResourceContext, Result, Texts, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,6 +68,12 @@ impl DataPage for GuestbookPage {
         use guestbook_view::book;
 
         Box::new(GuestbookView {
+            // The language the user chooses is kept in the session, for the next requests too: it wins over the
+            // browser's `Accept-Language`.
+            languages: Container::new(guestbook_view::Languages {
+                en: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("en"))),
+                es: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("es"))),
+            }),
             book: Container::new(guestbook_view::Book {
                 count: Text::new("count", |page: &View| Args::new().with("count", page.data().total))
                     .visible_when(|page: &View| page.data().total > 0),
@@ -107,6 +116,19 @@ impl DataPage for GuestbookPage {
     }
 }
 
+/// The guestbook's entries as JSON, newest first, to download: the resource at `/entries.json`. It answers at a URL of
+/// its own, from the same guestbook the page reads, and makes no session.
+pub struct EntriesJson;
+
+impl Resource for EntriesJson {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        let guestbook = cx.extension::<Guestbook>().ok_or_else(no_guestbook)?;
+        Ok(Answer::json(&guestbook.entries())?.download("guestbook.json"))
+    }
+}
+
 /// What `what` reads of the entry `id` on the page shown; empty when it is not there.
 fn shown(page: &View, id: u64, what: impl Fn(&Entry) -> String) -> String {
     page.data()
@@ -145,6 +167,7 @@ pub fn texts() -> Texts {
 pub fn app(mode: Mode) -> App {
     App::builder()
         .mount::<GuestbookPage>("/")
+        .mount_resource::<EntriesJson>("/entries.json")
         .texts(texts())
         .mode(mode)
         .build()
