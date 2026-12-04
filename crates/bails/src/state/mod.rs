@@ -1,0 +1,267 @@
+//! Page state as data, and where it is kept between requests (#5).
+//!
+//! Only a page's state is stored, never its components: a plain `serde` struct ([`Page::State`](crate::Page::State)),
+//! encoded with [`encode`] and kept by a [`StateStore`] under a [`StateKey`]. Each handled event makes a new version
+//! of the state, and the last versions are kept, so the browser's back button works.
+//!
+//! A page finds its state again through a [`StateToken`], which it carries in its URL (`?s=`), its forms and its Ajax
+//! requests. The token is opaque to everyone but the store: a store on the server makes it from the key
+//! (`<instance>.<version>`), while a store that keeps the state in the page itself makes it from the state, signed and
+//! optionally encrypted. So both kinds of store fit the same trait.
+//!
+//! Two stores come with Bails: [`MemoryStore`], bounded and least recently used out first, and [`SealedStore`], which
+//! keeps the state in the page and needs no storage on the server at all.
+
+mod memory;
+mod sealed;
+
+use std::fmt;
+use std::time::Duration;
+
+use bytes::Bytes;
+use http::HeaderMap;
+use http::header::COOKIE;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub use memory::{MemoryStore, MemoryStoreLimits};
+pub use sealed::{SealedStore, SealingKey};
+
+use crate::{BoxFuture, Error, ErrorKind, Result};
+
+/// The name of the session cookie.
+pub const SESSION_COOKIE: &str = "bails-session";
+
+/// The session a page belongs to: a random id, kept in the session cookie (`Secure`, `HttpOnly`, `SameSite=Lax`).
+///
+/// Its `Debug` output hides the id, so it does not end up in logs.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct SessionId(String);
+
+impl SessionId {
+    /// A new, random session id: 128 bits from the operating system, as 32 hexadecimal digits.
+    pub fn generate() -> Self {
+        Self(hex(&random_bytes::<16>()))
+    }
+
+    /// A session id read from the session cookie.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// The id, as the cookie holds it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The session id in the request's session cookie; `None` when there is none, or it is not one Bails made.
+    pub fn from_cookies(headers: &HeaderMap) -> Option<Self> {
+        headers
+            .get_all(COOKIE)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(';'))
+            .filter_map(|pair| pair.trim().split_once('='))
+            .find(|(name, _)| *name == SESSION_COOKIE)
+            .map(|(_, value)| value.trim())
+            .filter(|value| value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(Self::new)
+    }
+
+    /// The value of the `Set-Cookie` header that keeps this session in the browser until it closes: `Secure`,
+    /// `HttpOnly`, `SameSite=Lax`, for the whole site.
+    pub fn set_cookie(&self) -> String {
+        format!("{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax", self.0)
+    }
+}
+
+impl fmt::Debug for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SessionId(..)")
+    }
+}
+
+/// One instance of a page within a session: each fresh visit to a page's URL makes a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstanceId(pub u64);
+
+impl InstanceId {
+    /// A new, random instance id.
+    pub fn generate() -> Self {
+        Self(u64::from_le_bytes(random_bytes::<8>()))
+    }
+}
+
+/// Where a version of a page's state is kept: the session, the page instance and the version.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StateKey {
+    /// The session the page belongs to.
+    pub session: SessionId,
+    /// The page instance.
+    pub instance: InstanceId,
+    /// The version: each handled event makes a new one.
+    pub version: u32,
+}
+
+/// What a page carries to find its state again: in its URL (`?s=`), its forms and its Ajax requests. Opaque to all but
+/// the [`StateStore`] that made it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StateToken(String);
+
+impl StateToken {
+    /// A token, as a store makes it or a request brings it.
+    pub fn new(token: impl Into<String>) -> Self {
+        Self(token.into())
+    }
+
+    /// The token as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for StateToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// A version of a page's state, as a [`StateStore`] gives it back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredState {
+    /// Where it was kept.
+    pub key: StateKey,
+    /// The encoded state.
+    pub state: Bytes,
+}
+
+/// Keeps the versions of pages' states between requests.
+///
+/// Stores to come: in memory and in the page itself (#5), PostgreSQL and Redis (#15).
+pub trait StateStore: Send + Sync {
+    /// Keeps `state` under `key` for at least `ttl`, and gives back the token that finds it again.
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>>;
+
+    /// The state that `token` points at, within `session`.
+    ///
+    /// `None` when it is gone (expired or evicted) or belongs to another session: the page then shows as expired. A
+    /// token that was tampered with is an error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>>;
+}
+
+/// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
+pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {
+    let bytes = postcard::to_allocvec(state).map_err(|error| Error::internal("cannot encode the page state", error))?;
+    if bytes.len() > limit {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the page state takes {} bytes, more than the limit of {limit}",
+                bytes.len()
+            ),
+        ));
+    }
+    Ok(Bytes::from(bytes))
+}
+
+/// Decodes a page's state that [`encode`] wrote. State that no longer fits the type, as after a release that changed
+/// it, is an error of kind [`Expired`](crate::ErrorKind::Expired): the page starts again.
+pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    postcard::from_bytes(bytes).map_err(|error| {
+        Error::new(ErrorKind::Expired, "the stored state no longer fits the page's state").with_source(error)
+    })
+}
+
+fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the operating system gives random bytes");
+    bytes
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use http::HeaderValue;
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[test]
+    fn a_session_id_stays_out_of_debug_output() {
+        let session = SessionId::new("s3cr3t");
+
+        assert_eq!(format!("{session:?}"), "SessionId(..)");
+        assert_eq!(session.as_str(), "s3cr3t");
+    }
+
+    #[test]
+    fn generated_ids_are_random() {
+        let (a, b) = (SessionId::generate(), SessionId::generate());
+
+        assert_ne!(a, b);
+        assert_eq!(a.as_str().len(), 32);
+        assert_ne!(InstanceId::generate(), InstanceId::generate());
+    }
+
+    #[test]
+    fn the_session_cookie_goes_out_and_comes_back() {
+        let session = SessionId::generate();
+        let cookie = session.set_cookie();
+        assert!(cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax"), "{cookie}");
+
+        let mut headers = HeaderMap::new();
+        let sent = format!("theme=dark; {}; lang=es", cookie.split(';').next().unwrap());
+        headers.insert(COOKIE, HeaderValue::from_str(&sent).unwrap());
+        assert_eq!(SessionId::from_cookies(&headers), Some(session));
+    }
+
+    #[test]
+    fn a_session_cookie_bails_did_not_make_is_ignored() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(SessionId::from_cookies(&headers), None);
+
+        headers.insert(COOKIE, HeaderValue::from_static("bails-session=../../etc/passwd"));
+        assert_eq!(SessionId::from_cookies(&headers), None);
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Cart {
+        customer: String,
+        items: Vec<(u32, String)>,
+    }
+
+    #[test]
+    fn state_round_trips_through_encode_and_decode() {
+        let cart = Cart {
+            customer: "Ana".into(),
+            items: vec![(2, "pears".into())],
+        };
+
+        let bytes = encode(&cart, 1024).unwrap();
+
+        assert_eq!(decode::<Cart>(&bytes).unwrap(), cart);
+    }
+
+    #[test]
+    fn state_larger_than_the_limit_is_refused() {
+        let cart = Cart {
+            customer: "x".repeat(100),
+            items: Vec::new(),
+        };
+
+        let error = encode(&cart, 50).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(error.to_string().contains("more than the limit of 50"), "{error}");
+    }
+
+    #[test]
+    fn state_that_no_longer_fits_its_type_has_expired() {
+        let bytes = encode(&(7u8,), 16).unwrap();
+
+        assert_eq!(decode::<Cart>(&bytes).unwrap_err().kind(), ErrorKind::Expired);
+    }
+}

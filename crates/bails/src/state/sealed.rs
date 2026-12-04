@@ -1,0 +1,404 @@
+//! A state store that keeps the state in the page itself, signed and optionally encrypted.
+
+use std::fmt;
+use std::future::ready;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bytes::Bytes;
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+use super::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState, random_bytes};
+use crate::{BoxFuture, Error, ErrorKind, Result};
+
+type HmacSha256 = Hmac<Sha256>;
+
+const SIGNED: u8 = 1;
+const ENCRYPTED: u8 = 2;
+const TAG_LEN: usize = 32;
+const NONCE_LEN: usize = 12;
+
+/// A secret key of a [`SealedStore`], with an id that its tokens carry, so keys can be rotated.
+#[derive(Clone)]
+pub struct SealingKey {
+    id: u8,
+    signing: [u8; 32],
+    encryption: [u8; 32],
+}
+
+impl SealingKey {
+    /// A key from 32 secret bytes, kept out of the code and the repository. The keys for signing and for encryption
+    /// are derived from it.
+    pub fn new(id: u8, secret: [u8; 32]) -> Self {
+        Self {
+            id,
+            signing: derive(&secret, b"bails signing"),
+            encryption: derive(&secret, b"bails encryption"),
+        }
+    }
+
+    /// A random key, for development and tests: tokens made with it die with the process.
+    pub fn generate(id: u8) -> Self {
+        Self::new(id, random_bytes())
+    }
+
+    /// The id its tokens carry.
+    pub fn id(&self) -> u8 {
+        self.id
+    }
+}
+
+impl fmt::Debug for SealingKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SealingKey")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(purpose);
+    mac.finalize().into_bytes().into()
+}
+
+/// Keeps the state in the page itself: the token is the state, with its key and expiry, signed with HMAC-SHA256 or
+/// encrypted with ChaCha20-Poly1305. The server keeps nothing, so any number of servers can answer any request.
+///
+/// The token is bound to its session: another session's request finds nothing. Keys rotate: the first key seals, and
+/// every key opens the tokens made with it; a token whose key is gone has expired. A token that was changed is an
+/// error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
+///
+/// The token goes into the page's URL and forms, so the state should stay small; [`encode`](super::encode)'s limit
+/// guards it. A signed state can be read by whoever has the page; encrypt it when it holds anything the user should
+/// not see.
+#[derive(Debug)]
+pub struct SealedStore {
+    keys: Vec<SealingKey>,
+    encrypt: bool,
+}
+
+impl SealedStore {
+    /// A store whose tokens are signed, readable but not changeable by the user.
+    ///
+    /// # Panics
+    ///
+    /// When `keys` is empty or two keys share an id.
+    pub fn signed(keys: Vec<SealingKey>) -> Self {
+        Self::with(keys, false)
+    }
+
+    /// A store whose tokens are encrypted, neither readable nor changeable by the user.
+    ///
+    /// # Panics
+    ///
+    /// When `keys` is empty or two keys share an id.
+    pub fn encrypted(keys: Vec<SealingKey>) -> Self {
+        Self::with(keys, true)
+    }
+
+    fn with(keys: Vec<SealingKey>, encrypt: bool) -> Self {
+        assert!(!keys.is_empty(), "a SealedStore needs a key");
+        for (i, key) in keys.iter().enumerate() {
+            assert!(
+                keys[..i].iter().all(|other| other.id != key.id),
+                "two sealing keys have the id {}",
+                key.id
+            );
+        }
+        Self { keys, encrypt }
+    }
+
+    fn seal(&self, key: &StateKey, state: &[u8], ttl: Duration) -> StateToken {
+        let sealing = &self.keys[0];
+        let expires = now_millis().saturating_add(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX));
+        let session = key.session.as_str().as_bytes();
+        let mut payload = Vec::with_capacity(21 + session.len() + state.len());
+        payload.extend_from_slice(&key.instance.0.to_le_bytes());
+        payload.extend_from_slice(&key.version.to_le_bytes());
+        payload.extend_from_slice(&expires.to_le_bytes());
+        payload.push(u8::try_from(session.len()).expect("session ids are short"));
+        payload.extend_from_slice(session);
+        payload.extend_from_slice(state);
+
+        let header = [if self.encrypt { ENCRYPTED } else { SIGNED }, sealing.id];
+        let mut token = header.to_vec();
+        if self.encrypt {
+            let nonce: [u8; NONCE_LEN] = random_bytes();
+            let cipher = ChaCha20Poly1305::new_from_slice(&sealing.encryption).expect("the key has 32 bytes");
+            let sealed = cipher
+                .encrypt(
+                    &Nonce::from(nonce),
+                    Payload {
+                        msg: &payload,
+                        aad: &header,
+                    },
+                )
+                .expect("encryption in memory does not fail");
+            token.extend_from_slice(&nonce);
+            token.extend_from_slice(&sealed);
+        } else {
+            let mut mac = HmacSha256::new_from_slice(&sealing.signing).expect("HMAC takes keys of any length");
+            mac.update(&header);
+            mac.update(&payload);
+            token.extend_from_slice(&payload);
+            token.extend_from_slice(&mac.finalize().into_bytes());
+        }
+        StateToken::new(URL_SAFE_NO_PAD.encode(token))
+    }
+
+    fn open(&self, session: &SessionId, token: &StateToken) -> Result<Option<StoredState>> {
+        let bytes = URL_SAFE_NO_PAD.decode(token.as_str()).map_err(|_| tampered())?;
+        let [format, key_id, rest @ ..] = bytes.as_slice() else {
+            return Err(tampered());
+        };
+        if *format != if self.encrypt { ENCRYPTED } else { SIGNED } {
+            return Err(tampered());
+        }
+        let Some(key) = self.keys.iter().find(|key| key.id == *key_id) else {
+            return Ok(None);
+        };
+        let header = [*format, *key_id];
+        let payload = if self.encrypt {
+            if rest.len() < NONCE_LEN {
+                return Err(tampered());
+            }
+            let (nonce, sealed) = rest.split_at(NONCE_LEN);
+            let nonce: [u8; NONCE_LEN] = nonce.try_into().expect("the nonce has its length");
+            let cipher = ChaCha20Poly1305::new_from_slice(&key.encryption).expect("the key has 32 bytes");
+            cipher
+                .decrypt(
+                    &Nonce::from(nonce),
+                    Payload {
+                        msg: sealed,
+                        aad: &header,
+                    },
+                )
+                .map_err(|_| tampered())?
+        } else {
+            if rest.len() < TAG_LEN {
+                return Err(tampered());
+            }
+            let (payload, tag) = rest.split_at(rest.len() - TAG_LEN);
+            let mut mac = HmacSha256::new_from_slice(&key.signing).expect("HMAC takes keys of any length");
+            mac.update(&header);
+            mac.update(payload);
+            mac.verify_slice(tag).map_err(|_| tampered())?;
+            payload.to_vec()
+        };
+        // From here on the payload is the store's own, so its layout holds.
+        let (fixed, rest) = payload.split_at_checked(21).ok_or_else(tampered)?;
+        let instance = InstanceId(u64::from_le_bytes(fixed[0..8].try_into().expect("8 bytes")));
+        let version = u32::from_le_bytes(fixed[8..12].try_into().expect("4 bytes"));
+        let expires = u64::from_le_bytes(fixed[12..20].try_into().expect("8 bytes"));
+        let (sealed_session, state) = rest.split_at_checked(usize::from(fixed[20])).ok_or_else(tampered)?;
+        if sealed_session != session.as_str().as_bytes() || now_millis() >= expires {
+            return Ok(None);
+        }
+        Ok(Some(StoredState {
+            key: StateKey {
+                session: session.clone(),
+                instance,
+                version,
+            },
+            state: Bytes::copy_from_slice(state),
+        }))
+    }
+}
+
+fn tampered() -> Error {
+    Error::new(
+        ErrorKind::Forbidden,
+        "the state token was changed or made with an unknown key",
+    )
+}
+
+fn now_millis() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+}
+
+impl StateStore for SealedStore {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
+        Box::pin(ready(Ok(self.seal(key, &state, ttl))))
+    }
+
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
+        Box::pin(ready(self.open(session, token)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: Duration = Duration::from_secs(3600);
+
+    fn key(session: &SessionId) -> StateKey {
+        StateKey {
+            session: session.clone(),
+            instance: InstanceId(77),
+            version: 4,
+        }
+    }
+
+    fn stores() -> [SealedStore; 2] {
+        let secret = SealingKey::new(1, [7; 32]);
+        [
+            SealedStore::signed(vec![secret.clone()]),
+            SealedStore::encrypted(vec![secret]),
+        ]
+    }
+
+    fn flip(token: &StateToken, at: usize) -> StateToken {
+        let mut bytes = URL_SAFE_NO_PAD.decode(token.as_str()).unwrap();
+        let at = at.min(bytes.len() - 1);
+        bytes[at] ^= 1;
+        StateToken::new(URL_SAFE_NO_PAD.encode(bytes))
+    }
+
+    #[tokio::test]
+    async fn a_state_round_trips_through_its_token() {
+        for store in stores() {
+            let session = SessionId::generate();
+
+            let token = store
+                .save(&key(&session), Bytes::from_static(b"cart: 2 pears"), HOUR)
+                .await
+                .unwrap();
+            let stored = store.load(&session, &token).await.unwrap().unwrap();
+
+            assert_eq!(stored.state, "cart: 2 pears");
+            assert_eq!(stored.key, key(&session));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_encrypted_token_hides_the_state_and_a_signed_one_does_not() {
+        let [signed, encrypted] = stores();
+        let session = SessionId::generate();
+        let state = Bytes::from_static(b"secret plan");
+
+        let readable = signed.save(&key(&session), state.clone(), HOUR).await.unwrap();
+        let hidden = encrypted.save(&key(&session), state, HOUR).await.unwrap();
+
+        let contains = |token: &StateToken| {
+            URL_SAFE_NO_PAD
+                .decode(token.as_str())
+                .unwrap()
+                .windows(11)
+                .any(|window| window == b"secret plan")
+        };
+        assert!(contains(&readable));
+        assert!(!contains(&hidden));
+    }
+
+    #[tokio::test]
+    async fn a_changed_token_is_refused() {
+        for store in stores() {
+            let session = SessionId::generate();
+            let token = store
+                .save(&key(&session), Bytes::from_static(b"count=1"), HOUR)
+                .await
+                .unwrap();
+            let length = URL_SAFE_NO_PAD.decode(token.as_str()).unwrap().len();
+
+            for at in [0, 2, 10, length / 2, length - 1] {
+                let error = store.load(&session, &flip(&token, at)).await.unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Forbidden, "byte {at}");
+            }
+            for junk in ["", "!!!", "AQ", "AgE"] {
+                let error = store.load(&session, &StateToken::new(junk)).await.unwrap_err();
+                assert_eq!(error.kind(), ErrorKind::Forbidden, "{junk}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_of_one_kind_is_refused_by_a_store_of_the_other() {
+        let [signed, encrypted] = stores();
+        let session = SessionId::generate();
+        let token = signed
+            .save(&key(&session), Bytes::from_static(b"x"), HOUR)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            encrypted.load(&session, &token).await.unwrap_err().kind(),
+            ErrorKind::Forbidden
+        );
+    }
+
+    #[tokio::test]
+    async fn another_session_finds_nothing() {
+        for store in stores() {
+            let token = store
+                .save(&key(&SessionId::generate()), Bytes::from_static(b"x"), HOUR)
+                .await
+                .unwrap();
+
+            assert_eq!(store.load(&SessionId::generate(), &token).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_expired_token_finds_nothing() {
+        for store in stores() {
+            let session = SessionId::generate();
+            let token = store
+                .save(&key(&session), Bytes::from_static(b"x"), Duration::ZERO)
+                .await
+                .unwrap();
+
+            assert_eq!(store.load(&session, &token).await.unwrap(), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn keys_rotate() {
+        let (old, new) = (SealingKey::generate(1), SealingKey::generate(2));
+        let session = SessionId::generate();
+        let before = SealedStore::encrypted(vec![old.clone()]);
+        let token = before
+            .save(&key(&session), Bytes::from_static(b"x"), HOUR)
+            .await
+            .unwrap();
+
+        let during = SealedStore::encrypted(vec![new.clone(), old]);
+        assert!(
+            during.load(&session, &token).await.unwrap().is_some(),
+            "the old key still opens its tokens"
+        );
+        let fresh = during
+            .save(&key(&session), Bytes::from_static(b"y"), HOUR)
+            .await
+            .unwrap();
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(fresh.as_str()).unwrap()[1],
+            2,
+            "the new key seals"
+        );
+
+        let after = SealedStore::encrypted(vec![new]);
+        assert_eq!(
+            after.load(&session, &token).await.unwrap(),
+            None,
+            "a token of a retired key has expired"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "two sealing keys have the id 1")]
+    fn key_ids_are_unique() {
+        SealedStore::signed(vec![SealingKey::generate(1), SealingKey::generate(1)]);
+    }
+
+    #[test]
+    fn a_key_keeps_its_secret_out_of_debug_output() {
+        assert_eq!(format!("{:?}", SealingKey::new(3, [9; 32])), "SealingKey { id: 3, .. }");
+    }
+}

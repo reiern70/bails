@@ -53,7 +53,9 @@ pub use html::{HtmlWriter, TrustedHtml};
 pub use model::{Constant, Lens, Model};
 pub use page::{Page, PageContext};
 pub use path::{ComponentPath, PathError};
-pub use state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+pub use state::{
+    InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
+};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
