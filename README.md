@@ -68,17 +68,17 @@ npm run build   # after a change to its sources
 ## Status
 
 The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
-components (labels, containers, links, lists, panels, visibility and attribute behaviors), models and lenses into the
-page state (`lens!(Order => lines[key].quantity)`), the page state and its stores (in memory, or sealed into the page),
-the application as a `tower` service: pages mounted at URLs with typed parameters, events by `POST` with
-post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router behind tower middleware,
-pages with data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`), the
-headless tester (`bails-test`), which drives the application in memory as a browser does and asserts what the page
-shows by component path, the JavaScript client, which sends the pages' events by Ajax and applies the answers, and
-texts in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language, looked
-up by component path in the language the request's `Accept-Language` asks for (`cx.text("title")`). The rest of the
-interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
-[docs/ajax-protocol.md](docs/ajax-protocol.md).
+components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
+behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
+(in memory, or sealed into the page), the application as a `tower` service: pages mounted at URLs with typed parameters,
+events by `POST` with post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router
+behind tower middleware, pages with data loaded for each request and never stored (`DataPage`, after Wicket's
+`LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a browser does
+and asserts what the page shows by component path, the JavaScript client, which sends the pages' events by Ajax and
+applies the answers, and texts in [Fluent](https://projectfluent.org) bundles, the application's and each template's,
+one per language, looked up by component path in the language the request's `Accept-Language` asks for
+(`cx.text("title")`). The rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol
+between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
