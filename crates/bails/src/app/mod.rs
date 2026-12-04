@@ -67,6 +67,25 @@ impl App {
     pub fn mode(&self) -> Mode {
         self.inner.mode
     }
+
+    /// The bookmarkable URL of page `P` with `params`, a path with its query: `/customers/42?tab=orders`. For tests
+    /// and tools, such as the tester (#8); a handler sends the browser to another page with
+    /// [`EventContext::redirect`](crate::EventContext::redirect).
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted or `params` do not fit its path.
+    pub fn url_of<P: Page>(&self, params: &P::Params) -> Result<String> {
+        self.inner.routes.url_of::<P>(params)
+    }
+
+    /// The parameters of page `P` that `url`, a path with its query, carries, as a request for `url` would give them
+    /// to `P`: Bails' own query parameters (`s`, `e`) and the query's values of the path's names are left out. The
+    /// tester (#8) reads the current page's parameters with it.
+    ///
+    /// An error of kind [`NotFound`](ErrorKind::NotFound) when a request for `url` would not go to `P`, and of kind
+    /// [`BadRequest`](ErrorKind::BadRequest) when its parameters do not fit [`P::Params`](Page::Params).
+    pub fn params_of<P: Page>(&self, url: &str) -> Result<P::Params> {
+        self.inner.routes.params_of::<P>(url)
+    }
 }
 
 impl fmt::Debug for App {
