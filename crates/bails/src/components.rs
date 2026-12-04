@@ -13,8 +13,8 @@ use std::future::ready;
 use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::{
-    BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
-    RenderContext, Result, TrustedHtml, WithChildren,
+    Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
+    Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -503,6 +503,24 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     {
         Decorated::new(self).on(event, handler)
     }
+
+    /// Answers requests for the resource `name` with `handler` (#27), at the URL [`RenderContext::resource_url`]
+    /// writes for it: `handler` gets the request's parameters, the state and the request's context, and gives the
+    /// answer, as [`Component::on_resource`] does. The component's other resources stay its own.
+    ///
+    /// ```no_run
+    /// # use bails::{Answer, ComponentExt, Container};
+    /// # struct Orders { ids: Vec<u32> }
+    /// let orders = Container::empty().with_resource("rows", |_params, orders: &mut Orders, _cx| {
+    ///     Answer::json(&orders.ids)
+    /// });
+    /// ```
+    fn with_resource<F>(self, name: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        F: Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync + 'static,
+    {
+        Decorated::new(self).with_resource(name, handler)
+    }
 }
 
 impl<S, C: Component<S>> ComponentExt<S> for C {}
@@ -516,6 +534,7 @@ pub struct Decorated<S, C> {
     placeholder: bool,
     behaviors: Vec<Behavior<S>>,
     handlers: Vec<Handler<S>>,
+    resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
 }
 
 /// An Ajax behavior: the event it answers, and its handler.
@@ -526,6 +545,9 @@ struct Handler<S> {
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
 type HandlerFn<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
+
+/// What [`ComponentExt::with_resource`] answers a resource's requests with.
+type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync;
 
 struct Behavior<S> {
     name: Cow<'static, str>,
@@ -548,6 +570,7 @@ impl<S, C> Decorated<S, C> {
             placeholder: false,
             behaviors: Vec::new(),
             handlers: Vec::new(),
+            resources: Vec::new(),
         }
     }
 
@@ -619,6 +642,17 @@ impl<S, C> Decorated<S, C> {
             event,
             run: Box::new(handler),
         });
+        self
+    }
+
+    /// Answers requests for the resource `name` with `handler`, in place of a handler it had for it.
+    pub fn with_resource<F>(mut self, name: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        F: Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync + 'static,
+    {
+        let name = name.into();
+        self.resources.retain(|(other, _)| *other != name);
+        self.resources.push((name, Box::new(handler)));
         self
     }
 
@@ -706,6 +740,19 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
                 Box::pin(ready(Ok(())))
             }
             None => self.inner.on_event(event, state, cx),
+        }
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        match self.resources.iter().find(|(own, _)| own == name) {
+            Some((_, handler)) => Box::pin(ready(handler(params, state, cx))),
+            None => self.inner.on_resource(name, params, state, cx),
         }
     }
 }

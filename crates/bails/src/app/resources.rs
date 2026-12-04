@@ -107,7 +107,7 @@ impl Inner {
             }
         }
         let session = (!exchange.new_session).then_some(&exchange.session);
-        let cx = ResourceContext::new(parts, session, &body, &exchange.language, &self.routes);
+        let cx = ResourceContext::new(parts, session, &body, &exchange.language, &self.routes, &self.texts);
         let answer = resource.respond(route, path, query, &cx).await?;
         Ok(answer.into_response(parts)?)
     }
