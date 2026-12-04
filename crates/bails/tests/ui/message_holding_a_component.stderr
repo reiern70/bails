@@ -1,0 +1,5 @@
+error: message_holding_a_component.html:2:43: a <bails:message> is replaced by its text: what it holds only previews the template, and cannot be a bails:id or a <bails:…> element
+ --> tests/ui/message_holding_a_component.rs:1:19
+  |
+1 | #[bails::template("message_holding_a_component.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -30,6 +30,8 @@ http = "1"
 http-body = "1"
 http-body-util = "0.1"
 hyper = "1"
+# The templates that use texts register themselves, so `Texts::check` finds the keys they use (#11).
+inventory = "0.3"
 hyper-util = "0.1"
 percent-encoding = "2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }

@@ -15,7 +15,7 @@
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
-//!   in a [`Language`] (#11).
+//!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,

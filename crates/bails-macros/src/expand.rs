@@ -89,6 +89,14 @@ fn generate(input: &DeriveInput, root: &Slot, file: &Path, label: &str) -> syn::
     let root_markup = statics.markup(root);
     let statics_items = &statics.items;
     let file = file.to_string_lossy().into_owned();
+    // A template with texts is registered, so `Texts::check` finds the keys it uses.
+    let registration = root.has_messages().then(|| {
+        quote! {
+            ::bails::text::__private::inventory::submit! {
+                ::bails::text::__private::TemplateTexts::new(&#root_markup)
+            }
+        }
+    });
 
     let mut impls = Vec::new();
     let level = level(root, &quote!(#ident), ident, std::slice::from_ref(&module), &mut impls)?;
@@ -117,6 +125,7 @@ fn generate(input: &DeriveInput, root: &Slot, file: &Path, label: &str) -> syn::
         mod #statics_module {
             const _: &[u8] = include_bytes!(#file);
             #(#statics_items)*
+            #registration
         }
 
         impl<#(#generics),*> ::bails::Template for #ident<#(#generics),*> {
@@ -147,6 +156,10 @@ impl Statics<'_> {
                 Piece::Slot(child) => {
                     let child = self.markup(child);
                     quote!(::bails::markup::Node::Child(&#child))
+                }
+                Piece::Message { key, line, column } => {
+                    let location = format!("{}:{line}:{column}", self.label);
+                    quote!(::bails::markup::Node::Message(::bails::markup::Message::new(#key, #location)))
                 }
             })
             .collect();

@@ -31,10 +31,13 @@ use proc_macro::TokenStream;
 /// a component that would not render the nested ids does not compile.
 ///
 /// The template is plain HTML, stricter than browsers ask: every element but the void ones (`<input>`, `<br>`) is
-/// closed explicitly and in order. `bails:id`s start with a letter and hold ASCII letters, digits, `_` and `-`; they are
-/// unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its
-/// own. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make the file
-/// previewable in a browser. Errors name the template's line and column. Editing the template rebuilds the crate.
+/// closed explicitly and in order. `bails:id`s start with a letter and hold ASCII letters, digits, `_` and `-`; they
+/// are unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its
+/// own. `<bails:message key="…">` is replaced by a text, in the page's language, of the component whose markup holds it
+/// (see `bails::text`), in `<title>` and `<textarea>` too; what it holds only previews the template, so it holds no
+/// `bails:` markup. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make
+/// the file previewable in a browser. Errors name the template's line and column. Editing the template rebuilds the
+/// crate.
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();

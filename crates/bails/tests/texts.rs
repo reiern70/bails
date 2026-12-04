@@ -1,6 +1,7 @@
 //! Texts and languages (#11): Fluent bundles read from a directory at startup, looked up by component path from the
 //! page down through its panels to the application's bundle, in the language the request's `Accept-Language` asks
-//! for; for components while they render and for handlers while they handle an event.
+//! for; for components while they render, for handlers while they handle an event, and for the templates'
+//! `<bails:message>`s.
 
 use bails::{
     App, Args, Component, Container, EventContext, Label, Link, ListView, Markup, Mode, Page, PageContext,
@@ -217,6 +218,99 @@ async fn a_missing_text_is_an_error_that_names_it() {
     tester
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_contains("no text `nowhere` for the component at `` in es or en");
+}
+
+#[tokio::test]
+async fn a_template_writes_its_texts_with_bails_message() {
+    let mut tester = browser(Some("en"));
+
+    tester.start::<ShopPage>(()).await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("<title>The shop</title>")
+        .assert_contains("<h2>The shop</h2>")
+        .assert_contains(r#"<p class="intro">Tell us who you are</p>"#)
+        .assert_contains("<h3>Delivery</h3>")
+        .assert_contains(r#"<p class="hint">Ring twice</p>"#)
+        .assert_contains("<footer>Terms &amp; conditions of Bails</footer>")
+        .assert_not_contains("bails:message")
+        .assert_not_contains("Fill it in");
+    assert_eq!(
+        tester.html().matches("<i>One of the items</i> ").count(),
+        2,
+        "every row's message"
+    );
+}
+
+#[tokio::test]
+async fn a_template_s_texts_are_in_the_language_the_browser_asks_for() {
+    let mut tester = browser(Some("es-PA"));
+
+    tester.start::<ShopPage>(()).await;
+
+    tester
+        .assert_contains("<title>La tienda</title>")
+        .assert_contains("<h2>La tienda</h2>")
+        .assert_contains(r#"<p class="intro">Díganos quién es</p>"#)
+        .assert_contains("<h3>Entrega</h3>")
+        .assert_contains(r#"<p class="hint">Toque dos veces</p>"#)
+        .assert_contains("<i>Uno de los artículos</i>")
+        .assert_contains("<footer>Términos &amp; condiciones de Bails</footer>");
+}
+
+#[tokio::test]
+async fn a_missing_text_of_a_template_is_an_error_that_names_where_it_is_used() {
+    let texts = Texts::builder().add("en", "label = A text").build().unwrap();
+    let app = App::builder()
+        .mount::<ShopPage>("/shop")
+        .mode(Mode::Development)
+        .texts(texts)
+        .build();
+    let mut tester = Tester::new(app);
+
+    tester.start::<ShopPage>(()).await;
+
+    tester
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("at templates/shop.html:3:14: no text `heading` for the component at `` in en");
+}
+
+#[test]
+fn the_check_finds_the_texts_the_templates_use_that_are_missing() {
+    let texts = Texts::builder()
+        .add("en", "heading = The shop")
+        .add("es", "heading = La tienda\ntitle = Entrega")
+        .default_language("en")
+        .build()
+        .unwrap();
+
+    let error = texts.check().unwrap_err();
+
+    let message = error.message();
+    assert!(
+        message.starts_with(
+            "the languages have different texts:\n\
+             en lacks, of the application's texts: `title`\n\
+             the templates use texts that are missing:\n\
+             templates/parcel.html:1:5 uses the text `title`, missing in en; looked for `title` in `parcel`, `title` \
+             in the application's texts\n\
+             templates/parcel.html:2:17 uses the text `hint`, missing in en, es; "
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "\ntemplates/shop.html:7:40 uses the text `intro`, missing in en, es; looked for `form-intro` in `shop`, \
+             `intro` in `shop`, `intro` in the application's texts\n"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("\ntemplates/shop.html:9:29 uses the text `each`, missing in en, es; looked for `items-each`"),
+        "{message}"
+    );
+    assert!(!message.contains("`heading`,"), "{message}");
 }
 
 #[test]
