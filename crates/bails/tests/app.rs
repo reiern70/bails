@@ -44,7 +44,7 @@ impl Page for CounterPage {
 #[template("templates/customer.html")]
 struct CustomerView;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct CustomerParams {
     id: u64,
     tab: Option<String>,
@@ -364,6 +364,58 @@ async fn a_literal_path_wins_over_a_parameter() {
     assert!(
         String::from_utf8_lossy(&body).contains(">new customer, 200 clicks</span>"),
         "init sees the extensions"
+    );
+}
+
+#[test]
+fn a_pages_url_and_its_parameters_go_both_ways() {
+    let app = app();
+    let params = CustomerParams {
+        id: 42,
+        tab: Some("orders".into()),
+    };
+
+    let url = app.url_of::<CustomerPage>(&params).unwrap();
+    assert_eq!(url, "/customers/42?tab=orders");
+    assert_eq!(app.url_of::<NewCustomerPage>(&()).unwrap(), "/customers/new");
+
+    let params = app
+        .params_of::<CustomerPage>("/customers/42?s=7f3a.4&tab=orders&id=7")
+        .unwrap();
+    assert_eq!((params.id, params.tab.as_deref()), (42, Some("orders")));
+    assert!(app.params_of::<NewCustomerPage>("/customers/new?s=1.0").is_ok());
+
+    assert_eq!(
+        app.params_of::<CustomerPage>("/customers/new").unwrap_err().kind(),
+        ErrorKind::NotFound,
+        "the literal path is another page's"
+    );
+    assert_eq!(
+        app.params_of::<CounterPage>("/nowhere").unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        app.params_of::<CustomerPage>("/customers/x").unwrap_err().kind(),
+        ErrorKind::BadRequest
+    );
+
+    struct Unmounted;
+    impl Page for Unmounted {
+        type Params = ();
+        type State = Draft;
+
+        async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Draft> {
+            Ok(Draft::default())
+        }
+
+        fn build(_state: &Draft) -> Box<dyn Component<Draft>> {
+            unreachable!("never mounted")
+        }
+    }
+    assert_eq!(app.url_of::<Unmounted>(&()).unwrap_err().kind(), ErrorKind::Internal);
+    assert_eq!(
+        app.params_of::<Unmounted>("/counter").unwrap_err().kind(),
+        ErrorKind::NotFound
     );
 }
 

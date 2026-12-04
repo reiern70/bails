@@ -128,6 +128,30 @@ impl Routes {
             .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} is not mounted", type_name::<P>())))?;
         self.routes[*index].url(params)
     }
+
+    /// The parameters of page `P` in `url`, a path with its query, as a request for `url` would give them to `P`. An
+    /// error of kind [`NotFound`](ErrorKind::NotFound) when such a request would not go to `P`, and of kind
+    /// [`BadRequest`](ErrorKind::BadRequest) when the parameters do not convert.
+    pub(crate) fn params_of<P: Page>(&self, url: &str) -> Result<P::Params> {
+        let other = || {
+            Error::new(
+                ErrorKind::NotFound,
+                format!("`{url}` is not a URL of {}", type_name::<P>()),
+            )
+        };
+        let uri: Uri = url
+            .parse()
+            .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{url}` is not a URL")))?;
+        let index = self.by_type.get(&TypeId::of::<P>()).ok_or_else(other)?;
+        let (route, path) = self.find(uri.path()).ok_or_else(other)?;
+        if !std::ptr::eq(route, &self.routes[*index]) {
+            return Err(other());
+        }
+        let query: Vec<(String, String)> = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+            .into_owned()
+            .collect();
+        route.params(path, &query)
+    }
 }
 
 impl Route {
