@@ -8,7 +8,7 @@
 //! the page with [`Page::init`](crate::Page::init), stores its state and renders it. A [`DataPage`] loads its data for
 //! each request, after the state is there, and never stores it (#29).
 //!
-//! The query parameters `s` and `e` are Bails' own, so a page's parameters cannot be named so:
+//! The query parameters `s`, `e` and `r` are Bails' own, so a page's parameters cannot be named so:
 //!
 //! - `s` holds the token of a stored version of the page's state: `/customers/42?s=7f3a.4`. Such a URL shows that
 //!   version again, so reloading and the back button show what the user saw.
@@ -16,6 +16,14 @@
 //!   page's own site (`Origin`), with the session's request token (`bails-token`) and the token of the page's state
 //!   (`bails-state`) in the form body. The handler changes the state, which is stored as the page's next version,
 //!   and the answer sends the browser there with a `303` (post/redirect/get), or to the page the handler chose.
+//! - `r` names a component and one of its resources (#27): `/customers/42?s=7f3a.4&r=orders.rows`, the URL that
+//!   [`RenderContext::resource_url`](crate::RenderContext::resource_url) writes, which
+//!   [`Component::on_resource`](crate::Component::on_resource) answers, as a mounted resource answers. The request
+//!   must bring the page's session, and the component and its parents must be visible and enabled. By `GET` it reads
+//!   the version of the state that `s` names and changes nothing. By `POST`, as an upload, it comes from the page's
+//!   own site with the session's request token, as an event does (in the `Bails-Token` header or the form's
+//!   `bails-token`); the state it changes is stored as the page's next version, whose token the answer carries in the
+//!   `Bails-State` header. It makes no session, and its errors are answered as a mounted resource's.
 //!
 //! # Ajax
 //!
@@ -66,7 +74,7 @@ use tower_service::Service;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 use pages::PageType;
 use resources::ResourceType;
-use routes::{EVENT_PARAM, Route, Routes, STATE_PARAM, Target};
+use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::session::{SessionCell, SessionType, Sessions};
@@ -116,7 +124,7 @@ impl App {
     }
 
     /// The parameters of page `P` that `url`, a path with its query, carries, as a request for `url` would give them
-    /// to `P`: Bails' own query parameters (`s`, `e`) and the query's values of the path's names are left out. The
+    /// to `P`: Bails' own query parameters (`s`, `e`, `r`) and the query's values of the path's names are left out. The
     /// tester (#8) reads the current page's parameters with it.
     ///
     /// An error of kind [`NotFound`](ErrorKind::NotFound) when a request for `url` would not go to `P`, and of kind
@@ -191,7 +199,7 @@ impl AppBuilder {
     /// # Panics
     ///
     /// When the path is malformed (it starts with `/`, has no empty segments and no `/` at its end, and names each
-    /// parameter once, but not `s` or `e`), when it is under `/_bails/`, where Bails serves its own resources, when
+    /// parameter once, but not `s`, `e` or `r`), when it is under `/_bails/`, where Bails serves its own resources, when
     /// another page or a resource is mounted at the same path, or when `P` is mounted already: mistakes of the code,
     /// found at startup.
     pub fn mount<P: DataPage>(mut self, path: &str) -> Self {
@@ -437,7 +445,11 @@ impl Inner {
             return client::answer(&parts);
         }
         let mounted = self.routes.find(parts.uri.path());
-        let resource = mounted.as_ref().is_some_and(|(route, _)| route.is_resource());
+        let resource = mounted.as_ref().is_some_and(|(route, _)| {
+            route.is_resource()
+                || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+                    .any(|(name, _)| name == RESOURCE_PARAM)
+        });
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let base = routes::base_url(&parts.uri);
@@ -508,6 +520,11 @@ impl Inner {
         let param = |name: &str| query.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
         let method = &exchange.parts.method;
 
+        if let Some(resource) = param(RESOURCE_PARAM) {
+            return self
+                .component_resource(page, route, exchange, body, &query, resource)
+                .await;
+        }
         match param(EVENT_PARAM) {
             None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
                 None => Ok(page.fresh(self, route, exchange, path_params, &query).await?),
@@ -539,7 +556,7 @@ impl Inner {
         if !security::is_same_origin(&exchange.parts, &self.origins) {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
-        let (target, name) = parse_event(event)?;
+        let (target, name) = parse_target(event, "event")?;
         let form = self.read_form(&exchange.parts, body).await?;
         if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
@@ -727,9 +744,10 @@ pub(crate) fn accept_language(parts: &Parts) -> &str {
         .unwrap_or_default()
 }
 
-/// Reads `e=<path>.<event>`: `form:save.submit`, or `.click` for the page's root.
-fn parse_event(text: &str) -> Result<(ComponentPath, &str)> {
-    let bad = || Error::new(ErrorKind::BadRequest, format!("`{text}` names no component and event"));
+/// Reads `e=<path>.<event>`, `form:save.submit`, or `.click` for the page's root; and `r=<path>.<resource>`, which
+/// `what` names.
+fn parse_target<'t>(text: &'t str, what: &str) -> Result<(ComponentPath, &'t str)> {
+    let bad = || Error::new(ErrorKind::BadRequest, format!("`{text}` names no component and {what}"));
     let (path, name) = text.rsplit_once('.').ok_or_else(bad)?;
     let path = ComponentPath::parse(path).map_err(|_| bad())?;
     if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
@@ -787,15 +805,19 @@ mod tests {
 
     #[test]
     fn an_event_names_a_component_and_an_event() {
-        let (path, name) = parse_event("form:save.submit").unwrap();
+        let (path, name) = parse_target("form:save.submit", "event").unwrap();
         assert_eq!((path.as_str(), name), ("form:save", "submit"));
 
-        let (path, name) = parse_event(".click").unwrap();
+        let (path, name) = parse_target(".click", "event").unwrap();
         assert!(path.is_root());
         assert_eq!(name, "click");
 
         for bad in ["click", "form:save.", "form::save.click", "a b.click", "form.sub mit"] {
-            assert_eq!(parse_event(bad).unwrap_err().kind(), ErrorKind::BadRequest, "{bad}");
+            assert_eq!(
+                parse_target(bad, "event").unwrap_err().kind(),
+                ErrorKind::BadRequest,
+                "{bad}"
+            );
         }
     }
 

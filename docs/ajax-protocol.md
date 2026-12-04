@@ -102,6 +102,30 @@ The page's own scripts reach the client as `window.Bails`:
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
 
+## Component resources
+
+A component answers for itself at URLs of its own (#27), such as a data table's rows as JSON or an export: the page
+writes them, the client or the page's own scripts fetch them. They are not events: the answer is the resource itself,
+not an Ajax answer, and the page in the browser stays as it is.
+
+- The URL is the page's, with the state token in `s` and the resource in `r`:
+  `/orders?s=<state token>&r=<path>.<name>`, where `<path>` is the component's path, as in `list:3:rows`, and `<name>`
+  the resource's. The page writes it with the token of the version it renders; an Ajax answer that updates the
+  component writes the new version's.
+- `GET` (and `HEAD`) reads the version the token names, with its data loaded again for a `DataPage`. What the
+  component changes in the state is dropped. The answer is what the component returns: any content type, a download,
+  `304` to a conditional `GET`.
+- `POST` may change the state, as an upload does. It must come from the page's own site (`Origin`, or `Sec-Fetch-Site`)
+  and bring the request token, in the header `Bails-Token` or in the field `bails-token` of a form's body; a form's
+  `bails-state` field, when there is one, names the version instead of `s`. The state as the component leaves it is
+  saved as the page's next version, and the answer brings its token in the header `Bails-State`. The script that sent
+  the request puts it in the `bails-state` meta element, where the client reads the token of each event it sends, so the
+  next event reads that version.
+- The request must bring the session the page belongs to. Without one the answer is `403`, and no session is begun;
+  the state of another session is not found (`410` with the in-memory store). A hidden or disabled component, or one
+  inside a hidden or disabled one, answers `403`; a path or name that names nothing, `404`; another method, `405`.
+  Errors are written as the page's when the request accepts HTML, and as plain text otherwise.
+
 ## Examples
 
 The files in [`ajax/`](ajax/) are the protocol's fixtures. The server's tests read them into `AjaxResponse`
