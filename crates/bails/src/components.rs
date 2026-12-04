@@ -1,6 +1,6 @@
 //! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`], [`ListView`] and
-//! [`RepeatingView`] (#31), and [`ComponentExt`], which adds visibility, enabling, placeholders and attribute behaviors
-//! to any component.
+//! [`RepeatingView`] (#31), and [`ComponentExt`], which adds visibility, enabling, placeholders, attribute behaviors and
+//! Ajax behaviors (#10) to any component.
 //!
 //! A panel, a reusable component with its own template, is a struct written by the `#[template]` macro (#2): see
 //! [`Template`](crate::Template).
@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
+use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::{
     BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
@@ -136,6 +137,10 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
 /// It sets the element's `data-bails-on-click` to the event's URL, for the JavaScript client (#18), and an `<a>`'s
 /// `href` too. Disabled, it has neither, and gets `aria-disabled="true"`. Its body may hold other components, with
 /// [`with_children`](Self::with_children).
+///
+/// The client sends the click by Ajax. A handler that [adds](EventContext::add) components updates just them; one that
+/// adds none sends the browser to the page's new version, which it loads whole, as the answer to a plain `POST` does
+/// (#10).
 pub struct Link<F, C = ()> {
     handler: F,
     children: C,
@@ -415,7 +420,7 @@ impl<T: AttributeValue> AttributeValue for Option<T> {
     }
 }
 
-/// Adds visibility, enabling, a placeholder and attribute behaviors to any component.
+/// Adds visibility, enabling, a placeholder, attribute behaviors and Ajax behaviors to any component.
 ///
 /// ```no_run
 /// # use bails::{ComponentExt, Constant, Label};
@@ -423,7 +428,11 @@ impl<T: AttributeValue> AttributeValue for Option<T> {
 /// let count = Label::new(|state: &State| state.count)
 ///     .visible_when(|state: &State| state.count > 0)
 ///     .with_placeholder()
-///     .append_attribute("class", |state: &State| state.warn.then_some("warning"), " ");
+///     .append_attribute("class", |state: &State| state.warn.then_some("warning"), " ")
+///     .on("dblclick", |state: &mut State, cx| {
+///         state.count = 0;
+///         cx.add("count");
+///     });
 /// ```
 pub trait ComponentExt<S>: Component<S> + Sized {
     /// Shown only while `visible` gives `true`.
@@ -470,6 +479,30 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     fn remove_attribute(self, name: impl Into<Cow<'static, str>>) -> Decorated<S, Self> {
         Decorated::new(self).remove_attribute(name)
     }
+
+    /// Runs `handler` when the browser sends `event` to the component's element, by Ajax: an Ajax behavior (#10).
+    ///
+    /// The element gets `data-bails-on-<event>` with the event's URL while the component and its ancestors are
+    /// enabled, and the JavaScript client sends the event there (#18): `click`, `dblclick`, `change`, `input`,
+    /// `submit`, `keydown`, `keyup`, `focusin` or `focusout`. The handler changes the state and
+    /// [adds](EventContext::add) the components to render again; the page is [kept](EventContext::keep_page), so the
+    /// answer updates no others. A `change` or `input` of a form control brings its name and value in
+    /// [`EventContext::params`]. Without JavaScript the event is not sent: what must work without it belongs to a
+    /// [`Link`] or a form (#9).
+    ///
+    /// The behavior answers `event` in the component's place; the component's own events of other names still reach
+    /// it. The component must write an element of its own.
+    ///
+    /// # Panics
+    ///
+    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`: a mistake of the code.
+    fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on(event, handler)
+    }
 }
 
 impl<S, C: Component<S>> ComponentExt<S> for C {}
@@ -482,7 +515,17 @@ pub struct Decorated<S, C> {
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
     placeholder: bool,
     behaviors: Vec<Behavior<S>>,
+    handlers: Vec<Handler<S>>,
 }
+
+/// An Ajax behavior: the event it answers, and its handler.
+struct Handler<S> {
+    event: Cow<'static, str>,
+    run: Box<HandlerFn<S>>,
+}
+
+/// The handler of an Ajax behavior, as [`Link`]'s.
+type HandlerFn<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
 
 struct Behavior<S> {
     name: Cow<'static, str>,
@@ -504,6 +547,7 @@ impl<S, C> Decorated<S, C> {
             enabled: None,
             placeholder: false,
             behaviors: Vec::new(),
+            handlers: Vec::new(),
         }
     }
 
@@ -555,6 +599,29 @@ impl<S, C> Decorated<S, C> {
         self
     }
 
+    /// Runs `handler` when the browser sends `event` to the component's element, by Ajax: see [`ComponentExt::on`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`.
+    pub fn on<F>(mut self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let event = event.into();
+        assert!(
+            !event.is_empty() && event.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+            "`{event}` is no event's name: ASCII letters, digits and `-`"
+        );
+        self.handlers.retain(|handler| handler.event != event);
+        self.handlers.push(Handler {
+            event,
+            run: Box::new(handler),
+        });
+        self
+    }
+
     fn behavior<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
     where
         S: 'static,
@@ -591,6 +658,13 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
             };
             cx.change(behavior.name.clone(), change, true);
         }
+        if cx.is_enabled() {
+            for handler in &self.handlers {
+                let url = RenderContext::escape(&cx.event_url(&handler.event));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{}", handler.event);
+                cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+            }
+        }
         self.inner.render(markup, state, cx)
     }
 
@@ -625,6 +699,13 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        self.inner.on_event(event, state, cx)
+        match self.handlers.iter().find(|handler| handler.event == event.name()) {
+            Some(handler) => {
+                cx.keep_page();
+                (handler.run)(state, cx);
+                Box::pin(ready(Ok(())))
+            }
+            None => self.inner.on_event(event, state, cx),
+        }
     }
 }

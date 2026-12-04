@@ -71,17 +71,18 @@ The first, minimal version is being built. Working already: templates read at co
 components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
 (in memory, or sealed into the page), the application as a `tower` service: pages mounted at URLs with typed parameters,
-events by `POST` with post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router
-behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own, answered
-with `304` to a conditional `GET`), pages with data loaded for each request and never stored (`DataPage`, after Wicket's
-`LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a browser does
-and asserts what the page shows by component path, the JavaScript client, which sends the pages' events by Ajax and
-applies the answers, and texts in [Fluent](https://projectfluent.org) bundles, the application's and each template's,
-one per language, looked up by component path in the language the request's `Accept-Language` asks for, by components
-(`cx.text("title")`) and by templates (`<bails:message key="title">`), with a check for the tests that every language
-has the same texts and the templates' texts are there (`Texts::check`). The rest of the interfaces are `todo!()` until
-their issues fill them in. The Ajax protocol between the browser and the server is in
-[docs/ajax-protocol.md](docs/ajax-protocol.md).
+events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
+and Ajax behaviors on any component (`.on("change", …)`), expired pages and error pages, which `bails-axum` mounts in an
+Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
+answered with `304` to a conditional `GET`), pages with data loaded for each request and never stored (`DataPage`, after
+Wicket's `LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a
+browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
+which sends the pages' events by Ajax and applies the answers, and texts in [Fluent](https://projectfluent.org) bundles,
+the application's and each template's, one per language, looked up by component path in the language the request's
+`Accept-Language` asks for, by components (`cx.text("title")`) and by templates (`<bails:message key="title">`), with a
+check for the tests that every language has the same texts and the templates' texts are there (`Texts::check`). The rest
+of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is
+in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
@@ -90,8 +91,8 @@ cargo run -p bails-axum --example hello
 ```
 
 Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from the resource at
-<http://127.0.0.1:3000/cards/Ana?times=3>. Links that change a page's state work through the JavaScript
-client; forms wait for #9, and updating single components by Ajax for #10.
+<http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting; forms wait for
+#9.
 
 The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in

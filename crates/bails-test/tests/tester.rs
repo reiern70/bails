@@ -1,5 +1,5 @@
 //! The tester (#8) driving a small application: pages started by type, clicks followed through their redirects,
-//! components found by path, and assertions that fail with the page.
+//! Ajax answers applied to the current page (#10), components found by path, and assertions that fail with the page.
 
 use std::time::Duration;
 
@@ -60,7 +60,13 @@ impl Page for ShopPage {
     fn build(_state: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ShopView {
             title: Label::new(|shop: &Shop| shop.title.clone()),
-            count: Label::new(|shop: &Shop| shop.count),
+            count: Label::new(|shop: &Shop| shop.count).on("dblclick", |shop: &mut Shop, cx| {
+                shop.count += 5;
+                cx.add("count");
+                cx.add("warning");
+                cx.add("gone");
+                cx.focus("increment");
+            }),
             increment: Link::new(|shop: &mut Shop, _| shop.count += 1),
             reset: Link::new(|shop: &mut Shop, _| shop.count = 0).enabled_when(|shop: &Shop| shop.count > 0),
             warning: Container::empty()
@@ -68,6 +74,7 @@ impl Page for ShopPage {
                 .with_placeholder()
                 .append_attribute("class", |shop: &Shop| (shop.count >= 3).then_some("loud"), " "),
             secret: Container::empty().visible_when(Constant(false)),
+            gone: Container::empty().visible_when(Constant(false)),
             items: ListView::new(
                 |shop: &Shop| shop.items.clone(),
                 |key: String| shop_view::Items {
@@ -134,7 +141,7 @@ async fn a_page_starts_by_its_type_and_shows_its_components() {
     assert_eq!(count.attribute("bails:path"), Some("count"));
     assert_eq!(
         count.html(),
-        r#"<span class="count" bails:id="count" id="bails-count" bails:path="count">0</span>"#
+        r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count">0</span>"#
     );
 }
 
@@ -154,6 +161,98 @@ async fn a_click_changes_the_state_and_the_redirect_is_followed() {
     assert_eq!(tester.url(), second, "a reload shows the same version");
     tester.click("reset").await.assert_text("count", "0");
     tester.get(&second).await.assert_text("count", "2");
+}
+
+#[tokio::test]
+async fn an_ajax_answer_updates_the_current_page_in_place() {
+    let mut tester = shop(7).await;
+    let before = tester.html().to_owned();
+    let first = tester.url().to_owned();
+
+    tester.fire("count", "dblclick").await;
+
+    tester
+        .assert_text("count", "5")
+        .assert_visible("warning")
+        .assert_updated("count")
+        .assert_updated("warning")
+        .assert_not_updated("title")
+        .assert_focus("increment");
+    let answer = tester.ajax_answer().expect("an Ajax answer").clone();
+    let ids: Vec<&str> = answer.updates.iter().map(|update| update.id.as_str()).collect();
+    assert_eq!(ids, ["bails-count", "bails-warning", "bails-gone"]);
+    assert_eq!(tester.url(), answer.url.as_deref().unwrap());
+    assert_ne!(tester.url(), first);
+
+    // The rest of the page is as the application wrote it, with the new state and the two updates in their places;
+    // the placeholder of `gone`, which the page did not have, is skipped.
+    let old_state = before.split("<meta name=\"bails-state\" content=\"").nth(1).unwrap();
+    let old_state = old_state.split('"').next().unwrap();
+    let old_warning = r#"<template id="bails-warning" data-bails-placeholder bails:path="warning"></template>"#;
+    let expected = before
+        .replace(
+            &format!("<meta name=\"bails-state\" content=\"{old_state}\">"),
+            &format!("<meta name=\"bails-state\" content=\"{}\">", answer.state.unwrap()),
+        )
+        .replace(
+            r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count">0</span>"#,
+            &answer.updates[0].html,
+        )
+        .replace(old_warning, &answer.updates[1].html);
+    assert_eq!(tester.html(), expected);
+    assert!(!tester.html().contains("bails-gone"));
+}
+
+#[tokio::test]
+async fn without_javascript_an_event_loads_the_page_its_answer_sends_the_browser_to() {
+    let mut tester = shop(7).await;
+
+    tester.set_javascript(false).fire("count", "dblclick").await;
+
+    tester.assert_text("count", "5").assert_visible("warning");
+    assert!(tester.ajax_answer().is_none());
+    assert!(tester.url().starts_with("/shops/7?s="), "{}", tester.url());
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "expected the Ajax answer to update `title`, but it updates [\"bails-count\", \"bails-warning\", \"bails-gone\"]"
+)]
+async fn a_component_that_was_not_updated_fails() {
+    let mut tester = shop(7).await;
+    tester.fire("count", "dblclick").await;
+
+    tester.assert_updated("title");
+}
+
+#[tokio::test]
+#[should_panic(expected = "expected the Ajax answer not to update `count`, but its update of `bails-count` holds it")]
+async fn a_component_that_was_updated_fails() {
+    let mut tester = shop(7).await;
+    tester.fire("count", "dblclick").await;
+
+    tester.assert_not_updated("count");
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "expected the Ajax answer to focus `title`, whose element has the id Some(\"bails-title\"), but it \
+                           focuses Some(\"bails-increment\")"
+)]
+async fn a_wrong_focus_fails() {
+    let mut tester = shop(7).await;
+    tester.fire("count", "dblclick").await;
+
+    tester.assert_focus("title");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the last step got no Ajax answer")]
+async fn without_javascript_nothing_is_updated() {
+    let mut tester = shop(7).await;
+    tester.set_javascript(false).fire("count", "dblclick").await;
+
+    tester.assert_updated("count");
 }
 
 #[tokio::test]
@@ -226,11 +325,24 @@ async fn an_error_page_becomes_the_current_page() {
 }
 
 #[tokio::test]
-async fn an_event_on_an_expired_page_shows_the_expired_page() {
+async fn an_event_on_an_expired_page_reloads_it() {
     let mut tester = Tester::new(builder().mode(Mode::Development).state_ttl(Duration::ZERO).build());
     tester.start::<ShopPage>(ShopParams { id: 7 }).await;
 
     tester.click("increment").await;
+
+    // The client reloads the page's URL, its bookmarkable one here: a fresh visit.
+    assert!(tester.ajax_answer().expect("an Ajax answer").reload);
+    tester.assert_status(StatusCode::OK).assert_text("count", "0");
+    assert_eq!(tester.url(), "/shops/7");
+}
+
+#[tokio::test]
+async fn without_javascript_an_event_on_an_expired_page_shows_the_expired_page() {
+    let mut tester = Tester::new(builder().mode(Mode::Development).state_ttl(Duration::ZERO).build());
+    tester.start::<ShopPage>(ShopParams { id: 7 }).await;
+
+    tester.set_javascript(false).click("increment").await;
 
     tester
         .assert_status(StatusCode::GONE)
@@ -352,7 +464,11 @@ async fn a_component_takes_only_its_own_events() {
 async fn events_go_only_from_the_applications_pages() {
     let mut tester = Tester::new(builder().mode(Mode::Development).state_ttl(Duration::ZERO).build());
     tester.start::<ShopPage>(ShopParams { id: 7 }).await;
-    tester.click("increment").await.assert_status(StatusCode::GONE);
+    tester
+        .set_javascript(false)
+        .click("increment")
+        .await
+        .assert_status(StatusCode::GONE);
 
     tester.click("increment").await;
 }

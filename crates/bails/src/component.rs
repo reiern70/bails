@@ -8,7 +8,8 @@
 //!
 //! Each component renders into the [`Markup`] of its `bails:id` in a template: its element, as the template wrote it,
 //! and what the element holds. So a component can also be rendered alone, for an Ajax update (#10): the walk that
-//! finds it by path ([`Component::child`]) also finds its markup.
+//! finds it by path ([`Component::child`]) also finds its markup, the templates it sits in, for its texts (#11), and
+//! whether a component around it is disabled.
 //!
 //! Every component that writes an element of its own gives it an `id`: the template's, when it wrote one, else the
 //! [markup id](ComponentPath::markup_id) of its path. So Ajax can update any component.
@@ -265,6 +266,9 @@ pub struct RenderContext<'r> {
     markup: usize,
     /// Where the application's pages and resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
+    /// The depth of the first element written, or placeholder, and its `id`: an Ajax update (#10) checks that it is
+    /// the updated component's own.
+    first: Option<(usize, String)>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -302,6 +306,7 @@ impl<'r> RenderContext<'r> {
             scope,
             markup: 0,
             routes: None,
+            first: None,
         }
     }
 
@@ -309,6 +314,33 @@ impl<'r> RenderContext<'r> {
     pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
         self.routes = Some(routes);
         self
+    }
+
+    /// The context of an Ajax update (#10), which renders one child of the component at the context's path with
+    /// [`render_update`](Self::render_update): `scope` holds the templates the child sits in, `parent` is the markup
+    /// of the component at the path, and `enabled` whether it and its ancestors are.
+    pub(crate) fn at_parent(mut self, scope: Scope, parent: &Markup, enabled: bool) -> Self {
+        self.scope = scope;
+        self.markup = address(parent);
+        self.enabled = enabled;
+        self
+    }
+
+    /// Renders the child `id` alone, for an Ajax update (#10): as [`render_child`](Self::render_child) does, but a
+    /// hidden child renders its placeholder even when it does not ask for one, since the page may show it. Gives the
+    /// HTML, and the `id` of the child's own element; `None` when the child writes no element of its own, as a
+    /// [`ListView`](crate::ListView), which writes only its rows.
+    pub(crate) fn render_update<S>(
+        mut self,
+        id: &str,
+        component: &dyn Component<S>,
+        markup: &Markup,
+        state: &S,
+    ) -> Result<(String, Option<String>)> {
+        let depth = self.path.depth() + 1;
+        self.render_child_with(id, component, markup, state, true)?;
+        let own = self.first.take().filter(|(at, _)| *at == depth).map(|(_, id)| id);
+        Ok((self.finish(), own))
     }
 
     /// Looks texts up in `texts`, in `language`, as the request layer (#6) does with the application's texts and the
@@ -401,6 +433,19 @@ impl<'r> RenderContext<'r> {
         markup: &Markup,
         state: &S,
     ) -> Result<()> {
+        self.render_child_with(id, component, markup, state, false)
+    }
+
+    /// [`render_child`](Self::render_child); a hidden child renders its placeholder when it asks for one, or when
+    /// `placeholder` says so.
+    fn render_child_with<S>(
+        &mut self,
+        id: &str,
+        component: &dyn Component<S>,
+        markup: &Markup,
+        state: &S,
+        placeholder: bool,
+    ) -> Result<()> {
         self.path
             .push(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
@@ -415,7 +460,7 @@ impl<'r> RenderContext<'r> {
             self.enabled = enabled;
             result
         } else {
-            if component.placeholder() {
+            if placeholder || component.placeholder() {
                 self.write_placeholder(markup);
             }
             Ok(())
@@ -552,6 +597,14 @@ impl<'r> RenderContext<'r> {
         if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((Cow::Borrowed("id"), Some(Cow::Owned(escape(&self.path.markup_id())))));
         }
+        if self.first.is_none() {
+            let id = attributes
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("id"))
+                .and_then(|(_, value)| value.as_deref())
+                .unwrap_or_default();
+            self.first = Some((self.path.depth(), unescape(id)));
+        }
         if self.mode == Mode::Development {
             attributes.push((
                 Cow::Borrowed("bails:path"),
@@ -594,6 +647,9 @@ impl<'r> RenderContext<'r> {
         let Some(id) = self.markup_id(markup) else {
             return;
         };
+        if self.first.is_none() {
+            self.first = Some((self.path.depth(), unescape(&id)));
+        }
         self.out.push_raw("<template id=\"");
         self.out.push_raw(&escape(&id));
         self.out.push_raw("\" data-bails-placeholder");
@@ -619,4 +675,38 @@ fn escape(text: &str) -> String {
     let mut out = HtmlWriter::new();
     out.text(text);
     out.into_string()
+}
+
+/// The text of an attribute value as a template or [`escape`] wrote it: the browser's `id` of an element.
+pub(crate) fn unescape(html: &str) -> String {
+    if !html.contains('&') {
+        return html.to_owned();
+    }
+    let mut text = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('&') {
+        text.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let entity = ["&amp;", "&lt;", "&gt;", "&quot;", "&#39;", "&#x27;", "&apos;"]
+            .into_iter()
+            .find(|entity| rest.starts_with(entity));
+        match entity {
+            Some(entity) => {
+                text.push(match entity {
+                    "&amp;" => '&',
+                    "&lt;" => '<',
+                    "&gt;" => '>',
+                    "&quot;" => '"',
+                    _ => '\'',
+                });
+                rest = &rest[entity.len()..];
+            }
+            None => {
+                text.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    text.push_str(rest);
+    text
 }

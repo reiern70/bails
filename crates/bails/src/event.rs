@@ -2,6 +2,7 @@
 
 use http::request::Parts;
 
+use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::text::Scope;
 use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, Texts};
@@ -88,20 +89,43 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 
 /// What an event handler can do besides changing the state.
 ///
+/// # Ajax
+///
+/// The JavaScript client sends every event by Ajax (#18). By default the answer sends the browser to the page's new
+/// version, which it loads whole, as it does without JavaScript. A handler that [adds](Self::add) components, moves the
+/// [focus](Self::focus) or [calls](Self::call) a function of the client keeps the page instead: the answer holds the
+/// components it added, rendered again from the changed state, and the browser puts them in place of their elements,
+/// so the rest of the page, its scroll position, focus and typed input, stays as it is (#10). An Ajax behavior,
+/// [`ComponentExt::on`](crate::ComponentExt::on), always keeps the page, and [`keep_page`](Self::keep_page) does so
+/// with nothing added.
+///
+/// Without JavaScript the same handler runs, and the browser loads the page's new version: links and forms work
+/// either way.
+///
 /// Later issues add what they need, each through a pull request of its own: feedback messages (#9).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
     path: ComponentPath,
+    params: &'r Params,
     texts: &'r Texts,
     language: Language,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
     ajax: bool,
     redirect: Option<String>,
-    updates: Vec<ComponentPath>,
-    focus: Option<ComponentPath>,
-    calls: Vec<(String, Vec<serde_json::Value>)>,
+    keep: bool,
+    updates: Vec<String>,
+    focus: Option<String>,
+    calls: Vec<Call>,
+}
+
+/// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
+/// as the handler gave them, the component to focus and the functions to call.
+pub(crate) struct Requested {
+    pub(crate) updates: Vec<String>,
+    pub(crate) focus: Option<String>,
+    pub(crate) calls: Vec<Call>,
 }
 
 impl<'r> EventContext<'r> {
@@ -109,6 +133,7 @@ impl<'r> EventContext<'r> {
         parts: &'r Parts,
         routes: &'r Routes,
         path: ComponentPath,
+        params: &'r Params,
         ajax: bool,
         texts: &'r Texts,
         language: Language,
@@ -117,11 +142,13 @@ impl<'r> EventContext<'r> {
             parts,
             routes,
             path,
+            params,
             texts,
             language,
             scope: Scope::default(),
             ajax,
             redirect: None,
+            keep: false,
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),
@@ -131,6 +158,13 @@ impl<'r> EventContext<'r> {
     /// The path of the component the event was sent to.
     pub fn path(&self) -> &ComponentPath {
         &self.path
+    }
+
+    /// The request's parameters, its query's and its form body's, as the event brought them: a `change` or `input`
+    /// event of a form control brings the control's name and value (`docs/ajax-protocol.md`). Bails' own fields,
+    /// `bails-state` and `bails-token`, are among them.
+    pub fn params(&self) -> &'r Params {
+        self.params
     }
 
     /// The language of the request (#11).
@@ -152,29 +186,64 @@ impl<'r> EventContext<'r> {
             .find(&self.language, &self.scope, &self.path, key, Some(args))
     }
 
-    /// Whether the event came by Ajax, so the answer updates components instead of the whole page (#10).
+    /// Whether the event came by Ajax, so the answer can update components instead of the whole page (#10).
     pub fn is_ajax(&self) -> bool {
         self.ajax
     }
 
-    /// Re-renders the component at `path` in the Ajax answer (#10). Without Ajax the whole page renders anyway.
-    pub fn add(&mut self, path: ComponentPath) {
-        self.updates.push(path);
+    /// Renders the component at `path`, such as `form:name`, again in the Ajax answer, from the state as the handler
+    /// leaves it, and [keeps the page](Self::keep_page) (#10). Without Ajax the whole page renders anyway.
+    ///
+    /// - A component within another one added renders with it, once.
+    /// - The page's root, the empty path, is the whole page: the browser loads the page's new version, and the
+    ///   answer holds nothing else.
+    /// - A component the handler hid renders as its placeholder, so a later update can show it again. One that is
+    ///   not on the page, because a component around it is hidden, is left out.
+    /// - The component must write an element of its own, which its update replaces: a [`ListView`](crate::ListView)
+    ///   or a [`RepeatingView`](crate::RepeatingView) writes only its items, so update a
+    ///   [`Container`](crate::Container) around it.
+    ///
+    /// A path that is malformed, names no component or names one that writes no element of its own is an error of
+    /// kind [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn add(&mut self, path: impl AsRef<str>) {
+        self.keep = true;
+        self.updates.push(path.as_ref().to_owned());
     }
 
-    /// Moves the focus to the component at `path` after an Ajax answer is applied (#10).
-    pub fn focus(&mut self, path: ComponentPath) {
-        self.focus = Some(path);
+    /// Moves the focus to the element of the component at `path` once an Ajax answer is applied, and
+    /// [keeps the page](Self::keep_page) (#10). The focus stays where it is when the page does not show the
+    /// component. A path that is malformed or names no component is an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when the answer is written.
+    pub fn focus(&mut self, path: impl AsRef<str>) {
+        self.keep = true;
+        self.focus = Some(path.as_ref().to_owned());
     }
 
-    /// Calls a function the application registered with the JavaScript client, after an Ajax answer is applied
-    /// (#10, #18).
+    /// Calls the function the application registered with the JavaScript client under `name`
+    /// (`Bails.register(name, fn)`), with `args`, once an Ajax answer is applied, and
+    /// [keeps the page](Self::keep_page) (#10, #18). The calls go in the order they were asked for. The server never
+    /// sends JavaScript to run, which a strict Content Security Policy would block.
     pub fn call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
-        self.calls.push((name.into(), args));
+        self.keep = true;
+        self.calls.push(Call {
+            name: name.into(),
+            args,
+        });
+    }
+
+    /// Answers an Ajax event by updating the current page, with the components [added](Self::add) and no others,
+    /// instead of sending the browser to the page's new version (#10). The browser still gets the new version's
+    /// state and URL, so a reload shows the changed state. An Ajax behavior,
+    /// [`ComponentExt::on`](crate::ComponentExt::on), keeps the page before its handler runs.
+    ///
+    /// Without Ajax it changes nothing: the browser loads the page's new version.
+    pub fn keep_page(&mut self) {
+        self.keep = true;
     }
 
     /// Sends the browser to page `P` with `params` once the event is handled, instead of rendering this page again:
-    /// a fresh visit to its bookmarkable URL. The changes the handler made to this page's state are not kept.
+    /// a fresh visit to its bookmarkable URL. The changes the handler made to this page's state are not kept, and
+    /// neither are the components it added.
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `P` is not mounted or `params` do not fit its
     /// path.
@@ -205,6 +274,15 @@ impl<'r> EventContext<'r> {
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
     pub(crate) fn take_redirect(&mut self) -> Option<String> {
         self.redirect.take()
+    }
+
+    /// What the Ajax answer is to hold, when the handler keeps the page.
+    pub(crate) fn take_requested(&mut self) -> Option<Requested> {
+        self.keep.then(|| Requested {
+            updates: std::mem::take(&mut self.updates),
+            focus: self.focus.take(),
+            calls: std::mem::take(&mut self.calls),
+        })
     }
 }
 

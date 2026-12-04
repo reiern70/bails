@@ -60,20 +60,24 @@
 //! page's HTML.
 //!
 //! An event goes the way the JavaScript client sends it: by `POST` to the URL of the component's
-//! `data-bails-on-<event>` attribute, with the page's state token and the session's request token in the body. So
-//! the tester sends an event only to a component the page shows and lets take it, as a user could; a test that
-//! needs to send what no page offers builds its requests itself.
+//! `data-bails-on-<event>` attribute, with the page's state token and the session's request token in the body, and
+//! the header `Bails-Ajax: 1`. So the tester sends an event only to a component the page shows and lets take it, as a
+//! user could; a test that needs to send what no page offers builds its requests itself.
 //!
-//! Forms (#9) and Ajax (#10) come later: a form's submit will send the form's fields along with the event, and an
-//! Ajax event the `Bails-Ajax` header, with its answer updating the current page instead of replacing it. Both go
-//! through the same step that sends an event.
+//! The Ajax answer (#10) is applied as the client applies it: the components it updates take the place of their
+//! elements in the current page's HTML, which keeps the rest as it was, and the page's state token and URL become the
+//! new version's. An answer that sends the browser to a URL, or reloads the page, is followed.
+//! [`assert_updated`](Tester::assert_updated) asserts what the answer updated. A browser without JavaScript posts the
+//! event plainly and loads the page the answer sends it to: [`set_javascript`](Tester::set_javascript) tests that.
+//!
+//! Forms (#9) come later: a form's submit will send the form's fields along with the event, through the same step.
 
 use std::any::type_name;
 use std::fmt;
 use std::future::{Future, poll_fn};
 
-use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
-use bails::{App, Body, ComponentPath, DataPage, Mode, Resource};
+use bails::ajax::{AJAX_HEADER, EVENT_ATTRIBUTE_PREFIX, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD};
+use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, Mode, Resource};
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
@@ -84,6 +88,8 @@ use serde::de::DeserializeOwned;
 use tower_service::Service;
 
 pub use http::StatusCode;
+
+mod markup;
 
 /// The host the tester's requests are sent to: their `Host` header.
 pub const HOST_NAME: &str = "bails.test";
@@ -105,7 +111,10 @@ pub struct Tester {
     cookies: Vec<(String, String)>,
     headers: HeaderMap,
     extensions: Vec<AddExtension>,
+    javascript: bool,
     current: Option<Answer>,
+    /// The Ajax answer of the last step, when it sent an event by Ajax and the answer was one.
+    ajax: Option<AjaxResponse>,
 }
 
 /// Puts a value into a request's extensions.
@@ -150,7 +159,9 @@ impl Tester {
             cookies: Vec::new(),
             headers: HeaderMap::new(),
             extensions: Vec::new(),
+            javascript: true,
             current: None,
+            ajax: None,
         }
     }
 
@@ -172,6 +183,13 @@ impl Tester {
     pub fn set_header(&mut self, name: HeaderName, value: &str) -> &mut Self {
         let value = HeaderValue::from_str(value).unwrap_or_else(|_| panic!("`{value}` cannot be a header's value"));
         self.headers.insert(name, value);
+        self
+    }
+
+    /// Sends the events by Ajax, as a browser with JavaScript does, or, with `false`, as a browser without it: by a
+    /// plain `POST`, whose answer sends the browser to the page's new version. By Ajax at first.
+    pub fn set_javascript(&mut self, on: bool) -> &mut Self {
+        self.javascript = on;
         self
     }
 
@@ -223,8 +241,16 @@ impl Tester {
     }
 
     /// Sends `event` to the component at `path`, as the JavaScript client does: by `POST` to the URL of the
-    /// element's `data-bails-on-<event>` attribute, with the page's tokens. The redirect that follows is followed,
-    /// and its page becomes the current one.
+    /// element's `data-bails-on-<event>` attribute, with the page's tokens and the `Bails-Ajax` header (#10).
+    ///
+    /// The answer is applied as the client applies it. When it updates components, they take the place of their
+    /// elements in the current page, whose state token and URL become the new version's. When it sends the browser to
+    /// a URL, or reloads the page, the tester goes there, and the page it arrives at becomes the current one. An
+    /// answer that is an error becomes the current page, so the test sees its status and, in [`Mode::Development`],
+    /// its details, where a browser would keep the page and show a message.
+    ///
+    /// Without JavaScript ([`set_javascript`](Self::set_javascript)) the event goes by a plain `POST`, and the page
+    /// its answer sends the browser to becomes the current one.
     ///
     /// # Panics
     ///
@@ -266,7 +292,7 @@ impl Tester {
     pub fn fetch_url(&mut self, url: impl Into<String>) -> impl Future<Output = Fetched> {
         let url = url.into();
         async move {
-            let (status, headers, body) = self.send(&Method::GET, &url, None).await;
+            let (status, headers, body) = self.send(&Method::GET, &url, None, false).await;
             Fetched {
                 url,
                 status,
@@ -300,6 +326,12 @@ impl Tester {
     #[track_caller]
     pub fn html(&self) -> &str {
         &self.current().body
+    }
+
+    /// The Ajax answer of the last step, as the application wrote it (#10); `None` when the last step sent no event by
+    /// Ajax, or its answer was an error.
+    pub fn ajax_answer(&self) -> Option<&AjaxResponse> {
+        self.ajax.as_ref()
     }
 
     /// The value of the cookie `name` the application has set; `None` when it has set none, or removed it.
@@ -425,6 +457,65 @@ impl Tester {
         self
     }
 
+    /// Asserts that the last step's Ajax answer updated the component at `path` (#10): it renders the component
+    /// again, alone or within a component around it.
+    ///
+    /// # Panics
+    ///
+    /// Besides when it was not updated: when the last step got no Ajax answer that updates the page, as a step
+    /// without JavaScript, or an answer that loaded the page whole.
+    #[track_caller]
+    pub fn assert_updated(&self, path: &str) -> &Self {
+        let answer = self.kept_page();
+        if !answer
+            .updates
+            .iter()
+            .any(|update| markup::has_attribute(&update.html, PATH_ATTRIBUTE, path))
+        {
+            self.fail(format_args!(
+                "expected the Ajax answer to update `{path}`, but it updates {:?}",
+                updated(answer)
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the last step's Ajax answer did not update the component at `path` (#10): neither alone nor
+    /// within a component around it.
+    ///
+    /// # Panics
+    ///
+    /// Besides when it was updated: as [`assert_updated`](Self::assert_updated).
+    #[track_caller]
+    pub fn assert_not_updated(&self, path: &str) -> &Self {
+        let answer = self.kept_page();
+        if let Some(update) = answer
+            .updates
+            .iter()
+            .find(|update| markup::has_attribute(&update.html, PATH_ATTRIBUTE, path))
+        {
+            self.fail(format_args!(
+                "expected the Ajax answer not to update `{path}`, but its update of `{}` holds it",
+                update.id
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10).
+    #[track_caller]
+    pub fn assert_focus(&self, path: &str) -> &Self {
+        let focus = self.kept_page().focus.clone();
+        let element = self.shown(path);
+        let id = element.attribute("id");
+        if focus.is_none() || focus.as_deref() != id {
+            self.fail(format_args!(
+                "expected the Ajax answer to focus `{path}`, whose element has the id {id:?}, but it focuses {focus:?}"
+            ));
+        }
+        self
+    }
+
     /// Asserts that the current page's HTML holds `html`, as the application wrote it, escaped.
     #[track_caller]
     pub fn assert_contains(&self, html: &str) -> &Self {
@@ -465,6 +556,34 @@ impl Tester {
         }
     }
 
+    /// The last step's Ajax answer, which updates the page.
+    #[track_caller]
+    fn kept_page(&self) -> &AjaxResponse {
+        self.mode_with_paths();
+        match &self.ajax {
+            Some(answer) if answer.redirect.is_some() || answer.reload => self.fail(format_args!(
+                "the last step's Ajax answer loaded the page whole: {}",
+                serde_json::to_string(answer).unwrap_or_default()
+            )),
+            Some(answer) => answer,
+            None => self.fail(format_args!(
+                "the last step got no Ajax answer: it sent no event, sent it without JavaScript, or the answer was an \
+                 error"
+            )),
+        }
+    }
+
+    /// Panics unless the application runs in [`Mode::Development`], which writes the components' paths.
+    #[track_caller]
+    fn mode_with_paths(&self) {
+        if self.app.mode() != Mode::Development {
+            panic!(
+                "the tester finds components by the `{PATH_ATTRIBUTE}` attributes that only Mode::Development \
+                 writes: build the application with `.mode(Mode::Development)`"
+            );
+        }
+    }
+
     /// The element of the component at `path`, which the page must show.
     #[track_caller]
     fn shown(&self, path: &str) -> Element {
@@ -483,12 +602,7 @@ impl Tester {
         if let Err(error) = ComponentPath::parse(path) {
             panic!("`{path}` is not a component's path: {error}");
         }
-        if self.app.mode() != Mode::Development {
-            panic!(
-                "the tester finds components by the `{PATH_ATTRIBUTE}` attributes that only Mode::Development \
-                 writes: build the application with `.mode(Mode::Development)`"
-            );
-        }
+        self.mode_with_paths();
         let document = Html::parse_document(&page.body);
         let mut found = Found::Missing;
         for element in document.tree.nodes().filter_map(ElementRef::wrap) {
@@ -544,25 +658,86 @@ impl Tester {
 
     /// Goes to `url` with a `GET`, and keeps where it arrives.
     async fn go(&mut self, url: String) -> &mut Self {
+        self.ajax = None;
         self.navigate(Method::GET, url, None).await;
         self
     }
 
-    /// Posts an event to `url` with `fields`, and keeps where its answer sends the browser.
+    /// Posts an event to `url` with `fields`: by Ajax, and applies the answer to the current page, or without
+    /// JavaScript, and keeps where the answer sends the browser.
     ///
-    /// The forms (#9) add the form's fields here, and Ajax (#10) the `Bails-Ajax` header, with an answer that
-    /// updates the current page instead of replacing it.
+    /// The forms (#9) add the form's fields here.
     async fn post_event(&mut self, url: String, fields: Vec<(String, String)>) {
         let form = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(fields)
             .finish();
-        self.navigate(Method::POST, url, Some(form)).await;
+        self.ajax = None;
+        if !self.javascript {
+            self.navigate(Method::POST, url, Some(form)).await;
+            return;
+        }
+        let (status, headers, body) = self.send(&Method::POST, &url, Some(form), true).await;
+        let answer = Answer {
+            url: url.clone(),
+            status,
+            headers,
+            body: String::from_utf8_lossy(&body).into_owned(),
+        };
+        let is_json = answer
+            .headers
+            .get(CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+        if answer.status != StatusCode::OK || !is_json {
+            self.current = Some(answer);
+            return;
+        }
+        let ajax: AjaxResponse = serde_json::from_str(&answer.body).unwrap_or_else(|error| {
+            panic!(
+                "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
+                answer.body
+            )
+        });
+        if ajax.version != PROTOCOL_VERSION {
+            panic!(
+                "the answer to `{url}` is of version {} of the Ajax protocol, not {PROTOCOL_VERSION}",
+                ajax.version
+            );
+        }
+        let page = self.current().url.clone();
+        if let Some(location) = &ajax.redirect {
+            self.navigate(Method::GET, resolve(&page, location), None).await;
+        } else if ajax.reload {
+            self.navigate(Method::GET, page, None).await;
+        } else {
+            self.apply(&ajax);
+        }
+        self.ajax = Some(ajax);
+    }
+
+    /// Applies an Ajax answer that updates the current page, as the client does: the state token and the URL, then
+    /// the updates, each in place of the element with its id; an id that is not on the page is skipped.
+    fn apply(&mut self, ajax: &AjaxResponse) {
+        let page = self.current.as_mut().expect("an event goes from a current page");
+        if let Some(state) = &ajax.state
+            && let Some(at) = markup::meta(&page.body, STATE_FIELD)
+        {
+            let meta = format!("<meta name=\"{STATE_FIELD}\" content=\"{}\">", markup::escape(state));
+            page.body.replace_range(at, &meta);
+        }
+        if let Some(url) = &ajax.url {
+            page.url = resolve(&page.url, url);
+        }
+        for update in &ajax.updates {
+            if let Some(at) = markup::element(&page.body, &update.id) {
+                page.body.replace_range(at, &update.html);
+            }
+        }
     }
 
     /// Sends a request and follows its redirects; where it arrives becomes the current page.
     async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<String>) {
         for _ in 0..=MAX_REDIRECTS {
-            let (status, headers, body) = self.send(&method, &url, form.clone()).await;
+            let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
             let answer = Answer {
                 url: url.clone(),
                 status,
@@ -587,12 +762,21 @@ impl Tester {
     }
 
     /// Sends one request through the application, with the cookies, and keeps the cookies of its answer: its status,
-    /// headers and body.
-    async fn send(&mut self, method: &Method, url: &str, form: Option<String>) -> (StatusCode, HeaderMap, Vec<u8>) {
+    /// headers and body. An `ajax` request has the `Bails-Ajax` header.
+    async fn send(
+        &mut self,
+        method: &Method,
+        url: &str,
+        form: Option<String>,
+        ajax: bool,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
         let mut request = Request::builder()
             .method(method.clone())
             .uri(url)
             .header(HOST, HOST_NAME);
+        if ajax {
+            request = request.header(AJAX_HEADER, "1");
+        }
         for (name, value) in &self.headers {
             request = request.header(name, value);
         }
@@ -660,6 +844,11 @@ impl Tester {
             self.cookies.push((name.to_owned(), value.to_owned()));
         }
     }
+}
+
+/// The ids of the elements an Ajax answer updates.
+fn updated(answer: &AjaxResponse) -> Vec<&str> {
+    answer.updates.iter().map(|update| update.id.as_str()).collect()
 }
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the

@@ -8,8 +8,9 @@ use bytes::Bytes;
 use http::{Response, StatusCode};
 
 use super::routes::{EVENT_PARAM, Route, STATE_PARAM, with_param};
-use super::{Exchange, Inner, html_response, security};
-use crate::ajax::{STATE_FIELD, TOKEN_FIELD, client_url};
+use super::updates::{Rendering, Wanted};
+use super::{Exchange, Inner, html_response, json_response, security};
+use crate::ajax::{AjaxResponse, STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::{
     Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
     InstanceId, Loaded, Markup, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
@@ -40,8 +41,11 @@ pub(crate) trait PageHandler: Send + Sync {
 
     /// An event for the component at `target`: its data is loaded, its handler reads it and changes the state, which
     /// is stored as the next version, and the browser goes to the new version's URL, or to where the handler sent it.
-    /// The data is dropped: the request that shows the new version loads it again for the changed state. An Ajax
-    /// answer (#10) loads it again here, before it renders.
+    /// The data is dropped: the request that shows the new version loads it again for the changed state.
+    ///
+    /// An Ajax event whose handler keeps the page (#10) is answered with the new version's state and URL and the
+    /// components the handler added, rendered from the changed state with its data loaded again here, before anything
+    /// renders.
     fn event<'a>(
         &'a self,
         app: &'a Inner,
@@ -119,6 +123,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &exchange.parts,
                 &app.routes,
                 target.clone(),
+                event.params(),
                 exchange.ajax,
                 &app.texts,
                 exchange.language.clone(),
@@ -134,19 +139,41 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .await?;
             let redirect = cx.take_redirect();
+            let requested = cx.take_requested().filter(|_| exchange.ajax);
             drop(cx);
             drop(root);
 
             if let Some(url) = redirect {
                 return app.redirect(exchange, &url);
             }
+            let wanted = requested.map(Wanted::read).transpose()?.flatten();
             let key = StateKey {
                 session: exchange.session.clone(),
                 instance: stored.key.instance,
                 version: stored.key.version.wrapping_add(1),
             };
             let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
-            app.redirect(exchange, &with_param(&exchange.base, STATE_PARAM, token.as_str()))
+            let url = with_param(&exchange.base, STATE_PARAM, token.as_str());
+            let Some(wanted) = wanted else {
+                return app.redirect(exchange, &url);
+            };
+
+            let page = load::<P>(page.state, &PageContext::new(&exchange.parts)).await?;
+            let root = P::build(&page);
+            let urls = PageUrls { base: &exchange.base };
+            let rendering = Rendering {
+                mode: app.mode,
+                urls: &urls,
+                routes: &app.routes,
+                texts: &app.texts,
+                language: &exchange.language,
+            };
+            let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            Ok(json_response(&AjaxResponse {
+                state: Some(token.as_str().to_owned()),
+                url: Some(url),
+                ..answer
+            }))
         })
     }
 }

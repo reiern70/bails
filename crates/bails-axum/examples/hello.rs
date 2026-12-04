@@ -8,11 +8,13 @@
 //! `/cards/Ana?times=3`. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=0.0.0.0:3000` to open it from another
 //! machine.
 //!
-//! Links that change a page's state work through the JavaScript client (#18); forms need #9. The counter and guestbook
-//! examples of #12 come with them.
+//! The link "Once more" greets once more by Ajax (#10): the JavaScript client (#18) sends the click, and the answer
+//! updates the greeting alone. Forms need #9. The counter and guestbook examples of #12 come with them.
 
 use axum::Router;
-use bails::{Answer, App, Component, Label, Mode, Page, PageContext, Resource, ResourceContext, Result, template};
+use bails::{
+    Answer, App, Component, Label, Link, Mode, Page, PageContext, Resource, ResourceContext, Result, template,
+};
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
 
@@ -73,6 +75,10 @@ impl Page for Hello {
 fn view() -> Box<dyn Component<Greeting>> {
     Box::new(HelloView {
         greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
+        more: Link::new(|greeting: &mut Greeting, cx| {
+            greeting.times = (greeting.times + 1).min(10);
+            cx.add("greeting");
+        }),
     })
 }
 

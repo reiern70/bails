@@ -1,6 +1,7 @@
 //! Per-request data (#29): a page that keeps only an id in its state and shows the customer it loads from a database
 //! for each request; changes in the database shown on reload; a stored state that does not grow with the data; an
-//! event handler that reads the data; and "not found" when the data is gone. Driven with the tester (#8).
+//! event handler that reads the data; an Ajax answer that shows the data loaded again for the changed state (#10); and
+//! "not found" when the data is gone. Driven with the tester (#8).
 
 mod common;
 
@@ -112,33 +113,65 @@ impl DataPage for CustomerPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        Box::new(SeenView {
-            name: Label::new(|page: &View| page.data().name.clone()),
-            unseen: Label::new(|page: &View| page.data().orders.len().saturating_sub(page.seen)),
-            total: Label::new(|page: &View| page.data().orders.len()),
-            seen: Label::new(InState(lens!(Shown => seen))),
-            orders: ListView::new(
-                |page: &View| page.data().orders.iter().map(|order| order.id).collect::<Vec<_>>(),
-                |id: u32| seen_view::Orders {
-                    product: Label::new(move |page: &View| {
-                        let order = page.data().orders.iter().find(|order| order.id == id);
-                        order.map(|order| order.product.clone()).unwrap_or_default()
-                    }),
-                },
-            ),
-            notes: InState(
-                Container::new(seen_view::Notes {
-                    note: Label::new(lens!(Shown => note?)),
-                    clear: Link::new(|shown: &mut Shown, _| shown.note = None),
-                })
-                .visible_when(|shown: &Shown| shown.note.is_some()),
-            ),
-            mark: Link::new(|page: &mut View, _| {
-                page.seen = page.data().orders.len();
-                page.note = Some(format!("{} seen", page.data().name));
-            }),
-        })
+        view(Link::new(|page: &mut View, _| {
+            page.seen = page.data().orders.len();
+            page.note = Some(format!("{} seen", page.data().name));
+        }))
     }
+}
+
+/// The same page, whose link goes on to the next customer by Ajax (#10).
+struct BrowsePage;
+
+impl DataPage for BrowsePage {
+    type Params = CustomerId;
+    type State = Shown;
+    type Data = Customer;
+
+    async fn init(params: CustomerId, cx: &PageContext<'_>) -> Result<Shown> {
+        CustomerPage::init(params, cx).await
+    }
+
+    async fn load(state: &Shown, cx: &PageContext<'_>) -> Result<Customer> {
+        CustomerPage::load(state, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(Link::new(|page: &mut View, cx| {
+            page.note = Some(format!("Left {}", page.data().name));
+            page.id += 1;
+            for path in ["name", "unseen", "total", "seen"] {
+                cx.add(path);
+            }
+        }))
+    }
+}
+
+/// The customer's page, with `mark` as its link.
+fn view(mark: impl Component<View> + 'static) -> Box<dyn Component<View>> {
+    Box::new(SeenView {
+        name: Label::new(|page: &View| page.data().name.clone()),
+        unseen: Label::new(|page: &View| page.data().orders.len().saturating_sub(page.seen)),
+        total: Label::new(|page: &View| page.data().orders.len()),
+        seen: Label::new(InState(lens!(Shown => seen))),
+        orders: ListView::new(
+            |page: &View| page.data().orders.iter().map(|order| order.id).collect::<Vec<_>>(),
+            |id: u32| seen_view::Orders {
+                product: Label::new(move |page: &View| {
+                    let order = page.data().orders.iter().find(|order| order.id == id);
+                    order.map(|order| order.product.clone()).unwrap_or_default()
+                }),
+            },
+        ),
+        notes: InState(
+            Container::new(seen_view::Notes {
+                note: Label::new(lens!(Shown => note?)),
+                clear: Link::new(|shown: &mut Shown, _| shown.note = None),
+            })
+            .visible_when(|shown: &Shown| shown.note.is_some()),
+        ),
+        mark,
+    })
 }
 
 // A store that keeps what it is given, as a `MemoryStore` does, and the size of each state.
@@ -275,6 +308,39 @@ async fn an_event_handler_reads_the_data_and_changes_the_state() {
 
     tester.click("notes:clear").await;
     tester.assert_invisible("notes").assert_text("seen", "3");
+}
+
+#[tokio::test]
+async fn an_ajax_answer_shows_the_data_loaded_again_for_the_changed_state() {
+    let db = Db::default();
+    db.put(42, "Ana Gómez", 3);
+    db.put(43, "Luis Pérez", 1);
+    let app = App::builder()
+        .mount::<BrowsePage>("/browse/{id}")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app).with_extension(db.clone());
+    tester.start::<BrowsePage>(customer(42)).await;
+    tester.assert_text("name", "Ana Gómez").assert_text("total", "3");
+    let reads = db.reads();
+
+    tester.click("mark").await;
+
+    tester
+        .assert_updated("name")
+        .assert_updated("total")
+        .assert_text("name", "Luis Pérez")
+        .assert_text("total", "1")
+        .assert_text("unseen", "1");
+    assert_eq!(
+        db.reads() - reads,
+        2,
+        "once for the handler, which reads Ana, and once for the answer, which shows Luis"
+    );
+    tester.reload().await;
+    tester
+        .assert_text("name", "Luis Pérez")
+        .assert_text("notes:note", "Left Ana Gómez");
 }
 
 #[tokio::test]
