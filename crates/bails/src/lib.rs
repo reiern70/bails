@@ -9,7 +9,7 @@
 //!   [`ComponentExt`] for visibility and attribute behaviors (#3).
 //! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
-//! - [`model`]: the [`Model`] and [`Lens`] traits (#4).
+//! - [`model`]: the [`Model`] and [`Lens`] traits, the [`lens!`] macro and [`Keyed`] list items (#4).
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
 //! - [`page`]: the [`Page`] trait (#5, #6).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
@@ -49,7 +49,7 @@ pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, 
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use html::{HtmlWriter, TrustedHtml};
-pub use model::{Constant, Lens, Model};
+pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{Page, PageContext};
 pub use path::{ComponentPath, PathError};
 pub use state::{

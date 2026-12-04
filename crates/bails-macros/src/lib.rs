@@ -3,6 +3,7 @@
 
 mod expand;
 mod html;
+mod lens;
 mod template;
 
 use proc_macro::TokenStream;
@@ -42,13 +43,18 @@ pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Builds a lens from a path into the state, checked by the compiler (#4): `lens!(State => customer.name)`.
+/// Builds a lens from a path into the state, checked by the compiler (#4).
 ///
-/// Not written yet: using it is a compile error that names its issue.
+/// ```ignore
+/// lens!(Order => customer.name)                  // a field of a field; `.0` for a tuple's
+/// lens!(Order => customer.address?.street)       // through an `Option`: not there while it is `None`
+/// lens!(Order => lines[key].quantity)            // the item of a list whose `Keyed::key` is `key`
+/// ```
+///
+/// It gives a `bails::model::FnLens`. The keys between brackets are evaluated once, where the macro is, and kept by
+/// the lens, so a row of a `ListView` can build its lenses from its key.
 #[proc_macro]
 pub fn lens(input: TokenStream) -> TokenStream {
-    let _ = input;
-    "::core::compile_error!(\"lens! is not written yet (#4)\")"
-        .parse()
-        .expect("the error is valid Rust")
+    let input = syn::parse_macro_input!(input as lens::LensInput);
+    lens::expand(&input).into()
 }
