@@ -1,27 +1,54 @@
 //! The compile-time macros of Bails: HTML templates (#2) and lenses (#4). Use them through the `bails` crate, which
 //! re-exports them.
-//!
-//! Both are placeholders until their issues write them: using one is a compile error that names the issue.
+
+mod expand;
+mod html;
+mod template;
 
 use proc_macro::TokenStream;
 
-/// Reads an HTML template at compile time and generates a typed markup struct with one field per `bails:id` (#2):
-/// `#[template("counter.html")]`.
+/// Reads an HTML template at compile time and turns a unit struct into one with a field per `bails:id`.
+///
+/// ```ignore
+/// #[template("counter.html")]
+/// pub struct Counter;
+/// ```
+///
+/// With `counter.html` next to the source file (or, failing that, at the crate's root):
+///
+/// ```html
+/// <p>Clicked <span bails:id="count">0</span> times.</p>
+/// <form bails:id="form"><input bails:id="name"><button bails:id="save">Save</button></form>
+/// ```
+///
+/// the macro writes `pub struct Counter<Count, Form> { pub count: Count, pub form: Form }`, which renders the template
+/// as a component (a page's root, or a panel inside another template). An element with nested ids gets a struct of
+/// its own in a module named after the template's struct, here `counter::Form<Name, Save>`, and the component at
+/// that id must hold it as its children: `form: Container::new(counter::Form { name: …, save: … })`.
+///
+/// So a missing component is a missing field, a component for an id the template lacks has no field to go into, and
+/// a component that would not render the nested ids does not compile.
+///
+/// The template is plain HTML, stricter than browsers ask: every element but the void ones (`<input>`, `<br>`) is
+/// closed explicitly and in order. `bails:id`s start with a letter and hold ASCII letters, digits, `_` and `-`; they are
+/// unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its
+/// own. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make the file
+/// previewable in a browser. Errors name the template's line and column. Editing the template rebuilds the crate.
 #[proc_macro_attribute]
-pub fn template(args: TokenStream, item: TokenStream) -> TokenStream {
-    let _ = (args, item);
-    not_written_yet("#[template]", 2, ";")
+pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
+    let source_file = proc_macro::Span::call_site().local_file();
+    expand::template(attribute.into(), item.into(), source_file)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
 }
 
 /// Builds a lens from a path into the state, checked by the compiler (#4): `lens!(State => customer.name)`.
+///
+/// Not written yet: using it is a compile error that names its issue.
 #[proc_macro]
 pub fn lens(input: TokenStream) -> TokenStream {
     let _ = input;
-    not_written_yet("lens!", 4, "")
-}
-
-fn not_written_yet(name: &str, issue: u32, end: &str) -> TokenStream {
-    format!("::core::compile_error!(\"{name} is not written yet (#{issue})\"){end}")
+    "::core::compile_error!(\"lens! is not written yet (#4)\")"
         .parse()
         .expect("the error is valid Rust")
 }

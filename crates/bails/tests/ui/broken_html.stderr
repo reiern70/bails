@@ -1,0 +1,5 @@
+error: broken_html.html:3:1: </div> closes <p> of line 2, column 3: close it first
+ --> tests/ui/broken_html.rs:1:19
+  |
+1 | #[bails::template("broken_html.html")]
+  |                   ^^^^^^^^^^^^^^^^^^

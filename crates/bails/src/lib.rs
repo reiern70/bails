@@ -6,6 +6,9 @@
 //! parameters) are already complete.
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
+//! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
+//! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], and
+//!   [`ComponentExt`] for visibility and attribute behaviors (#3).
 //! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
 //! - [`model`]: the [`Model`] and [`Lens`] traits (#4).
@@ -22,13 +25,18 @@ pub mod ajax;
 pub mod app;
 pub mod body;
 pub mod component;
+pub mod components;
 pub mod error;
 pub mod event;
 pub mod html;
+pub mod markup;
 pub mod model;
 pub mod page;
 pub mod path;
 pub mod state;
+
+// The code the macros write names `::bails`, which inside this crate is the crate itself.
+extern crate self as bails;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -37,7 +45,8 @@ pub use ajax::AjaxResponse;
 pub use app::{App, AppBuilder};
 pub use bails_macros::{lens, template};
 pub use body::Body;
-pub use component::{Child, Component, EventUrls, Markup, RenderContext};
+pub use component::{Child, Children, Component, EventUrls, Markup, RenderContext, Template, WithChildren};
+pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, TrustedLabel};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use html::{HtmlWriter, TrustedHtml};

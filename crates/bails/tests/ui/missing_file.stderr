@@ -1,0 +1,5 @@
+error: cannot find the template; looked for $DIR/tests/ui/nowhere.html and $WORKSPACE/target/tests/trybuild/bails/nowhere.html
+ --> tests/ui/missing_file.rs:1:19
+  |
+1 | #[bails::template("nowhere.html")]
+  |                   ^^^^^^^^^^^^^^

@@ -1,0 +1,486 @@
+//! A small HTML parser for templates.
+//!
+//! It reads tags, attributes, text, comments, doctypes, CDATA, void elements and the raw text of `<script>`, `<style>`,
+//! `<textarea>` and `<title>`, keeping the byte offsets of everything so the template's static chunks can be copied as
+//! they were written. It is stricter than a browser: every element but the void ones must be closed explicitly and
+//! in order, since the template macro must know where each element ends.
+
+/// A parse error at a byte offset of the source.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Error {
+    pub offset: usize,
+    pub message: String,
+}
+
+impl Error {
+    fn at(offset: usize, message: impl Into<String>) -> Self {
+        Self {
+            offset,
+            message: message.into(),
+        }
+    }
+}
+
+/// A node of the parsed tree.
+#[derive(Debug)]
+pub enum Node {
+    /// Text, comments, doctypes, CDATA: `source[start..end]`.
+    Text {
+        start: usize,
+        end: usize,
+    },
+    Element(Element),
+}
+
+/// An element, with the spans of its tags.
+#[derive(Debug)]
+pub struct Element {
+    /// The name as written.
+    pub name: String,
+    /// The offset of the `<` of the start tag.
+    pub start: usize,
+    /// The offset just after the `>` of the start tag.
+    pub start_tag_end: usize,
+    pub attributes: Vec<Attribute>,
+    /// Written `<x/>`.
+    pub self_closing: bool,
+    pub void: bool,
+    pub children: Vec<Node>,
+    /// The span of the end tag, `</x>`; `None` for void and self-closing elements.
+    pub end_tag: Option<(usize, usize)>,
+}
+
+/// An attribute, as written.
+#[derive(Debug)]
+pub struct Attribute {
+    pub name: String,
+    /// The value between the quotes, or unquoted; `None` for an attribute without a value.
+    pub value: Option<String>,
+    /// Whether the value was written between single quotes.
+    pub single_quoted: bool,
+    pub offset: usize,
+}
+
+impl Element {
+    /// Whether the element is named `name`, compared without case.
+    pub fn is(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+    }
+}
+
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+];
+const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title"];
+
+fn is_one_of(name: &str, names: &[&str]) -> bool {
+    names.iter().any(|n| n.eq_ignore_ascii_case(name))
+}
+
+/// The line and column, from 1, of a byte offset.
+pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
+    let before = &source[..offset.min(source.len())];
+    let line = before.matches('\n').count() + 1;
+    let column = before
+        .rfind('\n')
+        .map_or(before, |at| &before[at + 1..])
+        .chars()
+        .count()
+        + 1;
+    (line, column)
+}
+
+/// Parses a template into its top-level nodes.
+pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
+    Parser {
+        source,
+        bytes: source.as_bytes(),
+        pos: 0,
+        text_start: 0,
+        stack: Vec::new(),
+        roots: Vec::new(),
+    }
+    .run()
+}
+
+struct Parser<'s> {
+    source: &'s str,
+    bytes: &'s [u8],
+    pos: usize,
+    text_start: usize,
+    stack: Vec<Element>,
+    roots: Vec<Node>,
+}
+
+impl Parser<'_> {
+    fn run(mut self) -> Result<Vec<Node>, Error> {
+        while let Some(at) = self.source[self.pos..].find('<').map(|at| self.pos + at) {
+            self.pos = at;
+            let rest = &self.source[at..];
+            if rest.starts_with("<!--") {
+                self.pos = self.skip_past(at + 4, "-->", at, "the comment is never closed: no `-->`")?;
+            } else if rest.starts_with("<![CDATA[") {
+                self.pos = self.skip_past(at + 9, "]]>", at, "the CDATA section is never closed: no `]]>`")?;
+            } else if rest.starts_with("<!") || rest.starts_with("<?") {
+                self.pos = self.skip_past(at + 2, ">", at, "the declaration is never closed: no `>`")?;
+            } else if rest.starts_with("</") {
+                self.end_tag(at)?;
+            } else if self.bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic) {
+                self.start_tag(at)?;
+            } else {
+                // A `<` that starts no tag is text, as in `a < b`.
+                self.pos = at + 1;
+            }
+        }
+        self.pos = self.source.len();
+        self.flush_text(self.source.len());
+        if let Some(open) = self.stack.pop() {
+            return Err(Error::at(open.start, format!("<{}> is never closed", open.name)));
+        }
+        Ok(self.roots)
+    }
+
+    fn skip_past(&self, from: usize, end: &str, start: usize, message: &str) -> Result<usize, Error> {
+        self.source[from..]
+            .find(end)
+            .map(|at| from + at + end.len())
+            .ok_or_else(|| Error::at(start, message))
+    }
+
+    fn flush_text(&mut self, end: usize) {
+        if self.text_start < end {
+            let text = Node::Text {
+                start: self.text_start,
+                end,
+            };
+            self.add(text);
+        }
+        self.text_start = end;
+    }
+
+    fn add(&mut self, node: Node) {
+        match self.stack.last_mut() {
+            Some(parent) => parent.children.push(node),
+            None => self.roots.push(node),
+        }
+    }
+
+    fn name_end(&self, from: usize) -> usize {
+        self.source[from..]
+            .find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>' || c == '<')
+            .map_or(self.source.len(), |at| from + at)
+    }
+
+    fn skip_whitespace(&mut self) {
+        while self.bytes.get(self.pos).is_some_and(u8::is_ascii_whitespace) {
+            self.pos += 1;
+        }
+    }
+
+    fn end_tag(&mut self, at: usize) -> Result<(), Error> {
+        let name_start = at + 2;
+        let name_end = self.name_end(name_start);
+        let name = &self.source[name_start..name_end];
+        if name.is_empty() {
+            return Err(Error::at(at, "an end tag without a name"));
+        }
+        self.pos = name_end;
+        self.skip_whitespace();
+        if self.bytes.get(self.pos) != Some(&b'>') {
+            return Err(Error::at(at, format!("the end tag </{name}> is not closed with `>`")));
+        }
+        self.pos += 1;
+        self.flush_text(at);
+        let Some(mut open) = self.stack.pop() else {
+            return Err(Error::at(at, format!("</{name}> closes no element")));
+        };
+        if !open.is(name) {
+            let (line, column) = line_column(self.source, open.start);
+            return Err(Error::at(
+                at,
+                format!(
+                    "</{name}> closes <{}> of line {line}, column {column}: close it first",
+                    open.name
+                ),
+            ));
+        }
+        open.end_tag = Some((at, self.pos));
+        self.text_start = self.pos;
+        self.add(Node::Element(open));
+        Ok(())
+    }
+
+    fn start_tag(&mut self, at: usize) -> Result<(), Error> {
+        let name_end = self.name_end(at + 1);
+        let name = self.source[at + 1..name_end].to_owned();
+        self.pos = name_end;
+        let mut attributes: Vec<Attribute> = Vec::new();
+        let self_closing = loop {
+            self.skip_whitespace();
+            match self.bytes.get(self.pos) {
+                None | Some(b'<') => {
+                    return Err(Error::at(at, format!("the start tag <{name}> is not closed with `>`")));
+                }
+                Some(b'>') => {
+                    self.pos += 1;
+                    break false;
+                }
+                Some(b'/') if self.bytes.get(self.pos + 1) == Some(&b'>') => {
+                    self.pos += 2;
+                    break true;
+                }
+                Some(b'/') => return Err(Error::at(self.pos, format!("a stray `/` in the start tag <{name}>"))),
+                Some(_) => {
+                    let attribute = self.attribute(&name)?;
+                    if attributes.iter().any(|a| a.name.eq_ignore_ascii_case(&attribute.name)) {
+                        return Err(Error::at(
+                            attribute.offset,
+                            format!("the attribute `{}` appears twice in <{name}>", attribute.name),
+                        ));
+                    }
+                    attributes.push(attribute);
+                }
+            }
+        };
+        self.flush_text(at);
+        let void = is_one_of(&name, VOID);
+        let mut element = Element {
+            name,
+            start: at,
+            start_tag_end: self.pos,
+            attributes,
+            self_closing,
+            void,
+            children: Vec::new(),
+            end_tag: None,
+        };
+        self.text_start = self.pos;
+        if void || self_closing {
+            self.add(Node::Element(element));
+        } else if is_one_of(&element.name, RAW_TEXT) {
+            let content_start = self.pos;
+            let end = self
+                .raw_text_end(content_start, &element.name)
+                .ok_or_else(|| Error::at(at, format!("<{}> is never closed", element.name)))?;
+            if content_start < end {
+                element.children.push(Node::Text {
+                    start: content_start,
+                    end,
+                });
+            }
+            self.text_start = end;
+            self.pos = end;
+            self.stack.push(element);
+            self.end_tag(end)?;
+        } else {
+            self.stack.push(element);
+        }
+        Ok(())
+    }
+
+    /// Where the end tag of a raw-text element starts: the first `</name` followed by whitespace, `/` or `>`.
+    fn raw_text_end(&self, from: usize, name: &str) -> Option<usize> {
+        let lower = self.source[from..].to_ascii_lowercase();
+        let needle = format!("</{}", name.to_ascii_lowercase());
+        let mut search = 0;
+        while let Some(at) = lower[search..].find(&needle).map(|at| search + at) {
+            let after = lower.as_bytes().get(at + needle.len());
+            if after.is_none_or(|b| b.is_ascii_whitespace() || *b == b'/' || *b == b'>') {
+                return Some(from + at);
+            }
+            search = at + 1;
+        }
+        None
+    }
+
+    fn attribute(&mut self, tag: &str) -> Result<Attribute, Error> {
+        let offset = self.pos;
+        let name_end = self.source[offset..]
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/' | '<' | '"' | '\''))
+            .map_or(self.source.len(), |at| offset + at);
+        if name_end == offset {
+            let c = self.source[offset..].chars().next().unwrap_or(' ');
+            return Err(Error::at(
+                offset,
+                format!("an unexpected `{c}` in the start tag <{tag}>"),
+            ));
+        }
+        let name = self.source[offset..name_end].to_owned();
+        self.pos = name_end;
+        self.skip_whitespace();
+        if self.bytes.get(self.pos) != Some(&b'=') {
+            return Ok(Attribute {
+                name,
+                value: None,
+                single_quoted: false,
+                offset,
+            });
+        }
+        self.pos += 1;
+        self.skip_whitespace();
+        let (value, single_quoted) = match self.bytes.get(self.pos) {
+            Some(quote @ (b'"' | b'\'')) => {
+                let quote = *quote as char;
+                let value_start = self.pos + 1;
+                let value_end = self.source[value_start..]
+                    .find(quote)
+                    .map(|at| value_start + at)
+                    .ok_or_else(|| {
+                        Error::at(
+                            offset,
+                            format!("the value of `{name}` in <{tag}> is never closed with {quote}"),
+                        )
+                    })?;
+                self.pos = value_end + 1;
+                (self.source[value_start..value_end].to_owned(), quote == '\'')
+            }
+            _ => {
+                let value_start = self.pos;
+                let value_end = self.source[value_start..]
+                    .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                    .map_or(self.source.len(), |at| value_start + at);
+                if value_end == value_start {
+                    return Err(Error::at(
+                        offset,
+                        format!("the attribute `{name}` in <{tag}> has `=` but no value"),
+                    ));
+                }
+                self.pos = value_end;
+                (self.source[value_start..value_end].to_owned(), false)
+            }
+        };
+        Ok(Attribute {
+            name,
+            value: Some(value),
+            single_quoted,
+            offset,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn error(source: &str) -> (usize, usize, String) {
+        let error = parse(source).expect_err("the source should be refused");
+        let (line, column) = line_column(source, error.offset);
+        (line, column, error.message)
+    }
+
+    fn element(nodes: &[Node], index: usize) -> &Element {
+        match &nodes[index] {
+            Node::Element(element) => element,
+            Node::Text { .. } => panic!("node {index} is text"),
+        }
+    }
+
+    #[test]
+    fn elements_attributes_and_text_are_read_with_their_spans() {
+        let source = r#"<p class="a" hidden data-x='1 "2"' n=3>Hi <b>there</b></p>"#;
+        let nodes = parse(source).unwrap();
+
+        assert_eq!(nodes.len(), 1);
+        let p = element(&nodes, 0);
+        assert_eq!(p.name, "p");
+        let attributes: Vec<_> = p
+            .attributes
+            .iter()
+            .map(|a| (a.name.as_str(), a.value.as_deref()))
+            .collect();
+        assert_eq!(
+            attributes,
+            [
+                ("class", Some("a")),
+                ("hidden", None),
+                ("data-x", Some("1 \"2\"")),
+                ("n", Some("3"))
+            ]
+        );
+        assert!(p.attributes[2].single_quoted);
+        assert_eq!(
+            &source[p.start..p.start_tag_end],
+            r#"<p class="a" hidden data-x='1 "2"' n=3>"#
+        );
+        let (end_start, end_end) = p.end_tag.unwrap();
+        assert_eq!(&source[end_start..end_end], "</p>");
+        assert_eq!(p.children.len(), 2);
+        assert_eq!(element(&p.children, 1).name, "b");
+    }
+
+    #[test]
+    fn void_and_self_closing_elements_need_no_end_tag() {
+        let nodes = parse(r#"<div><input name="a"><br/><svg><path d="M0"/></svg></div>"#).unwrap();
+        let div = element(&nodes, 0);
+
+        assert!(element(&div.children, 0).void);
+        assert!(element(&div.children, 1).self_closing);
+        let svg = element(&div.children, 2);
+        assert!(element(&svg.children, 0).self_closing);
+    }
+
+    #[test]
+    fn comments_doctypes_cdata_and_raw_text_hide_tags() {
+        let source = "<!DOCTYPE html><!-- <b> --><script>if (a < b && c > d) { x = '</div>'; }</script>\
+                      <style>p > b {}</style><textarea><b></textarea><![CDATA[<i>]]> a < b";
+        let nodes = parse(source).unwrap();
+
+        let names: Vec<_> = nodes
+            .iter()
+            .filter_map(|node| match node {
+                Node::Element(element) => Some(element.name.as_str()),
+                Node::Text { .. } => None,
+            })
+            .collect();
+        assert_eq!(names, ["script", "style", "textarea"]);
+    }
+
+    #[test]
+    fn tag_names_match_without_case() {
+        assert!(parse("<DIV><Span>x</SPAN></div>").is_ok());
+    }
+
+    #[test]
+    fn an_unclosed_element_is_refused_where_it_opens() {
+        assert_eq!(
+            error("<div>\n  <p>text\n</div>").2,
+            "</div> closes <p> of line 2, column 3: close it first"
+        );
+        assert_eq!(
+            error("<div>\n  <p>text</p>"),
+            (1, 1, "<div> is never closed".to_owned())
+        );
+    }
+
+    #[test]
+    fn an_end_tag_without_a_start_tag_is_refused() {
+        assert_eq!(error("<p></p>\n</div>"), (2, 1, "</div> closes no element".to_owned()));
+    }
+
+    #[test]
+    fn broken_tags_are_refused() {
+        assert_eq!(
+            error("<p class=\"a>text</p>").2,
+            "the value of `class` in <p> is never closed with \""
+        );
+        assert_eq!(
+            error("<p class=>x</p>").2,
+            "the attribute `class` in <p> has `=` but no value"
+        );
+        assert_eq!(
+            error("<p class=\"a\" class=\"b\">x</p>").2,
+            "the attribute `class` appears twice in <p>"
+        );
+        assert_eq!(error("<p\n<b>").2, "the start tag <p> is not closed with `>`");
+        assert_eq!(error("<!-- open").2, "the comment is never closed: no `-->`");
+        assert_eq!(error("<script>x").2, "<script> is never closed");
+        assert_eq!(error("</>").2, "an end tag without a name");
+    }
+
+    #[test]
+    fn lines_and_columns_count_from_one() {
+        assert_eq!(line_column("ab\ncd", 0), (1, 1));
+        assert_eq!(line_column("ab\ncd", 4), (2, 2));
+        assert_eq!(line_column("ñb\ncd", 2), (1, 2));
+    }
+}

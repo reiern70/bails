@@ -9,10 +9,15 @@
 //! Each component renders into the [`Markup`] of its `bails:id` in a template: its element, as the template wrote it,
 //! and what the element holds. So a component can also be rendered alone, for an Ajax update (#10): the walk that
 //! finds it by path ([`Component::child`]) also finds its markup.
-#![allow(unused_variables)] // Stubs of #1: #2 and #3 fill in the bodies.
+//!
+//! Every component that writes an element of its own gives it an `id`: the template's, when it wrote one, else the
+//! [markup id](ComponentPath::markup_id) of its path. So Ajax can update any component.
 
-use std::marker::PhantomData;
+use std::borrow::Cow;
+use std::future::ready;
 
+pub use crate::markup::Markup;
+use crate::markup::{ElementKind, Node};
 use crate::{BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Mode, Result};
 
 /// A piece of a page that renders HTML and may answer events.
@@ -28,16 +33,24 @@ pub trait Component<S>: Send + Sync {
     /// Parents call it through [`RenderContext::render_child`], which keeps the path and skips invisible components.
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()>;
 
-    /// Whether the component is shown. An invisible component renders nothing (or a placeholder, when Ajax may show
-    /// it later), and neither it nor its children get events.
+    /// Whether the component is shown. An invisible component renders nothing (or a placeholder, see
+    /// [`placeholder`](Self::placeholder)), and neither it nor its children get events.
     fn is_visible(&self, state: &S) -> bool {
+        let _ = state;
         true
     }
 
     /// Whether the component takes events. A disabled component still renders, marked as disabled, but neither it
     /// nor its children get events.
     fn is_enabled(&self, state: &S) -> bool {
+        let _ = state;
         true
+    }
+
+    /// Whether the component, while invisible, renders a placeholder with its id, so an Ajax update can show it later
+    /// (#10).
+    fn placeholder(&self) -> bool {
+        false
     }
 
     /// The child with the given `bails:id` (or list key), with the markup it renders into, or `None` when there is
@@ -46,6 +59,7 @@ pub trait Component<S>: Send + Sync {
     /// A child may be built for the call, such as a list's row, so it comes by value or by reference. It does not
     /// borrow the state, so a handler can change the state while the child is held.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        let _ = (markup, state, id);
         None
     }
 
@@ -56,6 +70,7 @@ pub trait Component<S>: Send + Sync {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
+        let _ = (markup, state, visit);
         Ok(())
     }
 
@@ -70,12 +85,110 @@ pub trait Component<S>: Send + Sync {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let error = Error::new(
-            ErrorKind::NotFound,
-            format!("the component takes no `{}` events", event.name()),
-        );
-        Box::pin(std::future::ready(Err(error)))
+        let _ = (state, cx);
+        Box::pin(ready(Err(no_such_event(event))))
     }
+}
+
+pub(crate) fn no_such_event(event: &Event) -> Error {
+    Error::new(
+        ErrorKind::NotFound,
+        format!("the component takes no `{}` events", event.name()),
+    )
+}
+
+/// The components that fill the nested `bails:id`s of an element, found by id.
+///
+/// The `#[template]` macro (#2) writes a struct for each element with nested ids, with one field per id, and
+/// implements this trait for it. Components whose element holds others, such as [`Container`](crate::Container),
+/// take such a struct.
+pub trait Children<S>: Send + Sync {
+    /// The component for the nested `bails:id` `id`.
+    fn get(&self, id: &str) -> Option<&dyn Component<S>>;
+}
+
+/// No children, for elements without nested ids.
+impl<S> Children<S> for () {
+    fn get(&self, id: &str) -> Option<&dyn Component<S>> {
+        let _ = id;
+        None
+    }
+}
+
+/// A component whose element holds other components, and the type of the struct that holds them.
+///
+/// The code the `#[template]` macro writes asks for it where an element has nested ids, so a component that would
+/// not render them, such as a label, does not compile there.
+pub trait WithChildren {
+    /// The struct of the children, written by the `#[template]` macro.
+    type Children;
+}
+
+/// A struct written by the `#[template]` macro for a template file: it renders the template, filling its ids with its
+/// fields. Used as a component, it is a page's root or a panel: placed at an element of another template, it renders
+/// its template inside that element.
+pub trait Template {
+    /// The template.
+    fn markup() -> &'static Markup;
+}
+
+impl<S, T> Component<S> for T
+where
+    T: Template + Children<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if !markup.has_body() {
+            let name = markup.element().map_or("", |element| element.name());
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "a panel needs an element with a body, but <{name}> at {} has none",
+                    markup.location()
+                ),
+            ));
+        }
+        cx.open_tag(markup);
+        cx.render_body(T::markup(), self, state)?;
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(T::markup(), self, id)
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(T::markup(), self, visit)
+    }
+}
+
+/// The child `id` of `children`, with its markup among `markup`'s: [`Component::child`] for components that hold
+/// [`Children`].
+pub fn child_of<'a, S>(markup: &'a Markup, children: &'a dyn Children<S>, id: &str) -> Option<Child<'a, S>> {
+    let child_markup = markup.find(id)?;
+    children
+        .get(id)
+        .map(|component| Child::borrowed(component, child_markup))
+}
+
+/// Visits the children of `children` in the order of `markup`: [`Component::for_each_child`] for components that hold
+/// [`Children`].
+pub fn for_each_child_of<S>(
+    markup: &Markup,
+    children: &dyn Children<S>,
+    visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+) -> Result<()> {
+    for child_markup in markup.children() {
+        if let Some(component) = children.get(child_markup.id()) {
+            visit(child_markup.id(), Child::borrowed(component, child_markup))?;
+        }
+    }
+    Ok(())
 }
 
 /// A child component, with the markup it renders into; see [`Component::child`].
@@ -120,21 +233,6 @@ impl<'a, S> Child<'a, S> {
     }
 }
 
-/// The part of a template that belongs to one `bails:id`: its element, as the template wrote it, and what the
-/// element holds, static chunks and the markup of nested ids. The template macro (#2) writes it at compile time.
-#[derive(Debug)]
-pub struct Markup {
-    _todo: (),
-}
-
-impl Markup {
-    /// Markup with no element and nothing in it: what a page's root component gets, since it renders its own
-    /// template.
-    pub fn empty() -> &'static Markup {
-        todo!("#2")
-    }
-}
-
 /// Builds the URL that sends an event to a component. The request layer (#6) provides it, since the URLs are its
 /// business; tests of components can provide their own.
 pub trait EventUrls: Send + Sync {
@@ -148,38 +246,82 @@ pub trait EventUrls: Send + Sync {
 /// Later issues add what they need, each through a pull request of its own: feedback messages and raw input (#9),
 /// texts and the locale (#11).
 pub struct RenderContext<'r> {
-    _todo: PhantomData<&'r ()>,
+    path: ComponentPath,
+    mode: Mode,
+    urls: &'r dyn EventUrls,
+    out: HtmlWriter,
+    enabled: bool,
+    changes: Vec<AttributeChange>,
+}
+
+/// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
+struct AttributeChange {
+    name: Cow<'static, str>,
+    kind: ChangeKind,
+    /// A behavior's change, applied after the component's own, so it wins.
+    behavior: bool,
+}
+
+pub(crate) enum ChangeKind {
+    /// Set the value, escaped already; `None` writes the attribute without a value.
+    Set(Option<String>),
+    /// Append the value, escaped already, after a separator; set it if the attribute is not there.
+    Append(String, &'static str),
+    Remove,
 }
 
 impl<'r> RenderContext<'r> {
     /// A context that renders the component at `path`: the root for a whole page, or one component for an Ajax
     /// update (#10).
     pub fn new(path: ComponentPath, mode: Mode, urls: &'r dyn EventUrls) -> Self {
-        todo!("#3")
+        Self {
+            path,
+            mode,
+            urls,
+            out: HtmlWriter::new(),
+            enabled: true,
+            changes: Vec::new(),
+        }
     }
 
     /// The path of the component being rendered.
     pub fn path(&self) -> &ComponentPath {
-        todo!("#3")
+        &self.path
     }
 
     /// How the application runs: whether `bails:` attributes stay in the output.
     pub fn mode(&self) -> Mode {
-        todo!("#3")
+        self.mode
     }
 
     /// Where the HTML goes.
     pub fn out(&mut self) -> &mut HtmlWriter {
-        todo!("#3")
+        &mut self.out
     }
 
     /// The URL that sends `event` to the component being rendered.
     pub fn event_url(&self, event: &str) -> String {
-        todo!("#3")
+        self.urls.event_url(&self.path, event)
+    }
+
+    /// Whether the component being rendered and all its ancestors are enabled, so its events may be sent.
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The `id` the element of `markup` gets when the component being rendered writes it: the template's own, else
+    /// the markup id of the path. `None` when the markup writes no element.
+    pub fn markup_id(&self, markup: &Markup) -> Option<String> {
+        let element = markup.element().filter(|_| markup.has_tag())?;
+        Some(
+            element
+                .attribute("id")
+                .map_or_else(|| self.path.markup_id(), str::to_owned),
+        )
     }
 
     /// Renders the child `id` into its `markup`: goes down to its path, renders it if it is visible (or a placeholder,
-    /// when Ajax may show it later), and comes back up.
+    /// when it asks for one), and comes back up.
     pub fn render_child<S>(
         &mut self,
         id: &str,
@@ -187,11 +329,190 @@ impl<'r> RenderContext<'r> {
         markup: &Markup,
         state: &S,
     ) -> Result<()> {
-        todo!("#3")
+        self.path
+            .push(id)
+            .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
+        self.changes.clear();
+        let result = if component.is_visible(state) {
+            let enabled = self.enabled;
+            self.enabled = enabled && component.is_enabled(state);
+            let result = component.render(markup, state, self);
+            self.enabled = enabled;
+            result
+        } else {
+            if component.placeholder() {
+                self.write_placeholder(markup);
+            }
+            Ok(())
+        };
+        self.changes.clear();
+        self.path.pop();
+        result
+    }
+
+    /// Renders a body: its static chunks as they are, and each nested id with its component from `children`.
+    pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
+        for node in markup.body() {
+            match node {
+                Node::Text(text) => self.out.markup(text),
+                Node::Child(child) => {
+                    let component = children.get(child.id()).ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!("no component for bails:id `{}` at {}", child.id(), child.location()),
+                        )
+                    })?;
+                    self.render_child(child.id(), component, child, state)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Renders the element of `markup` with its body, the nested ids filled from `children`: what a component that
+    /// holds others renders.
+    pub fn render_element<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
+        self.open_tag(markup);
+        self.render_body(markup, children, state)?;
+        self.close_tag(markup);
+        Ok(())
+    }
+
+    /// Sets the attribute `name` of the next element opened, to `value`, escaped.
+    ///
+    /// These changes are the component's own; the behaviors added with [`ComponentExt`](crate::ComponentExt) apply
+    /// after them, so they win.
+    pub fn set_attribute(&mut self, name: impl Into<Cow<'static, str>>, value: &str) {
+        self.change(name.into(), ChangeKind::Set(Some(escape(value))), false);
+    }
+
+    /// Sets the attribute `name` of the next element opened, without a value: `disabled`.
+    pub fn set_flag(&mut self, name: impl Into<Cow<'static, str>>) {
+        self.change(name.into(), ChangeKind::Set(None), false);
+    }
+
+    /// Appends `value`, escaped, to the attribute `name` of the next element opened, after `separator`; sets it when
+    /// the element has no such attribute. For classes: `append_attribute("class", "active", " ")`.
+    pub fn append_attribute(&mut self, name: impl Into<Cow<'static, str>>, value: &str, separator: &'static str) {
+        self.change(name.into(), ChangeKind::Append(escape(value), separator), false);
+    }
+
+    /// Removes the attribute `name` from the next element opened.
+    pub fn remove_attribute(&mut self, name: impl Into<Cow<'static, str>>) {
+        self.change(name.into(), ChangeKind::Remove, false);
+    }
+
+    /// A change of a behavior, applied after the component's own. Values are escaped here.
+    pub(crate) fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind, behavior: bool) {
+        self.changes.push(AttributeChange { name, kind, behavior });
+    }
+
+    /// Escapes `text` for an attribute value.
+    pub(crate) fn escape(text: &str) -> String {
+        escape(text)
+    }
+
+    /// Writes the start tag of `markup`'s element, with the attribute changes asked for since the component started
+    /// rendering, and its `id`. Writes nothing for the root of a template or a `<bails:container>`.
+    ///
+    /// In [`Mode::Production`] the `bails:` attributes are left out; in [`Mode::Development`] they stay, and
+    /// `bails:path` is added.
+    pub fn open_tag(&mut self, markup: &Markup) {
+        let mut changes = std::mem::take(&mut self.changes);
+        changes.sort_by_key(|change| change.behavior);
+        let Some(element) = markup.element().filter(|_| markup.has_tag()) else {
+            return;
+        };
+        let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> = element
+            .attributes()
+            .iter()
+            .filter(|attribute| self.mode == Mode::Development || !is_bails(attribute.name()))
+            .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed)))
+            .collect();
+        for change in changes {
+            let at = attributes
+                .iter()
+                .position(|(name, _)| name.eq_ignore_ascii_case(&change.name));
+            match (change.kind, at) {
+                (ChangeKind::Set(value), Some(at)) => attributes[at].1 = value.map(Cow::Owned),
+                (ChangeKind::Set(value), None) => attributes.push((change.name, value.map(Cow::Owned))),
+                (ChangeKind::Append(value, separator), Some(at)) => {
+                    let joined = match attributes[at].1.take() {
+                        Some(old) if !old.is_empty() => format!("{old}{separator}{value}"),
+                        _ => value,
+                    };
+                    attributes[at].1 = Some(Cow::Owned(joined));
+                }
+                (ChangeKind::Append(value, _), None) => attributes.push((change.name, Some(Cow::Owned(value)))),
+                (ChangeKind::Remove, Some(at)) => {
+                    attributes.remove(at);
+                }
+                (ChangeKind::Remove, None) => {}
+            }
+        }
+        if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
+            attributes.push((Cow::Borrowed("id"), Some(Cow::Owned(escape(&self.path.markup_id())))));
+        }
+        if self.mode == Mode::Development {
+            attributes.push((
+                Cow::Borrowed("bails:path"),
+                Some(Cow::Owned(escape(self.path.as_str()))),
+            ));
+        }
+
+        self.out.push_raw("<");
+        self.out.push_raw(element.name());
+        for (name, value) in &attributes {
+            self.out.push_raw(" ");
+            self.out.push_raw(name);
+            if let Some(value) = value {
+                self.out.push_raw("=\"");
+                self.out.push_raw(value);
+                self.out.push_raw("\"");
+            }
+        }
+        self.out.push_raw(">");
+    }
+
+    /// Writes the end tag of `markup`'s element; nothing for void elements, the root of a template or a
+    /// `<bails:container>`.
+    pub fn close_tag(&mut self, markup: &Markup) {
+        if let Some(element) = markup.element().filter(|_| markup.has_tag())
+            && element.kind() != ElementKind::Void
+        {
+            self.out.push_raw("</");
+            self.out.push_raw(element.name());
+            self.out.push_raw(">");
+        }
     }
 
     /// The HTML written.
     pub fn finish(self) -> String {
-        todo!("#3")
+        self.out.into_string()
     }
+
+    fn write_placeholder(&mut self, markup: &Markup) {
+        let Some(id) = self.markup_id(markup) else {
+            return;
+        };
+        self.out.push_raw("<template id=\"");
+        self.out.push_raw(&escape(&id));
+        self.out.push_raw("\" data-bails-placeholder");
+        if self.mode == Mode::Development {
+            self.out.push_raw(" bails:path=\"");
+            self.out.push_raw(&escape(self.path.as_str()));
+            self.out.push_raw("\"");
+        }
+        self.out.push_raw("></template>");
+    }
+}
+
+fn is_bails(name: &str) -> bool {
+    name.len() > 6 && name[..6].eq_ignore_ascii_case("bails:")
+}
+
+fn escape(text: &str) -> String {
+    let mut out = HtmlWriter::new();
+    out.text(text);
+    out.into_string()
 }
