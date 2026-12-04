@@ -42,6 +42,7 @@ tower-http = "0.6"
 tower-service = "0.3"
 tracing = "0.1"
 trybuild = "1"
+unic-langid = "0.9"
 
 [workspace.lints.rust]
 missing_docs = "warn"

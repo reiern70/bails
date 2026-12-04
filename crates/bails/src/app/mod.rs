@@ -43,8 +43,8 @@ use routes::{EVENT_PARAM, Route, Routes, STATE_PARAM};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::{
-    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, Error, ErrorKind, Event, MemoryStore, Mode, Page, Params,
-    Result, SessionId, StateKey, StateStore, StateToken, StoredState,
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, Error, ErrorKind, Event, Language, MemoryStore, Mode, Page,
+    Params, Result, SessionId, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 
 /// A Bails application: its pages, its state store and its mode, served as a `tower::Service`.
@@ -108,6 +108,7 @@ pub struct AppBuilder {
     body_limit: usize,
     origins: Vec<String>,
     error_pages: Option<Box<dyn ErrorPages>>,
+    texts: Texts,
 }
 
 impl Default for AppBuilder {
@@ -122,6 +123,7 @@ impl Default for AppBuilder {
             body_limit: 1024 * 1024,
             origins: Vec::new(),
             error_pages: None,
+            texts: Texts::default(),
         }
     }
 }
@@ -200,6 +202,13 @@ impl AppBuilder {
         self
     }
 
+    /// Looks the texts of pages and handlers up in `texts`, in each request's language (#11). By default there are
+    /// none.
+    pub fn texts(mut self, texts: Texts) -> Self {
+        self.texts = texts;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         let secret = self.secret.unwrap_or_else(|| {
@@ -218,6 +227,7 @@ impl AppBuilder {
                 body_limit: self.body_limit,
                 origins: self.origins,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
+                texts: self.texts,
             }),
         }
     }
@@ -253,6 +263,7 @@ pub(crate) struct Inner {
     body_limit: usize,
     origins: Vec<String>,
     error_pages: Box<dyn ErrorPages>,
+    pub(crate) texts: Texts,
 }
 
 /// A request being answered.
@@ -264,6 +275,8 @@ pub(crate) struct Exchange {
     pub(crate) ajax: bool,
     /// The page's URL without Bails' own parameters.
     pub(crate) base: String,
+    /// The language the request is answered in (#11).
+    pub(crate) language: Language,
 }
 
 /// A request that failed, and how to answer it.
@@ -318,6 +331,7 @@ impl Inner {
             new_session,
             ajax,
             base,
+            language: Language::default(),
         };
 
         let mut response = match self.route(&exchange, body).await {

@@ -3,7 +3,8 @@
 use http::request::Parts;
 
 use crate::app::routes::Routes;
-use crate::{ComponentPath, Page, Result};
+use crate::text::Scope;
+use crate::{Args, ComponentPath, Language, Page, Result, Texts};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,11 +88,15 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 
 /// What an event handler can do besides changing the state.
 ///
-/// Later issues add what they need, each through a pull request of its own: feedback messages (#9) and texts (#11).
+/// Later issues add what they need, each through a pull request of its own: feedback messages (#9).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
     path: ComponentPath,
+    texts: &'r Texts,
+    language: Language,
+    /// The templates the component sits in, found on the way down to it.
+    scope: Scope,
     ajax: bool,
     redirect: Option<String>,
     updates: Vec<ComponentPath>,
@@ -100,11 +105,21 @@ pub struct EventContext<'r> {
 }
 
 impl<'r> EventContext<'r> {
-    pub(crate) fn new(parts: &'r Parts, routes: &'r Routes, path: ComponentPath, ajax: bool) -> Self {
+    pub(crate) fn new(
+        parts: &'r Parts,
+        routes: &'r Routes,
+        path: ComponentPath,
+        ajax: bool,
+        texts: &'r Texts,
+        language: Language,
+    ) -> Self {
         Self {
             parts,
             routes,
             path,
+            texts,
+            language,
+            scope: Scope::default(),
             ajax,
             redirect: None,
             updates: Vec::new(),
@@ -116,6 +131,25 @@ impl<'r> EventContext<'r> {
     /// The path of the component the event was sent to.
     pub fn path(&self) -> &ComponentPath {
         &self.path
+    }
+
+    /// The language of the request (#11).
+    pub fn language(&self) -> &Language {
+        &self.language
+    }
+
+    /// The text `key` for the component the event was sent to, in the request's language (#11), as
+    /// [`RenderContext::text`](crate::RenderContext::text) finds it while rendering.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or it needs arguments.
+    pub fn text(&self, key: &str) -> Result<String> {
+        self.texts.find(&self.language, &self.scope, &self.path, key, None)
+    }
+
+    /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
+    pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
+        self.texts
+            .find(&self.language, &self.scope, &self.path, key, Some(args))
     }
 
     /// Whether the event came by Ajax, so the answer updates components instead of the whole page (#10).
@@ -153,6 +187,11 @@ impl<'r> EventContext<'r> {
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
         self.parts.extensions.get::<T>()
+    }
+
+    /// The templates the component sits in, which the dispatch finds on its way down.
+    pub(crate) fn scope_mut(&mut self) -> &mut Scope {
+        &mut self.scope
     }
 
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.

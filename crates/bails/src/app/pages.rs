@@ -107,7 +107,14 @@ impl<P: Page> PageHandler for PageType<P> {
             let mut state = open::<P>(route, &stored.state)?;
             let root = P::build(&state);
             let segments: Vec<&str> = target.segments().collect();
-            let mut cx = EventContext::new(&exchange.parts, &app.routes, target.clone(), exchange.ajax);
+            let mut cx = EventContext::new(
+                &exchange.parts,
+                &app.routes,
+                target.clone(),
+                exchange.ajax,
+                &app.texts,
+                exchange.language.clone(),
+            );
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
@@ -137,7 +144,8 @@ impl<P: Page> PageHandler for PageType<P> {
 }
 
 /// Walks from `component` down the `rest` of the path and sends the event to the component at its end. Every
-/// component on the way, and the target, must be visible and enabled.
+/// component on the way, and the target, must be visible and enabled. On the way it notes the templates the target
+/// sits in, for its texts.
 fn dispatch<'a, S: Send + Sync>(
     component: &'a dyn Component<S>,
     markup: &'a Markup,
@@ -158,6 +166,7 @@ fn dispatch<'a, S: Send + Sync>(
         None => component.on_event(event, state, cx),
         Some((id, rest)) => match component.child(markup, state, id) {
             Some(child) => {
+                cx.scope_mut().down(markup, child.markup());
                 Box::pin(async move { dispatch(child.component(), child.markup(), path, rest, event, state, cx).await })
             }
             None => Box::pin(ready(Err(Error::new(
@@ -205,7 +214,8 @@ impl EventUrls for PageUrls<'_> {
 fn render<P: Page>(app: &Inner, exchange: &Exchange, state: &P::State, token: &StateToken) -> Result<Response<Body>> {
     let root = P::build(state);
     let urls = PageUrls { base: &exchange.base };
-    let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls);
+    let mut cx =
+        RenderContext::new(ComponentPath::root(), app.mode, &urls).with_texts(&app.texts, exchange.language.clone());
     root.render(Markup::empty(), state, &mut cx)?;
     let request_token = security::request_token(&app.secret, &exchange.session);
     let html = with_meta(cx.finish(), token.as_str(), &request_token);

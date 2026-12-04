@@ -27,6 +27,7 @@ serde_urlencoded.workspace = true
 sha2.workspace = true
 tower-service.workspace = true
 tracing.workspace = true
+unic-langid.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
