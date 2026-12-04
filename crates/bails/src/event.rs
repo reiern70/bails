@@ -1,8 +1,8 @@
 //! Events sent to components, and what their handlers can do (#6, #9, #10).
-#![allow(unused_variables)] // Stubs of #1: #6 and #10 fill in the bodies.
 
-use std::marker::PhantomData;
+use http::request::Parts;
 
+use crate::app::routes::Routes;
 use crate::{ComponentPath, Page, Result};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
@@ -89,46 +89,75 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 ///
 /// Later issues add what they need, each through a pull request of its own: feedback messages (#9) and texts (#11).
 pub struct EventContext<'r> {
-    _todo: PhantomData<&'r ()>,
+    parts: &'r Parts,
+    routes: &'r Routes,
+    path: ComponentPath,
+    ajax: bool,
+    redirect: Option<String>,
+    updates: Vec<ComponentPath>,
+    focus: Option<ComponentPath>,
+    calls: Vec<(String, Vec<serde_json::Value>)>,
 }
 
-impl EventContext<'_> {
+impl<'r> EventContext<'r> {
+    pub(crate) fn new(parts: &'r Parts, routes: &'r Routes, path: ComponentPath, ajax: bool) -> Self {
+        Self {
+            parts,
+            routes,
+            path,
+            ajax,
+            redirect: None,
+            updates: Vec::new(),
+            focus: None,
+            calls: Vec::new(),
+        }
+    }
+
     /// The path of the component the event was sent to.
     pub fn path(&self) -> &ComponentPath {
-        todo!("#6")
+        &self.path
     }
 
     /// Whether the event came by Ajax, so the answer updates components instead of the whole page (#10).
     pub fn is_ajax(&self) -> bool {
-        todo!("#10")
+        self.ajax
     }
 
     /// Re-renders the component at `path` in the Ajax answer (#10). Without Ajax the whole page renders anyway.
     pub fn add(&mut self, path: ComponentPath) {
-        todo!("#10")
+        self.updates.push(path);
     }
 
     /// Moves the focus to the component at `path` after an Ajax answer is applied (#10).
     pub fn focus(&mut self, path: ComponentPath) {
-        todo!("#10")
+        self.focus = Some(path);
     }
 
     /// Calls a function the application registered with the JavaScript client, after an Ajax answer is applied
     /// (#10, #18).
     pub fn call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
-        todo!("#10")
+        self.calls.push((name.into(), args));
     }
 
-    /// Sends the browser to page `P` with `params` once the event is handled, instead of rendering this page again
-    /// (#6).
+    /// Sends the browser to page `P` with `params` once the event is handled, instead of rendering this page again:
+    /// a fresh visit to its bookmarkable URL. The changes the handler made to this page's state are not kept.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `P` is not mounted or `params` do not fit its
+    /// path.
     pub fn redirect<P: Page>(&mut self, params: P::Params) -> Result<()> {
-        todo!("#6")
+        self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        Ok(())
     }
 
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
     /// layer; `None` when there is none of type `T`.
-    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
-        todo!("#6")
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
+        self.parts.extensions.get::<T>()
+    }
+
+    /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
+    pub(crate) fn take_redirect(&mut self) -> Option<String> {
+        self.redirect.take()
     }
 }
 

@@ -13,16 +13,20 @@ bails-macros.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chacha20poly1305.workspace = true
+form_urlencoded.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+percent-encoding.workspace = true
 postcard.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_urlencoded.workspace = true
 sha2.workspace = true
 tower-service.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

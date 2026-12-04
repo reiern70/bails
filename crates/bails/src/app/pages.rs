@@ -1,0 +1,303 @@
+//! What the application does with a page's requests, for each mounted page type: a fresh visit, a version of its
+//! state shown again, and an event.
+
+use std::future::ready;
+use std::marker::PhantomData;
+
+use bytes::Bytes;
+use http::{Response, StatusCode};
+
+use super::routes::{EVENT_PARAM, Route, STATE_PARAM, with_param};
+use super::{Exchange, Inner, html_response, security};
+use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
+use crate::{
+    Body, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
+    InstanceId, Markup, Page, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
+};
+
+/// A mounted page type, with its types erased, so the routes can hold pages of any type.
+pub(crate) trait PageHandler: Send + Sync {
+    /// A fresh visit to the page's URL: its state from its parameters, stored as version 0 of a new instance, and
+    /// rendered.
+    fn fresh<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        path: Vec<(String, String)>,
+        query: &'a [(String, String)],
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// A stored version of the page's state, rendered again: a reload, or the back button.
+    fn show<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        token: StateToken,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// An event for the component at `target`: its handler changes the state, which is stored as the next version,
+    /// and the browser goes to the new version's URL, or to where the handler sent it.
+    fn event<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        target: ComponentPath,
+        event: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+}
+
+/// The [`PageHandler`] of page `P`.
+pub(crate) struct PageType<P>(PhantomData<fn() -> P>);
+
+impl<P> PageType<P> {
+    pub(crate) fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<P: Page> PageHandler for PageType<P> {
+    fn fresh<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        path: Vec<(String, String)>,
+        query: &'a [(String, String)],
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let params = route.params::<P::Params>(path, query)?;
+            let state = P::init(params, &PageContext::new(&exchange.parts)).await?;
+            let key = StateKey {
+                session: exchange.session.clone(),
+                instance: InstanceId::generate(),
+                version: 0,
+            };
+            let token = app.save(&key, seal::<P>(route, &state, app.state_limit)?).await?;
+            render::<P>(app, exchange, &state, &token)
+        })
+    }
+
+    fn show<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        token: StateToken,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        let shown = open::<P>(route, &stored.state).and_then(|state| render::<P>(app, exchange, &state, &token));
+        Box::pin(ready(shown))
+    }
+
+    fn event<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        target: ComponentPath,
+        event: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let mut state = open::<P>(route, &stored.state)?;
+            let root = P::build(&state);
+            let segments: Vec<&str> = target.segments().collect();
+            let mut cx = EventContext::new(&exchange.parts, &app.routes, target.clone(), exchange.ajax);
+            dispatch(
+                root.as_ref(),
+                Markup::empty(),
+                &target,
+                &segments,
+                &event,
+                &mut state,
+                &mut cx,
+            )
+            .await?;
+            let redirect = cx.take_redirect();
+            drop(cx);
+            drop(root);
+
+            if let Some(url) = redirect {
+                return app.redirect(exchange, &url);
+            }
+            let key = StateKey {
+                session: exchange.session.clone(),
+                instance: stored.key.instance,
+                version: stored.key.version.wrapping_add(1),
+            };
+            let token = app.save(&key, seal::<P>(route, &state, app.state_limit)?).await?;
+            app.redirect(exchange, &with_param(&exchange.base, STATE_PARAM, token.as_str()))
+        })
+    }
+}
+
+/// Walks from `component` down the `rest` of the path and sends the event to the component at its end. Every
+/// component on the way, and the target, must be visible and enabled.
+fn dispatch<'a, S: Send + Sync>(
+    component: &'a dyn Component<S>,
+    markup: &'a Markup,
+    path: &'a ComponentPath,
+    rest: &'a [&'a str],
+    event: &'a Event,
+    state: &'a mut S,
+    cx: &'a mut EventContext<'_>,
+) -> BoxFuture<'a, Result<()>> {
+    if !component.is_visible(state) || !component.is_enabled(state) {
+        let error = Error::new(
+            ErrorKind::Forbidden,
+            format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
+        );
+        return Box::pin(ready(Err(error)));
+    }
+    match rest.split_first() {
+        None => component.on_event(event, state, cx),
+        Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) => {
+                Box::pin(async move { dispatch(child.component(), child.markup(), path, rest, event, state, cx).await })
+            }
+            None => Box::pin(ready(Err(Error::new(
+                ErrorKind::NotFound,
+                format!("no component at `{path}`"),
+            )))),
+        },
+    }
+}
+
+/// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
+/// state to another.
+fn seal<P: Page>(route: &Route, state: &P::State, limit: usize) -> Result<Bytes> {
+    crate::state::encode(&(route.pattern(), state), limit)
+}
+
+/// The state that [`seal`] stored; an error of kind [`Expired`](ErrorKind::Expired) when it belongs to another page
+/// or no longer fits the page's state.
+fn open<P: Page>(route: &Route, bytes: &[u8]) -> Result<P::State> {
+    let other = || {
+        Error::new(
+            ErrorKind::Expired,
+            format!("the state is not one of `{}`", route.pattern()),
+        )
+    };
+    let (page, rest): (&str, &[u8]) = postcard::take_from_bytes(bytes).map_err(|_| other())?;
+    if page != route.pattern() {
+        return Err(other());
+    }
+    crate::state::decode(rest)
+}
+
+/// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
+/// state token goes in the request's body (`bails-state`), so it is not repeated in every URL of the page.
+struct PageUrls<'a> {
+    base: &'a str,
+}
+
+impl EventUrls for PageUrls<'_> {
+    fn event_url(&self, path: &ComponentPath, event: &str) -> String {
+        with_param(self.base, EVENT_PARAM, &format!("{path}.{event}"))
+    }
+}
+
+fn render<P: Page>(app: &Inner, exchange: &Exchange, state: &P::State, token: &StateToken) -> Result<Response<Body>> {
+    let root = P::build(state);
+    let urls = PageUrls { base: &exchange.base };
+    let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls);
+    root.render(Markup::empty(), state, &mut cx)?;
+    let request_token = security::request_token(&app.secret, &exchange.session);
+    let html = with_meta(cx.finish(), token.as_str(), &request_token);
+    Ok(html_response(StatusCode::OK, html))
+}
+
+/// Puts the page's state token and the session's request token into the page's `<head>`, for the JavaScript client:
+/// before `</head>`; without one, after the doctype, where the browser puts them into the head it makes.
+fn with_meta(mut html: String, state: &str, request_token: &str) -> String {
+    let mut meta = HtmlWriter::new();
+    for (name, content) in [(STATE_FIELD, state), (TOKEN_FIELD, request_token)] {
+        meta.markup("<meta");
+        meta.attribute("name", name);
+        meta.attribute("content", content);
+        meta.markup(">");
+    }
+    let lower = html.to_ascii_lowercase();
+    let at = lower.find("</head>").unwrap_or_else(|| {
+        let start = lower.len() - lower.trim_start().len();
+        if lower[start..].starts_with("<!doctype") {
+            lower[start..].find('>').map_or(0, |end| start + end + 1)
+        } else {
+            0
+        }
+    });
+    html.insert_str(at, meta.as_str());
+    html
+}
+
+#[cfg(test)]
+impl PageHandler for () {
+    fn fresh<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: Vec<(String, String)>,
+        _: &'a [(String, String)],
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn show<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
+        _: StateToken,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn event<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
+        _: ComponentPath,
+        _: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tokens_go_into_the_head() {
+        let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
+
+        let html = with_meta(page.to_owned(), "1.2", "t&k");
+
+        assert_eq!(
+            html,
+            "<!DOCTYPE html><html><HEAD><title>x</title><meta name=\"bails-state\" content=\"1.2\">\
+             <meta name=\"bails-token\" content=\"t&amp;k\"></HEAD><body></body></html>"
+        );
+    }
+
+    #[test]
+    fn without_a_head_the_tokens_go_after_the_doctype() {
+        assert_eq!(
+            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t"),
+            "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\"><p>x</p>"
+        );
+        assert_eq!(
+            with_meta("<p>x</p>".to_owned(), "1", "t"),
+            "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\"><p>x</p>"
+        );
+    }
+}
