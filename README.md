@@ -1,0 +1,53 @@
+# Bails
+
+Bails is a server-side component framework for Rust, built on the ideas of [Apache Wicket](https://wicket.apache.org):
+plain HTML templates, typed reusable components, forms with conversion and validation, Ajax that updates single
+components, and a headless tester.
+
+It is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
+
+Kept:
+
+- Plain HTML templates. The markup holds only `bails:id` attributes, no logic. Templates are read at compile time, and
+  the build fails when the code and the template disagree.
+- Typed, reusable components: panels, lists, links, forms and behaviors.
+- The form pipeline: convert, validate, then update the model, with errors kept per field.
+- Ajax that re-renders components by id, over plain HTTP.
+- A headless tester that drives pages the way a browser does.
+- Texts looked up by component path, with one bundle per language.
+- Bookmarkable pages with typed parameters.
+
+Dropped:
+
+- Serialized component trees. A page's state is a plain `serde` struct, and the components are rebuilt from it on every
+  request. Only the state is stored.
+- Reflection (`PropertyModel`). Components bind to the state through lenses.
+- Parent pointers and a long-lived mutable tree. The tree lives for one request.
+- Markup inheritance through class hierarchies. Composition takes its place.
+- The attach/detach lifecycle.
+
+## Design
+
+- The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
+- Storing state is a trait, `StateStore`: in memory, or signed (and optionally encrypted) in the page itself, with
+  PostgreSQL and Redis to follow. Small state makes running several servers behind one load balancer easy.
+- The browser talks to the server over plain HTTP by default. Server-sent events for push and WebSockets come later,
+  with the same update protocol.
+- A small JavaScript client, without a build step, applies the updates: a request queue, DOM morphing that keeps focus
+  and input, a veil, and a guard against double submits.
+
+## Crates
+
+- `bails`: components, pages, state, requests.
+- `bails-macros`: the compile-time template and lens macros.
+- `bails-axum`: the Axum adapter.
+- `bails-test`: the headless tester.
+
+## Status
+
+Design stage. The work toward the first, minimal version is tracked in the milestone
+[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
