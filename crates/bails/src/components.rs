@@ -12,6 +12,7 @@ use std::future::ready;
 
 use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
+use crate::form::FormPart;
 use crate::{
     Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
     Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
@@ -754,5 +755,9 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
             Some((_, handler)) => Box::pin(ready(handler(params, state, cx))),
             None => self.inner.on_resource(name, params, state, cx),
         }
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
     }
 }

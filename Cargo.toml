@@ -20,6 +20,8 @@ axum = "0.8"
 base64 = "0.23"
 bytes = "1"
 chacha20poly1305 = "0.11"
+# Dates for form fields (#9), behind the `chrono` feature of `bails`.
+chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 flate2 = "1"
 fluent-bundle = "0.16"
 fluent-langneg = "0.13"
@@ -39,6 +41,10 @@ percent-encoding = "2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proc-macro2 = "1"
 quote = "1"
+# Patterns for form fields (#9), behind the `regex` feature of `bails`.
+regex = { version = "1", default-features = false, features = ["std", "unicode"] }
+# Decimal amounts for form fields (#9), behind the `decimal` feature of `bails`.
+rust_decimal = { version = "1", default-features = false, features = ["serde", "std"] }
 # The tester (#8) reads pages as a browser does, with html5ever, keeping the attributes in their order.
 scraper = { version = "0.29", default-features = false, features = ["deterministic"] }
 serde = { version = "1", features = ["derive"] }

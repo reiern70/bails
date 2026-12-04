@@ -18,6 +18,7 @@ use std::borrow::Cow;
 use std::future::ready;
 
 use crate::app::routes::Routes;
+use crate::form::{Feedback, FormPart};
 pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
@@ -115,6 +116,17 @@ pub trait Component<S>: Send + Sync {
     ) -> BoxFuture<'a, Result<Answer>> {
         let _ = (params, state, cx);
         Box::pin(ready(Err(no_such_resource(name))))
+    }
+
+    /// What the component is to a form (#9): a form, a field it reads, or a button that submits it. `None`, the
+    /// default, for the rest.
+    ///
+    /// A `submit` sent to a form is processed by Bails: it walks the form's visible and enabled children, and asks
+    /// this of each; see the [`form`](crate::form) module. When the form took the input, the event goes on to the
+    /// form's [`on_event`](Self::on_event), where an Ajax behavior for `submit` answers it. Components that wrap
+    /// another, as [`Decorated`](crate::Decorated) does, give what the wrapped one gives.
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        None
     }
 }
 
@@ -279,9 +291,10 @@ pub trait EventUrls: Send + Sync {
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
-/// URLs of events and of mounted resources (#26), and the texts in the request's language (#11).
+/// URLs of events and of mounted resources (#26), the texts in the request's language (#11), and the feedback of the
+/// event before: its messages and the input a form refused (#9).
 ///
-/// Later issues add what they need, each through a pull request of its own: feedback messages and raw input (#9).
+/// Later issues add what they need, each through a pull request of its own.
 pub struct RenderContext<'r> {
     path: ComponentPath,
     mode: Mode,
@@ -301,6 +314,9 @@ pub struct RenderContext<'r> {
     /// The depth of the first element written, or placeholder, and its `id`: an Ajax update (#10) checks that it is
     /// the updated component's own.
     first: Option<(usize, String)>,
+    feedback: &'r Feedback,
+    /// The depth of the form being rendered, whose fields are named after their paths from it (#9).
+    form: Option<usize>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -339,6 +355,8 @@ impl<'r> RenderContext<'r> {
             markup: 0,
             routes: None,
             first: None,
+            feedback: Feedback::none(),
+            form: None,
         }
     }
 
@@ -355,6 +373,13 @@ impl<'r> RenderContext<'r> {
         self.scope = scope;
         self.markup = address(parent);
         self.enabled = enabled;
+        self
+    }
+
+    /// The component renders within the form at `depth`, whose fields are named after their paths from it (#9): for
+    /// an Ajax update (#10) of a component inside a form, which renders without the form.
+    pub(crate) fn in_form(mut self, depth: Option<usize>) -> Self {
+        self.form = depth;
         self
     }
 
@@ -381,6 +406,50 @@ impl<'r> RenderContext<'r> {
         self.texts = texts;
         self.language = language;
         self
+    }
+
+    /// Renders the messages and the input of `feedback`, as the request layer (#6) does with what the event before
+    /// left (#9).
+    pub fn with_feedback(mut self, feedback: &'r Feedback) -> Self {
+        self.feedback = feedback;
+        self
+    }
+
+    /// The feedback the page renders with: every message, which a [`FeedbackPanel`](crate::form::FeedbackPanel)
+    /// shows, and the input a form refused (#9).
+    pub fn feedback(&self) -> &Feedback {
+        self.feedback
+    }
+
+    /// The input the component being rendered was sent when its form refused it, which it shows again in place of
+    /// its value: the values the browser sent under its name, none for a check box left unchecked. `None` when its
+    /// form did not refuse a submit in the event before (#9).
+    pub fn input(&self) -> Option<&[String]> {
+        self.feedback.input(&self.path)
+    }
+
+    /// Whether the component being rendered has an error message, so a field marks itself invalid (#9).
+    pub fn is_invalid(&self) -> bool {
+        self.feedback.is_invalid(&self.path)
+    }
+
+    /// The name the component being rendered gives its form control, which the browser sends its value under: its
+    /// path from the form it sits in, `name` of `form:name` and `address:street` of `form:address:street`; its whole
+    /// path outside a form (#9).
+    pub fn field_name(&self) -> String {
+        let segments: Vec<&str> = self.path.segments().skip(self.form.unwrap_or(0)).collect();
+        segments.join(":")
+    }
+
+    /// The component being rendered is a form, whose fields are named after their paths from it; gives back the
+    /// form around it, for [`leave_form`](Self::leave_form).
+    pub(crate) fn enter_form(&mut self) -> Option<usize> {
+        self.form.replace(self.path.depth())
+    }
+
+    /// The form is rendered: its fields are named after their paths from `outer` again.
+    pub(crate) fn leave_form(&mut self, outer: Option<usize>) {
+        self.form = outer;
     }
 
     /// The language the page is rendered in (#11).

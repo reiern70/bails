@@ -70,7 +70,69 @@
 //! [`assert_updated`](Tester::assert_updated) asserts what the answer updated. A browser without JavaScript posts the
 //! event plainly and loads the page the answer sends it to: [`set_javascript`](Tester::set_javascript) tests that.
 //!
-//! Forms (#9) come later: a form's submit will send the form's fields along with the event, through the same step.
+//! A form (#9) is filled and submitted through a [`FormTester`], which [`form`](Tester::form) gives: it collects the
+//! form's fields as the browser does, with the values the page shows, changes those the test fills, and submits the
+//! form with the button the test chooses, or none:
+//!
+//! ```
+//! # use bails::form::FeedbackPanel;
+//! # use bails::{App, Button, CheckBox, Component, DropDownChoice, Form, Mode, Page, PageContext, Result};
+//! # use bails::{TextField, lens, template};
+//! # use bails_test::Tester;
+//! # use serde::{Deserialize, Serialize};
+//! #
+//! # #[template("tests/templates/signup.html")]
+//! # struct SignupView;
+//! #
+//! # #[derive(Default, Serialize, Deserialize)]
+//! # struct Signup {
+//! #     name: String,
+//! #     terms: bool,
+//! #     country: String,
+//! # }
+//! #
+//! # struct SignupPage;
+//! #
+//! # impl Page for SignupPage {
+//! #     type Params = ();
+//! #     type State = Signup;
+//! #
+//! #     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Signup> {
+//! #         Ok(Signup::default())
+//! #     }
+//! #
+//! #     fn build(_state: &Signup) -> Box<dyn Component<Signup>> {
+//! #         Box::new(SignupView {
+//! #             feedback: FeedbackPanel::new(),
+//! #             form: Form::new(signup_view::Form {
+//! #                 name: TextField::new(lens!(Signup => name)).required(),
+//! #                 terms: CheckBox::new(lens!(Signup => terms)).required(),
+//! #                 country: DropDownChoice::new(lens!(Signup => country), |_: &Signup| {
+//! #                     vec![String::new(), "CO".to_owned(), "PA".to_owned()]
+//! #                 }),
+//! #                 save: Button::new(|_: &mut Signup, cx| cx.success("Saved.")),
+//! #             }),
+//! #         })
+//! #     }
+//! # }
+//! #
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() {
+//! # let app = App::builder().mount::<SignupPage>("/signup").mode(Mode::Development).build();
+//! # let mut tester = Tester::new(app);
+//! # tester.start::<SignupPage>(()).await;
+//! tester
+//!     .form("form")
+//!     .fill("name", "Ana")
+//!     .check("terms", true)
+//!     .select("country", "PA")
+//!     .submit_with("save")
+//!     .await
+//!     .assert_feedback("feedback", &["Saved."])
+//!     .assert_value("form:name", "Ana")
+//!     .assert_value("form:country", "PA");
+//! # }
+//! ```
 
 use std::any::type_name;
 use std::fmt;
@@ -321,6 +383,39 @@ impl Tester {
         }
     }
 
+    /// Starts filling the form at `path` on the current page, as a user would: see [`FormTester`].
+    ///
+    /// # Panics
+    ///
+    /// When the current page shows no such form, or the form is disabled: it takes no submit.
+    #[track_caller]
+    pub fn form(&mut self, path: &str) -> FormTester<'_> {
+        let url = match self.event_url(path, "submit") {
+            Ok(url) => url,
+            Err(why) => self.fail(format_args!("cannot fill the form `{path}`: {why}")),
+        };
+        let document = Html::parse_document(self.html());
+        let Some(form) = document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
+        else {
+            self.fail(format_args!("the page shows no form at `{path}`"))
+        };
+        let controls = form
+            .descendants()
+            .filter_map(ElementRef::wrap)
+            .filter_map(Control::of)
+            .collect();
+        FormTester {
+            tester: self,
+            path: path.to_owned(),
+            url,
+            controls,
+        }
+    }
+
     // What the current page shows.
 
     /// The current page's URL, after the redirects that led to it: `/counter?s=7f3a.4`.
@@ -499,6 +594,46 @@ impl Tester {
         self
     }
 
+    /// Asserts that the form control of the component at `path` holds `value`, as the browser would send it: an
+    /// `<input>`'s value, a `<textarea>`'s text, a `<select>`'s chosen option's value. After a form refused its input,
+    /// the input it was sent.
+    ///
+    /// # Panics
+    ///
+    /// When the page does not show the component, or its element is no `<input>`, `<textarea>` or `<select>`.
+    #[track_caller]
+    pub fn assert_value(&self, path: &str, value: &str) -> &Self {
+        self.shown(path);
+        let document = Html::parse_document(self.html());
+        let control = document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
+            .and_then(Control::of);
+        let actual = match control {
+            Some(Control {
+                kind: ControlKind::Text,
+                values,
+                ..
+            })
+            | Some(Control {
+                kind: ControlKind::Select { .. },
+                values,
+                ..
+            }) => values.into_iter().next().unwrap_or_default(),
+            _ => self.fail(format_args!(
+                "`{path}` is no text field, text area or drop-down choice with a name"
+            )),
+        };
+        if actual != value {
+            self.fail(format_args!(
+                "expected `{path}` to hold {value:?}, but it holds {actual:?}"
+            ));
+        }
+        self
+    }
+
     /// Asserts that the last step's Ajax answer did not update the component at `path` (#10): neither alone nor
     /// within a component around it.
     ///
@@ -530,6 +665,33 @@ impl Tester {
         if focus.is_none() || focus.as_deref() != id {
             self.fail(format_args!(
                 "expected the Ajax answer to focus `{path}`, whose element has the id {id:?}, but it focuses {focus:?}"
+            ));
+        }
+        self
+    }
+
+    /// Asserts that the feedback panel at `path` shows the messages `texts`, in order: the texts of its items, as
+    /// [`Element::text`] gives them. `&[]` asserts that it shows none.
+    #[track_caller]
+    pub fn assert_feedback(&self, path: &str, texts: &[&str]) -> &Self {
+        let element = self.shown(path);
+        let fragment = Html::parse_fragment(element.html());
+        let shown: Vec<String> = fragment
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .filter(|item| item.value().name() == "li")
+            .map(|item| {
+                item.text()
+                    .collect::<String>()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        if shown != texts {
+            self.fail(format_args!(
+                "expected the feedback panel `{path}` to show {texts:?}, but it shows {shown:?}"
             ));
         }
         self
@@ -682,10 +844,9 @@ impl Tester {
         self
     }
 
-    /// Posts an event to `url` with `fields`: by Ajax, and applies the answer to the current page, or without
-    /// JavaScript, and keeps where the answer sends the browser.
-    ///
-    /// The forms (#9) add the form's fields here.
+    /// Posts an event to `url` with `fields`, the page's tokens first: by Ajax, and applies the answer to the current
+    /// page, or without JavaScript, and keeps where the answer sends the browser. A form's submit (#9) brings its
+    /// fields here.
     async fn post_event(&mut self, url: String, fields: Vec<(String, String)>) {
         let form = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(fields)
@@ -868,6 +1029,264 @@ impl Tester {
 /// The ids of the elements an Ajax answer updates.
 fn updated(answer: &AjaxResponse) -> Vec<&str> {
     answer.updates.iter().map(|update| update.id.as_str()).collect()
+}
+
+/// Fills a form on the current page and submits it, as a user does; [`Tester::form`] gives it.
+///
+/// It starts with the form's controls as the browser would send them: each named `<input>`, `<textarea>` and
+/// `<select>` in the `<form>` that is not disabled, with the value the page shows, a check box only when it is
+/// checked. The fields are named by their paths from the form, `name` for `form:name`, as the
+/// [`Form`](bails::Form) names them. Submitting sends the form's `submit` event with those fields, and the chosen
+/// button's name and value, as the JavaScript client does; then the tester follows the answer, and its page becomes
+/// the current one.
+///
+/// It sends only what a browser could: a field it fills must be shown, enabled and of the right kind, and a choice
+/// one of the options. A test that needs to send what no page offers builds its request itself.
+pub struct FormTester<'t> {
+    tester: &'t mut Tester,
+    path: String,
+    url: String,
+    controls: Vec<Control>,
+}
+
+/// A form control, as the browser sends it.
+#[derive(Debug)]
+struct Control {
+    /// Its component's path, when it is one.
+    path: Option<String>,
+    name: String,
+    kind: ControlKind,
+    /// What it sends now, in order.
+    values: Vec<String>,
+    disabled: bool,
+}
+
+#[derive(Debug)]
+enum ControlKind {
+    /// A text field or a text area.
+    Text,
+    /// A check box or a radio button, which sends `value` when it is checked.
+    Check { value: String },
+    /// A drop-down choice, with its options' values.
+    Select { options: Vec<String> },
+    /// A button that submits the form, which sends `value` when it does.
+    Button { value: String },
+}
+
+impl Control {
+    /// The control `element` is; `None` when it is none the browser sends with a form, or it has no name.
+    fn of(element: ElementRef<'_>) -> Option<Self> {
+        let attr = |name: &str| element.value().attr(name);
+        let name = attr("name")?.to_owned();
+        let (kind, values) = match element.value().name() {
+            "input" => match attr("type").unwrap_or("text").to_ascii_lowercase().as_str() {
+                "checkbox" | "radio" => {
+                    let value = attr("value").unwrap_or("on").to_owned();
+                    let values = attr("checked").map(|_| value.clone()).into_iter().collect();
+                    (ControlKind::Check { value }, values)
+                }
+                "submit" | "image" => (
+                    ControlKind::Button {
+                        value: attr("value").unwrap_or_default().to_owned(),
+                    },
+                    Vec::new(),
+                ),
+                "button" | "reset" | "file" => return None,
+                _ => (ControlKind::Text, vec![attr("value").unwrap_or_default().to_owned()]),
+            },
+            "textarea" => (ControlKind::Text, vec![element.text().collect()]),
+            "select" => {
+                let options: Vec<(String, bool)> = element
+                    .descendants()
+                    .filter_map(ElementRef::wrap)
+                    .filter(|option| option.value().name() == "option")
+                    .map(|option| {
+                        let value = option.value().attr("value").map_or_else(
+                            || {
+                                option
+                                    .text()
+                                    .collect::<String>()
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            },
+                            str::to_owned,
+                        );
+                        (value, option.value().attr("selected").is_some())
+                    })
+                    .collect();
+                let mut values: Vec<String> = options
+                    .iter()
+                    .filter(|(_, selected)| *selected)
+                    .map(|(value, _)| value.clone())
+                    .collect();
+                if attr("multiple").is_none() {
+                    values.truncate(1);
+                    if values.is_empty() {
+                        values.extend(options.first().map(|(value, _)| value.clone()));
+                    }
+                }
+                let options = options.into_iter().map(|(value, _)| value).collect();
+                (ControlKind::Select { options }, values)
+            }
+            "button" => match attr("type").unwrap_or("submit").to_ascii_lowercase().as_str() {
+                "submit" => (
+                    ControlKind::Button {
+                        value: attr("value").unwrap_or_default().to_owned(),
+                    },
+                    Vec::new(),
+                ),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(Self {
+            path: attr(PATH_ATTRIBUTE).map(str::to_owned),
+            name,
+            kind,
+            values,
+            disabled: attr("disabled").is_some(),
+        })
+    }
+}
+
+impl fmt::Debug for FormTester<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FormTester")
+            .field("path", &self.path)
+            .field("url", &self.url)
+            .field("controls", &self.controls)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'t> FormTester<'t> {
+    /// Types `value` into the text field or text area at `field`, a path from the form: `name`, `address:street`.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such field, it is disabled, or it is no text field or text area.
+    #[track_caller]
+    pub fn fill(mut self, field: &str, value: &str) -> Self {
+        let control = self.control(field, "fill");
+        match control.kind {
+            ControlKind::Text => control.values = vec![value.to_owned()],
+            _ => self.fail(format_args!("cannot fill `{field}`: it is no text field or text area")),
+        }
+        self
+    }
+
+    /// Checks the check box at `field`, a path from the form, or unchecks it.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such field, it is disabled, or it is no check box.
+    #[track_caller]
+    pub fn check(mut self, field: &str, checked: bool) -> Self {
+        let control = self.control(field, "check");
+        match &control.kind {
+            ControlKind::Check { value } => control.values = checked.then(|| value.clone()).into_iter().collect(),
+            _ => self.fail(format_args!("cannot check `{field}`: it is no check box")),
+        }
+        self
+    }
+
+    /// Chooses the option of value `value` in the drop-down choice at `field`, a path from the form.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such field, it is disabled, it is no drop-down choice, or it has no such option.
+    #[track_caller]
+    pub fn select(mut self, field: &str, value: &str) -> Self {
+        let control = self.control(field, "select");
+        match &control.kind {
+            ControlKind::Select { options } if options.iter().any(|option| option == value) => {
+                control.values = vec![value.to_owned()];
+            }
+            ControlKind::Select { options } => {
+                let options = options.clone();
+                self.fail(format_args!(
+                    "cannot choose {value:?} in `{field}`: its options are {options:?}"
+                ))
+            }
+            _ => self.fail(format_args!("cannot choose in `{field}`: it is no drop-down choice")),
+        }
+        self
+    }
+
+    /// Submits the form without a button, as the browser does when the user presses Enter in a form without one:
+    /// only the form's own handler runs.
+    pub fn submit(self) -> impl Future<Output = &'t mut Tester> {
+        let fields = self.fields(None);
+        self.send(fields)
+    }
+
+    /// Submits the form with the button at `button`, a path from the form, as a click on it does.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such button, or it is disabled.
+    #[track_caller]
+    pub fn submit_with(mut self, button: &str) -> impl Future<Output = &'t mut Tester> {
+        let control = self.control(button, "submit with");
+        let (name, value) = match &control.kind {
+            ControlKind::Button { value } => (control.name.clone(), value.clone()),
+            _ => self.fail(format_args!("cannot submit with `{button}`: it is no button")),
+        };
+        let fields = self.fields(Some((name, value)));
+        self.send(fields)
+    }
+
+    /// The fields the form sends, then the button's name and value.
+    fn fields(&self, button: Option<(String, String)>) -> Vec<(String, String)> {
+        let mut fields: Vec<(String, String)> = self
+            .controls
+            .iter()
+            .filter(|control| !control.disabled && !matches!(control.kind, ControlKind::Button { .. }))
+            .flat_map(|control| control.values.iter().map(|value| (control.name.clone(), value.clone())))
+            .collect();
+        fields.extend(button);
+        fields
+    }
+
+    #[track_caller]
+    fn send(self, fields: Vec<(String, String)>) -> impl Future<Output = &'t mut Tester> {
+        let mut all = match self.tester.tokens() {
+            Ok(tokens) => tokens,
+            Err(why) => self.fail(format_args!("cannot submit the form `{}`: {why}", self.path)),
+        };
+        all.extend(fields);
+        let FormTester { tester, url, .. } = self;
+        async move {
+            tester.post_event(url, all).await;
+            tester
+        }
+    }
+
+    /// The enabled control of the component at `field`, from the form.
+    #[track_caller]
+    fn control(&mut self, field: &str, what: &str) -> &mut Control {
+        let path = format!("{}:{field}", self.path);
+        let Some(at) = self
+            .controls
+            .iter()
+            .position(|control| control.path.as_deref() == Some(path.as_str()))
+        else {
+            self.fail(format_args!(
+                "cannot {what} `{field}`: the form `{}` has no form control at `{path}`",
+                self.path
+            ))
+        };
+        if self.controls[at].disabled {
+            self.fail(format_args!("cannot {what} `{field}`: it is disabled"));
+        }
+        &mut self.controls[at]
+    }
+
+    #[track_caller]
+    fn fail(&self, message: fmt::Arguments<'_>) -> ! {
+        self.tester.fail(message)
+    }
 }
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the

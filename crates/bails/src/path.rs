@@ -8,6 +8,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 /// The path of a component: the `bails:id`s from the page down to it, joined by `:`.
 ///
 /// Each segment is a non-empty run of ASCII letters, digits, `_` and `-`. Templates (#2) check their ids against that
@@ -176,6 +179,21 @@ impl FromStr for ComponentPath {
     }
 }
 
+/// A path is stored as its text, `form:name`, as feedback messages keep it with a version of the page's state (#9).
+impl Serialize for ComponentPath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.text)
+    }
+}
+
+/// A path is read from its text, which must follow the rules of a path.
+impl<'de> Deserialize<'de> for ComponentPath {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        Self::parse(&text).map_err(D::Error::custom)
+    }
+}
+
 impl fmt::Display for PathError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "invalid component path `{}`: {}", self.text, self.problem)
@@ -201,6 +219,15 @@ mod tests {
         assert_eq!(p.id(), Some("street"));
         assert_eq!(p.to_string(), "form:address:street");
         assert_eq!("form:address:street".parse::<ComponentPath>().unwrap(), p);
+    }
+
+    #[test]
+    fn a_path_is_stored_as_its_text_and_read_back_only_when_valid() {
+        let json = serde_json::to_string(&path("form:name")).unwrap();
+
+        assert_eq!(json, r#""form:name""#);
+        assert_eq!(serde_json::from_str::<ComponentPath>(&json).unwrap(), path("form:name"));
+        assert!(serde_json::from_str::<ComponentPath>(r#""form::name""#).is_err());
     }
 
     #[test]

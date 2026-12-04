@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head><title>Account</title></head>
+<body>
+<ul bails:id="messages"></ul>
+<p>Name: <span bails:id="shown"></span>; saved <span bails:id="saved">0</span> times: <span bails:id="log"></span></p>
+<a href="#" bails:id="again">Again</a>
+<form bails:id="form">
+  <div bails:id="errors"></div>
+  <label>Name <input type="text" bails:id="name"></label>
+  <div bails:id="name-feedback"></div>
+  <label>Age <input type="number" bails:id="age"></label>
+  <label>Born <input type="date" bails:id="born"></label>
+  <label><input type="checkbox" bails:id="terms"> I accept the terms</label>
+  <textarea bails:id="bio"></textarea>
+  <select bails:id="plan"><option>Preview</option></select>
+  <button bails:id="save">Save</button>
+  <button bails:id="cancel">Cancel</button>
+  <input type="submit" value="Later" bails:id="later">
+</form>
+</body>
+</html>

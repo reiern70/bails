@@ -1,0 +1,972 @@
+//! Forms (#9), driven with the tester (#8): conversion, validation, the input kept after an error, form validators,
+//! several buttons, feedback panels, texts for the messages, a form on a page with data, and the requests no page
+//! would send.
+
+#![cfg(feature = "chrono")]
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use bails::form::{FeedbackPanel, Length, Range, ValidationError};
+use bails::{
+    App, Button, CheckBox, Component, ComponentExt, DataPage, DropDownChoice, Form, InState, Label, Link, ListView,
+    Loaded, Mode, Page, PageContext, Result, TextArea, TextField, Texts, keys, lens, template,
+};
+use bails_test::{StatusCode, Tester};
+use bytes::Bytes;
+use chrono::NaiveDate;
+use http::Request;
+use http::header::{ACCEPT_LANGUAGE, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN};
+use http_body_util::Full;
+use serde::{Deserialize, Serialize};
+use tower_service::Service;
+
+// A page without data: an account, with a field of each kind, three buttons and three feedback panels.
+
+#[template("templates/account.html")]
+struct AccountView;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum Plan {
+    #[default]
+    Free,
+    Pro,
+}
+
+impl fmt::Display for Plan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Plan::Free => "Free",
+            Plan::Pro => "Pro",
+        })
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Account {
+    name: String,
+    age: Option<u8>,
+    born: Option<NaiveDate>,
+    terms: bool,
+    bio: String,
+    plan: Plan,
+    saved: u32,
+    log: Vec<String>,
+}
+
+struct AccountPage;
+
+impl Page for AccountPage {
+    type Params = ();
+    type State = Account;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Account> {
+        Ok(Account::default())
+    }
+
+    fn build(_state: &Account) -> Box<dyn Component<Account>> {
+        Box::new(AccountView {
+            messages: FeedbackPanel::new(),
+            shown: Label::new(|account: &Account| account.name.clone()),
+            saved: Label::new(|account: &Account| account.saved),
+            log: Label::new(|account: &Account| account.log.join("; ")),
+            again: Link::new(|account: &mut Account, _| account.log.push("again".into())),
+            form: Form::new(account_view::Form {
+                errors: FeedbackPanel::within_parent(),
+                name: TextField::new(lens!(Account => name))
+                    .required()
+                    .validator(Length::between(2, 20)),
+                name_feedback: FeedbackPanel::of("name"),
+                age: TextField::new(lens!(Account => age)).validator(Range::min(18)),
+                born: TextField::new(lens!(Account => born)),
+                terms: CheckBox::new(lens!(Account => terms)).required(),
+                bio: TextArea::new(lens!(Account => bio)).validator(Length::max(50)),
+                plan: DropDownChoice::new(lens!(Account => plan), |_: &Account| vec![Plan::Free, Plan::Pro]),
+                save: Button::new(|account: &mut Account, cx| {
+                    account.saved += 1;
+                    account.log.push(format!("save at {}", cx.path()));
+                    cx.success("Saved.");
+                }),
+                cancel: Button::new(|account: &mut Account, cx| {
+                    account.log.push("cancel".into());
+                    cx.info("Nothing changed.");
+                })
+                .skip_validation(),
+                later: Button::new(|account: &mut Account, _| account.log.push("later".into()))
+                    .enabled_when(|account: &Account| account.saved > 0),
+            })
+            .validator(|account: &Account| {
+                if account.name == "admin" {
+                    Err(ValidationError::text("That name is taken.").at("name"))
+                } else {
+                    Ok(())
+                }
+            })
+            .validator(|account: &Account| {
+                if account.bio.contains("spam") {
+                    Err(ValidationError::text("No spam, please."))
+                } else {
+                    Ok(())
+                }
+            })
+            .on_submit(|account: &mut Account, cx| account.log.push(format!("form at {}", cx.path()))),
+        })
+    }
+}
+
+fn app() -> App {
+    App::builder()
+        .mount::<AccountPage>("/account")
+        .mode(Mode::Development)
+        .build()
+}
+
+async fn account() -> Tester {
+    let mut tester = Tester::new(app());
+    tester.start::<AccountPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_valid_submit_writes_the_state_then_runs_the_buttons_handler_and_the_forms() {
+    let mut tester = account().await;
+
+    tester
+        .form("form")
+        .fill("name", "  Ana ")
+        .fill("age", "30")
+        .fill("born", "1996-05-01")
+        .check("terms", true)
+        .fill("bio", "\nHello")
+        .select("plan", "Pro")
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_page::<AccountPage>()
+        .assert_text("shown", "Ana")
+        .assert_text("saved", "1")
+        .assert_text("log", "save at form:save; form at form")
+        .assert_feedback("messages", &["Saved."])
+        .assert_feedback("form:errors", &["Saved."])
+        .assert_feedback("form:name-feedback", &[])
+        .assert_value("form:name", "Ana")
+        .assert_value("form:age", "30")
+        .assert_value("form:born", "1996-05-01")
+        .assert_attribute("form:terms", "checked", "")
+        .assert_value("form:bio", "\nHello")
+        .assert_value("form:plan", "Pro")
+        .assert_no_attribute("form:name", "aria-invalid");
+}
+
+#[tokio::test]
+async fn fields_are_named_after_their_paths_from_the_form_which_posts_to_its_event() {
+    let tester = account().await;
+
+    let form = tester.element("form").unwrap();
+    let url = form.attribute("data-bails-on-submit").unwrap();
+    assert_eq!(url, "/account?e=form.submit");
+    assert_eq!(form.attribute("action"), Some(url));
+    assert_eq!(form.attribute("method"), Some("post"));
+    tester
+        .assert_attribute("form:name", "name", "name")
+        .assert_attribute("form:name", "aria-required", "true")
+        .assert_attribute("form:save", "name", "save")
+        .assert_no_attribute("form:save", "data-bails-on-click")
+        .assert_attribute("form:later", "disabled", "")
+        .assert_contains(r#"<option value="Free" selected>Free</option><option value="Pro">Pro</option>"#);
+}
+
+#[tokio::test]
+async fn input_that_does_not_convert_is_a_field_error_and_the_state_stays_untouched() {
+    let mut tester = account().await;
+
+    tester
+        .form("form")
+        .fill("name", " Ana ")
+        .fill("age", "abc")
+        .fill("born", "31/12/1996")
+        .check("terms", true)
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_page::<AccountPage>()
+        .assert_feedback(
+            "messages",
+            &[
+                "age must be a whole number.",
+                "born must be a date, such as 2026-12-31.",
+            ],
+        )
+        .assert_attribute("form:age", "aria-invalid", "true")
+        .assert_attribute("form:age", "class", "bails-invalid")
+        .assert_attribute("form:born", "aria-invalid", "true")
+        .assert_no_attribute("form:name", "aria-invalid")
+        // What the user typed stays, the valid fields' too; the state does not change, and no handler runs.
+        .assert_value("form:age", "abc")
+        .assert_value("form:born", "31/12/1996")
+        .assert_value("form:name", " Ana ")
+        .assert_attribute("form:terms", "checked", "")
+        .assert_text("shown", "")
+        .assert_text("saved", "0")
+        .assert_text("log", "");
+
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("age", "300")
+        .fill("born", "")
+        .submit_with("save")
+        .await;
+    tester.assert_feedback("messages", &["age must be at most 255."]);
+}
+
+#[tokio::test]
+async fn validators_check_the_converted_input_and_each_field_shows_its_first_error() {
+    let mut tester = account().await;
+
+    tester
+        .form("form")
+        .fill("name", "   ")
+        .fill("age", "17")
+        .fill("bio", &"x".repeat(51))
+        .submit_with("save")
+        .await;
+
+    let all = [
+        "name is required.",
+        "age must be at least 18.",
+        "terms is required.",
+        "bio must be at most 50 characters long.",
+    ];
+    tester
+        .assert_feedback("messages", &all)
+        .assert_feedback("form:errors", &all)
+        .assert_feedback("form:name-feedback", &["name is required."])
+        .assert_attribute("form:terms", "aria-invalid", "true")
+        .assert_text("log", "");
+
+    tester
+        .form("form")
+        .fill("name", "A")
+        .check("terms", true)
+        .submit_with("save")
+        .await;
+    tester.assert_feedback(
+        "form:name-feedback",
+        &["name must be between 2 and 20 characters long."],
+    );
+}
+
+#[tokio::test]
+async fn an_empty_optional_field_is_not_checked_and_writes_its_empty_value() {
+    let mut tester = account().await;
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("age", "40")
+        .check("terms", true)
+        .submit_with("save")
+        .await;
+
+    tester.form("form").fill("age", " ").submit_with("save").await;
+
+    tester
+        .assert_feedback("messages", &["Saved."])
+        .assert_text("saved", "2")
+        .assert_value("form:age", "");
+}
+
+#[tokio::test]
+async fn the_input_kept_after_an_error_stays_with_that_version_and_goes_with_the_next_event() {
+    let mut tester = account().await;
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("age", "x")
+        .submit_with("save")
+        .await;
+
+    tester.reload().await;
+    tester
+        .assert_value("form:age", "x")
+        .assert_feedback("messages", &["age must be a whole number.", "terms is required."]);
+
+    tester.click("again").await;
+    tester
+        .assert_text("log", "again")
+        .assert_value("form:age", "")
+        .assert_value("form:name", "")
+        .assert_feedback("messages", &[])
+        .assert_no_attribute("form:age", "aria-invalid");
+}
+
+#[tokio::test]
+async fn the_forms_validators_check_the_state_with_the_input_written_and_their_refusal_undoes_it() {
+    let mut tester = account().await;
+
+    tester
+        .form("form")
+        .fill("name", "admin")
+        .fill("bio", "spam")
+        .check("terms", true)
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_feedback("messages", &["That name is taken.", "No spam, please."])
+        .assert_feedback("form:name-feedback", &["That name is taken."])
+        .assert_attribute("form:name", "aria-invalid", "true")
+        .assert_value("form:name", "admin")
+        .assert_text("shown", "")
+        .assert_text("log", "");
+}
+
+#[tokio::test]
+async fn a_button_that_skips_validation_runs_alone_and_the_fields_lose_their_input() {
+    let mut tester = account().await;
+
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("age", "x")
+        .submit_with("cancel")
+        .await;
+
+    tester
+        .assert_text("log", "cancel")
+        .assert_text("shown", "")
+        .assert_feedback("messages", &["Nothing changed."])
+        .assert_value("form:age", "")
+        .assert_no_attribute("form:age", "aria-invalid");
+}
+
+#[tokio::test]
+async fn each_button_runs_its_own_handler_and_without_a_button_only_the_forms_runs() {
+    let mut tester = account().await;
+    fn valid(tester: &mut Tester) -> bails_test::FormTester<'_> {
+        tester.form("form").fill("name", "Ana").check("terms", true)
+    }
+
+    valid(&mut tester).submit_with("save").await;
+    valid(&mut tester).submit_with("later").await;
+    valid(&mut tester).submit().await;
+
+    tester.assert_text(
+        "log",
+        "save at form:save; form at form; later; form at form; form at form",
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "cannot submit with `later`: it is disabled")]
+async fn the_tester_does_not_press_a_disabled_button() {
+    let mut tester = account().await;
+
+    tester.form("form").submit_with("later").await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "cannot choose \"Gold\" in `plan`: its options are [\"Free\", \"Pro\"]")]
+async fn the_tester_chooses_only_among_the_options() {
+    let mut tester = account().await;
+
+    tester.form("form").select("plan", "Gold").submit().await;
+}
+
+// Texts for the messages and the labels.
+
+#[tokio::test]
+async fn messages_and_labels_are_texts_in_the_pages_language_with_english_defaults() {
+    let texts = Texts::builder()
+        .add(
+            "es",
+            "required = Falta { $label }.\ntoo-small = { $label } debe ser al menos { $min }.\n",
+        )
+        .add_template(
+            "account",
+            "es",
+            "form-name-label = el nombre\nform-age-too-small = Hay que tener { $min } años o más, no { $input }.\n",
+        )
+        .build()
+        .unwrap();
+    let app = App::builder()
+        .mount::<AccountPage>("/account")
+        .mode(Mode::Development)
+        .texts(texts)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_header(ACCEPT_LANGUAGE, "es-PA");
+    tester.start::<AccountPage>(()).await;
+
+    tester
+        .form("form")
+        .fill("age", "17")
+        .fill("bio", &"x".repeat(51))
+        .submit_with("save")
+        .await;
+
+    tester.assert_feedback(
+        "messages",
+        &[
+            "Falta el nombre.",
+            "Hay que tener 18 años o más, no 17.",
+            "Falta terms.",
+            "bio must be at most 50 characters long.",
+        ],
+    );
+}
+
+// A page with data: the fields write into the state through `InState`, and the choices and a check come from the
+// data.
+
+#[derive(Clone)]
+struct Hotel {
+    name: String,
+    rooms: Vec<String>,
+    max_nights: i64,
+}
+
+/// The hotels, put into the requests' extensions as a database pool would be.
+#[derive(Clone)]
+struct Hotels(Arc<BTreeMap<u32, Hotel>>);
+
+#[derive(Serialize, Deserialize)]
+struct HotelId {
+    hotel: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Booking {
+    hotel: u32,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    guests: u8,
+    room: Option<String>,
+    booked: Option<String>,
+}
+
+type View = Loaded<Booking, Hotel>;
+
+#[template("templates/booking.html")]
+struct BookingView;
+
+struct BookingPage;
+
+impl DataPage for BookingPage {
+    type Params = HotelId;
+    type State = Booking;
+    type Data = Hotel;
+
+    async fn init(params: HotelId, _cx: &PageContext<'_>) -> Result<Booking> {
+        Ok(Booking {
+            hotel: params.hotel,
+            from: None,
+            to: None,
+            guests: 2,
+            room: None,
+            booked: None,
+        })
+    }
+
+    async fn load(state: &Booking, cx: &PageContext<'_>) -> Result<Hotel> {
+        let Hotels(hotels) = cx.extension::<Hotels>().expect("the hotels are there");
+        Ok(hotels[&state.hotel].clone())
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(BookingView {
+            hotel: Label::new(|page: &View| page.data().name.clone()),
+            booked: Label::new(|page: &View| page.booked.clone().unwrap_or_else(|| "Nothing booked".into())),
+            form: Form::new(booking_view::Form {
+                feedback: FeedbackPanel::within_parent(),
+                from: TextField::new(InState(lens!(Booking => from))).required(),
+                to: TextField::new(InState(lens!(Booking => to))).required(),
+                to_feedback: FeedbackPanel::of("to"),
+                guests: InState(TextField::new(lens!(Booking => guests)).validator(Range::between(1, 4))),
+                room: DropDownChoice::new(InState(lens!(Booking => room)), |page: &View| {
+                    let rooms = page.data().rooms.iter().cloned().map(Some);
+                    std::iter::once(None).chain(rooms).collect::<Vec<_>>()
+                })
+                .renderer((
+                    |room: &Option<String>| room.clone().unwrap_or_default(),
+                    |room: &Option<String>| {
+                        room.as_ref()
+                            .map_or("Choose a room".into(), |room| format!("Room {room}"))
+                    },
+                ))
+                .required(),
+                book: Button::new(|page: &mut View, cx| {
+                    let booked = format!(
+                        "Room {} from {} to {} for {} at {}",
+                        page.room.clone().unwrap_or_default(),
+                        page.from.unwrap(),
+                        page.to.unwrap(),
+                        page.guests,
+                        page.data().name,
+                    );
+                    page.booked = Some(booked);
+                    cx.success("Booked.");
+                }),
+            })
+            .validator(|page: &View| match (page.from, page.to) {
+                (Some(from), Some(to)) if to < from => {
+                    Err(ValidationError::text("The stay ends before it starts.").at("to"))
+                }
+                _ => Ok(()),
+            })
+            .validator(|page: &View| match (page.from, page.to) {
+                (Some(from), Some(to)) if (to - from).num_days() > page.data().max_nights => {
+                    let Hotel { name, max_nights, .. } = page.data();
+                    Err(ValidationError::text(format!(
+                        "{name} takes at most {max_nights} nights."
+                    )))
+                }
+                _ => Ok(()),
+            }),
+        })
+    }
+}
+
+async fn booking() -> Tester {
+    let hotel = Hotel {
+        name: "Hotel Uno".into(),
+        rooms: vec!["101".into(), "102".into()],
+        max_nights: 7,
+    };
+    let app = App::builder()
+        .mount::<BookingPage>("/hotels/{hotel}/booking")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app).with_extension(Hotels(Arc::new(BTreeMap::from([(1, hotel)]))));
+    tester.start::<BookingPage>(HotelId { hotel: 1 }).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_form_on_a_page_with_data_writes_the_state_and_reads_the_data() {
+    let mut tester = booking().await;
+    tester.assert_contains(concat!(
+        r#"<option value="" selected>Choose a room</option>"#,
+        r#"<option value="101">Room 101</option><option value="102">Room 102</option>"#,
+    ));
+
+    tester
+        .form("form")
+        .fill("from", "2026-12-01")
+        .fill("to", "2026-12-03")
+        .fill("guests", "3")
+        .select("room", "102")
+        .submit_with("book")
+        .await;
+
+    tester
+        .assert_page::<BookingPage>()
+        .assert_text("booked", "Room 102 from 2026-12-01 to 2026-12-03 for 3 at Hotel Uno")
+        .assert_feedback("form:feedback", &["Booked."])
+        .assert_value("form:room", "102")
+        .assert_value("form:guests", "3");
+}
+
+#[tokio::test]
+async fn a_form_on_a_page_with_data_refuses_its_input_by_the_fields_and_by_the_data() {
+    let mut tester = booking().await;
+
+    tester.form("form").fill("guests", "9").submit_with("book").await;
+    tester.assert_feedback(
+        "form:feedback",
+        &[
+            "from is required.",
+            "to is required.",
+            "guests must be between 1 and 4.",
+            "room is required.",
+        ],
+    );
+
+    tester
+        .form("form")
+        .fill("from", "2026-12-05")
+        .fill("to", "2026-12-01")
+        .fill("guests", "2")
+        .select("room", "101")
+        .submit_with("book")
+        .await;
+    tester
+        .assert_feedback("form:to-feedback", &["The stay ends before it starts."])
+        .assert_attribute("form:to", "aria-invalid", "true")
+        .assert_text("booked", "Nothing booked");
+
+    tester.form("form").fill("to", "2026-12-25").submit_with("book").await;
+    tester
+        .assert_feedback("form:feedback", &["Hotel Uno takes at most 7 nights."])
+        .assert_value("form:to", "2026-12-25")
+        .assert_text("booked", "Nothing booked");
+}
+
+// A page whose URL has a parameter of the same name as a field.
+
+#[derive(Serialize, Deserialize)]
+struct Query {
+    q: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Search {
+    q: String,
+}
+
+#[template("templates/search.html")]
+struct SearchView;
+
+struct SearchPage;
+
+impl Page for SearchPage {
+    type Params = Query;
+    type State = Search;
+
+    async fn init(params: Query, _cx: &PageContext<'_>) -> Result<Search> {
+        Ok(Search {
+            q: params.q.unwrap_or_default(),
+        })
+    }
+
+    fn build(_state: &Search) -> Box<dyn Component<Search>> {
+        Box::new(SearchView {
+            form: Form::new(search_view::Form {
+                q: TextField::new(lens!(Search => q)),
+                go: Button::new(|_: &mut Search, _| {}),
+            }),
+            results: Label::new(|search: &Search| format!("Results for {}", search.q)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_field_reads_the_form_body_not_the_pages_query() {
+    let app = App::builder()
+        .mount::<SearchPage>("/search")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.get("/search?q=shoes").await;
+    tester.assert_value("form:q", "shoes");
+
+    tester.form("form").fill("q", "boots").submit_with("go").await;
+
+    tester
+        .assert_text("results", "Results for boots")
+        .assert_value("form:q", "boots");
+    assert!(tester.url().starts_with("/search?q=shoes&s="), "{}", tester.url());
+}
+
+// Fields in a list's rows.
+
+#[derive(Serialize, Deserialize)]
+struct Line {
+    id: u32,
+    product: String,
+    quantity: u32,
+}
+
+impl bails::Keyed for Line {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Order {
+    lines: Vec<Line>,
+}
+
+#[template("templates/lines.html")]
+struct LinesView;
+
+struct LinesPage;
+
+impl Page for LinesPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        let line = |id: u32, product: &str| Line {
+            id,
+            product: product.into(),
+            quantity: 1,
+        };
+        Ok(Order {
+            lines: vec![line(1, "Apples"), line(2, "Pears")],
+        })
+    }
+
+    fn build(_state: &Order) -> Box<dyn Component<Order>> {
+        Box::new(LinesView {
+            form: Form::new(lines_view::Form {
+                feedback: FeedbackPanel::within_parent(),
+                rows: ListView::new(keys(lens!(Order => lines)), |id: u32| lines_view::form::Rows {
+                    product: Label::new(lens!(Order => lines[id].product)),
+                    quantity: TextField::new(lens!(Order => lines[id].quantity))
+                        .required()
+                        .validator(Range::max(10)),
+                }),
+                save: Button::new(|_: &mut Order, _| {}),
+            }),
+            total: Label::new(|order: &Order| order.lines.iter().map(|line| line.quantity).sum::<u32>()),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_fields_of_a_lists_rows_are_named_after_their_rows() {
+    let app = App::builder()
+        .mount::<LinesPage>("/lines")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<LinesPage>(()).await;
+    tester.assert_attribute("form:rows:2:quantity", "name", "rows:2:quantity");
+
+    tester
+        .form("form")
+        .fill("rows:1:quantity", "3")
+        .fill("rows:2:quantity", "x")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_feedback("form:feedback", &["quantity must be a whole number."])
+        .assert_attribute("form:rows:2:quantity", "aria-invalid", "true")
+        .assert_no_attribute("form:rows:1:quantity", "aria-invalid")
+        .assert_text("total", "2");
+
+    tester
+        .form("form")
+        .fill("rows:1:quantity", "3")
+        .fill("rows:2:quantity", "4")
+        .submit_with("save")
+        .await;
+    tester.assert_feedback("form:feedback", &[]).assert_text("total", "7");
+}
+
+// Ajax (#10): a form's submit goes through the same steps, and an Ajax behavior of the form answers after them.
+
+#[derive(Default, Serialize, Deserialize)]
+struct Notes {
+    text: String,
+    notes: Vec<String>,
+}
+
+#[template("templates/notes.html")]
+struct NotesView;
+
+struct NotesPage;
+
+impl Page for NotesPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
+        Ok(Notes::default())
+    }
+
+    fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
+        Box::new(NotesView {
+            messages: FeedbackPanel::new(),
+            count: Label::new(|notes: &Notes| notes.notes.len()),
+            clear: Link::new(|notes: &mut Notes, _| notes.text.clear()).on("click", |notes: &mut Notes, cx| {
+                notes.text = "cleared".into();
+                cx.add("form:text");
+            }),
+            form: Form::new(notes_view::Form {
+                text: TextField::new(lens!(Notes => text))
+                    .required()
+                    .validator(Length::max(10)),
+                add: Button::new(|notes: &mut Notes, cx| {
+                    let text = std::mem::take(&mut notes.text);
+                    notes.notes.push(text);
+                    cx.success("Added.");
+                }),
+            })
+            .on("submit", |_: &mut Notes, cx| {
+                cx.add("form");
+                cx.add("count");
+                cx.add("messages");
+            }),
+        })
+    }
+}
+
+async fn notes() -> Tester {
+    let app = App::builder()
+        .mount::<NotesPage>("/notes")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<NotesPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn an_ajax_behavior_of_the_form_answers_once_the_form_took_the_input() {
+    let mut tester = notes().await;
+
+    tester.form("form").fill("text", "Milk").submit_with("add").await;
+
+    tester
+        .assert_updated("form")
+        .assert_updated("count")
+        .assert_updated("messages")
+        .assert_text("count", "1")
+        .assert_feedback("messages", &["Added."])
+        .assert_value("form:text", "");
+}
+
+#[tokio::test]
+async fn an_ajax_submit_the_form_refuses_loads_the_page_with_its_messages() {
+    let mut tester = notes().await;
+
+    tester
+        .form("form")
+        .fill("text", "Far too long")
+        .submit_with("add")
+        .await;
+
+    tester
+        .assert_feedback("messages", &["text must be at most 10 characters long."])
+        .assert_value("form:text", "Far too long")
+        .assert_attribute("form:text", "aria-invalid", "true")
+        .assert_text("count", "0");
+}
+
+#[tokio::test]
+async fn a_field_updated_alone_by_ajax_keeps_the_name_it_has_in_its_form() {
+    let mut tester = notes().await;
+
+    tester.click("clear").await;
+
+    tester
+        .assert_updated("form:text")
+        .assert_not_updated("form")
+        .assert_attribute("form:text", "name", "text")
+        .assert_value("form:text", "cleared");
+}
+
+#[tokio::test]
+async fn a_form_works_without_javascript() {
+    let mut tester = notes().await;
+    tester.set_javascript(false);
+
+    tester.form("form").submit_with("add").await;
+    tester.assert_feedback("messages", &["text is required."]);
+
+    tester.form("form").fill("text", "Bread").submit_with("add").await;
+    tester
+        .assert_feedback("messages", &["Added."])
+        .assert_text("count", "1")
+        .assert_value("form:text", "");
+}
+
+// Requests no page would send.
+
+/// Posts `fields` to the event URL of the form `form` on the current page, with the page's tokens, as no page
+/// would; then shows where the answer sends the browser.
+async fn forge(tester: &mut Tester, form: &str, fields: &[(&str, &str)]) {
+    let url = tester
+        .element(form)
+        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
+        .expect("the form takes a submit");
+    let meta = |name: &str| {
+        let start = format!("<meta name=\"{name}\" content=\"");
+        let html = tester.html();
+        let at = html.find(&start).expect("the page has its tokens") + start.len();
+        html[at..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    let mut body = form_urlencoded::Serializer::new(String::new());
+    body.append_pair("bails-state", &meta("bails-state"));
+    body.append_pair("bails-token", &meta("bails-token"));
+    body.extend_pairs(fields);
+    let request = Request::post(&url)
+        .header(HOST, bails_test::HOST_NAME)
+        .header(ORIGIN, "http://bails.test")
+        .header(
+            COOKIE,
+            format!("bails-session={}", tester.cookie("bails-session").unwrap()),
+        )
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Full::new(Bytes::from(body.finish())))
+        .unwrap();
+    let answer = tester.app().clone().call(request).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::SEE_OTHER);
+    let location = answer.headers()[LOCATION].to_str().unwrap().to_owned();
+    tester.get(&location).await;
+}
+
+#[tokio::test]
+async fn a_choice_that_is_none_of_the_options_is_refused() {
+    let mut tester = account().await;
+
+    forge(
+        &mut tester,
+        "form",
+        &[("name", "Ana"), ("terms", "on"), ("plan", "Gold"), ("save", "")],
+    )
+    .await;
+
+    tester
+        .assert_feedback("messages", &["plan must be one of the choices."])
+        .assert_attribute("form:plan", "aria-invalid", "true")
+        .assert_text("log", "");
+}
+
+#[tokio::test]
+async fn a_disabled_button_named_by_a_request_does_not_run() {
+    let mut tester = account().await;
+
+    forge(&mut tester, "form", &[("name", "Ana"), ("terms", "on"), ("later", "")]).await;
+
+    tester.assert_text("log", "form at form");
+}
+
+#[tokio::test]
+async fn a_field_that_would_take_the_name_of_a_token_is_an_error_of_the_code() {
+    #[template("templates/tokens.html")]
+    struct TokensView;
+
+    #[derive(Default, Serialize, Deserialize)]
+    struct Tokens {
+        token: String,
+    }
+
+    struct TokensPage;
+
+    impl Page for TokensPage {
+        type Params = ();
+        type State = Tokens;
+
+        async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Tokens> {
+            Ok(Tokens::default())
+        }
+
+        fn build(_state: &Tokens) -> Box<dyn Component<Tokens>> {
+            Box::new(TokensView {
+                form: Form::new(tokens_view::Form {
+                    bails_token: TextField::new(lens!(Tokens => token)),
+                }),
+            })
+        }
+    }
+
+    let app = App::builder()
+        .mount::<TokensPage>("/tokens")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<TokensPage>(()).await;
+
+    tester
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("would be named `bails-token`, the name of one of the page&#39;s tokens");
+}
