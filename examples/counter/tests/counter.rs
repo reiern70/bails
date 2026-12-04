@@ -1,4 +1,5 @@
-//! The counter, driven with the tester as a browser would drive it.
+//! The counter, driven with the tester as a browser would drive it: with JavaScript, which sends the clicks by Ajax,
+//! and without it, which sends them by plain `POST`.
 
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
@@ -8,8 +9,16 @@ fn tester() -> Tester {
     Tester::new(app(Mode::Development))
 }
 
+/// Asserts that the last click was answered by sending the browser to the page's new version, which it loaded whole.
+#[track_caller]
+fn assert_whole_page(tester: &Tester) {
+    let answer = tester.ajax_answer().expect("the click went by Ajax");
+    assert!(answer.updates.is_empty(), "the answer updates components");
+    assert_eq!(answer.redirect.as_deref(), Some(tester.url()));
+}
+
 #[tokio::test]
-async fn the_counter_starts_at_zero() {
+async fn both_counters_start_at_zero() {
     let mut tester = tester();
 
     tester.start::<CounterPage>(()).await;
@@ -17,9 +26,11 @@ async fn the_counter_starts_at_zero() {
     tester
         .assert_status(StatusCode::OK)
         .assert_page::<CounterPage>()
-        .assert_text("count", "0")
-        .assert_attribute("reset", "aria-disabled", "true")
-        .assert_no_attribute("reset", "href");
+        .assert_text("plain:count", "0")
+        .assert_text("ajax:count", "0")
+        .assert_attribute("plain:reset", "aria-disabled", "true")
+        .assert_no_attribute("plain:reset", "href")
+        .assert_attribute("ajax:reset", "aria-disabled", "true");
 }
 
 #[tokio::test]
@@ -28,57 +39,122 @@ async fn each_click_adds_one() {
     tester.start::<CounterPage>(()).await;
 
     for _ in 0..3 {
-        tester.click("increment").await;
+        tester.click("plain:increment").await;
     }
-
-    tester.assert_page::<CounterPage>().assert_text("count", "3");
-}
-
-#[tokio::test]
-async fn starting_again_sets_it_back_to_zero() {
-    let mut tester = tester();
-    tester.start::<CounterPage>(()).await;
-    tester.click("increment").await.click("increment").await;
-    tester.assert_no_attribute("reset", "aria-disabled");
-
-    tester.click("reset").await;
+    tester.click("ajax:increment").await;
 
     tester
-        .assert_text("count", "0")
-        .assert_attribute("reset", "aria-disabled", "true");
+        .assert_page::<CounterPage>()
+        .assert_text("plain:count", "3")
+        .assert_text("ajax:count", "1");
 }
 
 #[tokio::test]
-async fn a_reload_shows_the_same_number() {
+async fn the_plain_counter_loads_the_page_whole() {
     let mut tester = tester();
     tester.start::<CounterPage>(()).await;
-    tester.click("increment").await.click("increment").await;
+
+    tester.click("plain:increment").await;
+
+    assert_whole_page(&tester);
+    tester.assert_text("plain:count", "1");
+}
+
+#[tokio::test]
+async fn the_ajax_counter_updates_itself_alone() {
+    let mut tester = tester();
+    tester.start::<CounterPage>(()).await;
+    tester.click("plain:increment").await;
+
+    tester.click("ajax:increment").await;
+
+    tester
+        .assert_updated("ajax")
+        .assert_not_updated("plain")
+        .assert_text("ajax:count", "1")
+        .assert_no_attribute("ajax:reset", "aria-disabled")
+        .assert_text("plain:count", "1");
+}
+
+#[tokio::test]
+async fn the_ajax_answer_brings_the_new_version_so_a_reload_keeps_it() {
+    let mut tester = tester();
+    tester.start::<CounterPage>(()).await;
+    let start = tester.url().to_owned();
+
+    tester.click("ajax:increment").await.click("ajax:increment").await;
+    assert_ne!(tester.url(), start);
+    tester.reload().await;
+
+    tester.assert_text("ajax:count", "2");
+}
+
+#[tokio::test]
+async fn starting_again_sets_a_counter_back_to_zero() {
+    let mut tester = tester();
+    tester.start::<CounterPage>(()).await;
+    tester.click("plain:increment").await.click("plain:increment").await;
+    tester.click("ajax:increment").await;
+
+    tester.click("plain:reset").await;
+    tester
+        .assert_text("plain:count", "0")
+        .assert_attribute("plain:reset", "aria-disabled", "true");
+
+    tester.click("ajax:reset").await;
+    tester
+        .assert_updated("ajax")
+        .assert_text("ajax:count", "0")
+        .assert_attribute("ajax:reset", "aria-disabled", "true");
+}
+
+#[tokio::test]
+async fn without_javascript_the_ajax_counter_works_as_the_plain_one() {
+    let mut tester = tester();
+    tester.set_javascript(false);
+    tester.start::<CounterPage>(()).await;
+
+    tester.click("ajax:increment").await.click("ajax:increment").await;
+
+    assert!(tester.ajax_answer().is_none());
+    tester
+        .assert_page::<CounterPage>()
+        .assert_text("ajax:count", "2")
+        .assert_text("plain:count", "0");
+}
+
+#[tokio::test]
+async fn a_reload_shows_the_same_numbers() {
+    let mut tester = tester();
+    tester.start::<CounterPage>(()).await;
+    tester.click("plain:increment").await.click("plain:increment").await;
+    tester.click("ajax:increment").await;
 
     tester.reload().await;
 
-    tester.assert_text("count", "2");
+    tester.assert_text("plain:count", "2").assert_text("ajax:count", "1");
 }
 
 #[tokio::test]
-async fn the_back_button_shows_the_number_before() {
+async fn the_back_button_shows_the_numbers_before() {
     let mut tester = tester();
     tester.start::<CounterPage>(()).await;
-    tester.click("increment").await;
+    tester.click("plain:increment").await;
     let one = tester.url().to_owned();
-    tester.click("increment").await;
+    tester.click("plain:increment").await.click("ajax:increment").await;
 
     tester.get(&one).await;
 
-    tester.assert_text("count", "1");
+    tester.assert_text("plain:count", "1").assert_text("ajax:count", "0");
 }
 
 #[tokio::test]
-async fn a_fresh_visit_starts_a_new_counter() {
+async fn a_fresh_visit_starts_new_counters() {
     let mut tester = tester();
     tester.start::<CounterPage>(()).await;
-    tester.click("increment").await;
+    tester.click("plain:increment").await.click("ajax:increment").await;
 
     tester.start::<CounterPage>(()).await;
 
-    tester.assert_text("count", "0");
+    tester.assert_text("plain:count", "0").assert_text("ajax:count", "0");
 }

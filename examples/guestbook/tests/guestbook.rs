@@ -1,7 +1,7 @@
 //! The guestbook, driven with the tester as a browser would drive it: its entries newest first, a page at a time,
-//! removing them, and its texts in English and Spanish.
+//! removing them, by Ajax and without JavaScript, and its texts in English and Spanish.
 
-use bails::Mode;
+use bails::{ComponentPath, Mode};
 use bails_test::{StatusCode, Tester};
 use guestbook::{Guestbook, GuestbookPage, PER_PAGE, app, texts};
 use http::header::ACCEPT_LANGUAGE;
@@ -39,12 +39,12 @@ async fn the_newest_entries_come_first() {
     tester
         .assert_status(StatusCode::OK)
         .assert_page::<GuestbookPage>()
-        .assert_text("count", "3 entries")
-        .assert_text("entries:3:name", "Visitor 3")
-        .assert_text("entries:3:message", "Message 3")
-        .assert_text("entries:1:name", "Visitor 1")
-        .assert_invisible("empty")
-        .assert_invisible("pager");
+        .assert_text("book:count", "3 entries")
+        .assert_text("book:entries:3:name", "Visitor 3")
+        .assert_text("book:entries:3:message", "Message 3")
+        .assert_text("book:entries:1:name", "Visitor 1")
+        .assert_invisible("book:empty")
+        .assert_invisible("book:pager");
     assert!(position(&tester, "Visitor 3") < position(&tester, "Visitor 2"));
     assert!(position(&tester, "Visitor 2") < position(&tester, "Visitor 1"));
 }
@@ -57,9 +57,9 @@ async fn an_empty_guestbook_says_so() {
     tester.start::<GuestbookPage>(()).await;
 
     tester
-        .assert_text("empty", "No one has written yet.")
-        .assert_invisible("count")
-        .assert_invisible("pager");
+        .assert_text("book:empty", "No one has written yet.")
+        .assert_invisible("book:count")
+        .assert_invisible("book:pager");
 }
 
 #[tokio::test]
@@ -69,7 +69,7 @@ async fn one_entry_is_counted_in_the_singular() {
 
     tester.start::<GuestbookPage>(()).await;
 
-    tester.assert_text("count", "One entry");
+    tester.assert_text("book:count", "One entry");
 }
 
 #[tokio::test]
@@ -79,24 +79,24 @@ async fn the_entries_come_a_page_at_a_time() {
 
     tester.start::<GuestbookPage>(()).await;
     tester
-        .assert_text("pager:position", "Page 1 of 3")
-        .assert_visible("entries:11:name")
-        .assert_visible("entries:7:name")
-        .assert_invisible("entries:6:name")
-        .assert_attribute("pager:newer", "aria-disabled", "true");
+        .assert_text("book:pager:position", "Page 1 of 3")
+        .assert_visible("book:entries:11:name")
+        .assert_visible("book:entries:7:name")
+        .assert_invisible("book:entries:6:name")
+        .assert_attribute("book:pager:newer", "aria-disabled", "true");
 
-    tester.click("pager:older").await.click("pager:older").await;
+    tester.click("book:pager:older").await.click("book:pager:older").await;
     tester
-        .assert_text("pager:position", "Page 3 of 3")
-        .assert_text("entries:1:name", "Visitor 1")
-        .assert_invisible("entries:2:name")
-        .assert_attribute("pager:older", "aria-disabled", "true");
+        .assert_text("book:pager:position", "Page 3 of 3")
+        .assert_text("book:entries:1:name", "Visitor 1")
+        .assert_invisible("book:entries:2:name")
+        .assert_attribute("book:pager:older", "aria-disabled", "true");
 
-    tester.click("pager:newer").await;
+    tester.click("book:pager:newer").await;
     tester
-        .assert_text("pager:position", "Page 2 of 3")
-        .assert_visible("entries:6:name")
-        .assert_visible("entries:2:name");
+        .assert_text("book:pager:position", "Page 2 of 3")
+        .assert_visible("book:entries:6:name")
+        .assert_visible("book:entries:2:name");
 }
 
 #[tokio::test]
@@ -105,16 +105,61 @@ async fn removing_an_entry_takes_it_out_of_the_guestbook() {
     let mut tester = tester(&book);
     tester.start::<GuestbookPage>(()).await;
 
-    tester.click("entries:2:remove").await;
+    tester.click("book:entries:2:remove").await;
 
     tester
         .assert_page::<GuestbookPage>()
-        .assert_text("count", "2 entries")
-        .assert_visible("entries:3:name")
-        .assert_invisible("entries:2:name")
-        .assert_visible("entries:1:name");
+        .assert_updated("book")
+        .assert_text("book:count", "2 entries")
+        .assert_visible("book:entries:3:name")
+        .assert_invisible("book:entries:2:name")
+        .assert_visible("book:entries:1:name");
     let names: Vec<String> = book.entries().into_iter().map(|entry| entry.name).collect();
     assert_eq!(names, ["Visitor 3", "Visitor 1"]);
+}
+
+#[tokio::test]
+async fn removing_and_paging_update_the_book_alone() {
+    let book = book_of(PER_PAGE + 2);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+
+    tester.click("book:pager:older").await;
+    let answer = tester.ajax_answer().expect("the click went by Ajax");
+    let updated: Vec<&str> = answer.updates.iter().map(|update| update.id.as_str()).collect();
+    let book_id = ComponentPath::parse("book").unwrap().markup_id();
+    assert_eq!(updated, [book_id]);
+    assert_eq!(answer.redirect, None);
+    tester.assert_text("book:pager:position", "Page 2 of 2");
+
+    tester.click("book:entries:2:remove").await;
+    tester
+        .assert_updated("book")
+        .assert_text("book:count", format!("{} entries", PER_PAGE + 1).as_str())
+        .assert_invisible("book:entries:2:name");
+
+    // The answers brought the page's new versions, so a reload shows the second page still.
+    tester.reload().await;
+    tester.assert_text("book:pager:position", "Page 2 of 2");
+}
+
+#[tokio::test]
+async fn without_javascript_removing_and_paging_load_the_page_whole() {
+    let book = book_of(PER_PAGE + 2);
+    let mut tester = tester(&book);
+    tester.set_javascript(false);
+    tester.start::<GuestbookPage>(()).await;
+
+    tester.click("book:pager:older").await;
+    tester.click("book:entries:2:remove").await;
+
+    assert!(tester.ajax_answer().is_none());
+    tester
+        .assert_page::<GuestbookPage>()
+        .assert_text("book:pager:position", "Page 2 of 2")
+        .assert_text("book:count", format!("{} entries", PER_PAGE + 1).as_str())
+        .assert_visible("book:entries:1:name")
+        .assert_invisible("book:entries:2:name");
 }
 
 #[tokio::test]
@@ -122,15 +167,15 @@ async fn removing_the_last_entry_of_the_last_page_shows_the_page_before() {
     let book = book_of(PER_PAGE + 1);
     let mut tester = tester(&book);
     tester.start::<GuestbookPage>(()).await;
-    tester.click("pager:older").await;
-    tester.assert_text("pager:position", "Page 2 of 2");
+    tester.click("book:pager:older").await;
+    tester.assert_text("book:pager:position", "Page 2 of 2");
 
-    tester.click("entries:1:remove").await;
+    tester.click("book:entries:1:remove").await;
 
     tester
-        .assert_invisible("pager")
-        .assert_text("count", format!("{PER_PAGE} entries").as_str())
-        .assert_visible(&format!("entries:{}:name", PER_PAGE + 1));
+        .assert_invisible("book:pager")
+        .assert_text("book:count", format!("{PER_PAGE} entries").as_str())
+        .assert_visible(&format!("book:entries:{}:name", PER_PAGE + 1));
 }
 
 #[tokio::test]
@@ -143,8 +188,8 @@ async fn each_request_shows_what_the_guestbook_holds_now() {
     tester.reload().await;
 
     tester
-        .assert_text("count", "2 entries")
-        .assert_text(&format!("entries:{id}:name"), "Someone else");
+        .assert_text("book:count", "2 entries")
+        .assert_text(&format!("book:entries:{id}:name"), "Someone else");
 }
 
 #[tokio::test]
@@ -157,11 +202,11 @@ async fn the_page_speaks_spanish_to_who_asks_for_it() {
 
     tester
         .assert_contains("<title>Libro de visitas</title>")
-        .assert_text("count", "6 entradas")
-        .assert_text("entries:6:remove", "Quitar")
-        .assert_text("pager:newer", "Más recientes")
-        .assert_text("pager:position", "Página 1 de 2")
-        .assert_text("pager:older", "Más antiguas")
+        .assert_text("book:count", "6 entradas")
+        .assert_text("book:entries:6:remove", "Quitar")
+        .assert_text("book:pager:newer", "Más recientes")
+        .assert_text("book:pager:position", "Página 1 de 2")
+        .assert_text("book:pager:older", "Más antiguas")
         .assert_contains("Un ejemplo de Bails");
 }
 
@@ -175,8 +220,8 @@ async fn a_language_it_does_not_speak_gets_english() {
 
     tester
         .assert_contains("<title>Guestbook</title>")
-        .assert_text("count", "One entry")
-        .assert_text("entries:1:remove", "Remove")
+        .assert_text("book:count", "One entry")
+        .assert_text("book:entries:1:remove", "Remove")
         .assert_contains("An example of Bails");
 }
 
