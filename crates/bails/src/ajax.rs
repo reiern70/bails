@@ -21,6 +21,21 @@ pub const STATE_FIELD: &str = "bails-state";
 /// The name of the `<meta>` element, and of the request's form field, that hold the session's request token.
 pub const TOKEN_FIELD: &str = "bails-token";
 
+/// The attribute of an element whose content a component draws itself in the browser (#23):
+/// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
+/// whole when the version changes; it never morphs it.
+pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
+
+/// The path under which the application serves its own resources, such as the JavaScript client: no page is mounted
+/// there.
+pub const RESOURCES_PATH: &str = "/_bails/";
+
+/// The URL of the JavaScript client, `/_bails/client-<hash>.js`, with a hash of its content; every page's `<head>` has
+/// its `<script>`.
+pub fn client_url() -> &'static str {
+    todo!("the JavaScript client (#18)")
+}
+
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
 /// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `updates`,

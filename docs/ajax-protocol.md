@@ -1,8 +1,9 @@
 # The Ajax protocol, version 1
 
 How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
-sends, and the answers it applies. Server-sent events (#13) and WebSockets (#14) will carry the same answers. The names
-are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
+sends, and the answers it applies; and the client itself, where the application serves it and what it offers the
+page's own scripts. Server-sent events (#13) and WebSockets (#14) will carry the same answers. The names are constants
+in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 
 ## Markup
 
@@ -13,9 +14,14 @@ are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   Policy. For an event it takes the closest element, from the event's target up, with that event's attribute. It
   prevents the browser's default action for `click` on links and buttons and for `submit` on forms.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
-  `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests.
+  `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
+  `<script>` follows them (see [The client](#the-client)).
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
+- An element whose content a component draws itself in the browser, such as a data table's rows or a drop-down's list
+  (#23), has `data-bails-widget="<version>"`. An update leaves such an element alone, its attributes and its content,
+  while the version stays the same, and replaces it whole when the version changes or the attribute goes: it is never
+  morphed. The server changes the version when what it wrote of the element changes, such as the widget's options.
 
 ## Request
 
@@ -27,7 +33,11 @@ are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - other events: nothing more.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
-  it has been applied, with the state token of that answer.
+  it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
+  the request goes.
+- A waiting `input` or `change` request gives way to a newer one of the same element and event, so typing sends the
+  last value only. A form's `submit` is dropped while another of the same form waits or is on its way: the guard
+  against double submits.
 
 ## Answer
 
@@ -42,7 +52,8 @@ are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   reloading and bookmarks show this version.
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
-  element stays. An id that is not in the page is skipped.
+  element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
+  place and tag; the `data-bails-widget` elements as the markup says.
 - `focus` (string): the markup id of the element to focus once the updates are applied.
 - `calls` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
@@ -51,8 +62,36 @@ are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `updates`, `focus` and
 `calls`.
 
-Any other status, or no answer at all, is an error: the client leaves the page as it is, takes the veil away and shows
-a message.
+Any other status, or no answer at all, is an error: the client leaves the page as it is, drops the requests that wait,
+takes the veil away and shows a message.
+
+## The client
+
+The application serves the client itself, at `/_bails/client-<hash>.js` (`bails::ajax::client_url()`), where `<hash>`
+comes from the file's content, with `Cache-Control: public, max-age=31536000, immutable`. The paths under `/_bails/`
+are Bails' own: no page is mounted there. The client's `<script>` comes right after the meta elements, at the end of
+the page's `<head>`. It is not deferred, so the scripts after it, deferred or not, find the client.
+
+While a request waits or is on its way, `<html>` has the class `bails-busy`. When it takes longer than a moment
+(`veilDelay`), the client puts the veil over the page: an element of class `bails-veil` that takes the clicks. On an
+error it sends the event `bails:error` to the document, with `{ status }` as its `detail` (`0` for no answer); unless a
+listener cancels it, the client shows its message (`errorText`) in an element of class `bails-error` with
+`role="alert"`, which a click takes away.
+
+The page's own scripts reach the client as `window.Bails`:
+
+- `Bails.register(name, fn)`: the function an answer's `calls` names `name`; it gets the call's `args`.
+- `Bails.onNodeAdded(listener)`: `listener(element)` is called once an update has put `element` into the page: the
+  element added, not each of its descendants. It returns a function that stops listening.
+- `Bails.onNodeRemoving(listener)`: `listener(element)` is called before an update takes `element` out of the page,
+  likewise.
+- `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes, once server-sent events (#13)
+  or WebSockets (#14) carry them.
+- `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
+  after which a request with no answer is an error (60 000); `errorText`, the message of an error.
+
+`onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
+its components start and stop with their elements.
 
 ## Examples
 

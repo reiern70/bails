@@ -142,8 +142,9 @@ impl AppBuilder {
     /// # Panics
     ///
     /// When the path is malformed (it starts with `/`, has no empty segments and no `/` at its end, and names each
-    /// parameter once, but not `s` or `e`), when another page is mounted at the same path, or when `P` is mounted
-    /// already: mistakes of the code, found at startup.
+    /// parameter once, but not `s` or `e`), when it is under `/_bails/`, where Bails serves its own resources, when
+    /// another page is mounted at the same path, or when `P` is mounted already: mistakes of the code, found at
+    /// startup.
     pub fn mount<P: Page>(mut self, path: &str) -> Self {
         self.routes.mount::<P>(path, Box::new(PageType::<P>::new()));
         self

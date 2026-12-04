@@ -10,6 +10,7 @@ use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserializer, Serialize};
 
 use super::pages::PageHandler;
+use crate::ajax::RESOURCES_PATH;
 use crate::{Error, ErrorKind, Page, Result};
 
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
@@ -95,6 +96,9 @@ impl Routes {
     /// The page at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments win over
     /// parameters: `/customers/new` over `/customers/{id}`.
     pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
+        if is_bails_path(path) {
+            return None;
+        }
         let parts = split_path(path)
             .map(|segment| {
                 percent_decode_str(segment)
@@ -285,6 +289,11 @@ fn is_reserved(name: &str) -> bool {
     name == STATE_PARAM || name == EVENT_PARAM
 }
 
+/// Whether `path` is under [`RESOURCES_PATH`], where Bails serves its own resources and no page is mounted.
+pub(crate) fn is_bails_path(path: &str) -> bool {
+    path.starts_with(RESOURCES_PATH) || path == RESOURCES_PATH.trim_end_matches('/')
+}
+
 fn split_path(path: &str) -> impl Iterator<Item = &str> {
     let path = path.strip_prefix('/').unwrap_or(path);
     path.split('/').filter(move |_| !path.is_empty())
@@ -293,6 +302,9 @@ fn split_path(path: &str) -> impl Iterator<Item = &str> {
 fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, String> {
     if !pattern.starts_with('/') {
         return Err("a path starts with `/`".into());
+    }
+    if is_bails_path(pattern) {
+        return Err(format!("the paths under `{RESOURCES_PATH}` are Bails' own"));
     }
     let mut segments = Vec::new();
     for segment in split_path(pattern) {
@@ -459,6 +471,8 @@ mod tests {
             ("/a/{}", "does not name a parameter"),
             ("/a/{id}/{id}", "comes twice"),
             ("/a/{s}", "Bails' own"),
+            ("/_bails", "Bails' own"),
+            ("/_bails/client.js", "Bails' own"),
             ("/a/x{id}", "holds `{`"),
             ("/a?b", "holds `{`, `}`, `?`"),
         ] {
@@ -493,6 +507,18 @@ mod tests {
         assert!(routes.find("/customers/42/").is_none());
         assert!(routes.find("/customers").is_none());
         assert!(routes.find("/customers/%FF").is_none(), "not UTF-8");
+    }
+
+    #[test]
+    fn no_page_answers_under_bails_own_path() {
+        let routes = Routes {
+            routes: vec![route("/{page}"), route("/{kind}/{name}")],
+            by_type: HashMap::new(),
+        };
+
+        assert!(routes.find("/_bails").is_none());
+        assert!(routes.find("/_bails/client.js").is_none());
+        assert_eq!(routes.find("/_bailsx").unwrap().0.pattern(), "/{page}");
     }
 
     #[test]
