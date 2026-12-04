@@ -1,0 +1,7 @@
+error[E0560]: struct `CounterView<Label<{closure@$DIR/tests/ui/extra_component.rs:8:27: 8:40}>, Link<{closure@$DIR/tests/ui/extra_component.rs:9:30: 9:46}>>` has no field named `total`
+  --> tests/ui/extra_component.rs:10:9
+   |
+10 |         total: Label::new(|state: &u32| *state),
+   |         ^^^^^ `CounterView<_, _>` does not have this field
+   |
+   = note: all struct fields are already assigned

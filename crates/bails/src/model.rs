@@ -26,7 +26,7 @@ where
     type Value = T;
 
     fn get(&self, state: &S) -> T {
-        todo!("#4")
+        self(state)
     }
 }
 
@@ -37,8 +37,8 @@ pub struct Constant<T>(pub T);
 impl<S: ?Sized, T: Clone + Send + Sync> Model<S> for Constant<T> {
     type Value = T;
 
-    fn get(&self, state: &S) -> T {
-        todo!("#4")
+    fn get(&self, _state: &S) -> T {
+        self.0.clone()
     }
 }
 

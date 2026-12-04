@@ -1,0 +1,514 @@
+//! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`] and [`ListView`], and
+//! [`ComponentExt`], which adds visibility, enabling, placeholders and attribute behaviors to any component.
+//!
+//! A panel, a reusable component with its own template, is a struct written by the `#[template]` macro (#2): see
+//! [`Template`](crate::Template).
+
+use std::borrow::Cow;
+use std::fmt::Display;
+use std::future::ready;
+
+use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
+use crate::{
+    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Markup, Model, RenderContext, Result,
+    TrustedHtml, WithChildren,
+};
+
+fn needs_body(markup: &Markup, what: &str) -> Result<()> {
+    if markup.has_body() {
+        Ok(())
+    } else {
+        let name = markup.element().map_or("", |element| element.name());
+        Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "{what} needs an element with a body, but <{name}> at {} has none",
+                markup.location()
+            ),
+        ))
+    }
+}
+
+/// Shows a model's value as text, escaped, in place of its element's body.
+pub struct Label<M> {
+    model: M,
+}
+
+impl<M> Label<M> {
+    /// A label showing `model`'s value: a closure over the state, a lens, or a [`Constant`](crate::Constant).
+    pub fn new(model: M) -> Self {
+        Self { model }
+    }
+}
+
+impl<S, M> Component<S> for Label<M>
+where
+    M: Model<S>,
+    M::Value: Display,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        needs_body(markup, "a Label")?;
+        let text = self.model.get(state).to_string();
+        cx.open_tag(markup);
+        cx.out().text(&text);
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+/// Shows a model's HTML as it is, in place of its element's body. The model gives [`TrustedHtml`], so the code
+/// vouches for it holding nothing a user typed.
+pub struct TrustedLabel<M> {
+    model: M,
+}
+
+impl<M> TrustedLabel<M> {
+    /// A label showing `model`'s HTML.
+    pub fn new(model: M) -> Self {
+        Self { model }
+    }
+}
+
+impl<S, M> Component<S> for TrustedLabel<M>
+where
+    M: Model<S, Value = TrustedHtml>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        needs_body(markup, "a TrustedLabel")?;
+        let html = self.model.get(state);
+        cx.open_tag(markup);
+        cx.out().trusted(&html);
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+/// Renders its element and its body, with the nested ids filled from its children: the struct the `#[template]` macro
+/// wrote for the element, or `()` when the element has none. On a void element, such as `<input>`, it renders the
+/// element alone.
+///
+/// With [`ComponentExt`] it shows or hides a part of a page, or changes its attributes.
+pub struct Container<C = ()> {
+    children: C,
+}
+
+impl Container<()> {
+    /// A container without nested components.
+    pub fn empty() -> Self {
+        Self { children: () }
+    }
+}
+
+impl<C> Container<C> {
+    /// A container of `children`.
+    pub fn new(children: C) -> Self {
+        Self { children }
+    }
+}
+
+impl<C> WithChildren for Container<C> {
+    type Children = C;
+}
+
+impl<S, C: Children<S>> Component<S> for Container<C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
+    }
+}
+
+/// Runs a handler when it is clicked.
+///
+/// It sets the element's `data-bails-on-click` to the event's URL, for the JavaScript client (#18), and an `<a>`'s
+/// `href` too. Disabled, it has neither, and gets `aria-disabled="true"`. Its body may hold other components, with
+/// [`with_children`](Self::with_children).
+pub struct Link<F, C = ()> {
+    handler: F,
+    children: C,
+}
+
+impl<F> Link<F> {
+    /// A link that runs `handler` with the page state and the event's context when it is clicked.
+    pub fn new<S>(handler: F) -> Self
+    where
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    {
+        Self { handler, children: () }
+    }
+}
+
+impl<F, C> Link<F, C> {
+    /// The same link, with `children` for the nested ids of its element.
+    pub fn with_children<D>(self, children: D) -> Link<F, D> {
+        Link {
+            handler: self.handler,
+            children,
+        }
+    }
+}
+
+impl<F, C> WithChildren for Link<F, C> {
+    type Children = C;
+}
+
+impl<S, F, C> Component<S> for Link<F, C>
+where
+    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    C: Children<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if cx.is_enabled() {
+            let url = cx.event_url("click");
+            if markup.element().is_some_and(|element| element.is("a")) {
+                cx.set_attribute("href", &url);
+            }
+            cx.set_attribute("data-bails-on-click", &url);
+        } else {
+            cx.remove_attribute("href");
+            cx.set_attribute("aria-disabled", "true");
+        }
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        let result = if event.name() == "click" {
+            (self.handler)(state, cx);
+            Ok(())
+        } else {
+            Err(no_such_event(event))
+        };
+        Box::pin(ready(result))
+    }
+}
+
+/// Repeats its element once per item of a list, each time with the components a function builds for the item.
+///
+/// The model gives the items' keys; each row's id is its key, so a row keeps its path, `rows:42:name`, when items
+/// come and go. Keys must therefore show as path segments: numbers, or ids of letters, digits, `_` and `-`.
+///
+/// The list itself writes no element, only its rows: to update a list by Ajax (#10), update a [`Container`] around it.
+pub struct ListView<S, K, R> {
+    keys: Box<dyn Model<S, Value = Vec<K>>>,
+    row: R,
+}
+
+impl<S, K, R> ListView<S, K, R> {
+    /// A list of the items whose keys `keys` gives, with `row` building each item's components from its key.
+    pub fn new(keys: impl Model<S, Value = Vec<K>> + 'static, row: R) -> Self {
+        Self {
+            keys: Box::new(keys),
+            row,
+        }
+    }
+}
+
+impl<S, K, R, C> WithChildren for ListView<S, K, R>
+where
+    R: Fn(K) -> C,
+{
+    type Children = C;
+}
+
+impl<S, K, R, C> Component<S> for ListView<S, K, R>
+where
+    K: Display + Send + Sync,
+    R: Fn(K) -> C + Send + Sync,
+    C: Children<S> + 'static,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        needs_body(markup, "a ListView")?;
+        for key in self.keys.get(state) {
+            let id = key.to_string();
+            let row = Container::new((self.row)(key));
+            cx.render_child(&id, &row, markup, state)?;
+        }
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        let key = self.keys.get(state).into_iter().find(|key| key.to_string() == id)?;
+        Some(Child::owned(Box::new(Container::new((self.row)(key))), markup))
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for key in self.keys.get(state) {
+            let id = key.to_string();
+            let row = Container::new((self.row)(key));
+            visit(&id, Child::borrowed(&row, markup))?;
+        }
+        Ok(())
+    }
+}
+
+/// A value an attribute behavior can set: text, or `None` for no attribute.
+pub trait AttributeValue {
+    /// The value; `None` removes the attribute, or adds nothing.
+    fn into_attribute(self) -> Option<String>;
+}
+
+impl AttributeValue for String {
+    fn into_attribute(self) -> Option<String> {
+        Some(self)
+    }
+}
+
+impl AttributeValue for &str {
+    fn into_attribute(self) -> Option<String> {
+        Some(self.to_owned())
+    }
+}
+
+impl<T: AttributeValue> AttributeValue for Option<T> {
+    fn into_attribute(self) -> Option<String> {
+        self.and_then(AttributeValue::into_attribute)
+    }
+}
+
+/// Adds visibility, enabling, a placeholder and attribute behaviors to any component.
+///
+/// ```no_run
+/// # use bails::{ComponentExt, Constant, Label};
+/// # struct State { count: u32, warn: bool }
+/// let count = Label::new(|state: &State| state.count)
+///     .visible_when(|state: &State| state.count > 0)
+///     .with_placeholder()
+///     .append_attribute("class", |state: &State| state.warn.then_some("warning"), " ");
+/// ```
+pub trait ComponentExt<S>: Component<S> + Sized {
+    /// Shown only while `visible` gives `true`.
+    fn visible_when(self, visible: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).visible_when(visible)
+    }
+
+    /// Takes events only while `enabled` gives `true`; its children neither.
+    fn enabled_when(self, enabled: impl Model<S, Value = bool> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).enabled_when(enabled)
+    }
+
+    /// Renders a placeholder with its id while invisible, so an Ajax update can show it (#10).
+    fn with_placeholder(self) -> Decorated<S, Self> {
+        Decorated::new(self).with_placeholder()
+    }
+
+    /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`.
+    fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
+    where
+        S: 'static,
+        M: Model<S> + 'static,
+        M::Value: AttributeValue,
+    {
+        Decorated::new(self).set_attribute(name, value)
+    }
+
+    /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`.
+    fn append_attribute<M>(
+        self,
+        name: impl Into<Cow<'static, str>>,
+        value: M,
+        separator: &'static str,
+    ) -> Decorated<S, Self>
+    where
+        S: 'static,
+        M: Model<S> + 'static,
+        M::Value: AttributeValue,
+    {
+        Decorated::new(self).append_attribute(name, value, separator)
+    }
+
+    /// Removes the attribute `name`.
+    fn remove_attribute(self, name: impl Into<Cow<'static, str>>) -> Decorated<S, Self> {
+        Decorated::new(self).remove_attribute(name)
+    }
+}
+
+impl<S, C: Component<S>> ComponentExt<S> for C {}
+
+/// A component with the additions of [`ComponentExt`]. Its own methods of the same names add to it, rather than
+/// wrapping it again.
+pub struct Decorated<S, C> {
+    inner: C,
+    visible: Option<Box<dyn Model<S, Value = bool>>>,
+    enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    placeholder: bool,
+    behaviors: Vec<Behavior<S>>,
+}
+
+struct Behavior<S> {
+    name: Cow<'static, str>,
+    kind: BehaviorKind,
+    value: Option<Box<dyn Model<S, Value = Option<String>>>>,
+}
+
+enum BehaviorKind {
+    Set,
+    Append(&'static str),
+    Remove,
+}
+
+impl<S, C> Decorated<S, C> {
+    fn new(inner: C) -> Self {
+        Self {
+            inner,
+            visible: None,
+            enabled: None,
+            placeholder: false,
+            behaviors: Vec::new(),
+        }
+    }
+
+    /// Shown only while `visible` gives `true`, besides what showed it already.
+    pub fn visible_when(mut self, visible: impl Model<S, Value = bool> + 'static) -> Self {
+        self.visible = Some(Box::new(visible));
+        self
+    }
+
+    /// Takes events only while `enabled` gives `true`.
+    pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
+        self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    /// Renders a placeholder with its id while invisible.
+    pub fn with_placeholder(mut self) -> Self {
+        self.placeholder = true;
+        self
+    }
+
+    /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`.
+    pub fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Self
+    where
+        S: 'static,
+        M: Model<S> + 'static,
+        M::Value: AttributeValue,
+    {
+        self.behavior(name, BehaviorKind::Set, Some(value))
+    }
+
+    /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`.
+    pub fn append_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M, separator: &'static str) -> Self
+    where
+        S: 'static,
+        M: Model<S> + 'static,
+        M::Value: AttributeValue,
+    {
+        self.behavior(name, BehaviorKind::Append(separator), Some(value))
+    }
+
+    /// Removes the attribute `name`.
+    pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
+        self.behaviors.push(Behavior {
+            name: name.into(),
+            kind: BehaviorKind::Remove,
+            value: None,
+        });
+        self
+    }
+
+    fn behavior<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
+    where
+        S: 'static,
+        M: Model<S> + 'static,
+        M::Value: AttributeValue,
+    {
+        let value = value.map(|model| -> Box<dyn Model<S, Value = Option<String>>> {
+            Box::new(move |state: &S| model.get(state).into_attribute())
+        });
+        self.behaviors.push(Behavior {
+            name: name.into(),
+            kind,
+            value,
+        });
+        self
+    }
+}
+
+impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
+    type Children = C::Children;
+}
+
+impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        for behavior in &self.behaviors {
+            let value = behavior.value.as_ref().and_then(|model| model.get(state));
+            let change = match (&behavior.kind, value) {
+                (BehaviorKind::Set, Some(value)) => ChangeKind::Set(Some(RenderContext::escape(&value))),
+                (BehaviorKind::Set, None) | (BehaviorKind::Remove, _) => ChangeKind::Remove,
+                (BehaviorKind::Append(separator), Some(value)) => {
+                    ChangeKind::Append(RenderContext::escape(&value), separator)
+                }
+                (BehaviorKind::Append(_), None) => continue,
+            };
+            cx.change(behavior.name.clone(), change, true);
+        }
+        self.inner.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.visible.as_ref().is_none_or(|visible| visible.get(state)) && self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.enabled.as_ref().is_none_or(|enabled| enabled.get(state)) && self.inner.is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.placeholder || Component::placeholder(&self.inner)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.inner.child(markup, state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.on_event(event, state, cx)
+    }
+}

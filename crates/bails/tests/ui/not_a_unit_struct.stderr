@@ -1,0 +1,5 @@
+error: #[template] goes on a unit struct: `struct Counter;`
+ --> tests/ui/not_a_unit_struct.rs:2:8
+  |
+2 | struct CounterView {
+  |        ^^^^^^^^^^^

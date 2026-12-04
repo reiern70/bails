@@ -53,9 +53,10 @@ cargo test --workspace
 
 ## Status
 
-Step 0 of the first, minimal version is done: the workspace, CI, and the shared interfaces as stubs, with their
-documentation. Their bodies are `todo!()` until the issues of the next steps fill them in. The Ajax protocol between the
-browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+Step 0 of the first, minimal version is done: the workspace, CI, and the shared interfaces with their documentation.
+Templates read at compile time (`#[template]`) and the built-in components (labels, containers, links, lists, panels,
+visibility and attribute behaviors) work; the rest of the interfaces are `todo!()` until their issues fill them in. The
+Ajax protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
