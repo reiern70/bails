@@ -1,11 +1,14 @@
 //! The application as a `tower` service (#6): pages mounted at URLs with typed parameters, events by `POST` with
-//! post/redirect/get, the guards against cross-site requests, expired pages and error pages; driven with in-memory
-//! requests, as a browser would send them.
+//! post/redirect/get, the guards against cross-site requests, expired pages and error pages.
+//!
+//! What a user does is driven with the tester (#8). What the protocol says, the tokens, cookies, origins, methods and
+//! Ajax answers, and the requests no page would send, go through a `Browser` that builds its requests by hand.
 
 use bails::{
     App, Component, ComponentExt, DefaultErrorPages, Error, ErrorKind, ErrorPage, ErrorPages, Label, Link, Mode, Page,
     PageContext, Result, template,
 };
+use bails_test::Tester;
 use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -138,7 +141,7 @@ fn app() -> App {
     builder().mode(Mode::Development).build()
 }
 
-// A browser, in memory.
+// A browser, in memory, that builds its requests by hand.
 
 struct Browser {
     app: App,
@@ -270,42 +273,30 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
 }
 
 #[tokio::test]
-async fn a_click_changes_the_state_and_redirects_to_its_new_version() {
-    let mut browser = Browser::new(app());
-    let first = browser.get("/counter").await;
+async fn a_click_changes_the_state_and_shows_its_new_version() {
+    let mut tester = Tester::new(app());
+    tester.start::<CounterPage>(()).await;
 
-    let answer = browser.fire(&first, "/counter", "increment.click").await;
+    tester.click("increment").await;
 
-    assert_eq!(answer.status, StatusCode::SEE_OTHER);
-    assert!(answer.location().starts_with("/counter?s="), "{}", answer.location());
-    let once = browser.get(answer.location()).await;
-    assert!(once.body.contains(">1</span>"), "{}", once.body);
-    assert!(
-        once.body.contains("href=\"/counter?e=increment.click\""),
-        "event URLs carry no state"
-    );
-    assert_eq!(once.meta("bails-state"), answer.location()["/counter?s=".len()..]);
+    tester
+        .assert_page::<CounterPage>()
+        .assert_text("count", "1")
+        .assert_attribute("increment", "href", "/counter?e=increment.click");
+    let once = tester.url().to_owned();
+    assert!(once.starts_with("/counter?s="), "the URL names the new version: {once}");
+    tester.assert_contains(&format!(
+        "<meta name=\"bails-state\" content=\"{}\">",
+        &once["/counter?s=".len()..]
+    ));
 
-    let twice_url = browser
-        .fire(&once, "/counter", "increment.click")
-        .await
-        .location()
-        .to_owned();
-    let twice = browser.get(&twice_url).await;
-    assert!(twice.body.contains(">2</span>"), "{}", twice.body);
+    tester.click("increment").await.assert_text("count", "2");
+    let twice = tester.url().to_owned();
 
-    let back = browser.get(answer.location()).await;
-    assert!(
-        back.body.contains(">1</span>"),
-        "the back button shows the version it left: {}",
-        back.body
-    );
-    let reload = browser.get(&twice_url).await;
-    assert!(
-        reload.body.contains(">2</span>"),
-        "a reload shows the same version: {}",
-        reload.body
-    );
+    // The back button shows the version it left, and a reload the same one.
+    tester.get(&once).await.assert_text("count", "1");
+    tester.get(&twice).await.assert_text("count", "2");
+    tester.reload().await.assert_text("count", "2");
 }
 
 #[tokio::test]
@@ -322,49 +313,42 @@ async fn the_state_token_can_come_in_the_url() {
 
 #[tokio::test]
 async fn pages_take_typed_parameters_from_the_path_and_the_query() {
-    let mut browser = Browser::new(app());
+    let mut tester = Tester::new(app());
 
-    let page = browser.get("/customers/42?tab=orders&utm_source=mail").await;
-    assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains(">Customer 42</h1>"), "{}", page.body);
-    assert!(page.body.contains(">orders</p>"), "{}", page.body);
-    assert!(
-        page.body
-            .contains("href=\"/customers/42?tab=orders&amp;utm_source=mail&amp;e=next.click\""),
-        "{}",
-        page.body
-    );
+    tester
+        .get("/customers/42?tab=orders&utm_source=mail")
+        .await
+        .assert_page::<CustomerPage>()
+        .assert_text("name", "Customer 42")
+        .assert_text("tab", "orders")
+        .assert_attribute("next", "href", "/customers/42?tab=orders&utm_source=mail&e=next.click")
+        .assert_contains("href=\"/customers/42?tab=orders&amp;utm_source=mail&amp;e=next.click\"");
+    tester.get("/customers/7").await.assert_text("tab", "summary");
 
-    let page = browser.get("/customers/7").await;
-    assert!(page.body.contains(">summary</p>"), "{}", page.body);
-
-    assert_eq!(browser.get("/customers/x").await.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        browser.get("/customers/0").await.status,
-        StatusCode::NOT_FOUND,
-        "init finds no customer"
-    );
+    tester.get("/customers/x").await.assert_status(StatusCode::BAD_REQUEST);
+    // init finds no customer.
+    tester.get("/customers/0").await.assert_status(StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
 async fn a_literal_path_wins_over_a_parameter() {
-    let names = Names(&["Ana", "Luis"]);
-    let mut browser = Browser::new(app());
+    let mut tester = Tester::new(app());
+    tester
+        .get("/customers/new")
+        .await
+        .assert_page::<NewCustomerPage>()
+        .assert_text("count", "new customer, 0 clicks");
 
-    let page = browser.get("/customers/new").await;
-    assert!(page.body.contains(">new customer, 0 clicks</span>"), "{}", page.body);
-
-    let mut request = Request::get("/customers/new")
-        .header(HOST, "app.test")
-        .body(Full::new(Bytes::new()))
-        .unwrap();
-    request.extensions_mut().insert(names);
-    let response = browser.app.call(request).await.unwrap();
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    assert!(
-        String::from_utf8_lossy(&body).contains(">new customer, 200 clicks</span>"),
-        "init sees the extensions"
-    );
+    // init and the handlers see the extensions.
+    let mut tester = Tester::new(app()).with_extension(Names(&["Ana", "Luis"]));
+    tester
+        .start::<NewCustomerPage>(())
+        .await
+        .assert_text("count", "new customer, 200 clicks");
+    tester
+        .click("increment")
+        .await
+        .assert_text("count", "new customer, 201 clicks");
 }
 
 #[test]
@@ -421,14 +405,15 @@ fn a_pages_url_and_its_parameters_go_both_ways() {
 
 #[tokio::test]
 async fn a_handler_sends_the_browser_to_another_page() {
-    let mut browser = Browser::new(app());
-    let page = browser.get("/customers/42").await;
+    let mut tester = Tester::new(app());
+    tester.start::<CustomerPage>(CustomerParams { id: 42, tab: None }).await;
 
-    let answer = browser.fire(&page, "/customers/42", "next.click").await;
+    tester.click("next").await;
 
-    assert_eq!(answer.status, StatusCode::SEE_OTHER);
-    assert_eq!(answer.location(), "/customers/43?tab=orders");
-    assert!(browser.get(answer.location()).await.body.contains(">Customer 43</h1>"));
+    tester.assert_page::<CustomerPage>().assert_text("name", "Customer 43");
+    assert_eq!(tester.url(), "/customers/43?tab=orders");
+    let params = tester.params::<CustomerPage>();
+    assert_eq!((params.id, params.tab.as_deref()), (43, Some("orders")));
 }
 
 #[tokio::test]
@@ -542,13 +527,29 @@ async fn an_event_from_another_site_is_refused() {
 }
 
 #[tokio::test]
-async fn hidden_and_unknown_components_get_no_events() {
+async fn a_hidden_component_is_shown_when_the_state_says_so() {
+    let mut tester = Tester::new(app());
+    tester
+        .start::<CustomerPage>(CustomerParams { id: 42, tab: None })
+        .await
+        .assert_invisible("secret");
+
+    tester
+        .start::<CustomerPage>(CustomerParams { id: 1, tab: None })
+        .await
+        .assert_visible("secret");
+    tester.click("secret").await.assert_text("tab", "secret");
+}
+
+#[tokio::test]
+async fn events_the_page_does_not_offer_are_refused() {
     let mut browser = Browser::new(app());
     let page = browser.get("/customers/42").await;
 
     assert_eq!(
         browser.fire(&page, "/customers/42", "secret.click").await.status,
-        StatusCode::FORBIDDEN
+        StatusCode::FORBIDDEN,
+        "a hidden component"
     );
     assert_eq!(
         browser.fire(&page, "/customers/42", "nothing.click").await.status,
@@ -562,29 +563,25 @@ async fn hidden_and_unknown_components_get_no_events() {
         browser.fire(&page, "/customers/42", "next").await.status,
         StatusCode::BAD_REQUEST
     );
-
-    let one = browser.get("/customers/1").await;
-    assert!(one.body.contains("bails:id=\"secret\""), "visible for customer 1");
-    let answer = browser.fire(&one, "/customers/1", "secret.click").await;
-    assert_eq!(answer.status, StatusCode::SEE_OTHER);
-    assert!(browser.get(answer.location()).await.body.contains(">secret</p>"));
 }
 
 #[tokio::test]
 async fn a_page_whose_state_is_gone_has_expired() {
+    let mut tester = Tester::new(app());
+    tester.get("/customers/7?tab=orders").await;
+
+    tester
+        .get("/customers/7?tab=orders&s=123.4")
+        .await
+        .assert_status(StatusCode::GONE)
+        .assert_contains("<h1>Page expired</h1>")
+        .assert_contains("<a href=\"/customers/7?tab=orders\">Start the page again</a>");
+}
+
+#[tokio::test]
+async fn an_event_for_a_state_that_is_gone_has_expired() {
     let mut browser = Browser::new(app());
     let page = browser.get("/customers/7?tab=orders").await;
-
-    let answer = browser.get("/customers/7?tab=orders&s=123.4").await;
-    assert_eq!(answer.status, StatusCode::GONE);
-    assert!(answer.body.contains("<h1>Page expired</h1>"), "{}", answer.body);
-    assert!(
-        answer
-            .body
-            .contains("<a href=\"/customers/7?tab=orders\">Start the page again</a>"),
-        "{}",
-        answer.body
-    );
 
     let form = [("bails-state", "123.4"), ("bails-token", &page.meta("bails-token"))];
     let answer = browser.post("/customers/7?tab=orders&e=next.click", &form).await;
@@ -600,38 +597,34 @@ async fn a_page_whose_state_is_gone_has_expired() {
 
 #[tokio::test]
 async fn a_state_token_cannot_bring_one_pages_state_to_another() {
-    let mut browser = Browser::new(app());
-    let counter = browser.get("/counter").await;
+    let mut tester = Tester::new(app());
+    tester.start::<CounterPage>(()).await.click("increment").await;
+    let token = tester.url()["/counter?s=".len()..].to_owned();
 
-    let answer = browser
-        .get(&format!("/customers/new?s={}", counter.meta("bails-state")))
-        .await;
-
-    assert_eq!(answer.status, StatusCode::GONE);
+    tester
+        .get(&format!("/customers/new?s={token}"))
+        .await
+        .assert_status(StatusCode::GONE);
 }
 
 #[tokio::test]
 async fn errors_show_their_details_only_in_development() {
-    let mut development = Browser::new(app());
-    let answer = development.get("/customers/500").await;
-    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(
-        answer.body.contains("the database is down: connection refused"),
-        "{}",
-        answer.body
-    );
+    let mut development = Tester::new(app());
+    development
+        .get("/customers/500")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("the database is down: connection refused");
 
-    let mut production = Browser::new(builder().build());
-    let answer = production.get("/customers/500").await;
-    assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(answer.body.contains("<h1>Something went wrong</h1>"), "{}", answer.body);
-    assert!(!answer.body.contains("database"), "{}", answer.body);
-    let page = production.get("/counter").await;
-    assert!(
-        !page.body.contains("bails:"),
-        "production strips bails: attributes: {}",
-        page.body
-    );
+    let mut production = Tester::new(builder().build());
+    production
+        .get("/customers/500")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("<h1>Something went wrong</h1>")
+        .assert_not_contains("database");
+    // Production strips the bails: attributes.
+    production.start::<CounterPage>(()).await.assert_not_contains("bails:");
 }
 
 #[tokio::test]
@@ -640,13 +633,12 @@ async fn the_error_pages_can_be_replaced() {
         ErrorKind::NotFound => "<h1>Nothing here</h1>".to_owned(),
         _ => DefaultErrorPages.render(page),
     };
-    let mut browser = Browser::new(builder().error_pages(pages).build());
+    let mut tester = Tester::new(builder().error_pages(pages).build());
 
-    let answer = browser.get("/nowhere").await;
-    assert_eq!(answer.status, StatusCode::NOT_FOUND);
-    assert_eq!(answer.body, "<h1>Nothing here</h1>");
+    tester.get("/nowhere").await.assert_status(StatusCode::NOT_FOUND);
+    assert_eq!(tester.html(), "<h1>Nothing here</h1>");
 
-    assert!(browser.get("/counter?s=1.1").await.body.contains("Page expired"));
+    tester.get("/counter?s=1.1").await.assert_contains("Page expired");
 }
 
 #[tokio::test]
@@ -667,12 +659,12 @@ async fn a_body_larger_than_the_limit_is_refused() {
 
 #[tokio::test]
 async fn a_state_larger_than_the_limit_is_an_error() {
-    let mut browser = Browser::new(builder().state_limit(4).build());
+    let mut tester = Tester::new(builder().state_limit(4).build());
 
-    assert_eq!(
-        browser.get("/customers/42?tab=a-long-tab-name").await.status,
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
+    tester
+        .get("/customers/42?tab=a-long-tab-name")
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[test]

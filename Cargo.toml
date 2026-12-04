@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 bails = { path = "crates/bails", version = "0.1.0" }
 bails-macros = { path = "crates/bails-macros", version = "0.1.0" }
+bails-test = { path = "crates/bails-test", version = "0.1.0" }
 axum = "0.8"
 base64 = "0.23"
 bytes = "1"
@@ -31,6 +32,8 @@ percent-encoding = "2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proc-macro2 = "1"
 quote = "1"
+# The tester (#8) reads pages as a browser does, with html5ever, keeping the attributes in their order.
+scraper = { version = "0.29", default-features = false, features = ["deterministic"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"

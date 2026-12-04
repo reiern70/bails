@@ -10,6 +10,15 @@ publish.workspace = true
 
 [dependencies]
 bails.workspace = true
+form_urlencoded.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+scraper.workspace = true
+tower-service.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
