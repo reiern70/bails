@@ -37,7 +37,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use http::header::{ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
 use http::request::Parts;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
@@ -209,8 +209,8 @@ impl AppBuilder {
         self
     }
 
-    /// Looks the texts of pages and handlers up in `texts`, in each request's language (#11). By default there are
-    /// none.
+    /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
+    /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
     pub fn texts(mut self, texts: Texts) -> Self {
         self.texts = texts;
         self
@@ -335,13 +335,15 @@ impl Inner {
         let session = found.unwrap_or_else(SessionId::generate);
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let base = routes::base_url(&parts.uri);
+        let accept_language = parts.headers.get(ACCEPT_LANGUAGE).and_then(|value| value.to_str().ok());
+        let language = self.texts.negotiate(accept_language.unwrap_or_default());
         let exchange = Exchange {
             parts,
             session,
             new_session,
             ajax,
             base,
-            language: Language::default(),
+            language,
         };
 
         let mut response = match self.route(&exchange, body).await {

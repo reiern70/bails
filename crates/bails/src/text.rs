@@ -6,6 +6,32 @@
 //! [`RenderContext::text`](crate::RenderContext::text) and [`EventContext::text`](crate::EventContext::text), with
 //! [`Args`] when the text has placeables (`{ $count }`).
 //!
+//! # Bundles
+//!
+//! The texts are read at startup by a [`TextsBuilder`], from Fluent sources in memory or from a directory:
+//!
+//! ```text
+//! texts/
+//!   en.ftl            the application's texts in English
+//!   es.ftl            and in Spanish
+//!   en/address.ftl    the English texts of the template address.html
+//!   es/address.ftl    and its Spanish ones
+//! ```
+//!
+//! ```no_run
+//! # fn main() -> bails::Result<()> {
+//! let texts = bails::Texts::builder().dir("texts").default_language("en").build()?;
+//! let app = bails::App::builder().texts(texts).build();
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! A text is a Fluent message, `title = Orders`, or one of its attributes, `email.placeholder`. A template's texts can
+//! refer to the application's messages and terms (`{ -brand }`). Placeables are not wrapped in Unicode isolation
+//! marks, which would end up in the page's text; `<bdi>` isolates a right-to-left name in HTML.
+//!
+//! [`Texts::check`], called from a test, finds the keys one language has and another lacks.
+//!
 //! # Where a text is looked up
 //!
 //! Besides the application's own bundle, each template can have a bundle of its own, named after its file:
@@ -19,28 +45,140 @@
 //! their segments, the items' keys, are left out of the path, so `rows-name-label` is the text of every row.
 //!
 //! The first language with the text wins: the request's, then the application's default one.
+//!
+//! # The language of a request
+//!
+//! The request's `Accept-Language` chooses among the application's languages ([`Texts::negotiate`]): `es-PA` takes
+//! `es` when there is no `es-PA`, and without a match the request gets the default language. The language a user
+//! chose, kept in the session, comes with #28.
 
 use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_langneg::{NegotiationStrategy, negotiate_languages};
+use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
-use crate::{ComponentPath, Markup, Result};
+use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
-/// The application's texts, in every language it speaks: Fluent bundles read at startup (#11).
+/// The application's texts, in every language it speaks: Fluent bundles read at startup by a [`TextsBuilder`].
 ///
 /// The default has no texts at all, so every text is missing.
 #[derive(Default)]
 pub struct Texts {
-    _languages: Vec<()>,
+    /// The bundles of each language, the default language's first.
+    languages: Vec<Bundles>,
 }
 
-static NONE: Texts = Texts { _languages: Vec::new() };
+/// The bundles of one language.
+struct Bundles {
+    language: Language,
+    application: Bundle,
+    /// The templates' bundles, by the templates' names.
+    templates: HashMap<String, Bundle>,
+}
+
+/// A Fluent bundle, and the keys of its own sources.
+struct Bundle {
+    fluent: FluentBundle<Arc<FluentResource>>,
+    /// The keys of the bundle's own sources: each message with a value, `title`, and each attribute,
+    /// `email.placeholder`. A template's bundle holds the application's messages too, under its own, so its texts can
+    /// refer to them; only its own keys are its texts.
+    keys: BTreeSet<String>,
+}
+
+static NONE: Texts = Texts { languages: Vec::new() };
 
 impl Texts {
+    /// Starts reading texts.
+    pub fn builder() -> TextsBuilder {
+        TextsBuilder::default()
+    }
+
     /// No texts: what contexts look texts up in until they are given the application's.
     pub(crate) fn none() -> &'static Texts {
         &NONE
+    }
+
+    /// The languages the application speaks, the default one first.
+    pub fn languages(&self) -> impl Iterator<Item = &Language> {
+        self.languages.iter().map(|bundles| &bundles.language)
+    }
+
+    /// The default language: the one a request gets when it asks for none of the application's; `None` without
+    /// texts.
+    pub fn default_language(&self) -> Option<&Language> {
+        self.languages().next()
+    }
+
+    /// The language to answer a request in, given its `Accept-Language` header, such as `es-PA,es;q=0.9,en;q=0.5`:
+    /// the first of the ranges it accepts, by their weights, that one of the application's languages matches, `es`
+    /// for `es-PA` too; else the default language. [`Language::default`] without texts.
+    pub fn negotiate(&self, accept_language: &str) -> Language {
+        let requested = accepted(accept_language);
+        let available: Vec<&LanguageIdentifier> = self.languages.iter().map(|bundles| &bundles.language.0).collect();
+        negotiate_languages(&requested, &available, available.first(), NegotiationStrategy::Lookup)
+            .first()
+            .map(|found| Language((**found).clone()))
+            .unwrap_or_default()
+    }
+
+    /// Checks that every language has the same keys, in the application's bundle and in each template's: an error
+    /// that names the keys each language lacks, and in which bundle. Meant for a test of the application:
+    ///
+    /// ```no_run
+    /// #[test]
+    /// fn every_language_has_the_same_texts() {
+    ///     let texts = bails::Texts::builder().dir("texts").default_language("en").build().unwrap();
+    ///     texts.check().unwrap();
+    /// }
+    /// ```
+    pub fn check(&self) -> Result<()> {
+        let mut names: BTreeSet<Option<&str>> = BTreeSet::from([None]);
+        for bundles in &self.languages {
+            names.extend(bundles.templates.keys().map(|name| Some(name.as_str())));
+        }
+        let no_keys = BTreeSet::new();
+        let mut problems = Vec::new();
+        for name in names {
+            let all: BTreeSet<&String> = self
+                .languages
+                .iter()
+                .flat_map(|bundles| bundles.keys(name, &no_keys))
+                .collect();
+            for bundles in &self.languages {
+                let own = bundles.keys(name, &no_keys);
+                let missing: Vec<String> = all
+                    .iter()
+                    .filter(|key| !own.contains(key.as_str()))
+                    .map(|key| format!("`{key}`"))
+                    .collect();
+                if !missing.is_empty() {
+                    let bundle = match name {
+                        None => "the application's texts".to_owned(),
+                        Some(name) => format!("the texts of `{name}`"),
+                    };
+                    problems.push(format!(
+                        "{} lacks, of {bundle}: {}",
+                        bundles.language,
+                        missing.join(", ")
+                    ));
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Internal,
+                format!("the languages have different texts:\n{}", problems.join("\n")),
+            ))
+        }
     }
 
     /// The text `key` for the component at `path`, in `language`, with `args`; `scope` holds the templates the
@@ -54,16 +192,424 @@ impl Texts {
         key: &str,
         args: Option<&Args>,
     ) -> Result<String> {
+        if !is_key(key) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("`{key}` is not the key of a text: a Fluent identifier, with an attribute after a `.`"),
+            ));
+        }
         let candidates = scope.candidates(path, key);
-        let _ = (language, candidates, args);
-        todo!("#11: the bundles")
+        let requested = self.languages.iter().position(|bundles| bundles.language == *language);
+        let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
+        for bundles in order.filter_map(|index| self.languages.get(index)) {
+            for (template, key) in &candidates {
+                let bundle = match template {
+                    Some(name) => bundles.templates.get(*name),
+                    None => Some(&bundles.application),
+                };
+                if let Some(text) = bundle.map(|bundle| bundle.format(key, args)).transpose()?.flatten() {
+                    return Ok(text);
+                }
+            }
+        }
+        let tried: Vec<String> = candidates
+            .iter()
+            .map(|(template, key)| match template {
+                Some(name) => format!("`{key}` in `{name}`"),
+                None => format!("`{key}` in the application's texts"),
+            })
+            .collect();
+        let languages = match self.default_language() {
+            Some(default) if default != language => format!("{language} or {default}"),
+            _ => language.to_string(),
+        };
+        Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "no text `{key}` for the component at `{path}` in {languages}; looked for {}",
+                tried.join(", ")
+            ),
+        ))
     }
 }
 
 impl fmt::Debug for Texts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Texts").finish_non_exhaustive()
+        let languages: Vec<String> = self
+            .languages
+            .iter()
+            .map(|bundles| {
+                let mut templates: Vec<&str> = bundles.templates.keys().map(String::as_str).collect();
+                templates.sort_unstable();
+                format!("{} {templates:?}", bundles.language)
+            })
+            .collect();
+        f.debug_struct("Texts").field("languages", &languages).finish()
     }
+}
+
+impl Bundles {
+    /// The keys of the application's bundle (`None`) or of the template `name`'s; `none` when there is no such
+    /// bundle.
+    fn keys<'a>(&'a self, name: Option<&str>, none: &'a BTreeSet<String>) -> &'a BTreeSet<String> {
+        match name {
+            None => &self.application.keys,
+            Some(name) => self.templates.get(name).map_or(none, |bundle| &bundle.keys),
+        }
+    }
+}
+
+impl Bundle {
+    /// A bundle of `language` with the messages of `inherited`, under the messages of `own`; the problems it finds,
+    /// a message defined twice in `own`, go to `problems`.
+    fn new(
+        language: &Language,
+        inherited: &[Arc<FluentResource>],
+        own: &[(Arc<FluentResource>, &str)],
+        problems: &mut Vec<String>,
+    ) -> Self {
+        let mut fluent = FluentBundle::new_concurrent(vec![language.0.clone()]);
+        fluent.set_use_isolating(false);
+        for resource in inherited {
+            fluent.add_resource_overriding(Arc::clone(resource));
+        }
+        // Fluent's bundles keep messages and terms by one name: `-brand` and `brand` are the same entry.
+        let mut names: HashMap<&str, String> = inherited
+            .iter()
+            .flat_map(|resource| resource.entries())
+            .filter_map(entry_name)
+            .collect();
+        let mut keys = BTreeSet::new();
+        let mut own_names = HashSet::new();
+        for (resource, origin) in own {
+            for entry in resource.entries() {
+                let Some((name, id)) = entry_name(entry) else {
+                    continue;
+                };
+                if let ast::Entry::Message(message) = entry {
+                    if message.value.is_some() {
+                        keys.insert(name.to_owned());
+                    }
+                    for attribute in &message.attributes {
+                        keys.insert(format!("{name}.{}", attribute.id.name));
+                    }
+                }
+                if !own_names.insert(name) {
+                    problems.push(format!("{origin}: `{name}` is defined twice, as a message or a term"));
+                } else if let Some(other) = names.insert(name, id.clone())
+                    && other != id
+                {
+                    problems.push(format!(
+                        "{origin}: `{id}` would hide the application's `{other}`: a message and a term cannot share a \
+                         name"
+                    ));
+                }
+            }
+            fluent.add_resource_overriding(Arc::clone(resource));
+        }
+        Self { fluent, keys }
+    }
+
+    /// The text `key`, formatted with `args`; `None` when the bundle's own sources do not have it.
+    fn format(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
+        if !self.keys.contains(key) {
+            return Ok(None);
+        }
+        let (id, attribute) = key
+            .split_once('.')
+            .map_or((key, None), |(id, attribute)| (id, Some(attribute)));
+        let Some(message) = self.fluent.get_message(id) else {
+            return Ok(None);
+        };
+        let pattern = match attribute {
+            Some(attribute) => message.get_attribute(attribute).map(|attribute| attribute.value()),
+            None => message.value(),
+        };
+        let Some(pattern) = pattern else {
+            return Ok(None);
+        };
+        let args = args.map(Args::to_fluent);
+        let mut errors = Vec::new();
+        let text = self.fluent.format_pattern(pattern, args.as_ref(), &mut errors);
+        if errors.is_empty() {
+            Ok(Some(text.into_owned()))
+        } else {
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            Err(Error::new(
+                ErrorKind::Internal,
+                format!("cannot format the text `{key}`: {}", errors.join("; ")),
+            ))
+        }
+    }
+}
+
+/// The name of a message or a term, `brand` of both `brand` and `-brand`, and its id, `-brand` for a term.
+fn entry_name<'r>(entry: &ast::Entry<&'r str>) -> Option<(&'r str, String)> {
+    match entry {
+        ast::Entry::Message(message) => Some((message.id.name, message.id.name.to_owned())),
+        ast::Entry::Term(term) => Some((term.id.name, format!("-{}", term.id.name))),
+        _ => None,
+    }
+}
+
+/// Whether `key` can name a text: a Fluent identifier, `[a-zA-Z][a-zA-Z0-9_-]*`, with an attribute after a `.`.
+fn is_key(key: &str) -> bool {
+    let identifier = |text: &str| {
+        text.bytes().next().is_some_and(|first| first.is_ascii_alphabetic())
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    };
+    match key.split_once('.') {
+        Some((id, attribute)) => identifier(id) && identifier(attribute),
+        None => identifier(key),
+    }
+}
+
+/// The language ranges of an `Accept-Language` header, by their weights, the heaviest first; those weighed 0, `*`
+/// and those that are not languages are left out.
+fn accepted(header: &str) -> Vec<LanguageIdentifier> {
+    let mut ranges: Vec<(f32, usize, LanguageIdentifier)> = header
+        .split(',')
+        .enumerate()
+        .filter_map(|(at, range)| {
+            let mut parts = range.split(';');
+            let tag = parts.next()?.trim();
+            let weight = match parts.find_map(|part| {
+                let part = part.trim();
+                part.strip_prefix("q=").or_else(|| part.strip_prefix("Q="))
+            }) {
+                Some(weight) => weight.trim().parse::<f32>().ok()?,
+                None => 1.0,
+            };
+            if tag == "*" || weight <= 0.0 || weight.is_nan() {
+                return None;
+            }
+            Some((weight, at, tag.parse().ok()?))
+        })
+        .collect();
+    ranges.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    ranges.into_iter().map(|(_, _, language)| language).collect()
+}
+
+/// Reads [`Texts`]: Fluent sources in memory or in a directory, and the default language.
+///
+/// Problems, such as a file that cannot be read or a source that does not parse, are reported together by
+/// [`build`](Self::build).
+#[derive(Default)]
+pub struct TextsBuilder {
+    default: Option<String>,
+    sources: Vec<Source>,
+    problems: Vec<String>,
+}
+
+/// A Fluent source, for the application's bundle or a template's.
+struct Source {
+    language: String,
+    template: Option<String>,
+    /// Where it comes from, for the problems found in it: a file, or what was added.
+    origin: String,
+    ftl: String,
+}
+
+impl TextsBuilder {
+    /// Adds the Fluent source `ftl` to the application's texts in `language`, such as
+    /// `include_str!("../texts/en.ftl")`.
+    pub fn add(mut self, language: &str, ftl: impl Into<String>) -> Self {
+        self.sources.push(Source {
+            language: language.to_owned(),
+            template: None,
+            origin: format!("the texts added in {language}"),
+            ftl: ftl.into(),
+        });
+        self
+    }
+
+    /// Adds the Fluent source `ftl` to the texts of the template `template` in `language`: `address` for
+    /// `address.html`.
+    pub fn add_template(mut self, template: &str, language: &str, ftl: impl Into<String>) -> Self {
+        self.sources.push(Source {
+            language: language.to_owned(),
+            template: Some(template.to_owned()),
+            origin: format!("the texts of `{template}` added in {language}"),
+            ftl: ftl.into(),
+        });
+        self
+    }
+
+    /// Reads the texts in `dir`: the application's in `<language>.ftl`, such as `en.ftl`, and those of the template
+    /// `<template>.html` in `<language>/<template>.ftl`. Other files and hidden ones are left alone.
+    pub fn dir(mut self, dir: impl AsRef<Path>) -> Self {
+        let dir = dir.as_ref();
+        for path in self.list(dir) {
+            let Some(name) = visible_name(&path) else {
+                continue;
+            };
+            if path.is_dir() {
+                for file in self.list(&path) {
+                    if let Some(template) =
+                        visible_name(&file).and_then(|name| name.strip_suffix(".ftl").map(str::to_owned))
+                        && file.is_file()
+                    {
+                        self.read(&file, &name, Some(template));
+                    }
+                }
+            } else if let Some(language) = name.strip_suffix(".ftl")
+                && path.is_file()
+            {
+                let language = language.to_owned();
+                self.read(&path, &language, None);
+            }
+        }
+        self
+    }
+
+    /// Answers requests that ask for none of the application's languages in `language`; needed when there are texts
+    /// in more than one language.
+    pub fn default_language(mut self, language: &str) -> Self {
+        self.default = Some(language.to_owned());
+        self
+    }
+
+    /// The texts; an error of kind [`Internal`](ErrorKind::Internal) that lists every problem found: a file that
+    /// cannot be read, a name that is not a language, a source that does not parse, a message defined twice in a
+    /// bundle, or a default language missing or without texts.
+    pub fn build(self) -> Result<Texts> {
+        let mut problems = self.problems;
+        let mut by_language: Vec<(Language, Vec<&Source>)> = Vec::new();
+        for source in &self.sources {
+            let Some(language) = Language::parse(&source.language) else {
+                problems.push(format!("{}: `{}` is not a language", source.origin, source.language));
+                continue;
+            };
+            match by_language.iter_mut().find(|(known, _)| *known == language) {
+                Some((_, sources)) => sources.push(source),
+                None => by_language.push((language, vec![source])),
+            }
+        }
+        let default = match &self.default {
+            Some(text) => match Language::parse(text) {
+                Some(language) if by_language.iter().any(|(known, _)| *known == language) => Some(language),
+                Some(language) => {
+                    problems.push(format!("the default language, {language}, has no texts"));
+                    None
+                }
+                None => {
+                    problems.push(format!("the default language, `{text}`, is not a language"));
+                    None
+                }
+            },
+            None if by_language.len() > 1 => {
+                problems.push("there are texts in several languages, and no default language".to_owned());
+                None
+            }
+            None => by_language.first().map(|(language, _)| language.clone()),
+        };
+
+        let mut languages = Vec::new();
+        for (language, sources) in by_language {
+            let mut application = Vec::new();
+            let mut templates: BTreeMap<&str, Vec<(Arc<FluentResource>, &str)>> = BTreeMap::new();
+            for source in sources {
+                let Some(resource) = parse(source, &mut problems) else {
+                    continue;
+                };
+                match &source.template {
+                    None => application.push((resource, source.origin.as_str())),
+                    Some(template) => templates
+                        .entry(template.as_str())
+                        .or_default()
+                        .push((resource, source.origin.as_str())),
+                }
+            }
+            let inherited: Vec<Arc<FluentResource>> =
+                application.iter().map(|(resource, _)| Arc::clone(resource)).collect();
+            let templates = templates
+                .into_iter()
+                .map(|(name, own)| (name.to_owned(), Bundle::new(&language, &inherited, &own, &mut problems)))
+                .collect();
+            let application = Bundle::new(&language, &[], &application, &mut problems);
+            languages.push(Bundles {
+                language,
+                application,
+                templates,
+            });
+        }
+
+        if !problems.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("cannot read the texts:\n{}", problems.join("\n")),
+            ));
+        }
+        if let Some(default) = default
+            && let Some(at) = languages.iter().position(|bundles| bundles.language == default)
+        {
+            languages[..=at].rotate_right(1);
+        }
+        Ok(Texts { languages })
+    }
+
+    /// The entries of `dir`, in the order of their names; none, and a problem, when it cannot be read.
+    fn list(&mut self, dir: &Path) -> Vec<PathBuf> {
+        match std::fs::read_dir(dir) {
+            Ok(entries) => {
+                let mut paths: Vec<PathBuf> = entries
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                    .collect();
+                paths.sort();
+                paths
+            }
+            Err(error) => {
+                self.problems.push(format!("cannot read {}: {error}", dir.display()));
+                Vec::new()
+            }
+        }
+    }
+
+    fn read(&mut self, file: &Path, language: &str, template: Option<String>) {
+        match std::fs::read_to_string(file) {
+            Ok(ftl) => self.sources.push(Source {
+                language: language.to_owned(),
+                template,
+                origin: file.display().to_string(),
+                ftl,
+            }),
+            Err(error) => self.problems.push(format!("cannot read {}: {error}", file.display())),
+        }
+    }
+}
+
+/// The file name of `path`, unless it is hidden (`.git`) or not UTF-8.
+fn visible_name(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    (!name.starts_with('.')).then(|| name.to_owned())
+}
+
+/// The resource of `source`; `None`, and its problems, when it does not parse.
+fn parse(source: &Source, problems: &mut Vec<String>) -> Option<Arc<FluentResource>> {
+    match FluentResource::try_new(source.ftl.clone()) {
+        Ok(resource) => Some(Arc::new(resource)),
+        Err((_, errors)) => {
+            for error in errors {
+                let (line, column) = line_column(&source.ftl, error.pos.start);
+                problems.push(format!("{}, line {line}, column {column}: {error}", source.origin));
+            }
+            None
+        }
+    }
+}
+
+/// The line and column, from 1, of the byte `offset` of `text`.
+fn line_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+    (line, column)
 }
 
 /// A language, as BCP 47 names it: `en`, `es-PA`, `pt-BR`. The default is `und`, no language in particular.
@@ -114,6 +660,17 @@ impl Args {
     /// Each argument's name and value, in the order they were first set.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Arg)> {
         self.args.iter().map(|(name, value)| (name.as_ref(), value))
+    }
+
+    fn to_fluent(&self) -> FluentArgs<'_> {
+        let mut args = FluentArgs::with_capacity(self.args.len());
+        for (name, Arg(value)) in &self.args {
+            match value {
+                ArgValue::Text(text) => args.set(name.as_ref(), text.as_str()),
+                ArgValue::Number(number) => args.set(name.as_ref(), *number),
+            }
+        }
+        args
     }
 }
 
@@ -372,5 +929,377 @@ mod tests {
         assert_eq!(Language::parse("es-pa").unwrap().to_string(), "es-PA");
         assert_eq!(Language::default().to_string(), "und");
         assert_eq!(Language::parse("not a language"), None);
+    }
+
+    // The bundles.
+
+    const EN: &str = "
+-brand = Bails
+title = Orders of { -brand }
+items =
+    { $count ->
+        [one] One item
+       *[other] { $count } items
+    }
+greeting = Hello, { $name }!
+email = Email
+    .placeholder = you@example.com
+only-english = Only in English
+";
+
+    const ES: &str = "
+-brand = Bails
+title = Pedidos de { -brand }
+items =
+    { $count ->
+        [one] Un artículo
+       *[other] { $count } artículos
+    }
+greeting = ¡Hola, { $name }!
+email = Correo
+    .placeholder = usted@ejemplo.com
+";
+
+    const ADDRESS_EN: &str = "
+street-label = Street
+label = Address
+title = The address of { -brand }
+";
+
+    const ADDRESS_ES: &str = "
+street-label = Calle
+label = Dirección
+title = La dirección de { -brand }
+";
+
+    fn texts() -> Texts {
+        Texts::builder()
+            .add("en", EN)
+            .add("es", ES)
+            .add_template("address", "en", ADDRESS_EN)
+            .add_template("address", "es", ADDRESS_ES)
+            .default_language("en")
+            .build()
+            .unwrap()
+    }
+
+    fn lang(text: &str) -> Language {
+        Language::parse(text).unwrap()
+    }
+
+    /// The scope of a component inside the panel `address`, at `form:address:street`.
+    fn in_panel() -> Scope {
+        let mut scope = Scope::default();
+        scope.enter(markup("templates/order.html"));
+        scope.push(false);
+        scope.push(false);
+        scope.enter(markup("templates/address.html"));
+        scope.push(false);
+        scope
+    }
+
+    fn text(texts: &Texts, language: &str, key: &str, args: Option<&Args>) -> Result<String> {
+        texts.find(&lang(language), &Scope::at(0), &ComponentPath::root(), key, args)
+    }
+
+    #[test]
+    fn a_text_is_found_in_the_request_s_language() {
+        let texts = texts();
+
+        assert_eq!(text(&texts, "en", "title", None).unwrap(), "Orders of Bails");
+        assert_eq!(text(&texts, "es", "title", None).unwrap(), "Pedidos de Bails");
+        assert_eq!(
+            text(&texts, "es", "email.placeholder", None).unwrap(),
+            "usted@ejemplo.com"
+        );
+    }
+
+    #[test]
+    fn a_text_missing_in_a_language_comes_from_the_default_one() {
+        let texts = texts();
+
+        assert_eq!(text(&texts, "es", "only-english", None).unwrap(), "Only in English");
+        assert_eq!(text(&texts, "fr", "title", None).unwrap(), "Orders of Bails");
+    }
+
+    #[test]
+    fn arguments_fill_placeables_and_choose_plural_forms() {
+        let texts = texts();
+        let items =
+            |language: &str, count: u32| text(&texts, language, "items", Some(&Args::new().with("count", count)));
+
+        assert_eq!(items("en", 1).unwrap(), "One item");
+        assert_eq!(items("en", 3).unwrap(), "3 items");
+        assert_eq!(items("es", 1).unwrap(), "Un artículo");
+        assert_eq!(items("es", 0).unwrap(), "0 artículos");
+        let greeting = text(&texts, "es", "greeting", Some(&Args::new().with("name", "Ana"))).unwrap();
+        assert_eq!(greeting, "¡Hola, Ana!", "placeables are not wrapped in isolation marks");
+    }
+
+    #[test]
+    fn a_missing_argument_is_an_error() {
+        let error = text(&texts(), "en", "greeting", None).unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert!(
+            error.message().starts_with("cannot format the text `greeting`: "),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_template_s_texts_come_before_the_application_s_and_can_refer_to_its_terms() {
+        let texts = texts();
+        let path = path("form:address:street");
+
+        let street = texts.find(&lang("es"), &in_panel(), &path, "label", None).unwrap();
+        assert_eq!(street, "Calle");
+        let title = texts.find(&lang("en"), &in_panel(), &path, "title", None).unwrap();
+        assert_eq!(title, "The address of Bails");
+        let greeting = texts.find(
+            &lang("es"),
+            &in_panel(),
+            &path,
+            "greeting",
+            Some(&Args::new().with("name", "Eva")),
+        );
+        assert_eq!(greeting.unwrap(), "¡Hola, Eva!", "the application's text");
+        assert_eq!(
+            text(&texts, "en", "title", None).unwrap(),
+            "Orders of Bails",
+            "a template's texts are its own"
+        );
+        let error = text(&texts, "en", "street-label", None).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Internal);
+    }
+
+    #[test]
+    fn a_missing_text_names_the_keys_looked_for() {
+        let error = texts()
+            .find(&lang("es"), &in_panel(), &path("form:address:street"), "hint", None)
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        assert_eq!(
+            error.message(),
+            "no text `hint` for the component at `form:address:street` in es or en; looked for \
+             `form-address-street-hint` in `order`, `hint` in `order`, `street-hint` in `address`, `hint` in \
+             `address`, `hint` in the application's texts"
+        );
+    }
+
+    #[test]
+    fn a_key_is_a_fluent_identifier_with_an_attribute() {
+        assert!(is_key("title"));
+        assert!(is_key("form-name_2.placeholder"));
+        for bad in ["", "2nd", "-brand", "title.", ".placeholder", "a.b.c", "na me"] {
+            assert!(!is_key(bad), "{bad}");
+        }
+        let error = text(&texts(), "en", "-brand", None).unwrap_err();
+        assert!(error.message().contains("is not the key of a text"), "{error}");
+    }
+
+    #[test]
+    fn the_default_texts_have_no_language_and_no_texts() {
+        let texts = Texts::default();
+
+        assert_eq!(texts.default_language(), None);
+        assert_eq!(texts.negotiate("es"), Language::default());
+        let error = texts
+            .find(
+                &Language::default(),
+                &Scope::at(0),
+                &ComponentPath::root(),
+                "title",
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(
+            error.message(),
+            "no text `title` for the component at `` in und; looked for `title` in the application's texts"
+        );
+    }
+
+    #[test]
+    fn the_default_language_comes_first() {
+        let texts = Texts::builder()
+            .add("es", "a = a")
+            .add("en", "a = a")
+            .add("fr", "a = a")
+            .default_language("fr")
+            .build()
+            .unwrap();
+
+        let languages: Vec<String> = texts.languages().map(ToString::to_string).collect();
+        assert_eq!(languages, ["fr", "es", "en"]);
+        assert_eq!(texts.default_language(), Some(&lang("fr")));
+        let one = Texts::builder().add("es-pa", "a = a").build().unwrap();
+        assert_eq!(
+            one.default_language(),
+            Some(&lang("es-PA")),
+            "one language is the default"
+        );
+    }
+
+    #[test]
+    fn the_request_s_language_is_negotiated_from_accept_language() {
+        let texts = Texts::builder()
+            .add("en", "a = a")
+            .add("es", "a = a")
+            .add("pt-BR", "a = a")
+            .default_language("en")
+            .build()
+            .unwrap();
+        let negotiate = |header: &str| texts.negotiate(header).to_string();
+
+        assert_eq!(negotiate("es"), "es");
+        assert_eq!(negotiate("es-PA,es;q=0.9,en;q=0.5"), "es");
+        assert_eq!(negotiate("fr-FR, de;q=0.8"), "en", "no match: the default");
+        assert_eq!(negotiate("fr;q=0.9, es;q=0.4, en;q=0.5"), "en", "by weight");
+        assert_eq!(negotiate("pt"), "pt-BR");
+        assert_eq!(negotiate("es;q=0, pt-BR"), "pt-BR", "weighed 0: not accepted");
+        assert_eq!(negotiate(""), "en");
+        assert_eq!(negotiate("*"), "en");
+        assert_eq!(negotiate("not a language, es"), "es");
+    }
+
+    #[test]
+    fn accept_language_is_read_by_weight_then_order() {
+        let found: Vec<String> = accepted("de;q=0.5, fr, es-PA;q=0.9, en;Q=0.5, it;q=x, *;q=0.1, nl;q=0")
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        assert_eq!(found, ["fr", "es-PA", "de", "en"]);
+    }
+
+    #[test]
+    fn the_check_finds_the_keys_a_language_lacks() {
+        let error = texts().check().unwrap_err();
+
+        assert_eq!(
+            error.message(),
+            "the languages have different texts:\nes lacks, of the application's texts: `only-english`"
+        );
+
+        let texts = Texts::builder()
+            .add("en", "a = A\nb = B\n    .title = T")
+            .add("es", "a = A\nb =\n    .title = T\nc = C")
+            .add_template("panel", "en", "x = X")
+            .default_language("en")
+            .build()
+            .unwrap();
+        assert_eq!(
+            texts.check().unwrap_err().message(),
+            "the languages have different texts:\n\
+             en lacks, of the application's texts: `c`\n\
+             es lacks, of the application's texts: `b`\n\
+             es lacks, of the texts of `panel`: `x`"
+        );
+        assert!(
+            Texts::builder()
+                .add("en", EN)
+                .add("de", EN)
+                .default_language("en")
+                .build()
+                .unwrap()
+                .check()
+                .is_ok()
+        );
+        assert!(Texts::default().check().is_ok());
+    }
+
+    #[test]
+    fn every_problem_of_the_sources_is_reported_at_once() {
+        let error = Texts::builder()
+            .add("en", "a = A\nb = { $x\n")
+            .add("en", "a = Again\n-t = T\n-t = U")
+            .add("es", "a = A")
+            .add("not a language", "a = A")
+            .add_template("panel", "es", "a = A\na = B")
+            .build()
+            .unwrap_err();
+
+        assert_eq!(error.kind(), ErrorKind::Internal);
+        let message = error.message();
+        assert!(message.starts_with("cannot read the texts:\n"), "{message}");
+        for problem in [
+            "the texts added in not a language: `not a language` is not a language",
+            "there are texts in several languages, and no default language",
+            "the texts added in en, line 3, column 1: ",
+            "the texts of `panel` added in es: `a` is defined twice",
+        ] {
+            assert!(message.contains(problem), "{problem} in {message}");
+        }
+        let twice = Texts::builder()
+            .add("en", "a = A\n-t = T")
+            .add("en", "a = Again\n-t = T")
+            .build()
+            .unwrap_err();
+        assert!(
+            twice.message().contains("the texts added in en: `a` is defined twice"),
+            "{twice}"
+        );
+        assert!(
+            twice.message().contains("the texts added in en: `t` is defined twice"),
+            "{twice}"
+        );
+    }
+
+    #[test]
+    fn a_message_and_a_term_cannot_share_a_name() {
+        let same = Texts::builder()
+            .add("en", "brand = B\n-brand = Bails")
+            .build()
+            .unwrap_err();
+        assert!(
+            same.message()
+                .ends_with("`brand` is defined twice, as a message or a term"),
+            "{same}"
+        );
+
+        let hidden = Texts::builder()
+            .add("en", "-brand = Bails\ntitle = T")
+            .add_template("panel", "en", "brand = { -brand }\ntitle = Panel")
+            .build()
+            .unwrap_err();
+        assert!(
+            hidden.message().ends_with(
+                "the texts of `panel` added in en: `brand` would hide the application's `-brand`: a message and a \
+                 term cannot share a name"
+            ),
+            "{hidden}"
+        );
+    }
+
+    #[test]
+    fn the_default_language_must_have_texts() {
+        let unknown = Texts::builder()
+            .add("en", "a = A")
+            .default_language("fr")
+            .build()
+            .unwrap_err();
+        assert!(
+            unknown.message().ends_with("the default language, fr, has no texts"),
+            "{unknown}"
+        );
+
+        let bad = Texts::builder()
+            .add("en", "a = A")
+            .default_language("?")
+            .build()
+            .unwrap_err();
+        assert!(
+            bad.message().ends_with("the default language, `?`, is not a language"),
+            "{bad}"
+        );
+    }
+
+    #[test]
+    fn a_line_and_column_count_characters() {
+        assert_eq!(line_column("ab\ncñd", 6), (2, 3));
+        assert_eq!(line_column("ab", 0), (1, 1));
+        assert_eq!(line_column("añ", 2), (1, 2), "inside a character");
+        assert_eq!(line_column("ab", 99), (1, 3));
     }
 }

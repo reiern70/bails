@@ -14,7 +14,8 @@
 //! - [`page`]: the [`Page`] trait, and [`DataPage`] for pages with data loaded for each request and never stored, whose
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
-//! - [`text`]: the application's [`Texts`], Fluent bundles looked up by component path, in a [`Language`] (#11).
+//! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
+//!   in a [`Language`] (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,
@@ -59,7 +60,7 @@ pub use path::{ComponentPath, PathError};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
 };
-pub use text::{Arg, Args, Language, Texts};
+pub use text::{Arg, Args, Language, Texts, TextsBuilder};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

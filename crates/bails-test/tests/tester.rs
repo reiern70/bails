@@ -8,6 +8,7 @@ use bails::{
     PageContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
+use http::HeaderName;
 use serde::{Deserialize, Serialize};
 
 #[template("templates/shop.html")]
@@ -40,8 +41,12 @@ impl Page for ShopPage {
         if params.id == 0 {
             return Err(Error::new(ErrorKind::NotFound, "there is no shop 0"));
         }
-        let title = match cx.extension::<Owner>() {
-            Some(Owner(owner)) => format!("Shop {} of {owner}", params.id),
+        let owner = cx
+            .extension::<Owner>()
+            .map(|Owner(owner)| *owner)
+            .or_else(|| cx.headers().get("x-owner").and_then(|value| value.to_str().ok()));
+        let title = match owner {
+            Some(owner) => format!("Shop {} of {owner}", params.id),
             None => format!("Shop {}", params.id),
         };
         Ok(Shop {
@@ -240,6 +245,19 @@ async fn extensions_reach_the_pages() {
     tester.start::<ShopPage>(ShopParams { id: 7 }).await;
     tester.click("footer:next").await;
 
+    tester.assert_text("title", "Shop 8 of Ana");
+}
+
+#[tokio::test]
+async fn headers_go_with_every_request() {
+    let owner = HeaderName::from_static("x-owner");
+    let mut tester = Tester::new(app());
+    tester.set_header(owner.clone(), "Eva");
+
+    tester.start::<ShopPage>(ShopParams { id: 7 }).await;
+    tester.assert_text("title", "Shop 7 of Eva");
+
+    tester.set_header(owner, "Ana").click("footer:next").await;
     tester.assert_text("title", "Shop 8 of Ana");
 }
 

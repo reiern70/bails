@@ -74,9 +74,11 @@ the application as a `tower` service: pages mounted at URLs with typed parameter
 post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router behind tower middleware,
 pages with data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`), the
 headless tester (`bails-test`), which drives the application in memory as a browser does and asserts what the page
-shows by component path, and the JavaScript client, which sends the pages' events by Ajax and applies the answers. The
-rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the
-server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+shows by component path, the JavaScript client, which sends the pages' events by Ajax and applies the answers, and
+texts in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language, looked
+up by component path in the language the request's `Accept-Language` asks for (`cx.text("title")`). The rest of the
+interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
+[docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
