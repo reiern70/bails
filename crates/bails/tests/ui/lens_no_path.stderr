@@ -1,0 +1,7 @@
+error: unexpected end of input, a lens needs a path into the state: `lens!(State => customer.name)`
+ --> tests/ui/lens_no_path.rs:7:13
+  |
+7 |     let _ = lens!(Customer =>);
+  |             ^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the macro `lens` (in Nightly builds, run with -Z macro-backtrace for more info)

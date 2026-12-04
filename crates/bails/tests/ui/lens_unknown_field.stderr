@@ -1,0 +1,23 @@
+error[E0609]: no field `nmae` on type `&Customer`
+ --> tests/ui/lens_unknown_field.rs:9:31
+  |
+9 |     let _ = lens!(Customer => nmae);
+  |                               ^^^^ unknown field
+  |
+help: a field with a similar name exists
+  |
+9 -     let _ = lens!(Customer => nmae);
+9 +     let _ = lens!(Customer => name);
+  |
+
+error[E0609]: no field `nmae` on type `&mut Customer`
+ --> tests/ui/lens_unknown_field.rs:9:31
+  |
+9 |     let _ = lens!(Customer => nmae);
+  |                               ^^^^ unknown field
+  |
+help: a field with a similar name exists
+  |
+9 -     let _ = lens!(Customer => nmae);
+9 +     let _ = lens!(Customer => name);
+  |

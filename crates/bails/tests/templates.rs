@@ -184,7 +184,7 @@ fn a_panel_template_is_only_what_its_bails_panel_holds() {
 }
 
 #[test]
-fn templates_that_break_the_rules_do_not_compile() {
+fn templates_and_lenses_that_break_the_rules_do_not_compile() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
 }
