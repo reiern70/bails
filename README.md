@@ -93,6 +93,13 @@ Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from
 <http://127.0.0.1:3000/cards/Ana?times=3>. Links that change a page's state work through the JavaScript
 client; forms wait for #9, and updating single components by Ajax for #10.
 
+The [examples](examples/), a counter and a guestbook in English and Spanish, show more, each with its tests:
+
+```sh
+cargo run --example counter
+cargo run --example guestbook
+```
+
 The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
 parallel, in [#19](https://github.com/reiern70/bails/issues/19). Each issue has its branch, `issue-<number>-<topic>`.

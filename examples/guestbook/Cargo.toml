@@ -1,0 +1,30 @@
+[package]
+name = "guestbook"
+description = "A Bails example: a guestbook, in English and Spanish"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `guestbook`, run with `cargo run --example guestbook`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "guestbook"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+http.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true
