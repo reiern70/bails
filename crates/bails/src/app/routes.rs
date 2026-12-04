@@ -1,0 +1,560 @@
+//! Where pages are mounted, how a request's path finds its page, and the URLs of pages and their parameters.
+
+use std::any::{TypeId, type_name};
+use std::collections::HashMap;
+use std::fmt;
+
+use http::Uri;
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use serde::de::{DeserializeOwned, Visitor};
+use serde::{Deserializer, Serialize};
+
+use super::pages::PageHandler;
+use crate::{Error, ErrorKind, Page, Result};
+
+/// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
+pub(crate) const STATE_PARAM: &str = "s";
+
+/// The query parameter of an event URL that names the component and the event: `?e=form:save.submit`.
+pub(crate) const EVENT_PARAM: &str = "e";
+
+/// What a path segment of a URL percent-encodes.
+const SEGMENT: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'/')
+    .add(b'<')
+    .add(b'>')
+    .add(b'?')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+/// What a value of Bails' own query parameters percent-encodes: little, so `form:save.submit` stays readable.
+const QUERY_VALUE: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'&')
+    .add(b'+')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'`');
+
+/// The pages of an application, by path and by type.
+#[derive(Default)]
+pub(crate) struct Routes {
+    routes: Vec<Route>,
+    by_type: HashMap<TypeId, usize>,
+}
+
+/// A page mounted at a path.
+pub(crate) struct Route {
+    pattern: String,
+    segments: Vec<Segment>,
+    pub(crate) page: Box<dyn PageHandler>,
+}
+
+#[derive(PartialEq, Eq)]
+enum Segment {
+    Literal(String),
+    Param(String),
+}
+
+impl Routes {
+    /// Mounts page `P` at `pattern`; panics on a mistake of the code, as [`AppBuilder::mount`](super::AppBuilder::mount)
+    /// documents.
+    pub(crate) fn mount<P: Page>(&mut self, pattern: &str, page: Box<dyn PageHandler>) {
+        let segments =
+            parse_pattern(pattern).unwrap_or_else(|problem| panic!("cannot mount at `{pattern}`: {problem}"));
+        if let Some(other) = self.routes.iter().find(|route| route.same_shape(&segments)) {
+            panic!(
+                "cannot mount at `{pattern}`: a page is mounted at `{}` already",
+                other.pattern
+            );
+        }
+        if self.by_type.insert(TypeId::of::<P>(), self.routes.len()).is_some() {
+            panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<P>());
+        }
+        self.routes.push(Route {
+            pattern: pattern.to_owned(),
+            segments,
+            page,
+        });
+    }
+
+    /// The page at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments win over
+    /// parameters: `/customers/new` over `/customers/{id}`.
+    pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
+        let parts = split_path(path)
+            .map(|segment| {
+                percent_decode_str(segment)
+                    .decode_utf8()
+                    .ok()
+                    .map(|segment| segment.into_owned())
+            })
+            .collect::<Option<Vec<String>>>()?;
+        let route = self
+            .routes
+            .iter()
+            .filter(|route| route.matches(&parts))
+            .max_by_key(|route| route.specificity())?;
+        let params = route
+            .segments
+            .iter()
+            .zip(parts)
+            .filter_map(|(segment, value)| match segment {
+                Segment::Param(name) => Some((name.clone(), value)),
+                Segment::Literal(_) => None,
+            })
+            .collect();
+        Some((route, params))
+    }
+
+    /// The bookmarkable URL of page `P` with `params`.
+    pub(crate) fn url_of<P: Page>(&self, params: &P::Params) -> Result<String> {
+        let index = self
+            .by_type
+            .get(&TypeId::of::<P>())
+            .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} is not mounted", type_name::<P>())))?;
+        self.routes[*index].url(params)
+    }
+}
+
+impl Route {
+    /// The path the page is mounted at, as written: `/customers/{id}`.
+    pub(crate) fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    fn same_shape(&self, segments: &[Segment]) -> bool {
+        self.segments.len() == segments.len()
+            && self.segments.iter().zip(segments).all(|pair| match pair {
+                (Segment::Literal(a), Segment::Literal(b)) => a == b,
+                (Segment::Param(_), Segment::Param(_)) => true,
+                _ => false,
+            })
+    }
+
+    fn matches(&self, parts: &[String]) -> bool {
+        self.segments.len() == parts.len()
+            && self.segments.iter().zip(parts).all(|(segment, part)| match segment {
+                Segment::Literal(literal) => literal == part,
+                Segment::Param(_) => !part.is_empty(),
+            })
+    }
+
+    /// Which segments are literal, in order: the larger, the more specific.
+    fn specificity(&self) -> Vec<bool> {
+        self.segments
+            .iter()
+            .map(|segment| matches!(segment, Segment::Literal(_)))
+            .collect()
+    }
+
+    /// The URL of this page with `params`: the named ones fill the `{…}` segments, the others go into the query.
+    fn url(&self, params: &impl Serialize) -> Result<String> {
+        let encoded = serde_urlencoded::to_string(params)
+            .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", self.pattern), error))?;
+        let mut pairs: Vec<(String, String)> = form_urlencoded::parse(encoded.as_bytes()).into_owned().collect();
+        if let Some((name, _)) = pairs.iter().find(|(name, _)| is_reserved(name)) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("the parameter `{name}` of `{}` is Bails' own", self.pattern),
+            ));
+        }
+        let mut url = String::new();
+        for segment in &self.segments {
+            url.push('/');
+            match segment {
+                Segment::Literal(literal) => url.extend(utf8_percent_encode(literal, SEGMENT)),
+                Segment::Param(name) => {
+                    let at = pairs.iter().position(|(n, _)| n == name).ok_or_else(|| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!("the parameters of `{}` have no `{name}`", self.pattern),
+                        )
+                    })?;
+                    let (_, value) = pairs.remove(at);
+                    if value.is_empty() {
+                        return Err(Error::new(
+                            ErrorKind::Internal,
+                            format!("the parameter `{name}` of `{}` is empty", self.pattern),
+                        ));
+                    }
+                    url.extend(utf8_percent_encode(&value, SEGMENT));
+                }
+            }
+        }
+        if url.is_empty() {
+            url.push('/');
+        }
+        if !pairs.is_empty() {
+            url.push('?');
+            url.push_str(
+                &form_urlencoded::Serializer::new(String::new())
+                    .extend_pairs(pairs)
+                    .finish(),
+            );
+        }
+        Ok(url)
+    }
+
+    /// The names of the `{…}` segments.
+    fn param_names(&self) -> impl Iterator<Item = &str> {
+        self.segments.iter().filter_map(|segment| match segment {
+            Segment::Param(name) => Some(name.as_str()),
+            Segment::Literal(_) => None,
+        })
+    }
+
+    /// The page's typed parameters, from the `{…}` segments and the query; the query's own values of the segments'
+    /// names, and Bails' own parameters, are left out. An error of kind [`BadRequest`](ErrorKind::BadRequest) when
+    /// they do not convert.
+    pub(crate) fn params<T: DeserializeOwned>(
+        &self,
+        path: Vec<(String, String)>,
+        query: &[(String, String)],
+    ) -> Result<T> {
+        let mut pairs = path;
+        pairs.extend(
+            query
+                .iter()
+                .filter(|(name, _)| !is_reserved(name) && !self.param_names().any(|param| param == name))
+                .cloned(),
+        );
+        let encoded = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(&pairs)
+            .finish();
+        let inner = serde_urlencoded::Deserializer::new(form_urlencoded::parse(encoded.as_bytes()));
+        T::deserialize(ParamsDeserializer(inner)).map_err(|error| {
+            Error::new(
+                ErrorKind::BadRequest,
+                format!("the URL's parameters do not fit `{}`: {error}", self.pattern),
+            )
+        })
+    }
+}
+
+impl fmt::Debug for Route {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.pattern)
+    }
+}
+
+impl fmt::Debug for Routes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(&self.routes).finish()
+    }
+}
+
+fn is_reserved(name: &str) -> bool {
+    name == STATE_PARAM || name == EVENT_PARAM
+}
+
+fn split_path(path: &str) -> impl Iterator<Item = &str> {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    path.split('/').filter(move |_| !path.is_empty())
+}
+
+fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, String> {
+    if !pattern.starts_with('/') {
+        return Err("a path starts with `/`".into());
+    }
+    let mut segments = Vec::new();
+    for segment in split_path(pattern) {
+        if segment.is_empty() {
+            return Err("a path has no empty segments, and no `/` at its end".into());
+        }
+        if let Some(name) = segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) {
+            let mut chars = name.chars();
+            let valid = chars
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                return Err(format!("`{{{name}}}` does not name a parameter"));
+            }
+            if is_reserved(name) {
+                return Err(format!("the parameter `{name}` is Bails' own"));
+            }
+            if segments.contains(&Segment::Param(name.to_owned())) {
+                return Err(format!("the parameter `{name}` comes twice"));
+            }
+            segments.push(Segment::Param(name.to_owned()));
+        } else if segment.contains(['{', '}', '?', '#', '%']) {
+            return Err(format!("the segment `{segment}` holds `{{`, `}}`, `?`, `#` or `%`"));
+        } else {
+            segments.push(Segment::Literal(segment.to_owned()));
+        }
+    }
+    Ok(segments)
+}
+
+/// The URL of a page without Bails' own query parameters: the path and the query as the request has them.
+pub(crate) fn base_url(uri: &Uri) -> String {
+    let path = uri.path();
+    let kept: Vec<&str> = uri
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| {
+            let name = pair.split_once('=').map_or(*pair, |(name, _)| name);
+            !is_reserved(&percent_decode_str(name).decode_utf8_lossy())
+        })
+        .collect();
+    if kept.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    }
+}
+
+/// `url` with one of Bails' own query parameters added.
+pub(crate) fn with_param(url: &str, name: &str, value: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}{name}={}", utf8_percent_encode(value, QUERY_VALUE))
+}
+
+/// Reads a page's parameters with `serde_urlencoded`, but takes `()` and unit structs whatever the query holds: a page
+/// without parameters still opens with `?utm_source=…`.
+struct ParamsDeserializer<'de>(serde_urlencoded::Deserializer<'de>);
+
+macro_rules! forward {
+    ($($method:ident)*) => {
+        $(
+            fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+                self.0.$method(visitor)
+            }
+        )*
+    };
+}
+
+impl<'de> Deserializer<'de> for ParamsDeserializer<'de> {
+    type Error = serde_urlencoded::de::Error;
+
+    forward! {
+        deserialize_any deserialize_bool deserialize_i8 deserialize_i16 deserialize_i32 deserialize_i64
+        deserialize_u8 deserialize_u16 deserialize_u32 deserialize_u64 deserialize_f32 deserialize_f64
+        deserialize_char deserialize_str deserialize_string deserialize_bytes deserialize_byte_buf
+        deserialize_option deserialize_seq deserialize_map deserialize_identifier deserialize_ignored_any
+    }
+
+    fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        visitor.visit_unit()
+    }
+
+    fn deserialize_unit_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        visitor.visit_unit()
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_newtype_struct(name, visitor)
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_tuple(len, visitor)
+    }
+
+    fn deserialize_tuple_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        len: usize,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_tuple_struct(name, len, visitor)
+    }
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_struct(name, fields, visitor)
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_enum(name, variants, visitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+
+    fn route(pattern: &str) -> Route {
+        Route {
+            pattern: pattern.to_owned(),
+            segments: parse_pattern(pattern).unwrap(),
+            page: Box::new(()),
+        }
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Customer {
+        id: u64,
+        tab: Option<String>,
+    }
+
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct Nothing;
+
+    #[test]
+    fn malformed_paths_are_refused() {
+        for (pattern, problem) in [
+            ("customers", "starts with `/`"),
+            ("/customers/", "no `/` at its end"),
+            ("/a//b", "no empty segments"),
+            ("/a/{1x}", "does not name a parameter"),
+            ("/a/{}", "does not name a parameter"),
+            ("/a/{id}/{id}", "comes twice"),
+            ("/a/{s}", "Bails' own"),
+            ("/a/x{id}", "holds `{`"),
+            ("/a?b", "holds `{`, `}`, `?`"),
+        ] {
+            let error = parse_pattern(pattern).map(|_| ()).unwrap_err();
+            assert!(error.contains(problem), "{pattern}: {error}");
+        }
+        assert!(parse_pattern("/").unwrap().is_empty());
+    }
+
+    #[test]
+    fn literal_segments_win_over_parameters() {
+        let routes = Routes {
+            routes: vec![
+                route("/customers/{id}"),
+                route("/customers/new"),
+                route("/{kind}/new"),
+                route("/"),
+            ],
+            by_type: HashMap::new(),
+        };
+
+        let (found, params) = routes.find("/customers/new").unwrap();
+        assert_eq!(found.pattern(), "/customers/new");
+        assert!(params.is_empty());
+
+        let (found, params) = routes.find("/customers/Ana%20B").unwrap();
+        assert_eq!(found.pattern(), "/customers/{id}");
+        assert_eq!(params, [("id".to_owned(), "Ana B".to_owned())]);
+
+        assert_eq!(routes.find("/shops/new").unwrap().0.pattern(), "/{kind}/new");
+        assert_eq!(routes.find("/").unwrap().0.pattern(), "/");
+        assert!(routes.find("/customers/42/").is_none());
+        assert!(routes.find("/customers").is_none());
+        assert!(routes.find("/customers/%FF").is_none(), "not UTF-8");
+    }
+
+    #[test]
+    fn parameters_convert_from_the_path_and_the_query() {
+        let customers = route("/customers/{id}");
+        let query = [
+            ("tab".to_owned(), "orders".to_owned()),
+            ("s".to_owned(), "1.2".to_owned()),
+        ];
+
+        let params: Customer = customers.params(vec![("id".into(), "42".into())], &query).unwrap();
+        assert_eq!(
+            params,
+            Customer {
+                id: 42,
+                tab: Some("orders".into())
+            }
+        );
+
+        let path_wins = [("id".to_owned(), "7".to_owned())];
+        let params: Customer = customers.params(vec![("id".into(), "42".into())], &path_wins).unwrap();
+        assert_eq!(params.id, 42);
+
+        let error = customers
+            .params::<Customer>(vec![("id".into(), "x".into())], &[])
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::BadRequest);
+    }
+
+    #[test]
+    fn a_page_without_parameters_takes_any_query() {
+        let page = route("/");
+        let query = [("utm_source".to_owned(), "mail".to_owned())];
+
+        page.params::<()>(Vec::new(), &query).unwrap();
+        assert_eq!(page.params::<Nothing>(Vec::new(), &query).unwrap(), Nothing);
+    }
+
+    #[test]
+    fn a_url_is_written_from_the_parameters() {
+        let customers = route("/customers/{id}");
+
+        assert_eq!(customers.url(&Customer { id: 42, tab: None }).unwrap(), "/customers/42");
+        assert_eq!(
+            customers
+                .url(&Customer {
+                    id: 42,
+                    tab: Some("a b&c".into())
+                })
+                .unwrap(),
+            "/customers/42?tab=a+b%26c"
+        );
+        assert_eq!(route("/").url(&()).unwrap(), "/");
+        assert_eq!(
+            route("/shops/{name}").url(&[("name", "a/b c")]).unwrap(),
+            "/shops/a%2Fb%20c"
+        );
+
+        assert!(
+            route("/shops/{name}")
+                .url(&())
+                .unwrap_err()
+                .message()
+                .contains("have no `name`")
+        );
+        assert!(
+            route("/shops")
+                .url(&[("s", "1")])
+                .unwrap_err()
+                .message()
+                .contains("Bails' own")
+        );
+    }
+
+    #[test]
+    fn bails_own_parameters_come_and_go() {
+        let uri: Uri = "/search?q=shoes&s=1.2&e=form:save.submit&page=2".parse().unwrap();
+
+        let base = base_url(&uri);
+
+        assert_eq!(base, "/search?q=shoes&page=2");
+        assert_eq!(with_param(&base, STATE_PARAM, "9.3"), "/search?q=shoes&page=2&s=9.3");
+        assert_eq!(
+            with_param("/counter", EVENT_PARAM, "form:save.submit"),
+            "/counter?e=form:save.submit"
+        );
+        assert_eq!(base_url(&"/counter?s=1.0".parse().unwrap()), "/counter");
+    }
+}

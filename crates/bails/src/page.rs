@@ -1,8 +1,8 @@
 //! Pages: a state, the parameters of a bookmarkable URL, and the component tree built from the state (#5, #6).
-#![allow(unused_variables)] // Stubs of #1: #6 fills in the bodies.
 
 use std::future::Future;
-use std::marker::PhantomData;
+
+use http::request::Parts;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -35,18 +35,22 @@ pub trait Page: Send + Sync + 'static {
 
 /// What a page's [`init`](Page::init) can see of the request.
 pub struct PageContext<'r> {
-    _todo: PhantomData<&'r ()>,
+    parts: &'r Parts,
 }
 
-impl PageContext<'_> {
+impl<'r> PageContext<'r> {
+    pub(crate) fn new(parts: &'r Parts) -> Self {
+        Self { parts }
+    }
+
     /// The request's headers.
-    pub fn headers(&self) -> &http::HeaderMap {
-        todo!("#6")
+    pub fn headers(&self) -> &'r http::HeaderMap {
+        &self.parts.headers
     }
 
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
     /// layer; `None` when there is none of type `T`.
-    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
-        todo!("#6")
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
+        self.parts.extensions.get::<T>()
     }
 }

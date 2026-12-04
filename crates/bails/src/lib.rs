@@ -1,9 +1,7 @@
 //! Bails: a server-side component framework for Rust, after the ideas of [Apache Wicket](https://wicket.apache.org).
 //!
-//! This is step 0 of the milestone 0.1: the shared interfaces are in place as signatures and documentation, and the
-//! issues of the next steps fill in their bodies. Each item names the issue that owns it. Until then most bodies are
-//! `todo!()`; the data types ([`ComponentPath`], [`Error`], [`Body`], [`AjaxResponse`], the state keys and the event
-//! parameters) are already complete.
+//! The milestone 0.1 is being built: the shared interfaces are in place as signatures and documentation, and each
+//! issue fills in the bodies it owns. Each item names its issue; what is still to come is `todo!()`.
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
@@ -15,7 +13,8 @@
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
 //! - [`page`]: the [`Page`] trait (#5, #6).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler (#6, #9, #10).
-//! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types (#6).
+//! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
+//!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it (#10, #18).
 //!
 //! The shared interfaces change only through a pull request of their own, merged before the lanes that need the
@@ -42,7 +41,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use ajax::AjaxResponse;
-pub use app::{App, AppBuilder};
+pub use app::{App, AppBuilder, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use bails_macros::{lens, template};
 pub use body::Body;
 pub use component::{Child, Children, Component, EventUrls, Markup, RenderContext, Template, WithChildren};

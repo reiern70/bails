@@ -1,0 +1,555 @@
+//! The application as a `tower` service over the `http` crate's types, so the core depends on no particular server
+//! (#6). `bails-axum` mounts it in Axum (#7), and `bails-test` drives it in memory (#8).
+//!
+//! # URLs
+//!
+//! A page is mounted at a path such as `/customers/{id}`; its `{…}` segments and its query are its typed
+//! [`Params`](Page::Params). A fresh visit to that URL, the page's bookmarkable URL, makes a new instance of the page
+//! with [`Page::init`], stores its state and renders it.
+//!
+//! The query parameters `s` and `e` are Bails' own, so a page's parameters cannot be named so:
+//!
+//! - `s` holds the token of a stored version of the page's state: `/customers/42?s=7f3a.4`. Such a URL shows that
+//!   version again, so reloading and the back button show what the user saw.
+//! - `e` names a component and an event: `/customers/42?e=form:save.submit`. Events come only by `POST`, from the
+//!   page's own site (`Origin`), with the session's request token (`bails-token`) and the token of the page's state
+//!   (`bails-state`) in the form body. The handler changes the state, which is stored as the page's next version,
+//!   and the answer sends the browser there with a `303` (post/redirect/get), or to the page the handler chose.
+//!
+//! A page whose state is gone, expired or evicted, answers with the "page expired" page, which links to the page's
+//! bookmarkable URL to start again. The error pages can be replaced with [`AppBuilder::error_pages`].
+
+mod errors;
+mod pages;
+pub(crate) mod routes;
+mod security;
+
+use std::convert::Infallible;
+use std::fmt;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use bytes::Bytes;
+use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use http::request::Parts;
+use http::{HeaderValue, Method, Request, Response, StatusCode};
+use http_body_util::{BodyExt, LengthLimitError, Limited};
+use tower_service::Service;
+
+pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
+use pages::PageType;
+use routes::{EVENT_PARAM, Route, Routes, STATE_PARAM};
+
+use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
+use crate::{
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, Error, ErrorKind, Event, MemoryStore, Mode, Page, Params,
+    Result, SessionId, StateKey, StateStore, StateToken, StoredState,
+};
+
+/// A Bails application: its pages, its state store and its mode, served as a `tower::Service`.
+///
+/// It answers every request it gets: pages, events, its own resources such as the JavaScript client, and its error
+/// pages. It never fails as a service: errors become error pages. Clones are cheap and share everything, as servers
+/// need.
+#[derive(Clone)]
+pub struct App {
+    inner: Arc<Inner>,
+}
+
+impl App {
+    /// Starts building an application.
+    pub fn builder() -> AppBuilder {
+        AppBuilder::default()
+    }
+
+    /// How the application runs.
+    pub fn mode(&self) -> Mode {
+        self.inner.mode
+    }
+}
+
+impl fmt::Debug for App {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("App")
+            .field("pages", &self.inner.routes)
+            .field("mode", &self.inner.mode)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Builds an [`App`].
+pub struct AppBuilder {
+    routes: Routes,
+    store: Option<Box<dyn StateStore>>,
+    mode: Mode,
+    secret: Option<[u8; 32]>,
+    state_ttl: Duration,
+    state_limit: usize,
+    body_limit: usize,
+    origins: Vec<String>,
+    error_pages: Option<Box<dyn ErrorPages>>,
+}
+
+impl Default for AppBuilder {
+    fn default() -> Self {
+        Self {
+            routes: Routes::default(),
+            store: None,
+            mode: Mode::default(),
+            secret: None,
+            state_ttl: Duration::from_secs(30 * 60),
+            state_limit: 64 * 1024,
+            body_limit: 1024 * 1024,
+            origins: Vec::new(),
+            error_pages: None,
+        }
+    }
+}
+
+impl fmt::Debug for AppBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppBuilder")
+            .field("pages", &self.routes)
+            .field("mode", &self.mode)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AppBuilder {
+    /// Mounts page `P` at `path`, such as `/customers/{id}`; the `{…}` segments and the query become
+    /// [`P::Params`](Page::Params). A literal segment wins over a `{…}` one: `/customers/new` over `/customers/{id}`.
+    ///
+    /// # Panics
+    ///
+    /// When the path is malformed (it starts with `/`, has no empty segments and no `/` at its end, and names each
+    /// parameter once, but not `s` or `e`), when another page is mounted at the same path, or when `P` is mounted
+    /// already: mistakes of the code, found at startup.
+    pub fn mount<P: Page>(mut self, path: &str) -> Self {
+        self.routes.mount::<P>(path, Box::new(PageType::<P>::new()));
+        self
+    }
+
+    /// Keeps the pages' states in `store`. By default they are kept in memory, in a [`MemoryStore`] (#5).
+    pub fn store(mut self, store: impl StateStore + 'static) -> Self {
+        self.store = Some(Box::new(store));
+        self
+    }
+
+    /// Runs in `mode`; [`Mode::Production`] by default.
+    pub fn mode(mut self, mode: Mode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// The secret the session's request tokens are made with: 32 bytes kept out of the code and the repository. By
+    /// default a random one, which suits one server; servers behind a load balancer need the same secret.
+    pub fn secret(mut self, secret: [u8; 32]) -> Self {
+        self.secret = Some(secret);
+        self
+    }
+
+    /// How long a version of a page's state is kept after it was made; 30 minutes by default.
+    pub fn state_ttl(mut self, ttl: Duration) -> Self {
+        self.state_ttl = ttl;
+        self
+    }
+
+    /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error.
+    pub fn state_limit(mut self, bytes: usize) -> Self {
+        self.state_limit = bytes;
+        self
+    }
+
+    /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413.
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.body_limit = bytes;
+        self
+    }
+
+    /// Takes events from pages served at `origin` too, such as `https://shop.example`: for a server behind a proxy
+    /// that changes the `Host` header. By default only the request's own `Host` is.
+    pub fn allow_origin(mut self, origin: impl Into<String>) -> Self {
+        self.origins.push(origin.into());
+        self
+    }
+
+    /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
+    pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
+        self.error_pages = Some(Box::new(pages));
+        self
+    }
+
+    /// The application.
+    pub fn build(self) -> App {
+        let secret = self.secret.unwrap_or_else(|| {
+            let mut secret = [0; 32];
+            getrandom::fill(&mut secret).expect("the operating system gives random bytes");
+            secret
+        });
+        App {
+            inner: Arc::new(Inner {
+                routes: self.routes,
+                store: self.store.unwrap_or_else(|| Box::new(MemoryStore::new())),
+                mode: self.mode,
+                secret,
+                state_ttl: self.state_ttl,
+                state_limit: self.state_limit,
+                body_limit: self.body_limit,
+                origins: self.origins,
+                error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
+            }),
+        }
+    }
+}
+
+impl<B> Service<Request<B>> for App
+where
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<BoxError>,
+{
+    type Response = Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<'static, Result<Response<Body>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: Request<B>) -> Self::Future {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move { Ok(inner.answer(request).await) })
+    }
+}
+
+/// What the application is made of, shared by its clones.
+pub(crate) struct Inner {
+    pub(crate) routes: Routes,
+    store: Box<dyn StateStore>,
+    pub(crate) mode: Mode,
+    pub(crate) secret: [u8; 32],
+    state_ttl: Duration,
+    pub(crate) state_limit: usize,
+    body_limit: usize,
+    origins: Vec<String>,
+    error_pages: Box<dyn ErrorPages>,
+}
+
+/// A request being answered.
+pub(crate) struct Exchange {
+    pub(crate) parts: Parts,
+    pub(crate) session: SessionId,
+    /// Whether the request brought no session, so a new one was made.
+    new_session: bool,
+    pub(crate) ajax: bool,
+    /// The page's URL without Bails' own parameters.
+    pub(crate) base: String,
+}
+
+/// A request that failed, and how to answer it.
+struct Failure {
+    error: Error,
+    status: StatusCode,
+    allow: Option<&'static str>,
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        let status = match error.kind() {
+            ErrorKind::NotFound => StatusCode::NOT_FOUND,
+            ErrorKind::BadRequest => StatusCode::BAD_REQUEST,
+            ErrorKind::Forbidden => StatusCode::FORBIDDEN,
+            ErrorKind::Expired => StatusCode::GONE,
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self {
+            error,
+            status,
+            allow: None,
+        }
+    }
+}
+
+impl Failure {
+    fn method_not_allowed(allow: &'static str) -> Self {
+        Self {
+            error: Error::new(ErrorKind::BadRequest, format!("this URL takes only {allow}")),
+            status: StatusCode::METHOD_NOT_ALLOWED,
+            allow: Some(allow),
+        }
+    }
+}
+
+impl Inner {
+    async fn answer<B>(&self, request: Request<B>) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let (parts, body) = request.into_parts();
+        let found = SessionId::from_cookies(&parts.headers);
+        let new_session = found.is_none();
+        let session = found.unwrap_or_else(SessionId::generate);
+        let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
+        let base = routes::base_url(&parts.uri);
+        let exchange = Exchange {
+            parts,
+            session,
+            new_session,
+            ajax,
+            base,
+        };
+
+        let mut response = match self.route(&exchange, body).await {
+            Ok(response) => response,
+            Err(failure) => self.failure(&exchange, failure),
+        };
+        if exchange.new_session && (response.status().is_success() || response.status().is_redirection()) {
+            let cookie = HeaderValue::from_str(&exchange.session.set_cookie()).expect("a session cookie is ASCII");
+            response.headers_mut().append(SET_COOKIE, cookie);
+        }
+        response
+    }
+
+    async fn route<B>(&self, exchange: &Exchange, body: B) -> Result<Response<Body>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let path = exchange.parts.uri.path();
+        let Some((route, path_params)) = self.routes.find(path) else {
+            return Err(Error::new(ErrorKind::NotFound, format!("no page at `{path}`")).into());
+        };
+        let query: Vec<(String, String)> =
+            form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
+                .into_owned()
+                .collect();
+        let param = |name: &str| query.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
+        let method = &exchange.parts.method;
+
+        match param(EVENT_PARAM) {
+            None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
+                None => Ok(route.page.fresh(self, route, exchange, path_params, &query).await?),
+                Some(token) => {
+                    let token = StateToken::new(token);
+                    let stored = self.load(exchange, &token).await?;
+                    Ok(route.page.show(self, route, exchange, stored, token).await?)
+                }
+            },
+            None => Err(Failure::method_not_allowed("GET, HEAD")),
+            Some(event) if method == Method::POST => self.event(route, exchange, body, &query, event).await,
+            Some(_) => Err(Failure::method_not_allowed("POST")),
+        }
+    }
+
+    async fn event<B>(
+        &self,
+        route: &Route,
+        exchange: &Exchange,
+        body: B,
+        query: &[(String, String)],
+        event: &str,
+    ) -> Result<Response<Body>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        if !security::is_same_origin(&exchange.parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        let (target, name) = parse_event(event)?;
+        let form = self.read_form(&exchange.parts, body).await?;
+        if exchange.new_session {
+            return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
+        }
+        let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
+        if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &exchange.session, token)) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
+        }
+        let token = field(STATE_FIELD)
+            .or_else(|| {
+                query
+                    .iter()
+                    .find(|(n, _)| n == STATE_PARAM)
+                    .map(|(_, value)| value.as_str())
+            })
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        let stored = self.load(exchange, &StateToken::new(token)).await?;
+        let params: Params = query.iter().chain(&form).cloned().collect();
+        Ok(route
+            .page
+            .event(self, route, exchange, stored, target, Event::new(name, params))
+            .await?)
+    }
+
+    /// The fields of a form body; none when the body is not a form.
+    async fn read_form<B>(&self, parts: &Parts, body: B) -> Result<Vec<(String, String)>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let is_form = parts
+            .headers
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/x-www-form-urlencoded"));
+        if !is_form {
+            return Ok(Vec::new());
+        }
+        let collected = Limited::new(body, self.body_limit).collect().await.map_err(|error| {
+            if error.is::<LengthLimitError>() {
+                Failure {
+                    error: Error::new(
+                        ErrorKind::BadRequest,
+                        format!("the body is larger than the limit of {} bytes", self.body_limit),
+                    ),
+                    status: StatusCode::PAYLOAD_TOO_LARGE,
+                    allow: None,
+                }
+            } else {
+                Error::new(ErrorKind::BadRequest, "cannot read the request's body")
+                    .with_source(error)
+                    .into()
+            }
+        })?;
+        Ok(form_urlencoded::parse(&collected.to_bytes()).into_owned().collect())
+    }
+
+    async fn load(&self, exchange: &Exchange, token: &StateToken) -> Result<StoredState> {
+        if exchange.new_session {
+            return Err(Error::new(ErrorKind::Expired, "the request brought no session"));
+        }
+        self.store
+            .load(&exchange.session, token)
+            .await?
+            .ok_or_else(|| Error::new(ErrorKind::Expired, "the page's state is gone"))
+    }
+
+    pub(crate) async fn save(&self, key: &StateKey, state: Bytes) -> Result<StateToken> {
+        self.store.save(key, state, self.state_ttl).await
+    }
+
+    /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so.
+    pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        if exchange.ajax {
+            return Ok(json_response(&AjaxResponse {
+                redirect: Some(url.to_owned()),
+                ..AjaxResponse::default()
+            }));
+        }
+        let location = HeaderValue::from_str(url)
+            .map_err(|error| Error::internal(format!("cannot redirect to `{url}`"), error))?;
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::SEE_OTHER;
+        response.headers_mut().insert(LOCATION, location);
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        Ok(response)
+    }
+
+    fn failure(&self, exchange: &Exchange, failure: Failure) -> Response<Body> {
+        let Failure { error, status, allow } = failure;
+        let details = describe(&error);
+        let path = exchange.parts.uri.path();
+        if error.kind() == ErrorKind::Internal {
+            tracing::error!(%status, path, "{details}");
+        } else {
+            tracing::debug!(%status, path, "{details}");
+        }
+
+        let mut response = if exchange.ajax && error.kind() == ErrorKind::Expired {
+            json_response(&AjaxResponse {
+                reload: true,
+                ..AjaxResponse::default()
+            })
+        } else if exchange.ajax {
+            let mut response = Response::new(Body::from(status.canonical_reason().unwrap_or("Error")));
+            *response.status_mut() = status;
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+            response
+        } else {
+            let page = ErrorPage {
+                status,
+                kind: error.kind(),
+                details: (self.mode == Mode::Development).then_some(details.as_str()),
+                restart: (error.kind() == ErrorKind::Expired).then_some(exchange.base.as_str()),
+            };
+            html_response(status, self.error_pages.render(&page))
+        };
+        if let Some(allow) = allow {
+            response.headers_mut().insert(ALLOW, HeaderValue::from_static(allow));
+        }
+        response
+    }
+}
+
+/// Reads `e=<path>.<event>`: `form:save.submit`, or `.click` for the page's root.
+fn parse_event(text: &str) -> Result<(ComponentPath, &str)> {
+    let bad = || Error::new(ErrorKind::BadRequest, format!("`{text}` names no component and event"));
+    let (path, name) = text.rsplit_once('.').ok_or_else(bad)?;
+    let path = ComponentPath::parse(path).map_err(|_| bad())?;
+    if name.is_empty() || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') {
+        return Err(bad());
+    }
+    Ok((path, name))
+}
+
+/// The error and its causes, for the log and the developer.
+fn describe(error: &Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
+pub(crate) fn html_response(status: StatusCode, html: String) -> Response<Body> {
+    let mut response = Response::new(Body::from(html));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn json_response(answer: &AjaxResponse) -> Response<Body> {
+    let json = serde_json::to_vec(answer).expect("an Ajax answer is JSON");
+    let mut response = Response::new(Body::from(json));
+    let headers = response.headers_mut();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_event_names_a_component_and_an_event() {
+        let (path, name) = parse_event("form:save.submit").unwrap();
+        assert_eq!((path.as_str(), name), ("form:save", "submit"));
+
+        let (path, name) = parse_event(".click").unwrap();
+        assert!(path.is_root());
+        assert_eq!(name, "click");
+
+        for bad in ["click", "form:save.", "form::save.click", "a b.click", "form.sub mit"] {
+            assert_eq!(parse_event(bad).unwrap_err().kind(), ErrorKind::BadRequest, "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_error_is_described_with_its_causes() {
+        let error = Error::internal("cannot save", std::io::Error::other("disk full"));
+
+        assert_eq!(describe(&error), "cannot save: disk full");
+    }
+}
