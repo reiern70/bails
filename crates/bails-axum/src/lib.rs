@@ -34,7 +34,8 @@
 //! Bails writes the URLs of its links, forms and redirects from the paths its pages are mounted at, so the application
 //! must see a request's whole path. To serve it under a prefix, mount its pages there, such as `/admin` and
 //! `/admin/customers/{id}`, and give it the requests below the prefix: as the router's fallback with `bails`, or,
-//! when the fallback is taken, with [`Router::route_service`]:
+//! when the fallback is taken, with [`Router::route_service`]. Its own resources, such as the JavaScript client, stay
+//! at the site's root, below `/_bails/` ([`bails::ajax::RESOURCES_PATH`]), so it gets those requests too:
 //!
 //! ```
 //! use axum::Router;
@@ -44,7 +45,8 @@
 //! fn router(app: App) -> Router {
 //!     Router::new()
 //!         .route_service("/admin", app.clone())
-//!         .route_service("/admin/{*rest}", app)
+//!         .route_service("/admin/{*rest}", app.clone())
+//!         .route_service("/_bails/{*rest}", app)
 //!         .fallback(|| async { "the rest of the site" })
 //! }
 //! ```

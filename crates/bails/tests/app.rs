@@ -1,16 +1,20 @@
 //! The application as a `tower` service (#6): pages mounted at URLs with typed parameters, events by `POST` with
-//! post/redirect/get, the guards against cross-site requests, expired pages and error pages.
+//! post/redirect/get, the guards against cross-site requests, expired pages and error pages, and the JavaScript client
+//! it serves (#18).
 //!
 //! What a user does is driven with the tester (#8). What the protocol says, the tokens, cookies, origins, methods and
 //! Ajax answers, and the requests no page would send, go through a `Browser` that builds its requests by hand.
 
+use bails::ajax::client_url;
 use bails::{
     App, Component, ComponentExt, DefaultErrorPages, Error, ErrorKind, ErrorPage, ErrorPages, Label, Link, Mode, Page,
     PageContext, Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
-use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
+use http::header::{
+    ALLOW, CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, HOST, IF_NONE_MATCH, LOCATION, ORIGIN, SET_COOKIE,
+};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
@@ -665,6 +669,77 @@ async fn a_state_larger_than_the_limit_is_an_error() {
         .get("/customers/42?tab=a-long-tab-name")
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn a_page_loads_the_client_after_its_tokens() {
+    let page = Browser::new(app()).get("/counter").await;
+
+    let tokens = page.body.find("<meta name=\"bails-token\"").unwrap();
+    let script = format!("<script src=\"{}\"></script>", client_url());
+    assert!(page.body[tokens..].contains(&script), "{}", page.body);
+    assert!(page.body.find(&script) < page.body.find("<p>"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn the_client_is_served_at_its_url_to_be_kept_for_long() {
+    let mut browser = Browser::new(app());
+
+    let client = browser.get(client_url()).await;
+
+    assert_eq!(client.status, StatusCode::OK);
+    assert_eq!(client.headers[CONTENT_TYPE], "text/javascript; charset=utf-8");
+    assert_eq!(client.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
+    assert_eq!(client.headers["x-content-type-options"], "nosniff");
+    assert!(client.headers.get(SET_COOKIE).is_none(), "the client makes no session");
+    assert!(client.body.contains("window.Bails"), "{}", &client.body[..200]);
+    let hash = client_url()
+        .strip_prefix("/_bails/client-")
+        .and_then(|rest| rest.strip_suffix(".js"))
+        .unwrap();
+    assert_eq!(client.headers[ETAG], format!("\"{hash}\""));
+
+    let head = browser.send(Request::head(client_url()), String::new()).await;
+    assert_eq!(head.status, StatusCode::OK);
+    assert_eq!(head.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
+}
+
+#[tokio::test]
+async fn a_browser_with_the_client_already_is_told_so() {
+    let mut browser = Browser::new(app());
+    let etag = browser.get(client_url()).await.headers[ETAG].clone();
+
+    let again = browser
+        .send(Request::get(client_url()).header(IF_NONE_MATCH, etag), String::new())
+        .await;
+
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert!(again.body.is_empty());
+}
+
+#[tokio::test]
+async fn bails_own_path_holds_nothing_else() {
+    let mut browser = Browser::new(app());
+
+    for url in [
+        "/_bails/client-0000000000000000.js",
+        "/_bails/",
+        "/_bails",
+        "/_bails/other.css",
+    ] {
+        let answer = browser.get(url).await;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{url}");
+        assert_eq!(answer.headers[CACHE_CONTROL], "no-store", "{url}");
+    }
+    let post = browser.post(client_url(), &[]).await;
+    assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(post.headers[ALLOW], "GET, HEAD");
+}
+
+#[test]
+#[should_panic(expected = "the paths under `/_bails/` are Bails' own")]
+fn no_page_is_mounted_under_bails_own_path() {
+    App::builder().mount::<CounterPage>("/_bails/counter");
 }
 
 #[test]

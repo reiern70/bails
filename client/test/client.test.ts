@@ -1,0 +1,600 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { Client, type Environment } from '../src/client.ts';
+
+/** An answer of the protocol's fixtures, docs/ajax/<name>.json. */
+function fixture(name: string): unknown {
+	return JSON.parse(readFileSync(join(import.meta.dirname, `../../docs/ajax/${name}.json`), 'utf8'));
+}
+
+function json(answer: unknown, status = 200): Response {
+	return new Response(JSON.stringify(answer), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+/** A fetch whose answers the test gives, one by one, when it wants. */
+class Server {
+	readonly requests: Array<{ url: string; init: RequestInit; answer(response: Response): void; fail(error: unknown): void }> = [];
+	readonly fetch = vi.fn((url: string, init: RequestInit) =>
+		new Promise<Response>((resolve, reject) => {
+			this.requests.push({ url, init, answer: resolve, fail: reject });
+			init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+		})
+	);
+
+	/** The fields of the body of request `n`. */
+	body(n: number): Array<[string, string]> {
+		return Array.from(new URLSearchParams(String(this.requests[n].init.body)));
+	}
+}
+
+let server: Server;
+let client: Client;
+let environment: Environment;
+let stop: () => void;
+
+/** Lets the client read the answers given so far, and apply them. */
+async function settle(): Promise<void> {
+	for (let i = 0; i < 5; i++) {
+		await Promise.resolve();
+	}
+	await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function page(body: string): void {
+	document.head.innerHTML = '<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">';
+	document.body.innerHTML = body;
+}
+
+function click(selector: string): boolean {
+	const element = document.querySelector(selector)!;
+	return element.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+}
+
+function type(selector: string, value: string): void {
+	const input = document.querySelector<HTMLInputElement>(selector)!;
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const COUNTER =
+	'<span id="bails-count">4</span>' +
+	'<a id="bails-increment" href="/counter?e=increment.click" data-bails-on-click="/counter?e=increment.click">+1</a>' +
+	'<form id="bails-form" data-bails-on-submit="/counter?e=form.submit">' +
+	'<input id="bails-form:name" name="name" value="An" data-bails-on-input="/counter?e=form:name.input">' +
+	'<button name="save" value="1">Save</button></form>';
+
+beforeEach(() => {
+	server = new Server();
+	environment = { window, fetch: server.fetch, assign: vi.fn(), reload: vi.fn() };
+	client = new Client(environment);
+	stop = client.listen();
+	history.replaceState(null, '', '/counter');
+});
+
+afterEach(() => {
+	stop();
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+	document.body.innerHTML = '';
+	document.documentElement.className = '';
+});
+
+describe('events', () => {
+	test('a click on a link posts its event with the tokens, instead of following it', () => {
+		page(COUNTER);
+
+		expect(click('#bails-increment')).toBe(false);
+
+		expect(server.requests).toHaveLength(1);
+		const { url, init } = server.requests[0];
+		expect(url).toBe('/counter?e=increment.click');
+		expect(init.method).toBe('POST');
+		expect(init.headers).toMatchObject({
+			'Bails-Ajax': '1',
+			'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+		});
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok']
+		]);
+	});
+
+	test('the closest element with the event\'s attribute sends it', () => {
+		page('<div data-bails-on-click="/p?e=card.click"><p><span id="inner">x</span></p></div><p id="outside">y</p>');
+
+		expect(click('#inner')).toBe(true);
+		click('#outside');
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/p?e=card.click']);
+	});
+
+	test('an event a script has cancelled is not sent', () => {
+		page(COUNTER);
+		document.getElementById('bails-increment')!.addEventListener('click', (event) => event.preventDefault());
+
+		click('#bails-increment');
+
+		expect(server.requests).toHaveLength(0);
+	});
+
+	test('a submit sends the form\'s fields and the button that submitted it', () => {
+		page(
+			'<form data-bails-on-submit="/p?e=form.submit">' +
+				'<input name="name" value="Ana"><input type="checkbox" name="news" value="yes" checked>' +
+				'<input type="checkbox" name="terms"><select name="size"><option>S</option><option selected>M</option></select>' +
+				'<button name="go" value="save">Save</button><button name="go" value="cancel">Cancel</button></form>'
+		);
+		let prevented = false;
+		document.addEventListener('submit', (event) => (prevented = event.defaultPrevented), { once: true });
+
+		click('button[value="save"]');
+
+		expect(prevented).toBe(true);
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['name', 'Ana'],
+			['news', 'yes'],
+			['size', 'M'],
+			['go', 'save']
+		]);
+	});
+
+	test('a change sends the control\'s name and value', () => {
+		page(
+			'<select name="size" data-bails-on-change="/p?e=size.change"><option>S</option><option>M</option></select>' +
+				'<div data-bails-on-change="/p?e=terms.change"><input type="checkbox" name="terms" value="ok"></div>'
+		);
+		const select = document.querySelector('select')!;
+		select.value = 'M';
+		select.dispatchEvent(new Event('change', { bubbles: true }));
+
+		expect(server.body(0).slice(2)).toEqual([['size', 'M']]);
+	});
+
+	test('an unchecked box sends no value', async () => {
+		page('<div data-bails-on-change="/p?e=terms.change"><input type="checkbox" name="terms" value="ok"></div>');
+		const box = document.querySelector('input')!;
+		box.dispatchEvent(new Event('change', { bubbles: true }));
+
+		expect(server.body(0).slice(2)).toEqual([]);
+	});
+});
+
+describe('answers', () => {
+	test('the fixture update.json: state, URL, updates, focus and calls', async () => {
+		page(COUNTER);
+		const calls: unknown[][] = [];
+		client.register('scrollToTop', (...args: never[]) => calls.push(['scrollToTop', ...args]));
+		client.register('highlight', (...args: never[]) => calls.push(['highlight', ...args]));
+		const input = document.getElementById('bails-form:name') as HTMLInputElement;
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('update')));
+		await settle();
+
+		expect(document.querySelector('meta[name="bails-state"]')!.getAttribute('content')).toBe('7f3a.4');
+		expect(location.pathname + location.search).toBe('/counter?s=7f3a.4');
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
+		expect(document.getElementById('bails-form:name')).toBe(input);
+		expect(input.value).toBe('Ana');
+		expect(input.getAttribute('aria-invalid')).toBe('true');
+		expect(input.hasAttribute('data-bails-on-input')).toBe(false);
+		expect(document.activeElement).toBe(input);
+		expect(calls).toEqual([['scrollToTop'], ['highlight', 'bails-count', 300]]);
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('the fixture redirect.json goes to the URL and applies nothing else', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('redirect')));
+		await settle();
+
+		expect(environment.assign).toHaveBeenCalledWith('/customers/42');
+		expect(server.requests).toHaveLength(1);
+		expect(click('#bails-increment')).toBe(false);
+		expect(server.requests).toHaveLength(1);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+	});
+
+	test('the fixture reload.json loads the page again', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('reload')));
+		await settle();
+
+		expect(environment.reload).toHaveBeenCalledOnce();
+		expect(environment.assign).not.toHaveBeenCalled();
+	});
+
+	test('an answer of another version of the protocol loads the page again', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 2, updates: [{ id: 'bails-count', html: '<span id="bails-count">9</span>' }] }));
+		await settle();
+
+		expect(environment.reload).toHaveBeenCalledOnce();
+		expect(document.getElementById('bails-count')!.textContent).toBe('4');
+	});
+
+	test('an update of an id the page does not have is skipped', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				updates: [
+					{ id: 'bails-gone', html: '<p id="bails-gone">x</p>' },
+					{ id: 'bails-count', html: '<span id="bails-count">5</span>' }
+				]
+			})
+		);
+		await settle();
+
+		expect(document.getElementById('bails-gone')).toBeNull();
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
+	});
+
+	test('a call of a function nobody registered is logged, and the others still run', async () => {
+		page(COUNTER);
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const ran: string[] = [];
+		client.register('first', () => {
+			ran.push('first');
+			throw new Error('boom');
+		});
+		client.register('last', () => ran.push('last'));
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, calls: [{ name: 'first' }, { name: 'missing' }, { name: 'last' }] }));
+		await settle();
+
+		expect(ran).toEqual(['first', 'last']);
+		expect(error.mock.calls.map((call) => call[0])).toEqual([
+			'Bails: the function "first" failed',
+			'Bails: no function is registered as "missing"'
+		]);
+	});
+});
+
+describe('the queue', () => {
+	test('a request waits for the answer to the one before it, and sends that answer\'s state', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		click('#bails-increment');
+		expect(server.requests).toHaveLength(1);
+
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4' }));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1)[0]).toEqual(['bails-state', '7f3a.4']);
+	});
+
+	test('typing sends the last value of the input events that wait', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		type('#bails-form\\:name', 'Ana');
+		type('#bails-form\\:name', 'Anab');
+		type('#bails-form\\:name', 'Anabel');
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1).slice(2)).toEqual([['name', 'Anabel']]);
+	});
+
+	test('the events wait in order: typing after a click is not sent before it', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		type('#bails-form\\:name', 'A');
+		click('#bails-increment');
+		type('#bails-form\\:name', 'An');
+		for (let i = 0; i < 4; i++) {
+			server.requests[i].answer(json({ v: 1 }));
+			await settle();
+		}
+
+		expect(server.requests.map((request) => request.url)).toEqual([
+			'/counter?e=increment.click',
+			'/counter?e=form:name.input',
+			'/counter?e=increment.click',
+			'/counter?e=form:name.input'
+		]);
+	});
+
+	test('an event that an answer itself causes waits until the answer is applied', async () => {
+		page(COUNTER);
+		const sentDuringCall: number[] = [];
+		client.register('clickAgain', () => {
+			click('#bails-increment');
+			sentDuringCall.push(server.requests.length);
+		});
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4', calls: [{ name: 'clickAgain' }] }));
+		await settle();
+
+		expect(sentDuringCall).toEqual([1]);
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1)[0]).toEqual(['bails-state', '7f3a.4']);
+	});
+
+	test('a form is not submitted again while its submit waits or is on its way', async () => {
+		page(COUNTER);
+
+		click('button[name="save"]');
+		click('button[name="save"]');
+		expect(server.requests).toHaveLength(1);
+
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+		click('button[name="save"]');
+
+		expect(server.requests).toHaveLength(2);
+	});
+
+	test('the fields are read when the event happens, the tokens when the request goes', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		click('button[name="save"]');
+		(document.getElementById('bails-form:name') as HTMLInputElement).value = 'changed later';
+		server.requests[0].answer(json({ v: 1, state: '7f3a.9' }));
+		await settle();
+
+		expect(server.body(1)).toEqual([
+			['bails-state', '7f3a.9'],
+			['bails-token', 'tok'],
+			['name', 'An'],
+			['save', '1']
+		]);
+	});
+});
+
+describe('typed input', () => {
+	test('an update keeps the focus, the caret and what the user is typing', async () => {
+		page(COUNTER);
+		const input = document.getElementById('bails-form:name') as HTMLInputElement;
+		input.focus();
+		type('#bails-form\\:name', 'Ana');
+		input.value = 'Anabel';
+		input.setSelectionRange(3, 3);
+
+		server.requests[0].answer(
+			json({
+				v: 1,
+				updates: [
+					{
+						id: 'bails-form',
+						html: '<form id="bails-form" data-bails-on-submit="/counter?e=form.submit"><input id="bails-form:name" name="name" value="Ana" class="ok"><button name="save" value="1">Save</button></form>'
+					}
+				]
+			})
+		);
+		await settle();
+
+		expect(document.getElementById('bails-form:name')).toBe(input);
+		expect(input.className).toBe('ok');
+		expect(input.value).toBe('Anabel');
+		expect(document.activeElement).toBe(input);
+		expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+	});
+
+	test('a control the user changed while the request was on its way keeps the change', async () => {
+		page('<form id="bails-f"><input type="checkbox" name="news" data-bails-on-change="/p?e=f:news.change"><span id="bails-n">0</span></form>');
+		const box = document.querySelector('input')!;
+		box.checked = true;
+		box.dispatchEvent(new Event('change', { bubbles: true }));
+		box.checked = false;
+		box.dispatchEvent(new Event('change', { bubbles: true }));
+
+		server.requests[0].answer(
+			json({ v: 1, updates: [{ id: 'bails-f', html: '<form id="bails-f"><input type="checkbox" name="news" checked><span id="bails-n">1</span></form>' }] })
+		);
+		await settle();
+
+		expect(box.checked).toBe(false);
+		expect(document.getElementById('bails-n')!.textContent).toBe('1');
+	});
+
+	test('a control the user did not touch takes the server\'s value', async () => {
+		page(COUNTER);
+		const input = document.getElementById('bails-form:name') as HTMLInputElement;
+		input.value = 'typed before';
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('update')));
+		await settle();
+
+		expect(input.value).toBe('Ana');
+	});
+
+	test('the element that had the focus has it again after it was replaced', async () => {
+		page('<div id="bails-box"><input id="field" value="abc"></div>');
+		const input = document.getElementById('field') as HTMLInputElement;
+		input.focus();
+		input.setSelectionRange(1, 2);
+		document.body.insertAdjacentHTML('beforeend', '<a id="go" data-bails-on-click="/p?e=go.click">go</a>');
+
+		click('#go');
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-box', html: '<section id="bails-box"><input id="field" value="abc"></section>' }] }));
+		await settle();
+
+		const now = document.getElementById('field') as HTMLInputElement;
+		expect(now).not.toBe(input);
+		expect(document.activeElement).toBe(now);
+		expect([now.selectionStart, now.selectionEnd]).toEqual([1, 2]);
+	});
+});
+
+describe('the host', () => {
+	test('is told when an update adds an element and before it takes one out', async () => {
+		page('<ul id="bails-list"><li id="a">a</li><li id="b">b</li></ul><a id="go" data-bails-on-click="/p?e=go.click">go</a>');
+		const told: string[] = [];
+		client.added.add((element) => told.push(`added ${element.id} ${element.isConnected}`));
+		const stopRemoving = client.removing.add((element) => told.push(`removing ${element.id} ${element.isConnected}`));
+
+		click('#go');
+		server.requests[0].answer(
+			json({ v: 1, updates: [{ id: 'bails-list', html: '<ul id="bails-list"><li id="a">a</li><li id="c">c</li></ul>' }] })
+		);
+		await settle();
+
+		expect(told).toEqual(['removing b true', 'added c true']);
+
+		stopRemoving();
+		click('#go');
+		server.requests[1].answer(json({ v: 1, updates: [{ id: 'bails-list', html: '<ul id="bails-list"></ul>' }] }));
+		await settle();
+		expect(told).toEqual(['removing b true', 'added c true']);
+	});
+
+	test('a widget is left alone while its version stays, and replaced whole when it changes', async () => {
+		page('<div id="bails-t"><div id="grid" data-bails-widget="1"></div><span>0</span></div><a id="go" data-bails-on-click="/p?e=go.click">go</a>');
+		const grid = document.getElementById('grid')!;
+		grid.innerHTML = '<table><tr><td>rows drawn in the browser</td></tr></table>';
+		const told: string[] = [];
+		client.added.add((element) => told.push(`added ${element.id}`));
+		client.removing.add((element) => told.push(`removing ${element.id}`));
+
+		click('#go');
+		server.requests[0].answer(
+			json({ v: 1, updates: [{ id: 'bails-t', html: '<div id="bails-t"><div id="grid" data-bails-widget="1"></div><span>1</span></div>' }] })
+		);
+		await settle();
+		expect(document.getElementById('grid')).toBe(grid);
+		expect(grid.textContent).toBe('rows drawn in the browser');
+		expect(told).toEqual([]);
+
+		click('#go');
+		server.requests[1].answer(
+			json({ v: 1, updates: [{ id: 'bails-t', html: '<div id="bails-t"><div id="grid" data-bails-widget="2"></div><span>2</span></div>' }] })
+		);
+		await settle();
+		expect(document.getElementById('grid')).not.toBe(grid);
+		expect(told).toEqual(['removing grid', 'added grid']);
+	});
+});
+
+describe('errors and the veil', () => {
+	test('an error status shows a message, drops the waiting requests and takes the veil away', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		const statuses: number[] = [];
+		document.addEventListener('bails:error', (event) => statuses.push((event as CustomEvent).detail.status), { once: true });
+
+		click('#bails-increment');
+		click('#bails-increment');
+		server.requests[0].answer(new Response('Forbidden', { status: 403 }));
+		await settle();
+
+		expect(statuses).toEqual([403]);
+		expect(server.requests).toHaveLength(1);
+		const message = document.querySelector('.bails-error')!;
+		expect(message.getAttribute('role')).toBe('alert');
+		expect(message.textContent).toBe('The page could not be updated. Please try again.');
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+
+		message.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+		expect(document.querySelector('.bails-error')).toBeNull();
+
+		click('#bails-increment');
+		expect(server.requests).toHaveLength(2);
+	});
+
+	test('a listener that cancels bails:error shows its own message', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		document.addEventListener('bails:error', (event) => event.preventDefault(), { once: true });
+
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500 }));
+		await settle();
+
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+
+	test('no answer at all is an error with status 0', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		client.configure({ errorText: 'Sin conexión' });
+		const statuses: number[] = [];
+		document.addEventListener('bails:error', (event) => statuses.push((event as CustomEvent).detail.status), { once: true });
+
+		click('#bails-increment');
+		server.requests[0].fail(new TypeError('Failed to fetch'));
+		await settle();
+
+		expect(statuses).toEqual([0]);
+		expect(document.querySelector('.bails-error')!.textContent).toBe('Sin conexión');
+	});
+
+	test('an answer that is not JSON is an error', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(new Response('<html>login</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }));
+		await settle();
+
+		expect(document.querySelector('.bails-error')).not.toBeNull();
+	});
+
+	test('a request with no answer in time is an error', async () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		client.configure({ timeout: 1000 });
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(999);
+		expect(document.querySelector('.bails-error')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(document.querySelector('.bails-error')).not.toBeNull();
+	});
+
+	test('the page is busy while a request waits, and veiled after a moment', async () => {
+		vi.useFakeTimers();
+		page(COUNTER);
+
+		click('#bails-increment');
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(true);
+		await vi.advanceTimersByTimeAsync(299);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+
+		server.requests[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+
+	test('a quick answer shows no veil', async () => {
+		vi.useFakeTimers();
+		page(COUNTER);
+		client.configure({ veilDelay: 50 });
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(100);
+
+		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+});

@@ -1,0 +1,247 @@
+import { afterEach, describe, expect, test } from 'vitest';
+
+import { morph, parse, type MorphContext } from '../src/morph.ts';
+
+/** A morph context that records what it is told, and keeps the controls in `kept`. */
+function context(kept: Element[] = []) {
+	const log: string[] = [];
+	const cx: MorphContext = {
+		removing: (element) => log.push(`removing ${named(element)} ${element.isConnected ? 'in' : 'out'}`),
+		added: (element) => log.push(`added ${named(element)}`),
+		keeps: (control) => kept.includes(control)
+	};
+	return { cx, log };
+}
+
+function named(element: Element): string {
+	return element.id ? `#${element.id}` : element.localName;
+}
+
+/** Puts `html` into the page and morphs its first element into `next`. */
+function update(html: string, next: string, cx: MorphContext): Element {
+	document.body.innerHTML = html;
+	const target = document.body.firstElementChild!;
+	morph(target, parse(next, target.id, document)!, cx);
+	return document.body.firstElementChild!;
+}
+
+afterEach(() => {
+	document.body.innerHTML = '';
+});
+
+describe('parse', () => {
+	test('takes the element with the id, or else the first', () => {
+		expect(parse('<p>a</p><span id="x">b</span>', 'x', document)?.outerHTML).toBe('<span id="x">b</span>');
+		expect(parse(' <p>a</p><b>c</b>', 'x', document)?.outerHTML).toBe('<p>a</p>');
+		expect(parse('text only', 'x', document)).toBeNull();
+	});
+
+	test('reads table rows as rows', () => {
+		expect(parse('<tr id="r"><td>1</td></tr>', 'r', document)?.outerHTML).toBe('<tr id="r"><td>1</td></tr>');
+	});
+
+	test('runs no script', () => {
+		const script = parse('<div id="d"><script>window.ran = true</script></div>', 'd', document)!;
+		document.body.append(script);
+		expect((window as unknown as { ran?: boolean }).ran).toBeUndefined();
+	});
+});
+
+describe('morph', () => {
+	test('changes the attributes and the text, and keeps the element', () => {
+		const { cx, log } = context();
+		document.body.innerHTML = '<p id="p" class="a" title="t">old <b>bold</b></p>';
+		const paragraph = document.getElementById('p')!;
+		const bold = paragraph.querySelector('b');
+
+		morph(paragraph, parse('<p id="p" class="b" lang="es">new <b>bolder</b></p>', 'p', document)!, cx);
+
+		expect(document.getElementById('p')).toBe(paragraph);
+		expect(paragraph.outerHTML).toBe('<p id="p" class="b" lang="es">new <b>bolder</b></p>');
+		expect(paragraph.querySelector('b')).toBe(bold);
+		expect(log).toEqual([]);
+	});
+
+	test('keeps the nodes that stay', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<ul id="l"><li>a</li><li>b</li></ul>';
+		const list = document.getElementById('l')!;
+		const [a, b] = Array.from(list.children);
+
+		morph(list, parse('<ul id="l"><li>A</li><li>B</li><li>C</li></ul>', 'l', document)!, cx);
+
+		expect(document.getElementById('l')).toBe(list);
+		expect(list.children[0]).toBe(a);
+		expect(list.children[1]).toBe(b);
+		expect(list.textContent).toBe('ABC');
+	});
+
+	test('moves the children with ids to their new places', () => {
+		const { cx, log } = context();
+		document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="b">b</li><li id="c">c</li></ul>';
+		const list = document.getElementById('l')!;
+		const [a, b, c] = Array.from(list.children);
+
+		morph(list, parse('<ul id="l"><li id="c">c</li><li id="a">a!</li><li id="d">d</li></ul>', 'l', document)!, cx);
+
+		expect(Array.from(list.children).map((li) => li.id)).toEqual(['c', 'a', 'd']);
+		expect(list.children[0]).toBe(c);
+		expect(list.children[1]).toBe(a);
+		expect(a.textContent).toBe('a!');
+		expect(b.isConnected).toBe(false);
+		expect(log).toEqual(['removing #b in', 'added #d']);
+	});
+
+	test('does not let a child that goes away stand in the way of those after it', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<div id="d"><p id="gone">x</p><span>keep</span></div>';
+		const span = document.querySelector('span');
+
+		morph(document.getElementById('d')!, parse('<div id="d"><span>kept</span></div>', 'd', document)!, cx);
+
+		expect(document.querySelector('span')).toBe(span);
+		expect(document.getElementById('d')!.innerHTML).toBe('<span>kept</span>');
+	});
+
+	test('replaces an element whose tag changes, and tells about both', () => {
+		const { cx, log } = context();
+
+		const after = update('<div id="x"><p>a</p></div>', '<section id="x"><p>a</p></section>', cx);
+
+		expect(after.outerHTML).toBe('<section id="x"><p>a</p></section>');
+		expect(log).toEqual(['removing #x in', 'added #x']);
+	});
+
+	test('tells about an element before it takes it out, and once it put one in', () => {
+		const { cx, log } = context();
+
+		update('<div id="x"><p>a</p><em>b</em></div>', '<div id="x"><p>a</p><i>c</i></div>', cx);
+
+		expect(log).toEqual(['added i', 'removing em in']);
+	});
+
+	test('shows a hidden component in the place of its placeholder', () => {
+		const { cx, log } = context();
+
+		const after = update('<template id="bails-x" data-bails-placeholder></template>', '<p id="bails-x">x</p>', cx);
+
+		expect(after.outerHTML).toBe('<p id="bails-x">x</p>');
+		expect(log).toEqual(['removing #bails-x in', 'added #bails-x']);
+	});
+});
+
+describe('widgets', () => {
+	test('a widget whose version stays is left alone', () => {
+		const { cx, log } = context();
+		document.body.innerHTML = '<div id="t"><table id="w" data-bails-widget="1" class="a"></table></div>';
+		const table = document.getElementById('w')!;
+		table.innerHTML = '<tbody><tr><td>drawn in the browser</td></tr></tbody>';
+		table.classList.add('ready');
+
+		morph(document.getElementById('t')!, parse('<div id="t"><table id="w" data-bails-widget="1" class="b"></table></div>', 't', document)!, cx);
+
+		expect(document.getElementById('w')).toBe(table);
+		expect(table.className).toBe('a ready');
+		expect(table.textContent).toBe('drawn in the browser');
+		expect(log).toEqual([]);
+	});
+
+	test('a widget whose version changes is replaced whole', () => {
+		const { cx, log } = context();
+		document.body.innerHTML = '<div id="t"><table id="w" data-bails-widget="1"></table></div>';
+		const table = document.getElementById('w')!;
+		table.innerHTML = '<tbody><tr><td>drawn</td></tr></tbody>';
+
+		morph(document.getElementById('t')!, parse('<div id="t"><table id="w" data-bails-widget="2"></table></div>', 't', document)!, cx);
+
+		const now = document.getElementById('w')!;
+		expect(now).not.toBe(table);
+		expect(now.outerHTML).toBe('<table id="w" data-bails-widget="2"></table>');
+		expect(log).toEqual(['removing #w in', 'added #w']);
+	});
+
+	test('an element that becomes a widget, or stops being one, is replaced whole', () => {
+		const { cx, log } = context();
+
+		update('<div id="w"><p>a</p></div>', '<div id="w" data-bails-widget="1"></div>', cx);
+		update('<div id="w" data-bails-widget="1"><p>drawn</p></div>', '<div id="w"><p>a</p></div>', cx);
+
+		expect(log).toEqual(['removing #w in', 'added #w', 'removing #w in', 'added #w']);
+	});
+
+	test('an update of the widget itself follows the same rule', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<div id="w" data-bails-widget="v">drawn</div>';
+		const widget = document.getElementById('w')!;
+
+		morph(widget, parse('<div id="w" data-bails-widget="v"></div>', 'w', document)!, cx);
+
+		expect(document.getElementById('w')).toBe(widget);
+		expect(widget.textContent).toBe('drawn');
+	});
+});
+
+describe('form controls', () => {
+	test('a control takes the update\'s value', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<form id="f"><input name="a" value="1"><input type="checkbox" name="b"><textarea name="c">x</textarea></form>';
+		const [a, b] = Array.from(document.querySelectorAll('input'));
+		const c = document.querySelector('textarea')!;
+		a.value = 'typed';
+		b.checked = true;
+		c.value = 'typed';
+
+		morph(document.getElementById('f')!, parse('<form id="f"><input name="a" value="2"><input type="checkbox" name="b"><textarea name="c">y</textarea></form>', 'f', document)!, cx);
+
+		expect(a.value).toBe('2');
+		expect(b.checked).toBe(false);
+		expect(c.value).toBe('y');
+	});
+
+	test('a control the client keeps keeps what the user gave it', () => {
+		document.body.innerHTML = '<form id="f"><input name="a" value="1"><input type="checkbox" name="b"><textarea name="c">x</textarea></form>';
+		const [a, b] = Array.from(document.querySelectorAll('input'));
+		const c = document.querySelector('textarea')!;
+		const { cx } = context([a, b, c]);
+		a.value = 'typed';
+		b.checked = true;
+		c.value = 'typed';
+
+		morph(document.getElementById('f')!, parse('<form id="f"><input name="a" value="2" aria-invalid="true"><input type="checkbox" name="b"><textarea name="c">y</textarea></form>', 'f', document)!, cx);
+
+		expect(a.value).toBe('typed');
+		expect(a.getAttribute('aria-invalid')).toBe('true');
+		expect(b.checked).toBe(true);
+		expect(c.value).toBe('typed');
+	});
+
+	test('a select takes the update\'s choice, or keeps the user\'s', () => {
+		document.body.innerHTML = '<select id="s" name="s"><option value="a">A</option><option value="b">B</option></select>';
+		const select = document.querySelector('select')!;
+		const next = '<select id="s" name="s"><option value="a">A</option><option value="b">B</option><option value="c" selected>C</option></select>';
+
+		select.value = 'b';
+		morph(select, parse(next, 's', document)!, context().cx);
+		expect(select.value).toBe('c');
+
+		select.value = 'b';
+		morph(select, parse(next, 's', document)!, context([select]).cx);
+		expect(select.value).toBe('b');
+
+		morph(select, parse('<select id="s" name="s"><option value="x">X</option><option value="y">Y</option></select>', 's', document)!, context().cx);
+		expect(select.value).toBe('x');
+	});
+
+	test('what the user is typing into an element they edit stays', () => {
+		document.body.innerHTML = '<div id="e" contenteditable="true">typed</div>';
+		const editor = document.getElementById('e')!;
+		Object.defineProperty(editor, 'isContentEditable', { value: true });
+		editor.tabIndex = 0;
+		editor.focus();
+
+		morph(editor, parse('<div id="e" contenteditable="true" class="x">server</div>', 'e', document)!, context().cx);
+
+		expect(editor.textContent).toBe('typed');
+		expect(editor.className).toBe('x');
+	});
+});

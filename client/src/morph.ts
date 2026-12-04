@@ -1,0 +1,239 @@
+/*
+ * Morphing: an element of the page becomes the HTML of an update while keeping the nodes that stay, so the focus, the
+ * caret and what the user typed survive. Children are matched by their id, and otherwise by their place and tag. An
+ * element with data-bails-widget is left alone while its version stays the same, and replaced whole when it changes.
+ */
+
+import { WIDGET_ATTRIBUTE } from './protocol.ts';
+
+/** What a morph tells the client, and what it asks it. */
+export interface MorphContext {
+	/** An element is about to be taken out of the page. */
+	removing(element: Element): void;
+
+	/** An element was put into the page. */
+	added(element: Element): void;
+
+	/** Whether a form control keeps the value the user gave it, instead of the update's. */
+	keeps(control: Element): boolean;
+}
+
+const ELEMENT_NODE = 1;
+const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+
+/**
+ * The element an update's HTML describes: the one at its top with the id, or else the first.
+ *
+ * @param html the element's outer HTML
+ * @param id its markup id
+ * @param document the page, whose parser reads it
+ */
+export function parse(html: string, id: string, document: Document): Element | null {
+	const template = document.createElement('template');
+	template.innerHTML = html;
+	const elements = Array.from(template.content.children);
+	return elements.find((element) => element.id === id) ?? elements[0] ?? null;
+}
+
+/**
+ * Makes an element of the page into another one, which is taken from where it is.
+ *
+ * @param target the element of the page
+ * @param next what it becomes
+ * @param cx the client
+ */
+export function morph(target: Element, next: Element, cx: MorphContext): void {
+	morphNode(target, next, cx);
+}
+
+function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
+	if (from.nodeType !== to.nodeType) {
+		replace(from, to, cx);
+		return;
+	}
+	if (from.nodeType !== ELEMENT_NODE) {
+		if (from.nodeValue !== to.nodeValue) {
+			from.nodeValue = to.nodeValue;
+		}
+		return;
+	}
+	const element = from as Element;
+	const next = to as Element;
+	if (!sameTag(element, next)) {
+		replace(element, next, cx);
+		return;
+	}
+	const version = element.getAttribute(WIDGET_ATTRIBUTE);
+	const nextVersion = next.getAttribute(WIDGET_ATTRIBUTE);
+	if (version !== null || nextVersion !== null) {
+		if (version !== nextVersion) {
+			replace(element, next, cx);
+		}
+		return;
+	}
+	morphElement(element, next, cx);
+}
+
+function morphElement(from: Element, to: Element, cx: MorphContext): void {
+	syncAttributes(from, to);
+	const tag = from.namespaceURI === HTML_NAMESPACE ? from.localName : '';
+	if (tag === 'template') {
+		if (from.innerHTML !== to.innerHTML) {
+			from.innerHTML = to.innerHTML;
+		}
+	} else if (tag === 'textarea') {
+		morphTextArea(from as HTMLTextAreaElement, to as HTMLTextAreaElement, cx);
+	} else if (tag === 'select') {
+		morphSelect(from as HTMLSelectElement, to, cx);
+	} else if ((from as HTMLElement).isContentEditable === true && from.ownerDocument.activeElement === from) {
+		// What the user is typing into is theirs: only the attributes change.
+	} else {
+		morphChildren(from, to, cx);
+		if (tag === 'input') {
+			morphInput(from as HTMLInputElement, cx);
+		}
+	}
+}
+
+function syncAttributes(from: Element, to: Element): void {
+	for (const attribute of Array.from(from.attributes)) {
+		if (!to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
+			from.removeAttributeNS(attribute.namespaceURI, attribute.localName);
+		}
+	}
+	for (const attribute of Array.from(to.attributes)) {
+		if (from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
+			from.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
+		}
+	}
+}
+
+/** The attributes are the update's now; the value and the checkedness follow them unless the user's are kept. */
+function morphInput(input: HTMLInputElement, cx: MorphContext): void {
+	if (input.type === 'file' || cx.keeps(input)) {
+		return;
+	}
+	if (input.type === 'checkbox' || input.type === 'radio') {
+		input.checked = input.defaultChecked;
+	} else if (input.value !== input.defaultValue) {
+		input.value = input.defaultValue;
+	}
+}
+
+function morphTextArea(area: HTMLTextAreaElement, to: HTMLTextAreaElement, cx: MorphContext): void {
+	const text = to.defaultValue;
+	if (area.defaultValue !== text) {
+		area.defaultValue = text;
+	}
+	if (!cx.keeps(area) && area.value !== text) {
+		area.value = text;
+	}
+}
+
+function morphSelect(select: HTMLSelectElement, to: Element, cx: MorphContext): void {
+	const kept = cx.keeps(select) ? Array.from(select.selectedOptions, (option) => option.value) : null;
+	morphChildren(select, to, cx);
+	for (const option of Array.from(select.options)) {
+		option.selected = kept === null ? option.defaultSelected : kept.includes(option.value);
+	}
+	if (kept === null && !select.multiple && select.size <= 1 && select.selectedIndex < 0) {
+		const first = Array.from(select.options).find((option) => !option.disabled);
+		if (first) {
+			first.selected = true;
+		}
+	}
+}
+
+/**
+ * The children of `from` become those of `to`. A child with an id takes the old child with that id, wherever it is; a
+ * child without one takes the old child in its place when that has the same tag and no id. Old children with an id
+ * that the new ones do not have are taken out as the walk reaches them, so they do not stand in the way.
+ */
+function morphChildren(from: Element, to: Element, cx: MorphContext): void {
+	const wanted = new Set<string>();
+	for (const child of Array.from(to.children)) {
+		if (child.id) {
+			wanted.add(child.id);
+		}
+	}
+	const byId = new Map<string, Element>();
+	for (const child of Array.from(from.children)) {
+		if (child.id && wanted.has(child.id) && !byId.has(child.id)) {
+			byId.set(child.id, child);
+		}
+	}
+
+	let cursor = from.firstChild;
+	let next = to.firstChild;
+	while (next) {
+		const following: ChildNode | null = next.nextSibling;
+		while (cursor && hasId(cursor) && byId.get((cursor as Element).id) !== cursor) {
+			const gone: ChildNode = cursor;
+			cursor = cursor.nextSibling;
+			remove(gone, cx);
+		}
+
+		let match: ChildNode | null = null;
+		if (hasId(next)) {
+			const id = (next as Element).id;
+			match = byId.get(id) ?? null;
+			byId.delete(id);
+		} else if (cursor && sameKind(cursor, next)) {
+			match = cursor;
+		}
+
+		if (match === null) {
+			from.insertBefore(next, cursor);
+			if (next.nodeType === ELEMENT_NODE) {
+				cx.added(next as Element);
+			}
+		} else {
+			if (match === cursor) {
+				cursor = cursor.nextSibling;
+			} else {
+				from.insertBefore(match, cursor);
+			}
+			morphNode(match, next, cx);
+		}
+		next = following;
+	}
+
+	while (cursor) {
+		const gone: ChildNode = cursor;
+		cursor = cursor.nextSibling;
+		remove(gone, cx);
+	}
+}
+
+function hasId(node: Node): boolean {
+	return node.nodeType === ELEMENT_NODE && (node as Element).id !== '';
+}
+
+/** Whether an old node without an id can become a new one without an id. */
+function sameKind(old: ChildNode, next: ChildNode): boolean {
+	if (old.nodeType !== next.nodeType) {
+		return false;
+	}
+	return old.nodeType !== ELEMENT_NODE || (!hasId(old) && sameTag(old as Element, next as Element));
+}
+
+function sameTag(a: Element, b: Element): boolean {
+	return a.localName === b.localName && a.namespaceURI === b.namespaceURI;
+}
+
+function replace(from: ChildNode, to: ChildNode, cx: MorphContext): void {
+	if (from.nodeType === ELEMENT_NODE) {
+		cx.removing(from as Element);
+	}
+	from.replaceWith(to);
+	if (to.nodeType === ELEMENT_NODE) {
+		cx.added(to as Element);
+	}
+}
+
+function remove(node: ChildNode, cx: MorphContext): void {
+	if (node.nodeType === ELEMENT_NODE) {
+		cx.removing(node as Element);
+	}
+	node.remove();
+}

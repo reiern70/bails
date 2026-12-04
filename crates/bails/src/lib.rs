@@ -17,7 +17,8 @@
 //! - [`text`]: the application's [`Texts`], Fluent bundles looked up by component path, in a [`Language`] (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, expired pages and error pages (#6).
-//! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it (#10, #18).
+//! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,
+//!   which the application serves (#10, #18).
 //!
 //! The shared interfaces change only through a pull request of their own, merged before the lanes that need the
 //! change go on (#19).

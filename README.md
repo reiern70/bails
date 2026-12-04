@@ -33,8 +33,9 @@ Dropped:
   PostgreSQL and Redis to follow. Small state makes running several servers behind one load balancer easy.
 - The browser talks to the server over plain HTTP by default. Server-sent events for push and WebSockets come later,
   with the same update protocol.
-- A small JavaScript client, without a build step, applies the updates: a request queue, DOM morphing that keeps focus
-  and input, a veil, and a guard against double submits.
+- A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
+  that keeps focus and input, a veil, and a guard against double submits. It needs no inline JavaScript, so pages work
+  under a strict Content Security Policy.
 
 ## Crates
 
@@ -42,6 +43,9 @@ Dropped:
 - `bails-macros`: the compile-time template and lens macros.
 - `bails-axum`: the Axum adapter.
 - `bails-test`: the headless tester.
+
+The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
+`crates/bails/assets/client.js`, so building Bails needs no Node.
 
 The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
 
@@ -51,6 +55,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The client needs Node 24:
+
+```sh
+cd client
+npm ci
+npm run check   # types
+npm test        # its tests, and that the committed build is the build of the sources
+npm run build   # after a change to its sources
+```
+
 ## Status
 
 The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
@@ -58,10 +72,11 @@ components (labels, containers, links, lists, panels, visibility and attribute b
 page state (`lens!(Order => lines[key].quantity)`), the page state and its stores (in memory, or sealed into the page),
 the application as a `tower` service: pages mounted at URLs with typed parameters, events by `POST` with
 post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router behind tower middleware,
-pages with data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`), and the
+pages with data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`), the
 headless tester (`bails-test`), which drives the application in memory as a browser does and asserts what the page
-shows by component path. The rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol
-between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+shows by component path, and the JavaScript client, which sends the pages' events by Ajax and applies the answers. The
+rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the
+server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
@@ -69,8 +84,8 @@ A first page, served by Axum:
 cargo run -p bails-axum --example hello
 ```
 
-Then open <http://127.0.0.1:3000/hello/Ana?times=3>. Changing a page's state from the browser waits for the
-JavaScript client (#18) and the forms (#9).
+Then open <http://127.0.0.1:3000/hello/Ana?times=3>. Links that change a page's state work through the JavaScript
+client; forms wait for #9, and updating single components by Ajax for #10.
 
 The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in

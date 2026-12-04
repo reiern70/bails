@@ -11,7 +11,8 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   `data-bails-on-click`, `data-bails-on-change`, `data-bails-on-submit`. The URL is the server's business; the client
   only posts to it.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
-  Policy. For an event it takes the closest element, from the event's target up, with that event's attribute. It
+  Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `keydown`, `keyup`, `focusin` and
+  `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute. It
   prevents the browser's default action for `click` on links and buttons and for `submit` on forms.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
@@ -35,8 +36,8 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
   the request goes.
-- A waiting `input` or `change` request gives way to a newer one of the same element and event, so typing sends the
-  last value only. A form's `submit` is dropped while another of the same form waits or is on its way: the guard
+- When the last request that waits is an `input` or `change` of an element, a newer one of the same element and event
+  takes its place, so typing sends the last value only. A form's `submit` is dropped while another of the same form waits or is on its way: the guard
   against double submits.
 
 ## Answer

@@ -1,5 +1,5 @@
 //! The Ajax protocol between the JavaScript client (#18) and the server (#10), as `docs/ajax-protocol.md` describes
-//! it: the names both sides use, and the answer to an Ajax request.
+//! it: the names both sides use, the answer to an Ajax request, and where the application serves the client.
 //!
 //! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
 //! client's tests can use them as fake answers.
@@ -31,9 +31,9 @@ pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
 pub const RESOURCES_PATH: &str = "/_bails/";
 
 /// The URL of the JavaScript client, `/_bails/client-<hash>.js`, with a hash of its content; every page's `<head>` has
-/// its `<script>`.
+/// its `<script>`. The application serves it there, with long cache headers.
 pub fn client_url() -> &'static str {
-    todo!("the JavaScript client (#18)")
+    crate::app::client::url()
 }
 
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.

@@ -1,0 +1,508 @@
+/*
+ * The client: it listens on the document for the events the page's elements name, sends them to the server one at a
+ * time, and applies the answers.
+ */
+
+import { Listeners, type Unsubscribe } from './listeners.ts';
+import { morph, parse } from './morph.ts';
+import {
+	AJAX_HEADER,
+	EVENT_ATTRIBUTE_PREFIX,
+	PROTOCOL_VERSION,
+	STATE_FIELD,
+	TOKEN_FIELD,
+	type Answer,
+	type Call,
+	type Update
+} from './protocol.ts';
+import { Busy } from './veil.ts';
+
+/** The events the client listens for; an element names one with `data-bails-on-<event>`. */
+export const EVENTS = ['click', 'dblclick', 'change', 'input', 'submit', 'keydown', 'keyup', 'focusin', 'focusout'];
+
+/** What the page's scripts can change. */
+export interface Options {
+	/** The milliseconds before the veil shows. */
+	veilDelay: number;
+	/** The milliseconds after which a request with no answer is an error; 0 for none. */
+	timeout: number;
+	/** The message of an error. */
+	errorText: string;
+}
+
+/** What the client needs of the browser; the tests give their own. */
+export interface Environment {
+	window: Window & typeof globalThis;
+	fetch(url: string, init: RequestInit): Promise<Response>;
+	/** Goes to another URL. */
+	assign(url: string): void;
+	/** Loads the page again. */
+	reload(): void;
+}
+
+/** What the page's scripts reach as `window.Bails`. */
+export interface Api {
+	register(name: string, fn: (...args: never[]) => unknown): void;
+	onNodeAdded(listener: (element: Element) => void): Unsubscribe;
+	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
+	onMessage(listener: (message: unknown) => void): Unsubscribe;
+	configure(options: Partial<Options>): void;
+}
+
+/** An event to send. */
+interface Request {
+	url: string;
+	/** The element with the event's attribute. */
+	source: Element;
+	event: string;
+	/** The form a submit sends. */
+	form: HTMLFormElement | null;
+	/** The control a change or an input comes from. */
+	control: Element | null;
+	/** The fields, read when the event happened. */
+	fields: Array<[string, string]>;
+}
+
+/** Where the focus was before an answer was applied. */
+interface Focus {
+	element: Element;
+	start: number | null;
+	end: number | null;
+}
+
+const NOT_TYPED = new Set(['checkbox', 'radio', 'file', 'hidden', 'submit', 'button', 'reset', 'image', 'range', 'color']);
+
+/** The client of one page. */
+export class Client {
+	readonly options: Options = {
+		veilDelay: 300,
+		timeout: 60_000,
+		errorText: 'The page could not be updated. Please try again.'
+	};
+	readonly added = new Listeners<Element>('the elements added');
+	readonly removing = new Listeners<Element>('the elements removed');
+	readonly messages = new Listeners<unknown>('the messages');
+	readonly #functions = new Map<string, (...args: unknown[]) => unknown>();
+	readonly #environment: Environment;
+	readonly #document: Document;
+	readonly #busy: Busy;
+	#queue: Request[] = [];
+	#current: Request | null = null;
+	/** Whether the page is going away, after a redirect or a reload. */
+	#leaving = false;
+	/** When each form control was last changed by the user, by the count of changes. */
+	readonly #edits = new WeakMap<Element, number>();
+	#editCount = 0;
+
+	constructor(environment: Environment) {
+		this.#environment = environment;
+		this.#document = environment.window.document;
+		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
+	}
+
+	/** Listens on the document; the function returned stops it. */
+	listen(): () => void {
+		const window = this.#environment.window;
+		const edited = (event: Event): void => {
+			if (isElement(event.target)) {
+				this.#edits.set(event.target, ++this.#editCount);
+			}
+		};
+		const handle = (event: Event): void => this.#handle(event);
+		const shown = (event: PageTransitionEvent): void => {
+			if (event.persisted) {
+				this.#leaving = false;
+				this.#busy.stop();
+			}
+		};
+		this.#document.addEventListener('input', edited, true);
+		this.#document.addEventListener('change', edited, true);
+		for (const type of EVENTS) {
+			this.#document.addEventListener(type, handle);
+		}
+		window.addEventListener('pageshow', shown);
+		return () => {
+			this.#document.removeEventListener('input', edited, true);
+			this.#document.removeEventListener('change', edited, true);
+			for (const type of EVENTS) {
+				this.#document.removeEventListener(type, handle);
+			}
+			window.removeEventListener('pageshow', shown);
+		};
+	}
+
+	/** What the page's scripts reach as `window.Bails`. */
+	api(): Api {
+		return Object.freeze({
+			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
+			onNodeAdded: (listener: (element: Element) => void) => this.added.add(listener),
+			onNodeRemoving: (listener: (element: Element) => void) => this.removing.add(listener),
+			onMessage: (listener: (message: unknown) => void) => this.messages.add(listener),
+			configure: (options: Partial<Options>) => this.configure(options)
+		});
+	}
+
+	/** Registers the function the answers' calls name `name`. */
+	register(name: string, fn: (...args: never[]) => unknown): void {
+		if (typeof name !== 'string' || typeof fn !== 'function') {
+			throw new TypeError('Bails: register a function under a name');
+		}
+		this.#functions.set(name, fn as (...args: unknown[]) => unknown);
+	}
+
+	/** Changes the options given; the others stay. */
+	configure(options: Partial<Options>): void {
+		const { veilDelay, timeout, errorText } = options ?? {};
+		if (typeof veilDelay === 'number' && !Number.isNaN(veilDelay)) {
+			this.options.veilDelay = veilDelay;
+		}
+		if (typeof timeout === 'number' && timeout >= 0) {
+			this.options.timeout = timeout;
+		}
+		if (typeof errorText === 'string') {
+			this.options.errorText = errorText;
+		}
+	}
+
+	#handle(event: Event): void {
+		const target = event.target;
+		const attribute = EVENT_ATTRIBUTE_PREFIX + event.type;
+		const source = isElement(target) ? target.closest(`[${attribute}]`) : null;
+		const url = source?.getAttribute(attribute);
+		if (!source || !url || event.defaultPrevented) {
+			return;
+		}
+		if (event.type === 'submit' || (event.type === 'click' && isLinkOrButton(source))) {
+			event.preventDefault();
+		}
+		if (this.#leaving) {
+			return;
+		}
+		this.#enqueue(this.#request(event, source, url));
+	}
+
+	#request(event: Event, source: Element, url: string): Request {
+		const request: Request = { url, source, event: event.type, form: null, control: null, fields: [] };
+		if (event.type === 'submit') {
+			const form = isForm(event.target) ? event.target : source.closest('form');
+			if (form) {
+				request.form = form;
+				request.fields = formFields(form, (event as SubmitEvent).submitter ?? null);
+			}
+		} else if (event.type === 'change' || event.type === 'input') {
+			const control = [event.target, source].find(isNamedControl) ?? null;
+			if (control) {
+				request.control = control;
+				request.fields = controlFields(control);
+			}
+		}
+		return request;
+	}
+
+	#enqueue(request: Request): void {
+		if (request.event === 'submit' && request.form) {
+			const same = (other: Request | null): boolean => other?.event === 'submit' && other.form === request.form;
+			if (same(this.#current) || this.#queue.some(same)) {
+				return;
+			}
+		}
+		const last = this.#queue[this.#queue.length - 1];
+		if (
+			last &&
+			(request.event === 'input' || request.event === 'change') &&
+			last.event === request.event &&
+			last.source === request.source &&
+			last.control === request.control
+		) {
+			this.#queue[this.#queue.length - 1] = request;
+			return;
+		}
+		this.#queue.push(request);
+		this.#busy.start();
+		this.#next();
+	}
+
+	/** Sends the next request, unless one is on its way. */
+	#next(): void {
+		if (this.#current || this.#leaving) {
+			return;
+		}
+		const request = this.#queue.shift();
+		if (!request) {
+			this.#busy.stop();
+			return;
+		}
+		this.#current = request;
+		void this.#send(request);
+	}
+
+	async #send(request: Request): Promise<void> {
+		const body = new URLSearchParams();
+		body.append(STATE_FIELD, meta(this.#document, STATE_FIELD));
+		body.append(TOKEN_FIELD, meta(this.#document, TOKEN_FIELD));
+		for (const [name, value] of request.fields) {
+			body.append(name, value);
+		}
+		const since = this.#editCount;
+		const controller = new AbortController();
+		const timeout = this.options.timeout;
+		const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : undefined;
+		let status = 0;
+		let answer: unknown;
+		try {
+			const response = await this.#environment.fetch(request.url, {
+				method: 'POST',
+				headers: {
+					[AJAX_HEADER]: '1',
+					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+					Accept: 'application/json'
+				},
+				body: body.toString(),
+				credentials: 'same-origin',
+				signal: controller.signal
+			});
+			status = response.status;
+			if (status !== 200 || !isJson(response)) {
+				throw new Error(`the answer is ${status}, not JSON`);
+			}
+			answer = await response.json();
+		} catch (error) {
+			this.#fail(status, error);
+			return;
+		} finally {
+			clearTimeout(timer);
+		}
+		try {
+			this.#apply(answer, since);
+		} catch (error) {
+			this.#fail(status, error);
+			return;
+		}
+		this.#current = null;
+		this.#next();
+	}
+
+	#fail(status: number, error: unknown): void {
+		console.error(`Bails: the request failed (${status})`, error);
+		this.#queue = [];
+		this.#current = null;
+		this.#busy.stop();
+		const window = this.#environment.window;
+		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
+		if (this.#document.dispatchEvent(event)) {
+			this.#busy.showMessage(this.options.errorText);
+		}
+	}
+
+	#apply(answer: unknown, since: number): void {
+		if (!isAnswer(answer)) {
+			this.#leave();
+			this.#environment.reload();
+			return;
+		}
+		if (typeof answer.redirect === 'string') {
+			this.#leave();
+			this.#environment.assign(answer.redirect);
+			return;
+		}
+		if (answer.reload === true) {
+			this.#leave();
+			this.#environment.reload();
+			return;
+		}
+		if (typeof answer.state === 'string') {
+			setMeta(this.#document, STATE_FIELD, answer.state);
+		}
+		if (typeof answer.url === 'string') {
+			const history = this.#environment.window.history;
+			history.replaceState(history.state, '', answer.url);
+		}
+		const focus = saveFocus(this.#document);
+		for (const update of list<Update>(answer.updates)) {
+			this.#update(update, since);
+		}
+		restoreFocus(this.#document, focus);
+		if (typeof answer.focus === 'string') {
+			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
+		}
+		for (const call of list<Call>(answer.calls)) {
+			this.#call(call);
+		}
+	}
+
+	#leave(): void {
+		this.#leaving = true;
+		this.#queue = [];
+		this.#busy.showVeil();
+	}
+
+	#update(update: Update, since: number): void {
+		if (typeof update?.id !== 'string' || typeof update.html !== 'string') {
+			return;
+		}
+		const target = this.#document.getElementById(update.id);
+		const next = target && parse(update.html, update.id, this.#document);
+		if (!target || !next) {
+			return;
+		}
+		const added: Element[] = [];
+		morph(target, next, {
+			removing: (element) => this.removing.notify(element),
+			added: (element) => added.push(element),
+			keeps: (control) => this.#keeps(control, since)
+		});
+		for (const element of added) {
+			if (element.isConnected) {
+				this.added.notify(element);
+			}
+		}
+	}
+
+	/** A control keeps its value while the user types into it, or when they changed it after the request went. */
+	#keeps(control: Element, since: number): boolean {
+		const typing = control === this.#document.activeElement && isTyped(control);
+		return typing || (this.#edits.get(control) ?? 0) > since;
+	}
+
+	#call(call: Call): void {
+		const name = call?.name;
+		const fn = typeof name === 'string' ? this.#functions.get(name) : undefined;
+		if (!fn) {
+			console.error(`Bails: no function is registered as "${String(name)}"`);
+			return;
+		}
+		try {
+			fn(...list<unknown>(call.args));
+		} catch (error) {
+			console.error(`Bails: the function "${name}" failed`, error);
+		}
+	}
+}
+
+function isElement(target: EventTarget | null): target is Element {
+	return (target as Node | null)?.nodeType === 1;
+}
+
+function isForm(target: EventTarget | null): target is HTMLFormElement {
+	return isElement(target) && target.localName === 'form';
+}
+
+function isLinkOrButton(element: Element): boolean {
+	const tag = element.localName;
+	if (tag === 'a' || tag === 'area' || tag === 'button') {
+		return true;
+	}
+	return tag === 'input' && ['submit', 'button', 'image', 'reset'].includes((element as HTMLInputElement).type);
+}
+
+function isNamedControl(target: EventTarget | null): target is Element {
+	if (!isElement(target) || !['input', 'select', 'textarea'].includes(target.localName)) {
+		return false;
+	}
+	return (target as HTMLInputElement).name !== '';
+}
+
+/** Whether the user types the control's value, so that its caret matters. */
+function isTyped(control: Element): boolean {
+	return (
+		control.localName === 'textarea' ||
+		(control.localName === 'input' && !NOT_TYPED.has((control as HTMLInputElement).type))
+	);
+}
+
+/** A form's fields as the browser would send them, and the button that submitted it. */
+function formFields(form: HTMLFormElement, submitter: HTMLElement | null): Array<[string, string]> {
+	const fields: Array<[string, string]> = [];
+	const window = form.ownerDocument.defaultView;
+	const data = window ? new window.FormData(form) : new FormData(form);
+	for (const [name, value] of data) {
+		if (typeof value === 'string') {
+			fields.push([name, value]);
+		}
+	}
+	const button = submitter as HTMLButtonElement | null;
+	if (button?.name && !button.disabled) {
+		fields.push([button.name, button.value]);
+	}
+	return fields;
+}
+
+/** A control's name and value, as a form would send them. */
+function controlFields(control: Element): Array<[string, string]> {
+	const name = (control as HTMLInputElement).name;
+	if (control.localName === 'select') {
+		return Array.from((control as HTMLSelectElement).selectedOptions, (option) => [name, option.value]);
+	}
+	const input = control as HTMLInputElement;
+	if (control.localName === 'input' && (input.type === 'checkbox' || input.type === 'radio')) {
+		return input.checked ? [[name, input.value]] : [];
+	}
+	return [[name, input.value]];
+}
+
+function meta(document: Document, name: string): string {
+	return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '';
+}
+
+function setMeta(document: Document, name: string, content: string): void {
+	let element = document.querySelector(`meta[name="${name}"]`);
+	if (!element) {
+		element = document.createElement('meta');
+		element.setAttribute('name', name);
+		(document.head ?? document.documentElement).append(element);
+	}
+	element.setAttribute('content', content);
+}
+
+function isJson(response: Response): boolean {
+	const type = response.headers.get('Content-Type') ?? '';
+	return type.split(';')[0].trim().toLowerCase() === 'application/json';
+}
+
+function isAnswer(answer: unknown): answer is Answer {
+	return typeof answer === 'object' && answer !== null && (answer as Answer).v === PROTOCOL_VERSION;
+}
+
+function list<T>(value: unknown): T[] {
+	return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function saveFocus(document: Document): Focus | null {
+	const element = document.activeElement;
+	if (!element || element === document.body || element === document.documentElement) {
+		return null;
+	}
+	const input = element as HTMLInputElement;
+	let start: number | null = null;
+	let end: number | null = null;
+	try {
+		start = typeof input.selectionStart === 'number' ? input.selectionStart : null;
+		end = typeof input.selectionEnd === 'number' ? input.selectionEnd : null;
+	} catch {
+		// The control has no caret.
+	}
+	return { element, start, end };
+}
+
+/** Gives the focus back to the element that had it, or to the one that took its place, with its caret. */
+function restoreFocus(document: Document, focus: Focus | null): void {
+	if (!focus) {
+		return;
+	}
+	const element = focus.element.isConnected
+		? focus.element
+		: focus.element.id
+			? document.getElementById(focus.element.id)
+			: null;
+	if (!element || document.activeElement === element) {
+		return;
+	}
+	(element as HTMLElement).focus({ preventScroll: true });
+	if (focus.start !== null && focus.end !== null && document.activeElement === element) {
+		try {
+			(element as HTMLInputElement).setSelectionRange(focus.start, focus.end);
+		} catch {
+			// The control has no caret.
+		}
+	}
+}

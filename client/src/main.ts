@@ -1,0 +1,22 @@
+/*
+ * Starts the client of the page and makes it window.Bails, once, however often the script is loaded.
+ */
+
+import { Client, type Api } from './client.ts';
+
+declare global {
+	interface Window {
+		Bails?: Api;
+	}
+}
+
+if (!window.Bails) {
+	const client = new Client({
+		window,
+		fetch: (url, init) => window.fetch(url, init),
+		assign: (url) => window.location.assign(url),
+		reload: () => window.location.reload()
+	});
+	client.listen();
+	window.Bails = client.api();
+}
