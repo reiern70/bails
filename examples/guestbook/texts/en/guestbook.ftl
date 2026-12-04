@@ -11,3 +11,4 @@ remove = Remove
 newer = Newer
 older = Older
 position = Page { $page } of { $pages }
+download = Download the entries as JSON

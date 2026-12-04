@@ -1,9 +1,10 @@
 //! The guestbook, driven with the tester as a browser would drive it: its entries newest first, a page at a time,
-//! removing them, by Ajax and without JavaScript, and its texts in English and Spanish.
+//! removing them, by Ajax and without JavaScript, its texts in English and Spanish, the language chosen, and the entries
+//! as JSON.
 
 use bails::{ComponentPath, Mode};
 use bails_test::{StatusCode, Tester};
-use guestbook::{Guestbook, GuestbookPage, PER_PAGE, app, texts};
+use guestbook::{EntriesJson, Entry, Guestbook, GuestbookPage, PER_PAGE, app, texts};
 use http::header::ACCEPT_LANGUAGE;
 
 /// A tester whose requests carry `book` in their extensions, as the layer in front of the application puts it there.
@@ -223,6 +224,61 @@ async fn a_language_it_does_not_speak_gets_english() {
         .assert_text("book:count", "One entry")
         .assert_text("book:entries:1:remove", "Remove")
         .assert_contains("An example of Bails");
+}
+
+#[tokio::test]
+async fn the_language_chosen_is_kept_for_the_next_visits() {
+    let book = book_of(1);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+    tester.assert_text("book:count", "One entry");
+
+    tester.click("languages:es").await;
+    tester
+        .assert_contains("<title>Libro de visitas</title>")
+        .assert_text("book:count", "Una entrada");
+
+    // The session keeps the choice: a fresh visit gets it too.
+    tester.start::<GuestbookPage>(()).await;
+    tester.assert_text("book:count", "Una entrada");
+}
+
+#[tokio::test]
+async fn the_language_chosen_wins_over_the_browsers() {
+    let book = book_of(1);
+    let mut tester = tester(&book);
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<GuestbookPage>(()).await;
+    tester.assert_text("book:entries:1:remove", "Quitar");
+
+    tester.click("languages:en").await;
+
+    tester
+        .assert_contains("<title>Guestbook</title>")
+        .assert_text("book:entries:1:remove", "Remove");
+    tester.reload().await;
+    tester.assert_text("book:entries:1:remove", "Remove");
+}
+
+#[tokio::test]
+async fn the_entries_download_as_json() {
+    let book = book_of(2);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+    tester.assert_contains(r#"<a href="/entries.json">Download the entries as JSON</a>"#);
+
+    let fetched = tester.fetch_url("/entries.json").await;
+
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(fetched.content_type(), Some("application/json"));
+    assert_eq!(fetched.file_name().as_deref(), Some("guestbook.json"));
+    assert_eq!(fetched.json::<Vec<Entry>>(), book.entries());
+    assert_eq!(
+        tester.fetch::<EntriesJson>(()).await.json::<Vec<Entry>>(),
+        book.entries()
+    );
+    // The download leaves the page as it was.
+    tester.assert_page::<GuestbookPage>();
 }
 
 #[test]
