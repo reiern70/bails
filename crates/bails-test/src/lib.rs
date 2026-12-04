@@ -70,6 +70,7 @@ use std::future::{Future, poll_fn};
 
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
 use bails::{App, Body, ComponentPath, DataPage, Mode};
+use http::header::HeaderName;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
 use http_body_util::BodyExt;
@@ -96,6 +97,7 @@ const PATH_ATTRIBUTE: &str = "bails:path";
 pub struct Tester {
     app: App,
     cookies: Vec<(String, String)>,
+    headers: HeaderMap,
     extensions: Vec<AddExtension>,
     current: Option<Answer>,
 }
@@ -140,6 +142,7 @@ impl Tester {
         Self {
             app,
             cookies: Vec::new(),
+            headers: HeaderMap::new(),
             extensions: Vec::new(),
             current: None,
         }
@@ -151,6 +154,18 @@ impl Tester {
         self.extensions.push(Box::new(move |extensions: &mut Extensions| {
             extensions.insert(value.clone());
         }));
+        self
+    }
+
+    /// Sends the header `name` with `value` in every request from now on, as a browser sends its `Accept-Language`;
+    /// in place of the value it had.
+    ///
+    /// # Panics
+    ///
+    /// When `value` cannot be a header's value.
+    pub fn set_header(&mut self, name: HeaderName, value: &str) -> &mut Self {
+        let value = HeaderValue::from_str(value).unwrap_or_else(|_| panic!("`{value}` cannot be a header's value"));
+        self.headers.insert(name, value);
         self
     }
 
@@ -535,6 +550,9 @@ impl Tester {
             .method(method.clone())
             .uri(url)
             .header(HOST, HOST_NAME);
+        for (name, value) in &self.headers {
+            request = request.header(name, value);
+        }
         if !self.cookies.is_empty() {
             let cookies: Vec<String> = self
                 .cookies
