@@ -1,0 +1,15 @@
+[package]
+name = "bails-macros"
+description = "The compile-time macros of Bails: templates and lenses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[lints]
+workspace = true

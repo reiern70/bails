@@ -1,0 +1,102 @@
+//! The Ajax protocol between the JavaScript client (#18) and the server (#10), as `docs/ajax-protocol.md` describes
+//! it: the names both sides use, and the answer to an Ajax request.
+//!
+//! The examples in `docs/ajax/` are the protocol's fixtures: the tests read them into [`AjaxResponse`], and the
+//! client's tests can use them as fake answers.
+
+use serde::{Deserialize, Serialize};
+
+/// The version of the protocol, the `v` of every answer.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// The request header that marks an Ajax request, with the value `1`.
+pub const AJAX_HEADER: &str = "Bails-Ajax";
+
+/// The prefix of the attributes that send events: `data-bails-on-click="<url>"`.
+pub const EVENT_ATTRIBUTE_PREFIX: &str = "data-bails-on-";
+
+/// The name of the `<meta>` element, and of the request's form field, that hold the page's state token.
+pub const STATE_FIELD: &str = "bails-state";
+
+/// The name of the `<meta>` element, and of the request's form field, that hold the session's request token.
+pub const TOKEN_FIELD: &str = "bails-token";
+
+/// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
+///
+/// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `updates`,
+/// `focus` and `calls`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AjaxResponse {
+    /// The protocol version, [`PROTOCOL_VERSION`].
+    #[serde(rename = "v")]
+    pub version: u32,
+
+    /// The page's new state token, which the next request sends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+
+    /// The page's new URL, which replaces the current entry of the browser's history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+
+    /// The components to replace, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub updates: Vec<Update>,
+
+    /// The markup id of the element to focus once the updates are applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+
+    /// The functions to call once the updates are applied, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<Call>,
+
+    /// A URL to go to instead of applying anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
+
+    /// Whether to reload the page instead of applying anything, as when its state has expired.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reload: bool,
+}
+
+impl Default for AjaxResponse {
+    fn default() -> Self {
+        Self {
+            version: PROTOCOL_VERSION,
+            state: None,
+            url: None,
+            updates: Vec::new(),
+            focus: None,
+            calls: Vec::new(),
+            redirect: None,
+            reload: false,
+        }
+    }
+}
+
+/// A component's new HTML.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Update {
+    /// The markup id of the element to replace ([`ComponentPath::markup_id`](crate::ComponentPath::markup_id)).
+    pub id: String,
+    /// The element's new outer HTML, with the same id.
+    pub html: String,
+}
+
+/// A call of a function the application registered with the JavaScript client.
+///
+/// The server sends no JavaScript to run, which a strict Content Security Policy would block: the application's own
+/// script files register functions with the client, and the server names them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Call {
+    /// The name the function was registered under.
+    pub name: String,
+    /// Its arguments.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<serde_json::Value>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}

@@ -1,0 +1,89 @@
+# The Ajax protocol, version 1
+
+How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
+sends, and the answers it applies. Server-sent events (#13) and WebSockets (#14) will carry the same answers. The names
+are constants in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
+
+## Markup
+
+- An element that sends an event has one attribute per event, `data-bails-on-<event>="<url>"`:
+  `data-bails-on-click`, `data-bails-on-change`, `data-bails-on-submit`. The URL is the server's business; the client
+  only posts to it.
+- The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
+  Policy. For an event it takes the closest element, from the event's target up, with that event's attribute. It
+  prevents the browser's default action for `click` on links and buttons and for `submit` on forms.
+- The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
+  `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests.
+- A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
+  A hidden component that Ajax may show later renders a placeholder element with the same id.
+
+## Request
+
+- `POST` to the URL of the attribute, with the header `Bails-Ajax: 1`.
+- The body is `application/x-www-form-urlencoded` and always holds `bails-state` and `bails-token`, with the
+  client's current values. Besides:
+  - `submit`: the form's fields, as the browser would send them, and the name and value of the button that submitted
+    it. (Forms with files come later.)
+  - `change` and `input` on a form control with a `name`: that control's name and value.
+  - other events: nothing more.
+- One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
+  it has been applied, with the state token of that answer.
+
+## Answer
+
+`200` with `Content-Type: application/json`, an object with these keys; all but `v` may be missing:
+
+- `v` (number): the protocol version, `1`. A client that does not know the version reloads the page.
+- `redirect` (string): go to this URL, and apply nothing else.
+- `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
+  expired.
+- `state` (string): the page's new state token, for the `bails-state` meta element and the next request.
+- `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
+  reloading and bookmarks show this version.
+- `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
+  HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
+  element stays. An id that is not in the page is skipped.
+- `focus` (string): the markup id of the element to focus once the updates are applied.
+- `calls` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
+  registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
+  never sends JavaScript to run, which a strict Content Security Policy would block.
+
+The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `updates`, `focus` and
+`calls`.
+
+Any other status, or no answer at all, is an error: the client leaves the page as it is, takes the veil away and shows
+a message.
+
+## Examples
+
+The files in [`ajax/`](ajax/) are the protocol's fixtures. The server's tests read them into `AjaxResponse`
+(`crates/bails/tests/ajax_protocol.rs`), and the client's tests can use them as fake answers.
+
+[`ajax/update.json`](ajax/update.json), the answer to a submit with an error in one field:
+
+```json
+{
+  "v": 1,
+  "state": "7f3a.4",
+  "url": "/counter?s=7f3a.4",
+  "updates": [
+    { "id": "bails-count", "html": "<span id=\"bails-count\">5</span>" },
+    { "id": "bails-form:name", "html": "<input id=\"bails-form:name\" name=\"name\" value=\"Ana\" aria-invalid=\"true\">" }
+  ],
+  "focus": "bails-form:name",
+  "calls": [
+    { "name": "scrollToTop" },
+    { "name": "highlight", "args": ["bails-count", 300] }
+  ]
+}
+```
+
+[`ajax/redirect.json`](ajax/redirect.json) and [`ajax/reload.json`](ajax/reload.json):
+
+```json
+{ "v": 1, "redirect": "/customers/42" }
+```
+
+```json
+{ "v": 1, "reload": true }
+```

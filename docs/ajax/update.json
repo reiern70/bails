@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "state": "7f3a.4",
+  "url": "/counter?s=7f3a.4",
+  "updates": [
+    { "id": "bails-count", "html": "<span id=\"bails-count\">5</span>" },
+    { "id": "bails-form:name", "html": "<input id=\"bails-form:name\" name=\"name\" value=\"Ana\" aria-invalid=\"true\">" }
+  ],
+  "focus": "bails-form:name",
+  "calls": [
+    { "name": "scrollToTop" },
+    { "name": "highlight", "args": ["bails-count", 300] }
+  ]
+}
