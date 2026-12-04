@@ -1,19 +1,22 @@
 //! What the application does with a page's requests, for each mounted page type: a fresh visit, a version of its
-//! state shown again, and an event. Each loads the page's data for its state, which lives for the request (#29).
+//! state shown again, an event, and a request for a component's resource (#27). Each loads the page's data for its
+//! state, which lives for the request (#29).
 
 use std::future::ready;
 use std::marker::PhantomData;
 
 use bytes::Bytes;
-use http::{Response, StatusCode};
+use http::{HeaderValue, Method, Response, StatusCode};
 
-use super::routes::{EVENT_PARAM, Route, STATE_PARAM, with_param};
+use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param};
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, STATE_FIELD, TOKEN_FIELD, client_url};
+use crate::resource::STATE_HEADER;
 use crate::{
-    Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
-    InstanceId, Loaded, Markup, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
+    Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
+    HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result, StateKey,
+    StateToken, StoredState,
 };
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
@@ -57,6 +60,22 @@ pub(crate) trait PageHandler: Send + Sync {
         stored: StoredState,
         target: ComponentPath,
         event: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// A request for the resource `name` of the component at `target` (#27): its data is loaded, and the component
+    /// answers from the state and the data. By `GET` the state it changes is dropped; by `POST` it is stored as the
+    /// next version, whose token the answer carries in the `Bails-State` header.
+    #[allow(clippy::too_many_arguments)]
+    fn resource<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        target: ComponentPath,
+        name: &'a str,
+        params: Params,
+        body: Bytes,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 }
 
@@ -159,7 +178,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
-            let urls = PageUrls { base: &exchange.base };
+            let urls = PageUrls {
+                base: &exchange.base,
+                state: token.as_str(),
+            };
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -173,6 +195,61 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 url: Some(url),
                 ..answer
             }))
+        })
+    }
+
+    fn resource<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        target: ComponentPath,
+        name: &'a str,
+        params: Params,
+        body: Bytes,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let state = open::<P>(route, &stored.state)?;
+            let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
+            let root = P::build(&page);
+            let segments: Vec<&str> = target.segments().collect();
+            let mut cx = ResourceContext::new(
+                &exchange.parts,
+                &exchange.session,
+                &body,
+                &exchange.language,
+                &app.routes,
+                &app.texts,
+            )
+            .at(target.clone());
+            let answer = dispatch_resource(
+                root.as_ref(),
+                Markup::empty(),
+                &target,
+                &segments,
+                name,
+                &params,
+                &mut page,
+                &mut cx,
+            )
+            .await?;
+            drop(cx);
+            drop(root);
+
+            let mut response = answer.into_response(&exchange.parts)?;
+            if exchange.parts.method == Method::POST {
+                let key = StateKey {
+                    session: exchange.session_id(),
+                    instance: stored.key.instance,
+                    version: stored.key.version.wrapping_add(1),
+                };
+                let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
+                let token = HeaderValue::from_str(token.as_str())
+                    .map_err(|error| Error::internal("a state token cannot be a header's value", error))?;
+                response.headers_mut().insert(STATE_HEADER, token);
+            }
+            Ok(response)
         })
     }
 }
@@ -217,6 +294,43 @@ fn dispatch<'a, S: Send + Sync>(
     }
 }
 
+/// Walks from `component` down the `rest` of the path, as [`dispatch`] does for an event, and asks the component at
+/// its end for its resource `name`. Every component on the way, and the target, must be visible and enabled.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_resource<'a, S: Send + Sync>(
+    component: &'a dyn Component<S>,
+    markup: &'a Markup,
+    path: &'a ComponentPath,
+    rest: &'a [&'a str],
+    name: &'a str,
+    params: &'a Params,
+    state: &'a mut S,
+    cx: &'a mut ResourceContext<'_>,
+) -> BoxFuture<'a, Result<Answer>> {
+    if !component.is_visible(state) || !component.is_enabled(state) {
+        let error = Error::new(
+            ErrorKind::Forbidden,
+            format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
+        );
+        return Box::pin(ready(Err(error)));
+    }
+    match rest.split_first() {
+        None => component.on_resource(name, params, state, cx),
+        Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) => {
+                cx.scope_mut().down(markup, child.markup());
+                Box::pin(async move {
+                    dispatch_resource(child.component(), child.markup(), path, rest, name, params, state, cx).await
+                })
+            }
+            None => Box::pin(ready(Err(Error::new(
+                ErrorKind::NotFound,
+                format!("no component at `{path}`"),
+            )))),
+        },
+    }
+}
+
 /// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
 /// state to another. Its data is not.
 fn seal<P: DataPage>(route: &Route, page: &Loaded<P::State, P::Data>, limit: usize) -> Result<Bytes> {
@@ -241,13 +355,23 @@ fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<P::State> {
 
 /// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
 /// state token goes in the request's body (`bails-state`), so it is not repeated in every URL of the page.
+///
+/// A component's resource URL holds the token of the version being rendered, as a `GET` must bring it:
+/// `/customers/42?s=7f3a.4&r=orders.rows` (#27).
 struct PageUrls<'a> {
     base: &'a str,
+    /// The token of the version of the page's state being rendered.
+    state: &'a str,
 }
 
 impl EventUrls for PageUrls<'_> {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {
         with_param(self.base, EVENT_PARAM, &format!("{path}.{event}"))
+    }
+
+    fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
+        let url = with_param(self.base, STATE_PARAM, self.state);
+        with_param(&url, RESOURCE_PARAM, &format!("{path}.{name}"))
     }
 }
 
@@ -258,7 +382,10 @@ fn render<P: DataPage>(
     token: &StateToken,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
-    let urls = PageUrls { base: &exchange.base };
+    let urls = PageUrls {
+        base: &exchange.base,
+        state: token.as_str(),
+    };
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes);
@@ -327,6 +454,20 @@ impl PageHandler for () {
         _: StoredState,
         _: ComponentPath,
         _: Event,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn resource<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
+        _: ComponentPath,
+        _: &'a str,
+        _: Params,
+        _: Bytes,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

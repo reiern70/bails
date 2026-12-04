@@ -91,6 +91,10 @@ use crate::{
 /// `Bails-Token: <request token>`, the content of the page's `<meta name="bails-token">`.
 pub const TOKEN_HEADER: &str = "Bails-Token";
 
+/// The response header that brings the token of the page's next version to the client, after a `POST` to a
+/// component's resource changed the page's state (#27): `Bails-State: <state token>`.
+pub const STATE_HEADER: &str = "Bails-State";
+
 /// What a browser keeps a resource for when its URL changes with its content: a year, without asking again.
 const CACHE_FOREVER: &str = "public, max-age=31536000, immutable";
 
@@ -186,6 +190,17 @@ impl<'r> ResourceContext<'r> {
             path: ComponentPath::root(),
             scope: Scope::default(),
         }
+    }
+
+    /// The same context, for the resource of the component at `path` (#27).
+    pub(crate) fn at(mut self, path: ComponentPath) -> Self {
+        self.path = path;
+        self
+    }
+
+    /// The templates the component sits in, which the dispatch finds on its way down.
+    pub(crate) fn scope_mut(&mut self) -> &mut Scope {
+        &mut self.scope
     }
 
     /// The path of the component whose resource is asked for (#27); the root for a mounted [`Resource`].

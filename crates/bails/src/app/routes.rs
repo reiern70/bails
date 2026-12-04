@@ -21,6 +21,10 @@ pub(crate) const STATE_PARAM: &str = "s";
 /// The query parameter of an event URL that names the component and the event: `?e=form:save.submit`.
 pub(crate) const EVENT_PARAM: &str = "e";
 
+/// The query parameter of a component's resource URL that names the component and the resource:
+/// `?s=7f3a.4&r=orders.rows` (#27).
+pub(crate) const RESOURCE_PARAM: &str = "r";
+
 /// What a path segment of a URL percent-encodes.
 const SEGMENT: &AsciiSet = &CONTROLS
     .add(b' ')
@@ -326,7 +330,7 @@ impl fmt::Debug for Routes {
 }
 
 fn is_reserved(name: &str) -> bool {
-    name == STATE_PARAM || name == EVENT_PARAM
+    name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM
 }
 
 /// Whether `path` is under [`RESOURCES_PATH`], where Bails serves its own resources and no page is mounted.
@@ -511,6 +515,7 @@ mod tests {
             ("/a/{}", "does not name a parameter"),
             ("/a/{id}/{id}", "comes twice"),
             ("/a/{s}", "Bails' own"),
+            ("/a/{r}", "Bails' own"),
             ("/_bails", "Bails' own"),
             ("/_bails/client.js", "Bails' own"),
             ("/a/x{id}", "holds `{`"),
@@ -635,7 +640,9 @@ mod tests {
 
     #[test]
     fn bails_own_parameters_come_and_go() {
-        let uri: Uri = "/search?q=shoes&s=1.2&e=form:save.submit&page=2".parse().unwrap();
+        let uri: Uri = "/search?q=shoes&s=1.2&e=form:save.submit&page=2&r=list.rows"
+            .parse()
+            .unwrap();
 
         let base = base_url(&uri);
 

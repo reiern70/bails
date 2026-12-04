@@ -1,16 +1,21 @@
 //! What the application does with a request for a mounted resource (#26): the method and the guards of requests that
-//! change things, the parameters, and the answer, with `304 Not Modified` to a conditional `GET`.
+//! change things, the parameters, and the answer, with `304 Not Modified` to a conditional `GET`; and the same for a
+//! request for a component's resource, at its page's URL (#27).
 
 use std::marker::PhantomData;
 
 use bytes::Bytes;
+use http::request::Parts;
 use http::{Method, Response};
 
-use super::routes::Route;
-use super::{Exchange, Failure, Inner, security};
-use crate::ajax::TOKEN_FIELD;
+use super::pages::PageHandler;
+use super::routes::{Route, STATE_PARAM};
+use super::{Exchange, Failure, Inner, is_form, parse_target, security};
+use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::resource::TOKEN_HEADER;
-use crate::{Answer, Body, BoxFuture, Callers, Error, ErrorKind, Resource, ResourceContext, Result};
+use crate::{
+    Answer, Body, BoxFuture, Callers, Error, ErrorKind, Params, Resource, ResourceContext, Result, StateToken,
+};
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
 pub(crate) trait ResourceHandler: Send + Sync {
@@ -88,24 +93,7 @@ impl Inner {
         }
         let body = self.read_body(body).await?;
         if guarded {
-            if exchange.new_session() {
-                return Err(Error::new(ErrorKind::Forbidden, "the request brought no session").into());
-            }
-            let token = parts
-                .headers
-                .get(TOKEN_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-                .or_else(|| {
-                    super::is_form(parts)
-                        .then(|| form_urlencoded::parse(&body).find(|(name, _)| name == TOKEN_FIELD))
-                        .flatten()
-                        .map(|(_, token)| token.into_owned())
-                });
-            let session = exchange.session_id();
-            if !token.is_some_and(|token| security::is_request_token(&self.secret, &session, &token)) {
-                return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
-            }
+            self.check_request_token(exchange, &body)?;
         }
         let cx = ResourceContext::new(
             parts,
@@ -117,6 +105,81 @@ impl Inner {
         );
         let answer = resource.respond(route, path, query, &cx).await?;
         Ok(answer.into_response(parts)?)
+    }
+}
+
+impl Inner {
+    /// Answers a request for the resource `resource`, `<path>.<name>`, of a component of the page of `route` (#27):
+    /// by `GET` from the version of its state the query's `s` names, by `POST` from the version the form's
+    /// `bails-state` or the query's `s` names, guarded as an event is.
+    pub(super) async fn component_resource<B>(
+        &self,
+        page: &dyn PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        body: B,
+        query: &[(String, String)],
+        resource: &str,
+    ) -> Result<Response<Body>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<crate::BoxError>,
+    {
+        let parts = &exchange.parts;
+        let (target, name) = parse_target(resource, "resource")?;
+        let methods = &[Method::GET, Method::POST];
+        if !takes(methods, &parts.method) {
+            return Err(Failure::method_not_allowed(allow(methods)));
+        }
+        let changes = parts.method == Method::POST;
+        if changes && !security::is_same_origin(parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        let body = self.read_body(body).await?;
+        if exchange.new_session() {
+            return Err(Error::new(ErrorKind::Forbidden, "the request brought no session").into());
+        }
+        if changes {
+            self.check_request_token(exchange, &body)?;
+        }
+        let form: Vec<(String, String)> = if changes && is_form(parts) {
+            form_urlencoded::parse(&body).into_owned().collect()
+        } else {
+            Vec::new()
+        };
+        let field = |fields: &[(String, String)], name: &str| {
+            fields.iter().find(|(n, _)| n == name).map(|(_, value)| value.clone())
+        };
+        let token = field(&form, STATE_FIELD)
+            .or_else(|| field(query, STATE_PARAM))
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        let stored = self.load(exchange, &StateToken::new(token)).await?;
+        let params: Params = query.iter().chain(&form).cloned().collect();
+        Ok(page
+            .resource(self, route, exchange, stored, target, name, params, body)
+            .await?)
+    }
+
+    /// Checks that a request that changes things brings the session's request token: in the `Bails-Token` header, or
+    /// in the `bails-token` field of a form's body.
+    fn check_request_token(&self, exchange: &Exchange, body: &Bytes) -> Result<(), Failure> {
+        let token = request_token(&exchange.parts, body);
+        if !token.is_some_and(|token| security::is_request_token(&self.secret, &exchange.session_id(), &token)) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
+        }
+        Ok(())
+    }
+}
+
+/// The request token a request brings: in the `Bails-Token` header, or in the `bails-token` field of a form's body.
+fn request_token(parts: &Parts, body: &Bytes) -> Option<String> {
+    let header = parts.headers.get(TOKEN_HEADER).and_then(|value| value.to_str().ok());
+    match header {
+        Some(token) => Some(token.to_owned()),
+        None if is_form(parts) => form_urlencoded::parse(body)
+            .find(|(name, _)| name == TOKEN_FIELD)
+            .map(|(_, token)| token.into_owned()),
+        None => None,
     }
 }
 

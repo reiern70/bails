@@ -77,7 +77,8 @@ behaviors), models and lenses into the page state (`lens!(Order => lines[key].qu
 events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
 and Ajax behaviors on any component (`.on("change", …)`), expired pages and error pages, which `bails-axum` mounts in an
 Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
-answered with `304` to a conditional `GET`), pages with data loaded for each request and never stored (`DataPage`, after
+answered with `304` to a conditional `GET`), resources of a component, at URLs that answer from the page's state (a
+table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after
 Wicket's `LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a
 browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
 which sends the pages' events by Ajax and applies the answers, texts in [Fluent](https://projectfluent.org) bundles, the
