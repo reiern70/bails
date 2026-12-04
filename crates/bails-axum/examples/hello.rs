@@ -4,14 +4,15 @@
 //! cargo run -p bails-axum --example hello
 //! ```
 //!
-//! Then open <http://127.0.0.1:3000/>, or `/hello/Ana?times=3`. `BAILS_ADDR` changes the address, such as
-//! `BAILS_ADDR=0.0.0.0:3000` to open it from another machine.
+//! Then open <http://127.0.0.1:3000/>, or `/hello/Ana?times=3`, or download a greeting from the resource at
+//! `/cards/Ana?times=3`. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=0.0.0.0:3000` to open it from another
+//! machine.
 //!
 //! Links that change a page's state work through the JavaScript client (#18); forms need #9. The counter and guestbook
 //! examples of #12 come with them.
 
 use axum::Router;
-use bails::{App, Component, Label, Mode, Page, PageContext, Result, template};
+use bails::{Answer, App, Component, Label, Mode, Page, PageContext, Resource, ResourceContext, Result, template};
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
 
@@ -71,10 +72,27 @@ impl Page for Hello {
 
 fn view() -> Box<dyn Component<Greeting>> {
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| {
-            vec![format!("Hello, {}!", greeting.name); greeting.times].join(" ")
-        }),
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
     })
+}
+
+fn greet(name: &str, times: usize) -> String {
+    vec![format!("Hello, {name}!"); times].join(" ")
+}
+
+/// The resource at `/cards/{name}`, a greeting to download as a text file.
+struct Card;
+
+impl Resource for Card {
+    type Params = HelloParams;
+
+    async fn respond(params: HelloParams, _cx: &ResourceContext<'_>) -> Result<Answer> {
+        let times = params.times.unwrap_or(1).clamp(1, 10);
+        let text = greet(&params.name, times) + "\n";
+        Ok(Answer::text(text)
+            .download(&format!("hello-{}.txt", params.name))
+            .etag(format!("v1-{times}")))
+    }
 }
 
 #[tokio::main]
@@ -82,6 +100,7 @@ async fn main() -> std::io::Result<()> {
     let app = App::builder()
         .mount::<Home>("/")
         .mount::<Hello>("/hello/{name}")
+        .mount_resource::<Card>("/cards/{name}")
         .mode(Mode::Development)
         .build();
     let router = Router::new().bails(app);

@@ -22,6 +22,7 @@ hmac.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+httpdate.workspace = true
 inventory.workspace = true
 percent-encoding.workspace = true
 postcard.workspace = true

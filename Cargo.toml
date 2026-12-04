@@ -29,6 +29,7 @@ hmac = "0.13"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
+httpdate = "1"
 hyper = "1"
 # The templates that use texts register themselves, so `Texts::check` finds the keys they use (#11).
 inventory = "0.3"

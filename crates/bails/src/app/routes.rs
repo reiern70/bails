@@ -1,4 +1,5 @@
-//! Where pages are mounted, how a request's path finds its page, and the URLs of pages and their parameters.
+//! Where pages and resources are mounted, how a request's path finds its page or resource, and their URLs and
+//! parameters.
 
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
@@ -10,8 +11,9 @@ use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserializer, Serialize};
 
 use super::pages::PageHandler;
+use super::resources::ResourceHandler;
 use crate::ajax::RESOURCES_PATH;
-use crate::{DataPage, Error, ErrorKind, Result};
+use crate::{DataPage, Error, ErrorKind, Resource, Result};
 
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
 pub(crate) const STATE_PARAM: &str = "s";
@@ -51,18 +53,35 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
     .add(b'>')
     .add(b'`');
 
-/// The pages of an application, by path and by type.
+/// The pages and resources of an application, by path and by type.
 #[derive(Default)]
 pub(crate) struct Routes {
     routes: Vec<Route>,
     by_type: HashMap<TypeId, usize>,
 }
 
-/// A page mounted at a path.
+/// A page or a resource mounted at a path.
 pub(crate) struct Route {
     pattern: String,
     segments: Vec<Segment>,
-    pub(crate) page: Box<dyn PageHandler>,
+    pub(crate) target: Target,
+}
+
+/// What a path is mounted for.
+pub(crate) enum Target {
+    Page(Box<dyn PageHandler>),
+    /// A resource (#26).
+    Resource(Box<dyn ResourceHandler>),
+}
+
+impl Target {
+    /// What it is, for messages: "a page".
+    fn noun(&self) -> &'static str {
+        match self {
+            Self::Page(_) => "a page",
+            Self::Resource(_) => "a resource",
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -72,29 +91,31 @@ enum Segment {
 }
 
 impl Routes {
-    /// Mounts page `P` at `pattern`; panics on a mistake of the code, as [`AppBuilder::mount`](super::AppBuilder::mount)
-    /// documents.
-    pub(crate) fn mount<P: DataPage>(&mut self, pattern: &str, page: Box<dyn PageHandler>) {
+    /// Mounts `target`, page or resource `T`, at `pattern`; panics on a mistake of the code, as
+    /// [`AppBuilder::mount`](super::AppBuilder::mount) documents. Pages and resources share the paths: a path is a
+    /// page's or a resource's, never both.
+    pub(crate) fn mount<T: 'static>(&mut self, pattern: &str, target: Target) {
         let segments =
             parse_pattern(pattern).unwrap_or_else(|problem| panic!("cannot mount at `{pattern}`: {problem}"));
         if let Some(other) = self.routes.iter().find(|route| route.same_shape(&segments)) {
             panic!(
-                "cannot mount at `{pattern}`: a page is mounted at `{}` already",
+                "cannot mount at `{pattern}`: {} is mounted at `{}` already",
+                other.target.noun(),
                 other.pattern
             );
         }
-        if self.by_type.insert(TypeId::of::<P>(), self.routes.len()).is_some() {
-            panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<P>());
+        if self.by_type.insert(TypeId::of::<T>(), self.routes.len()).is_some() {
+            panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<T>());
         }
         self.routes.push(Route {
             pattern: pattern.to_owned(),
             segments,
-            page,
+            target,
         });
     }
 
-    /// The page at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments win over
-    /// parameters: `/customers/new` over `/customers/{id}`.
+    /// The page or resource at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments
+    /// win over parameters: `/customers/new` over `/customers/{id}`.
     pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
         if is_bails_path(path) {
             return None;
@@ -126,11 +147,24 @@ impl Routes {
 
     /// The bookmarkable URL of page `P` with `params`.
     pub(crate) fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
-        let index = self
-            .by_type
-            .get(&TypeId::of::<P>())
-            .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} is not mounted", type_name::<P>())))?;
-        self.routes[*index].url(params)
+        self.mounted::<P>(false)?.url(params)
+    }
+
+    /// The URL of resource `R` with `params` (#26).
+    pub(crate) fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
+        self.mounted::<R>(true)?.url(params)
+    }
+
+    /// Where `T` is mounted, as a resource or as a page.
+    fn mounted<T: 'static>(&self, resource: bool) -> Result<&Route> {
+        let route = self.by_type.get(&TypeId::of::<T>()).map(|index| &self.routes[*index]);
+        route.filter(|route| route.is_resource() == resource).ok_or_else(|| {
+            let kind = if resource { "a resource" } else { "a page" };
+            Error::new(
+                ErrorKind::Internal,
+                format!("{} is not mounted as {kind}", type_name::<T>()),
+            )
+        })
     }
 
     /// The parameters of page `P` in `url`, a path with its query, as a request for `url` would give them to `P`. An
@@ -148,7 +182,7 @@ impl Routes {
             .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{url}` is not a URL")))?;
         let index = self.by_type.get(&TypeId::of::<P>()).ok_or_else(other)?;
         let (route, path) = self.find(uri.path()).ok_or_else(other)?;
-        if !std::ptr::eq(route, &self.routes[*index]) {
+        if !std::ptr::eq(route, &self.routes[*index]) || route.is_resource() {
             return Err(other());
         }
         let query: Vec<(String, String)> = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
@@ -159,9 +193,14 @@ impl Routes {
 }
 
 impl Route {
-    /// The path the page is mounted at, as written: `/customers/{id}`.
+    /// The path the page or resource is mounted at, as written: `/customers/{id}`.
     pub(crate) fn pattern(&self) -> &str {
         &self.pattern
+    }
+
+    /// Whether a resource is mounted there, not a page.
+    pub(crate) fn is_resource(&self) -> bool {
+        matches!(self.target, Target::Resource(_))
     }
 
     fn same_shape(&self, segments: &[Segment]) -> bool {
@@ -189,7 +228,8 @@ impl Route {
             .collect()
     }
 
-    /// The URL of this page with `params`: the named ones fill the `{…}` segments, the others go into the query.
+    /// The URL of this page or resource with `params`: the named ones fill the `{…}` segments, the others go into the
+    /// query.
     fn url(&self, params: &impl Serialize) -> Result<String> {
         let encoded = serde_urlencoded::to_string(params)
             .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", self.pattern), error))?;
@@ -245,9 +285,9 @@ impl Route {
         })
     }
 
-    /// The page's typed parameters, from the `{…}` segments and the query; the query's own values of the segments'
-    /// names, and Bails' own parameters, are left out. An error of kind [`BadRequest`](ErrorKind::BadRequest) when
-    /// they do not convert.
+    /// The page's or resource's typed parameters, from the `{…}` segments and the query; the query's own values of the
+    /// segments' names, and Bails' own parameters, are left out. An error of kind [`BadRequest`](ErrorKind::BadRequest)
+    /// when they do not convert.
     pub(crate) fn params<T: DeserializeOwned>(
         &self,
         path: Vec<(String, String)>,
@@ -448,7 +488,7 @@ mod tests {
         Route {
             pattern: pattern.to_owned(),
             segments: parse_pattern(pattern).unwrap(),
-            page: Box::new(()),
+            target: Target::Page(Box::new(())),
         }
     }
 

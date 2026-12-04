@@ -233,8 +233,9 @@ fn render<P: DataPage>(
 ) -> Result<Response<Body>> {
     let root = P::build(page);
     let urls = PageUrls { base: &exchange.base };
-    let mut cx =
-        RenderContext::new(ComponentPath::root(), app.mode, &urls).with_texts(&app.texts, exchange.language.clone());
+    let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
+        .with_texts(&app.texts, exchange.language.clone())
+        .with_routes(&app.routes);
     root.render(Markup::empty(), page, &mut cx)?;
     let request_token = security::request_token(&app.secret, &exchange.session);
     let html = with_meta(cx.finish(), token.as_str(), &request_token);

@@ -4,7 +4,7 @@ use http::request::Parts;
 
 use crate::app::routes::Routes;
 use crate::text::Scope;
-use crate::{Args, ComponentPath, DataPage, Language, Result, Texts};
+use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, Texts};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -181,6 +181,14 @@ impl<'r> EventContext<'r> {
     pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
         Ok(())
+    }
+
+    /// The URL of resource `R` with `params` (#26), as [`App::url_of_resource`](crate::App::url_of_resource) gives it.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `R` is not mounted or `params` do not fit its
+    /// path.
+    pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
+        self.routes.url_of_resource::<R>(params)
     }
 
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
