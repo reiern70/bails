@@ -5,8 +5,8 @@
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
-//! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], and
-//!   [`ComponentExt`] for visibility and attribute behaviors (#3).
+//! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], [`RepeatingView`]
+//!   (#31), and [`ComponentExt`] for visibility and attribute behaviors (#3).
 //! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
 //! - [`model`]: the [`Model`] and [`Lens`] traits, the [`lens!`] macro and [`Keyed`] list items (#4).
@@ -50,7 +50,7 @@ pub use app::{App, AppBuilder, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use bails_macros::{lens, template};
 pub use body::Body;
 pub use component::{Child, Children, Component, EventUrls, Markup, RenderContext, Template, WithChildren};
-pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, TrustedLabel};
+pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use html::{HtmlWriter, TrustedHtml};

@@ -1,17 +1,19 @@
-//! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`] and [`ListView`], and
-//! [`ComponentExt`], which adds visibility, enabling, placeholders and attribute behaviors to any component.
+//! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`], [`ListView`] and
+//! [`RepeatingView`] (#31), and [`ComponentExt`], which adds visibility, enabling, placeholders and attribute behaviors
+//! to any component.
 //!
 //! A panel, a reusable component with its own template, is a struct written by the `#[template]` macro (#2): see
 //! [`Template`](crate::Template).
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Markup, Model, RenderContext, Result,
-    TrustedHtml, WithChildren,
+    BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
+    RenderContext, Result, TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -270,6 +272,120 @@ where
             let id = key.to_string();
             let row = Container::new((self.row)(key));
             visit(&id, Child::borrowed(&row, markup))?;
+        }
+        Ok(())
+    }
+}
+
+/// Repeats its element once per child, with children built in code, each of its own type: a menu from configuration,
+/// the fields of a form that the state chooses, a row of mixed labels, links and panels.
+///
+/// Each child comes under a key of its own, which is the segment of its path: the child `edit` of the view `details`
+/// is `details:edit`, and events and Ajax updates find it by that path, as they find a list's rows. The children
+/// render in the order they were added, each into the view's element as the template wrote it, with its own id.
+///
+/// The element holds no `bails:id`s of its own: a child that needs inner components is a panel, whose template brings
+/// them, and a view at an element with nested ids does not compile. Like a [`ListView`], the view writes no element of
+/// its own, only its children's: to update it as a whole by Ajax (#10), update a [`Container`] around it.
+///
+/// The view is built with the rest of the tree, from the state, for every request, so it holds the children the state
+/// asks for at that moment. A key that is not a path segment (letters, digits, `_` and `-`), or that comes twice, is an
+/// internal error when the page renders, or when the tree is walked through the view.
+///
+/// ```
+/// use bails::{Label, Link, RepeatingView};
+///
+/// struct Cart {
+///     items: u32,
+/// }
+///
+/// fn actions(show_clear: bool) -> RepeatingView<Cart> {
+///     let mut actions = RepeatingView::new()
+///         .child("count", Label::new(|cart: &Cart| cart.items))
+///         .child("add", Link::new(|cart: &mut Cart, _| cart.items += 1));
+///     if show_clear {
+///         actions.push("clear", Link::new(|cart: &mut Cart, _| cart.items = 0));
+///     }
+///     actions
+/// }
+/// ```
+pub struct RepeatingView<S> {
+    children: Vec<(String, Box<dyn Component<S>>)>,
+}
+
+impl<S> RepeatingView<S> {
+    /// A view without children.
+    pub fn new() -> Self {
+        Self { children: Vec::new() }
+    }
+
+    /// The same view, with `component` added after the children it has, under `key`.
+    ///
+    /// On a view held by value, it hides [`Component::child`], which is still there as `Component::child(&view, …)`.
+    pub fn child(mut self, key: impl Into<String>, component: impl Component<S> + 'static) -> Self {
+        self.push(key, component);
+        self
+    }
+
+    /// Adds `component` after the children the view has, under `key`.
+    pub fn push(&mut self, key: impl Into<String>, component: impl Component<S> + 'static) {
+        self.children.push((key.into(), Box::new(component)));
+    }
+
+    /// Refuses a key that is no path segment or comes twice, before a child is rendered or visited.
+    fn check_keys(&self, markup: &Markup) -> Result<()> {
+        let mut seen = HashSet::with_capacity(self.children.len());
+        for (key, _) in &self.children {
+            let problem = if !ComponentPath::is_valid_segment(key) {
+                "is no path segment (ASCII letters, digits, `_` and `-`)"
+            } else if !seen.insert(key.as_str()) {
+                "comes twice"
+            } else {
+                continue;
+            };
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the key `{key}` of the RepeatingView at {} {problem}",
+                    markup.location()
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<S> Default for RepeatingView<S> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<S> Component<S> for RepeatingView<S> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.check_keys(markup)?;
+        for (key, component) in &self.children {
+            cx.render_child(key, component.as_ref(), markup, state)?;
+        }
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.children
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, component)| Child::borrowed(component.as_ref(), markup))
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.check_keys(markup)?;
+        for (key, component) in &self.children {
+            visit(key, Child::borrowed(component.as_ref(), markup))?;
         }
         Ok(())
     }
