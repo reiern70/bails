@@ -15,6 +15,9 @@
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
+//! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
+//!   [`TextArea`], [`CheckBox`], [`DropDownChoice`]), its [`Button`]s, conversion, validation, and the
+//!   [`FeedbackPanel`] that shows the messages.
 //! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
 //!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
@@ -37,6 +40,7 @@ pub mod component;
 pub mod components;
 pub mod error;
 pub mod event;
+pub mod form;
 pub mod html;
 pub mod markup;
 pub mod model;
@@ -61,6 +65,7 @@ pub use component::{Child, Children, Component, EventUrls, Markup, RenderContext
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
+pub use form::{Button, CheckBox, DropDownChoice, FeedbackPanel, Form, TextArea, TextField};
 pub use html::{HtmlWriter, TrustedHtml};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};

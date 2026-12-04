@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::app::Exchange;
+use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
     Answer, BoxFuture, Child, Component, Event, EventContext, Language, Lens, Markup, Model, Params, RenderContext,
@@ -293,6 +294,56 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     ) -> BoxFuture<'a, Result<Answer>> {
         self.0.on_resource(name, params, &mut page.state, cx)
     }
+
+    fn form_part(&self) -> Option<FormPart<'_, Loaded<S, D>>> {
+        Some(match self.0.form_part()? {
+            FormPart::Form(_) => FormPart::Form(self),
+            FormPart::Field(_) => FormPart::Field(self),
+            FormPart::Button(_) => FormPart::Button(self),
+        })
+    }
+}
+
+/// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
+impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
+    fn validate(&self, page: &Loaded<S, D>) -> Vec<ValidationError> {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.validate(&page.state),
+            _ => Vec::new(),
+        }
+    }
+
+    fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Form(form)) = self.0.form_part() {
+            form.submit(&mut page.state, cx);
+        }
+    }
+}
+
+/// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
+impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
+    fn update(&self, input: &[String], page: &mut Loaded<S, D>) -> std::result::Result<(), ValidationError> {
+        match self.0.form_part() {
+            Some(FormPart::Field(field)) => field.update(input, &mut page.state),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A button written for the state, in the tree of a [`DataPage`]: its handler changes the state.
+impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
+    fn validates(&self) -> bool {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.validates(),
+            _ => true,
+        }
+    }
+
+    fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Button(button)) = self.0.form_part() {
+            button.submit(&mut page.state, cx);
+        }
+    }
 }
 
 /// A child, held as a component of its own, so [`InState`] can wrap it.
@@ -345,6 +396,10 @@ impl<S> Component<S> for Held<'_, S> {
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         self.0.component().on_resource(name, params, state, cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.0.component().form_part()
     }
 }
 

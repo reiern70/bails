@@ -576,9 +576,8 @@ impl Inner {
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
         let stored = self.load(exchange, &StateToken::new(token)).await?;
         let params: Params = query.iter().chain(&form).cloned().collect();
-        Ok(page
-            .event(self, route, exchange, stored, target, Event::new(name, params))
-            .await?)
+        let event = Event::new(name, params).with_form(form.into_iter().collect());
+        Ok(page.event(self, route, exchange, stored, target, event).await?)
     }
 
     /// The fields of a form body; none when the body is not a form.

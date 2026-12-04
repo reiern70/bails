@@ -85,10 +85,14 @@ which sends the pages' events by Ajax and applies the answers, texts in [Fluent]
 application's and each template's, one per language, looked up by component path in the language the user chose or the
 request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
 (`<bails:message key="title">`), with a check for the tests that every language has the same texts and the templates'
-texts are there (`Texts::check`), and the session data (`cx.session::<Visit>()`): kept in memory or sealed into a
-cookie, written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout
-(`cx.end_session()`) and after its timeouts. The rest of the interfaces are `todo!()` until their issues fill them in.
-The Ajax protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+texts are there (`Texts::check`), the session data (`cx.session::<Visit>()`): kept in memory or sealed into a cookie,
+written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout (`cx.end_session()`) and
+after its timeouts, and forms processed in Wicket's order: fields bound to the state through lenses (`TextField`,
+`TextArea`, `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several buttons, feedback messages
+by component path shown in `FeedbackPanel`s, the input a form refused shown again, and forms filled and submitted in the
+tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the interfaces are `todo!()` until
+their issues fill them in. The Ajax protocol between the browser and the server is in
+[docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
@@ -97,8 +101,7 @@ cargo run -p bails-axum --example hello
 ```
 
 Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from the resource at
-<http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting; forms wait for
-#9.
+<http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
 The [examples](examples/), a counter and a guestbook in English and Spanish, show more, each with its tests:
 

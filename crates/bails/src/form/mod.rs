@@ -1,0 +1,392 @@
+//! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
+//! [`CheckBox`], [`DropDownChoice`]), its [`Button`]s, the conversion and validation of their input, and the
+//! [`FeedbackPanel`] that shows the messages.
+//!
+//! ```
+//! use bails::form::{Length, Range};
+//! use bails::{Button, CheckBox, Component, FeedbackPanel, Form, Page, PageContext, Result, TextField, lens, template};
+//! use serde::{Deserialize, Serialize};
+//!
+//! // <div bails:id="feedback"></div>
+//! // <form bails:id="form">
+//! //   <input type="text" bails:id="name"> <input type="number" bails:id="age">
+//! //   <input type="checkbox" bails:id="terms">
+//! //   <button bails:id="save">Save</button> <button bails:id="cancel">Cancel</button>
+//! // </form>
+//! #[template("tests/templates/signup.html")]
+//! struct SignupView;
+//!
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Signup {
+//!     name: String,
+//!     age: Option<u8>,
+//!     terms: bool,
+//! }
+//!
+//! struct SignupPage;
+//!
+//! impl Page for SignupPage {
+//!     type Params = ();
+//!     type State = Signup;
+//!
+//!     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Signup> {
+//!         Ok(Signup::default())
+//!     }
+//!
+//!     fn build(_state: &Signup) -> Box<dyn Component<Signup>> {
+//!         Box::new(SignupView {
+//!             feedback: FeedbackPanel::new(),
+//!             form: Form::new(signup_view::Form {
+//!                 name: TextField::new(lens!(Signup => name)).required().validator(Length::max(40)),
+//!                 age: TextField::new(lens!(Signup => age)).validator(Range::min(18)),
+//!                 terms: CheckBox::new(lens!(Signup => terms)).required(),
+//!                 save: Button::new(|_: &mut Signup, cx| cx.success("Welcome!")),
+//!                 cancel: Button::new(|signup: &mut Signup, _| *signup = Signup::default()).skip_validation(),
+//!             }),
+//!         })
+//!     }
+//! }
+//! ```
+//!
+//! # A submit
+//!
+//! A form sends the event `submit` with its fields, as the browser collects them, and the name of the button that
+//! submitted it (`docs/ajax-protocol.md`). Bails processes it in Wicket's order, against the page as it was rendered:
+//!
+//! 1. It finds the form's visible and enabled fields and buttons, and the button the request names. A form inside the
+//!    form is left out, with its fields.
+//! 2. A button that [skips validation](Button::skip_validation), such as Cancel, runs its handler, and that is all:
+//!    the fields' input is not read.
+//! 3. Otherwise each field reads its input from the request's form body ([`Event::form`](crate::Event::form)),
+//!    checks that it is there when it is required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
+//!    writes the value into the state through its lens.
+//! 4. When every field passed, the form's own validators ([`Form::validator`]) check the state with the input written
+//!    into it, so one can compare several fields.
+//! 5. When something failed, the state goes back to what it was before the event, each failure becomes an error
+//!    message of its field, or of the form, and the fields keep the input they were sent, which they show again in
+//!    place of their values. No handler runs.
+//! 6. Otherwise the button's handler runs, then the form's own ([`Form::on_submit`]), then the form's Ajax behavior
+//!    for `submit`, when it has one ([`ComponentExt::on`](crate::ComponentExt::on)), which adds the components the
+//!    Ajax answer updates (#10).
+//!
+//! What the event leaves, its messages and a refused input, is kept with the version of the page's state it made: the
+//! page shows it next, and shows it again when that version is reloaded; the next event starts without it. A field
+//! with an error message gets `aria-invalid="true"` and the class `bails-invalid`.
+//!
+//! The handlers are those of [`Link`](crate::Link): they change the state and may add messages
+//! ([`EventContext::success`] and its kin), or send the browser to another page. While a button's handler runs, the
+//! context acts for the button: its [`path`](EventContext::path) is the button's, and so are its texts.
+//!
+//! The JavaScript client sends a submit by Ajax, and it goes through the same steps. When no handler adds components
+//! to update, and always when the form refused the input, the browser loads the page's new version whole, as it does
+//! without JavaScript.
+//!
+//! # Names
+//!
+//! A field's form control, and a button, get the name of their path from the form: `name` for `form:name`,
+//! `address:street` for `form:address:street`, `rows:7:quantity` for a row's field. So a field must not be the form's
+//! child `bails-state` or `bails-token`, the names of the page's tokens.
+//!
+//! # Messages
+//!
+//! The messages of conversion and validation are texts (#11): looked up for the field, as `form-name-required` then
+//! `required` in its templates' bundles, then `required` in the application's, in the page's language; else Bails'
+//! default message, in English. Each gets the argument `$label`, the field's text `label` (`form-name-label`), or its
+//! id when it has none, and `$input`, what it was sent. The keys, with their own arguments:
+//!
+//! | Key | Arguments | Default message |
+//! |---|---|---|
+//! | `required` | | Name is required. |
+//! | `not-an-integer` | | Name must be a whole number. |
+//! | `not-a-number` | | Name must be a number. |
+//! | `not-a-date` | | Name must be a date, such as 2026-12-31. |
+//! | `not-a-time` | | Name must be a time, such as 14:30. |
+//! | `not-a-date-time` | | Name must be a date and a time, such as 2026-12-31T14:30. |
+//! | `not-a-choice` | | Name must be one of the choices. |
+//! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
+//! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
+//! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
+//! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
+//! | `no-match` | `$pattern` | Name is not in the expected form. |
+//!
+//! An integer too large or too small for its type gives `too-large` or `too-small` with the type's bounds. The
+//! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]).
+
+mod convert;
+mod feedback;
+mod fields;
+mod process;
+mod validate;
+
+use crate::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
+use crate::component::{child_of, for_each_child_of, no_such_event};
+use crate::{BoxFuture, Child, Children, Component, Event, EventContext, Markup, RenderContext, Result, WithChildren};
+
+pub use convert::Convert;
+pub use feedback::{Feedback, FeedbackPanel, Level, Message};
+pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
+#[cfg(feature = "regex")]
+pub use validate::Pattern;
+pub use validate::{Length, Range, ValidationError, Validator};
+
+pub(crate) use process::submit;
+use validate::default_message;
+
+/// The class a field with an error message gets, besides `aria-invalid="true"`.
+pub const INVALID_CLASS: &str = "bails-invalid";
+
+/// What a component is to a form; see [`Component::form_part`].
+pub enum FormPart<'a, S> {
+    /// A form, whose `submit` Bails processes.
+    Form(&'a dyn FormHandler<S>),
+    /// A field, whose input the form reads.
+    Field(&'a dyn Field<S>),
+    /// A button that submits the form.
+    Button(&'a dyn Submitter<S>),
+}
+
+/// What Bails asks of a form when it is submitted, besides its children: its own checks and its handler.
+pub trait FormHandler<S>: Send + Sync {
+    /// The form's own checks, of the state with every field's input written into it: one error for each that fails.
+    fn validate(&self, state: &S) -> Vec<ValidationError>;
+
+    /// Runs when the input passed every check, after the handler of the button that submitted the form.
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+}
+
+/// A field: a component whose form control the browser sends, which the form reads on a submit.
+pub trait Field<S>: Send + Sync {
+    /// Converts and checks `input`, the values the browser sent under the field's name (none for a check box left
+    /// unchecked), and writes the value into `state`; why not, when it does not pass. A field whose place in the
+    /// state is not there, as behind an `Option` that is `None`, writes nothing.
+    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>;
+}
+
+/// A button that submits a form, with a handler of its own.
+pub trait Submitter<S>: Send + Sync {
+    /// Whether the form reads, checks and writes its input before the handler runs; `false` for a Cancel button.
+    fn validates(&self) -> bool {
+        true
+    }
+
+    /// Runs when the button submitted the form: when the input passed every check, or at once when the button does
+    /// not [validate](Self::validates).
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+}
+
+/// A handler of a form or a button.
+type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
+
+/// A form: a `<form>` whose fields and buttons are its children, and which processes a submit as the
+/// [module](self) says.
+///
+/// It sets its element's `data-bails-on-submit`, its `action` to the same URL, and `method="post"`; disabled, it has
+/// none of them, and its fields and buttons are disabled too.
+pub struct Form<S, C = ()> {
+    children: C,
+    on_submit: Option<Handler<S>>,
+    validators: Vec<Box<dyn Validator<S>>>,
+}
+
+impl<S, C> Form<S, C> {
+    /// A form of `children`: the struct the `#[template]` macro wrote for the `<form>` element.
+    pub fn new(children: C) -> Self {
+        Self {
+            children,
+            on_submit: None,
+            validators: Vec::new(),
+        }
+    }
+
+    /// Runs `handler` when the input passed every check, after the handler of the button that submitted the form;
+    /// the only handler when no button did, as when the user pressed Enter in a form without buttons.
+    pub fn on_submit(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        self.on_submit = Some(Box::new(handler));
+        self
+    }
+
+    /// Checks the state with every field's input written into it, once every field passed its own checks: for rules
+    /// across several fields. Its error is about the form, or about the field its [`at`](ValidationError::at) names.
+    ///
+    /// ```
+    /// # use bails::{Form, form::ValidationError};
+    /// # struct Trip { from: u32, to: u32 }
+    /// # fn dates<C>(children: C) -> Form<Trip, C> {
+    /// Form::new(children).validator(|trip: &Trip| {
+    ///     if trip.to < trip.from {
+    ///         Err(ValidationError::new("before-the-start").at("to"))
+    ///     } else {
+    ///         Ok(())
+    ///     }
+    /// })
+    /// # }
+    /// ```
+    pub fn validator(mut self, validator: impl Validator<S> + 'static) -> Self {
+        self.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, C> WithChildren for Form<S, C> {
+    type Children = C;
+}
+
+impl<S, C: Children<S>> Component<S> for Form<S, C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        fields::expect_element(markup, &["form"], "a Form")?;
+        if cx.is_enabled() {
+            let url = cx.event_url("submit");
+            cx.set_attribute("action", &url);
+            cx.set_attribute("method", "post");
+            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
+        }
+        let outer = cx.enter_form();
+        let result = cx.render_element(markup, &self.children, state);
+        cx.leave_form(outer);
+        result
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
+    }
+
+    /// A `submit` comes here after Bails processed it and its handlers ran: there is nothing left to do.
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        _state: &'a mut S,
+        _cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        let result = if event.name() == "submit" {
+            Ok(())
+        } else {
+            Err(no_such_event(event))
+        };
+        Box::pin(std::future::ready(result))
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Form(self))
+    }
+}
+
+impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
+    fn validate(&self, state: &S) -> Vec<ValidationError> {
+        self.validators
+            .iter()
+            .filter_map(|validator| validator.validate(state).err())
+            .collect()
+    }
+
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.on_submit {
+            handler(state, cx);
+        }
+    }
+}
+
+/// A button that submits its form and runs a handler: a `<button>`, or an `<input type="submit">`.
+///
+/// It gets its name, which the browser sends when it submits the form, and `disabled` when it is disabled. Its body
+/// may hold other components, with [`with_children`](Self::with_children).
+pub struct Button<F, C = ()> {
+    handler: F,
+    validates: bool,
+    children: C,
+}
+
+impl<F> Button<F> {
+    /// A button that runs `handler` with the page state and the event's context once its form's input passed every
+    /// check.
+    pub fn new<S>(handler: F) -> Self
+    where
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    {
+        Self {
+            handler,
+            validates: true,
+            children: (),
+        }
+    }
+}
+
+impl<F, C> Button<F, C> {
+    /// The same button, which runs its handler at once, without reading, checking or writing the form's input: a
+    /// Cancel button. The fields lose what the user typed.
+    pub fn skip_validation(mut self) -> Self {
+        self.validates = false;
+        self
+    }
+
+    /// The same button, with `children` for the nested ids of its element.
+    pub fn with_children<D>(self, children: D) -> Button<F, D> {
+        Button {
+            handler: self.handler,
+            validates: self.validates,
+            children,
+        }
+    }
+}
+
+impl<F, C> WithChildren for Button<F, C> {
+    type Children = C;
+}
+
+impl<S, F, C> Component<S> for Button<F, C>
+where
+    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    C: Children<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        fields::expect_element(markup, &["button", "input"], "a Button")?;
+        let name = fields::control_name(cx, markup)?;
+        cx.set_attribute("name", &name);
+        if !cx.is_enabled() {
+            cx.set_flag("disabled");
+        }
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Button(self))
+    }
+}
+
+impl<S, F, C> Submitter<S> for Button<F, C>
+where
+    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    C: Children<S>,
+{
+    fn validates(&self) -> bool {
+        self.validates
+    }
+
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        (self.handler)(state, cx);
+    }
+}
+
+/// The names of the page's tokens in the request's body, which no field may take.
+const RESERVED_NAMES: [&str; 2] = [STATE_FIELD, TOKEN_FIELD];

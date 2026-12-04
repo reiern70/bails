@@ -13,6 +13,7 @@ bails-macros.workspace = true
 base64.workspace = true
 bytes.workspace = true
 chacha20poly1305.workspace = true
+chrono = { workspace = true, optional = true }
 fluent-bundle.workspace = true
 fluent-langneg.workspace = true
 fluent-syntax.workspace = true
@@ -26,6 +27,8 @@ httpdate.workspace = true
 inventory.workspace = true
 percent-encoding.workspace = true
 postcard.workspace = true
+regex = { workspace = true, optional = true }
+rust_decimal = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 serde_urlencoded.workspace = true
@@ -33,6 +36,15 @@ sha2.workspace = true
 tower-service.workspace = true
 tracing.workspace = true
 unic-langid.workspace = true
+
+[features]
+default = ["chrono", "decimal", "regex"]
+# Form fields of dates and times: `chrono::NaiveDate`, `NaiveTime` and `NaiveDateTime` (#9).
+chrono = ["dep:chrono"]
+# Form fields of decimal amounts: `rust_decimal::Decimal` (#9).
+decimal = ["dep:rust_decimal"]
+# The `Pattern` validator of form fields, with a regular expression (#9).
+regex = ["dep:regex"]
 
 [dev-dependencies]
 bails-test.workspace = true

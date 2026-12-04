@@ -11,7 +11,9 @@ error[E0277]: the trait bound `Label<Constant<&str>>: WithChildren` is not satis
              InState<C>
              Link<F, C>
              ListView<S, K, R>
+             bails::Button<F, C>
              bails::Container<C>
+             bails::Form<S, C>
 note: required for `FormView<Label<Constant<&str>>>` to implement `Children<()>`
   --> tests/ui/label_where_children_go.rs:3:1
    |

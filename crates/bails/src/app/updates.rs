@@ -2,12 +2,14 @@
 //! the state it left, the element to focus and the functions to call.
 //!
 //! A component renders alone as it renders within the whole page: the walk down to it finds the templates it sits in,
-//! for its texts (#11), and whether a component around it is disabled, so that it writes no event URLs then.
+//! for its texts (#11), whether a component around it is disabled, so that it writes no event URLs then, and the form
+//! it sits in, whose fields are named after their paths from it (#9). It shows the feedback of the event (#9).
 
 use crate::ajax::{AjaxResponse, Call, Update};
 use crate::app::routes::Routes;
 use crate::component::unescape;
 use crate::event::Requested;
+use crate::form::{Feedback, FormPart};
 use crate::text::Scope;
 use crate::{
     Component, ComponentPath, Error, ErrorKind, EventUrls, Language, Markup, Mode, RenderContext, Result, Texts,
@@ -20,6 +22,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) routes: &'a Routes,
     pub(crate) texts: &'a Texts,
     pub(crate) language: &'a Language,
+    /// The feedback of the event: its messages, and the input a form refused (#9).
+    pub(crate) feedback: &'a Feedback,
 }
 
 /// What a handler asked the answer for, with its paths read.
@@ -112,7 +116,9 @@ fn update<S>(
         let cx = RenderContext::new(parent.clone(), rendering.mode, rendering.urls)
             .with_texts(rendering.texts, rendering.language.clone())
             .with_routes(rendering.routes)
-            .at_parent(leaf.scope, leaf.parent, leaf.enabled);
+            .with_feedback(rendering.feedback)
+            .at_parent(leaf.scope, leaf.parent, leaf.enabled)
+            .in_form(leaf.form);
         let (html, id) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
         let id = id.ok_or_else(|| {
             Error::new(
@@ -159,6 +165,8 @@ struct Leaf<'a, S> {
     enabled: bool,
     /// The templates it sits in.
     scope: Scope,
+    /// The depth of the innermost form around it.
+    form: Option<usize>,
 }
 
 /// Walks from the page's `root` down to the component at `path`, which is not the root, and calls `found` with it, or
@@ -183,16 +191,19 @@ fn walk<S>(
         state,
         scope: Scope::default(),
         enabled: true,
+        form: None,
     };
     way.down(root, Markup::empty(), &segments, found)
 }
 
-/// Where a walk is: the templates it went through, and whether every component on the way is enabled.
+/// Where a walk is: the templates it went through, whether every component on the way is enabled, and the depth of
+/// the innermost form on the way.
 struct Way<'p, S> {
     path: &'p ComponentPath,
     state: &'p S,
     scope: Scope,
     enabled: bool,
+    form: Option<usize>,
 }
 
 impl<S> Way<'_, S> {
@@ -208,6 +219,9 @@ impl<S> Way<'_, S> {
             return found(None);
         }
         self.enabled = self.enabled && component.is_enabled(self.state);
+        if let Some(FormPart::Form(_)) = component.form_part() {
+            self.form = Some(self.path.depth() - rest.len());
+        }
         let Some((id, rest)) = rest.split_first() else {
             return found(None);
         };
@@ -228,6 +242,7 @@ impl<S> Way<'_, S> {
                 parent: markup,
                 enabled: self.enabled,
                 scope: self.scope,
+                form: self.form,
             }));
         }
         self.down(child.component(), child.markup(), rest, found)

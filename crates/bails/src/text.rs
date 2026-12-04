@@ -299,26 +299,10 @@ impl Texts {
         key: &str,
         args: Option<&Args>,
     ) -> Result<String> {
-        if !is_key(key) {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("`{key}` is not the key of a text: a Fluent identifier, with an attribute after a `.`"),
-            ));
+        if let Some(text) = self.try_find(language, scope, path, key, args)? {
+            return Ok(text);
         }
         let candidates = scope.candidates(path, key);
-        let requested = self.languages.iter().position(|bundles| bundles.language == *language);
-        let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
-        for bundles in order.filter_map(|index| self.languages.get(index)) {
-            for (template, key) in &candidates {
-                let bundle = match template {
-                    Some(name) => bundles.templates.get(*name),
-                    None => Some(&bundles.application),
-                };
-                if let Some(text) = bundle.map(|bundle| bundle.format(key, args)).transpose()?.flatten() {
-                    return Ok(text);
-                }
-            }
-        }
         let tried: Vec<String> = candidates
             .iter()
             .map(|(template, key)| match template {
@@ -337,6 +321,40 @@ impl Texts {
                 tried.join(", ")
             ),
         ))
+    }
+
+    /// The text `key` for the component at `path`, as [`find`](Self::find) looks it up; `None` when there is no such
+    /// text, and an error of kind [`Internal`](crate::ErrorKind::Internal) when `key` is not a key or the text cannot
+    /// be formatted with `args`. The forms (#9) fall back to their default messages with it.
+    pub(crate) fn try_find(
+        &self,
+        language: &Language,
+        scope: &Scope,
+        path: &ComponentPath,
+        key: &str,
+        args: Option<&Args>,
+    ) -> Result<Option<String>> {
+        if !is_key(key) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("`{key}` is not the key of a text: a Fluent identifier, with an attribute after a `.`"),
+            ));
+        }
+        let candidates = scope.candidates(path, key);
+        let requested = self.languages.iter().position(|bundles| bundles.language == *language);
+        let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
+        for bundles in order.filter_map(|index| self.languages.get(index)) {
+            for (template, key) in &candidates {
+                let bundle = match template {
+                    Some(name) => bundles.templates.get(*name),
+                    None => Some(&bundles.application),
+                };
+                if let Some(text) = bundle.map(|bundle| bundle.format(key, args)).transpose()?.flatten() {
+                    return Ok(Some(text));
+                }
+            }
+        }
+        Ok(None)
     }
 }
 

@@ -1,0 +1,496 @@
+//! The fields: [`TextField`], [`TextArea`], [`CheckBox`] and [`DropDownChoice`].
+
+use std::fmt::Display;
+
+use super::{Convert, Field, FormPart, INVALID_CLASS, RESERVED_NAMES, ValidationError, Validator};
+use crate::{Component, Error, ErrorKind, Lens, Markup, Model, RenderContext, Result};
+
+/// Refuses an element other than those named `names`, for `what`, such as "a TextField".
+pub(crate) fn expect_element(markup: &Markup, names: &[&str], what: &str) -> Result<()> {
+    let element = markup.element().filter(|_| markup.has_tag());
+    if element.is_some_and(|element| names.iter().any(|name| element.is(name))) {
+        return Ok(());
+    }
+    let wanted: Vec<String> = names.iter().map(|name| format!("<{name}>")).collect();
+    let found = element.map_or_else(
+        || "no element of its own".to_owned(),
+        |element| format!("<{}>", element.name()),
+    );
+    Err(Error::new(
+        ErrorKind::Internal,
+        format!(
+            "{what} needs {}, but {} has {found}",
+            wanted.join(" or "),
+            markup.location()
+        ),
+    ))
+}
+
+/// The name of the form control of the component being rendered; an error when it is a name of the page's tokens.
+pub(crate) fn control_name(cx: &RenderContext<'_>, markup: &Markup) -> Result<String> {
+    let name = cx.field_name();
+    if RESERVED_NAMES.contains(&name.as_str()) {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the form control at {} would be named `{name}`, the name of one of the page's tokens: give it \
+                 another bails:id",
+                markup.location()
+            ),
+        ));
+    }
+    Ok(name)
+}
+
+/// Marks the next element: `disabled`, `aria-required` and, with an error message, `aria-invalid` and the class.
+fn mark(cx: &mut RenderContext<'_>, required: bool) {
+    if !cx.is_enabled() {
+        cx.set_flag("disabled");
+    }
+    if required {
+        cx.set_attribute("aria-required", "true");
+    }
+    if cx.is_invalid() {
+        cx.set_attribute("aria-invalid", "true");
+        cx.append_attribute("class", INVALID_CLASS, " ");
+    }
+}
+
+/// What a text field and a text area share: their lens, whether they are required, their validators, and whether
+/// they trim their input.
+struct TextInput<L, T> {
+    lens: L,
+    required: bool,
+    validators: Vec<Box<dyn Validator<T>>>,
+    trim: bool,
+}
+
+impl<L, T> TextInput<L, T> {
+    fn new(lens: L, trim: bool) -> Self {
+        Self {
+            lens,
+            required: false,
+            validators: Vec::new(),
+            trim,
+        }
+    }
+
+    /// The text the field shows: the input it was sent when its form refused it, else its value.
+    fn text<S>(&self, state: &S, cx: &RenderContext<'_>) -> String
+    where
+        L: Lens<S, Target = T>,
+        T: Convert,
+    {
+        match cx.input() {
+            Some(input) => input.first().cloned().unwrap_or_default(),
+            None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
+        }
+    }
+
+    fn update<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    where
+        L: Lens<S, Target = T>,
+        T: Convert,
+    {
+        let sent = input.first().map_or("", String::as_str);
+        let text = if self.trim { sent.trim() } else { sent };
+        let value = if text.trim().is_empty() {
+            if self.required {
+                return Err(ValidationError::required());
+            }
+            T::empty().ok_or_else(ValidationError::required)?
+        } else {
+            let value = T::from_input(text)?;
+            for validator in &self.validators {
+                validator.validate(&value)?;
+            }
+            value
+        };
+        self.lens.set(state, value);
+        Ok(())
+    }
+}
+
+/// A text field: an `<input>`, of any type that takes text (`text`, `number`, `date`, `email`), whose value is a `T`
+/// in the state, through a lens, converted as [`Convert`] says.
+///
+/// It sets the element's `name` and `value`, `aria-required="true"` when it is [required](Self::required), and
+/// `disabled` when it is disabled. Its input is trimmed. Empty input is missing when the field is required, and else
+/// the type's [empty value](Convert::empty): the empty text, `None`; the validators check only input that is there.
+///
+/// ```
+/// # use bails::{TextField, form::Range, lens};
+/// # #[derive(Default)] struct Order { quantity: u32, note: Option<String> }
+/// let quantity = TextField::new(lens!(Order => quantity)).required().validator(Range::between(1, 99));
+/// let note = TextField::new(lens!(Order => note));
+/// # fn of<C: bails::Component<Order>>(_: C) {}
+/// # of(quantity);
+/// # of(note);
+/// ```
+pub struct TextField<L, T> {
+    input: TextInput<L, T>,
+}
+
+impl<L, T> TextField<L, T> {
+    /// A text field of the place `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self {
+            input: TextInput::new(lens, true),
+        }
+    }
+
+    /// The same field, which must not be left empty: `required`.
+    pub fn required(mut self) -> Self {
+        self.input.required = true;
+        self
+    }
+
+    /// The same field, which also checks its converted input with `validator`, after those it has. The first that
+    /// fails gives the field's error.
+    pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
+        self.input.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, L, T> Component<S> for TextField<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["input"], "a TextField")?;
+        let name = control_name(cx, markup)?;
+        let text = self.input.text(state, cx);
+        cx.set_attribute("name", &name);
+        cx.set_attribute("value", &text);
+        mark(cx, self.input.required);
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L, T> Field<S> for TextField<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+        self.input.update(input, state)
+    }
+}
+
+/// A text area: a `<textarea>` whose text is a `T` in the state, through a lens, as a [`TextField`]'s is; its input
+/// is not trimmed.
+pub struct TextArea<L, T> {
+    input: TextInput<L, T>,
+}
+
+impl<L, T> TextArea<L, T> {
+    /// A text area of the place `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self {
+            input: TextInput::new(lens, false),
+        }
+    }
+
+    /// The same text area, which must not be left empty, nor hold only spaces.
+    pub fn required(mut self) -> Self {
+        self.input.required = true;
+        self
+    }
+
+    /// The same text area, which also checks its converted input with `validator`.
+    pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
+        self.input.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, L, T> Component<S> for TextArea<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["textarea"], "a TextArea")?;
+        let name = control_name(cx, markup)?;
+        let text = self.input.text(state, cx);
+        cx.set_attribute("name", &name);
+        mark(cx, self.input.required);
+        cx.open_tag(markup);
+        // The browser drops a line break right after the start tag, so a text that starts with one gets another.
+        if text.starts_with('\n') {
+            cx.out().markup("\n");
+        }
+        cx.out().text(&text);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L, T> Field<S> for TextArea<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+        self.input.update(input, state)
+    }
+}
+
+/// A check box: an `<input type="checkbox">` whose state is a `bool` in the state, through a lens.
+///
+/// It sets the element's `name`, and `checked` while it is checked. The browser sends a check box only when it is
+/// checked, with any value; [required](Self::required), it must be checked, as "I accept the terms".
+pub struct CheckBox<L> {
+    lens: L,
+    required: bool,
+}
+
+impl<L> CheckBox<L> {
+    /// A check box of the `bool` `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self { lens, required: false }
+    }
+
+    /// The same check box, which must be checked.
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+}
+
+impl<S, L> Component<S> for CheckBox<L>
+where
+    L: Lens<S, Target = bool>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["input"], "a CheckBox")?;
+        let name = control_name(cx, markup)?;
+        let checked = match cx.input() {
+            Some(input) => !input.is_empty(),
+            None => self.lens.get(state).copied().unwrap_or(false),
+        };
+        cx.set_attribute("name", &name);
+        if checked {
+            cx.set_flag("checked");
+        } else {
+            cx.remove_attribute("checked");
+        }
+        mark(cx, self.required);
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L> Field<S> for CheckBox<L>
+where
+    L: Lens<S, Target = bool>,
+{
+    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+        let checked = !input.is_empty();
+        if self.required && !checked {
+            return Err(ValidationError::required());
+        }
+        self.lens.set(state, checked);
+        Ok(())
+    }
+}
+
+/// How a [`DropDownChoice`] shows its choices: the value each option sends, which tells the choices apart, and the
+/// label it shows.
+///
+/// [`DisplayChoices`] shows a choice as it displays; a pair of functions, the value's and the label's, is a renderer
+/// too: `(|c: &Country| c.code.clone(), |c: &Country| c.name.clone())`. A renderer of its own can look the labels up
+/// as texts, with [`RenderContext::text`].
+pub trait ChoiceRenderer<T>: Send + Sync {
+    /// The value of `choice`'s option, which the browser sends when it is chosen: unique among the choices.
+    fn value(&self, choice: &T) -> String;
+
+    /// The label of `choice`'s option, as the user sees it.
+    fn label(&self, choice: &T, cx: &RenderContext<'_>) -> String;
+}
+
+/// Shows each choice as it displays, as its value and as its label.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisplayChoices;
+
+impl<T: Display> ChoiceRenderer<T> for DisplayChoices {
+    fn value(&self, choice: &T) -> String {
+        choice.to_string()
+    }
+
+    fn label(&self, choice: &T, _cx: &RenderContext<'_>) -> String {
+        choice.to_string()
+    }
+}
+
+impl<T, V, L> ChoiceRenderer<T> for (V, L)
+where
+    V: Fn(&T) -> String + Send + Sync,
+    L: Fn(&T) -> String + Send + Sync,
+{
+    fn value(&self, choice: &T) -> String {
+        (self.0)(choice)
+    }
+
+    fn label(&self, choice: &T, _cx: &RenderContext<'_>) -> String {
+        (self.1)(choice)
+    }
+}
+
+/// A drop-down choice: a `<select>` whose options are the choices a model gives, and whose chosen one is a `T` in the
+/// state, through a lens.
+///
+/// It replaces the element's body with an `<option>` for each choice, the one equal to the state's value (by its
+/// option's value) selected. Input that is none of the choices is the error `not-a-choice`. A choice that may be left
+/// empty is an `Option`, with `None` among the choices as the option of value `""`: required, the field refuses it.
+///
+/// ```
+/// use bails::{DropDownChoice, lens};
+///
+/// #[derive(Clone, PartialEq)]
+/// struct Country {
+///     code: &'static str,
+///     name: &'static str,
+/// }
+///
+/// struct Address {
+///     country: Option<Country>,
+/// }
+///
+/// fn countries(_: &Address) -> Vec<Option<Country>> {
+///     vec![None, Some(Country { code: "PA", name: "Panamá" }), Some(Country { code: "ES", name: "España" })]
+/// }
+///
+/// let country = DropDownChoice::new(lens!(Address => country), countries)
+///     .renderer((
+///         |c: &Option<Country>| c.as_ref().map_or("", |c| c.code).to_owned(),
+///         |c: &Option<Country>| c.as_ref().map_or("Choose one", |c| c.name).to_owned(),
+///     ))
+///     .required();
+/// # fn of<C: bails::Component<Address>>(_: C) {}
+/// # of(country);
+/// ```
+pub struct DropDownChoice<L, M, R = DisplayChoices> {
+    lens: L,
+    choices: M,
+    renderer: R,
+    required: bool,
+}
+
+impl<L, M> DropDownChoice<L, M> {
+    /// A drop-down choice of the place `lens` points at, among the choices `choices` gives, each shown as it
+    /// displays.
+    pub fn new(lens: L, choices: M) -> Self {
+        Self {
+            lens,
+            choices,
+            renderer: DisplayChoices,
+            required: false,
+        }
+    }
+}
+
+impl<L, M, R> DropDownChoice<L, M, R> {
+    /// The same drop-down choice, its choices shown by `renderer`.
+    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2> {
+        DropDownChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer,
+            required: self.required,
+        }
+    }
+
+    /// The same drop-down choice, which refuses the option of value `""`, and no choice at all.
+    pub fn required(mut self) -> Self {
+        self.required = true;
+        self
+    }
+}
+
+impl<S, L, M, R, T> Component<S> for DropDownChoice<L, M, R>
+where
+    L: Lens<S, Target = T>,
+    M: Model<S, Value = Vec<T>>,
+    R: ChoiceRenderer<T>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["select"], "a DropDownChoice")?;
+        let name = control_name(cx, markup)?;
+        let chosen = match cx.input() {
+            Some(input) => input.first().cloned(),
+            None => self.lens.get(state).map(|value| self.renderer.value(value)),
+        };
+        let options: Vec<(String, String)> = self
+            .choices
+            .get(state)
+            .iter()
+            .map(|choice| (self.renderer.value(choice), self.renderer.label(choice, cx)))
+            .collect();
+        cx.set_attribute("name", &name);
+        mark(cx, self.required);
+        cx.open_tag(markup);
+        let out = cx.out();
+        for (value, label) in &options {
+            out.markup("<option");
+            out.attribute("value", value);
+            if chosen.as_ref() == Some(value) {
+                out.markup(" selected");
+            }
+            out.markup(">");
+            out.text(label);
+            out.markup("</option>");
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L, M, R, T> Field<S> for DropDownChoice<L, M, R>
+where
+    L: Lens<S, Target = T>,
+    M: Model<S, Value = Vec<T>>,
+    R: ChoiceRenderer<T>,
+{
+    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+        let Some(sent) = input.first() else {
+            return if self.required {
+                Err(ValidationError::required())
+            } else {
+                Ok(())
+            };
+        };
+        if sent.is_empty() && self.required {
+            return Err(ValidationError::required());
+        }
+        let choice = self
+            .choices
+            .get(state)
+            .into_iter()
+            .find(|choice| self.renderer.value(choice) == *sent)
+            .ok_or_else(|| ValidationError::new("not-a-choice"))?;
+        self.lens.set(state, choice);
+        Ok(())
+    }
+}

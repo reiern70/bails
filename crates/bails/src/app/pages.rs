@@ -1,6 +1,9 @@
 //! What the application does with a page's requests, for each mounted page type: a fresh visit, a version of its
 //! state shown again, an event, and a request for a component's resource (#27). Each loads the page's data for its
 //! state, which lives for the request (#29).
+//!
+//! A version of a page's state is stored with the [`Feedback`] of the event that made it (#9): its messages and the
+//! input a form refused, which the page shows whenever that version renders.
 
 use std::future::ready;
 use std::marker::PhantomData;
@@ -12,6 +15,7 @@ use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param}
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, STATE_FIELD, TOKEN_FIELD, client_url};
+use crate::form::{Feedback, FormPart};
 use crate::resource::STATE_HEADER;
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
@@ -107,8 +111,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 instance: InstanceId::generate(),
                 version: 0,
             };
-            let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
-            render::<P>(app, exchange, &page, &token)
+            let token = app
+                .save(&key, seal::<P>(route, &page.state, &Feedback::new(), app.state_limit)?)
+                .await?;
+            render::<P>(app, exchange, &page, &token, &Feedback::new())
         })
     }
 
@@ -121,9 +127,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
         token: StateToken,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let state = open::<P>(route, &stored.state)?;
+            let (state, feedback) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
-            render::<P>(app, exchange, &page, &token)
+            render::<P>(app, exchange, &page, &token, &feedback)
         })
     }
 
@@ -137,7 +143,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let state = open::<P>(route, &stored.state)?;
+            let (state, _) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
@@ -155,6 +161,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let redirect = cx.take_redirect();
             let requested = cx.take_requested().filter(|_| exchange.ajax);
             let language = cx.language().clone();
+            let rejected = cx.is_rejected();
+            let feedback = cx.take_feedback();
             drop(cx);
             drop(root);
 
@@ -165,12 +173,18 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // renders anew, with the new tokens, as after a change of the language.
             let anew = exchange.session.lock().moved() || language != exchange.language;
             let wanted = requested.filter(|_| !anew).map(Wanted::read).transpose()?.flatten();
+            if rejected {
+                // A form refused its input after writing some of it: the state goes back to the stored one.
+                page.state = open::<P>(route, &stored.state)?.0;
+            }
             let key = StateKey {
                 session: exchange.session_id(),
                 instance: stored.key.instance,
                 version: stored.key.version.wrapping_add(1),
             };
-            let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
+            let token = app
+                .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
+                .await?;
             let url = with_param(&exchange.base, STATE_PARAM, token.as_str());
             let Some(wanted) = wanted else {
                 return app.redirect(exchange, &url);
@@ -188,6 +202,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 routes: &app.routes,
                 texts: &app.texts,
                 language: &exchange.language,
+                feedback: &feedback,
             };
             let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
             Ok(json_response(&AjaxResponse {
@@ -210,7 +225,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
         body: Bytes,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let state = open::<P>(route, &stored.state)?;
+            // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
+            let (state, feedback) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
@@ -244,7 +260,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     instance: stored.key.instance,
                     version: stored.key.version.wrapping_add(1),
                 };
-                let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
+                let token = app
+                    .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
+                    .await?;
                 let token = HeaderValue::from_str(token.as_str())
                     .map_err(|error| Error::internal("a state token cannot be a header's value", error))?;
                 response.headers_mut().insert(STATE_HEADER, token);
@@ -263,6 +281,9 @@ async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Load
 /// Walks from `component` down the `rest` of the path and sends the event to the component at its end. Every
 /// component on the way, and the target, must be visible and enabled. On the way it notes the templates the target
 /// sits in, for its texts.
+///
+/// A `submit` to a form is processed by Bails, which needs the form's markup to walk its fields (#9); when the form
+/// takes the input, the event goes on to the form's `on_event`, for its Ajax behavior (#10).
 fn dispatch<'a, S: Send + Sync>(
     component: &'a dyn Component<S>,
     markup: &'a Markup,
@@ -280,7 +301,19 @@ fn dispatch<'a, S: Send + Sync>(
         return Box::pin(ready(Err(error)));
     }
     match rest.split_first() {
-        None => component.on_event(event, state, cx),
+        None => match component.form_part() {
+            Some(FormPart::Form(form)) if event.name() == "submit" => {
+                if let Err(error) = crate::form::submit(component, markup, form, event, state, cx) {
+                    return Box::pin(ready(Err(error)));
+                }
+                if cx.is_rejected() {
+                    return Box::pin(ready(Ok(())));
+                }
+                // The form took the input: its Ajax behavior for `submit`, if it has one, answers next (#10).
+                component.on_event(event, state, cx)
+            }
+            _ => component.on_event(event, state, cx),
+        },
         Some((id, rest)) => match component.child(markup, state, id) {
             Some(child) => {
                 cx.scope_mut().down(markup, child.markup());
@@ -332,14 +365,14 @@ fn dispatch_resource<'a, S: Send + Sync>(
 }
 
 /// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
-/// state to another. Its data is not.
-fn seal<P: DataPage>(route: &Route, page: &Loaded<P::State, P::Data>, limit: usize) -> Result<Bytes> {
-    crate::state::encode(&(route.pattern(), &page.state), limit)
+/// state to another, then the feedback of the event that made it (#9). Its data is not.
+fn seal<P: DataPage>(route: &Route, state: &P::State, feedback: &Feedback, limit: usize) -> Result<Bytes> {
+    crate::state::encode(&(route.pattern(), state, feedback), limit)
 }
 
-/// The state that [`seal`] stored; an error of kind [`Expired`](ErrorKind::Expired) when it belongs to another page
-/// or no longer fits the page's state.
-fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<P::State> {
+/// The state and the feedback that [`seal`] stored; an error of kind [`Expired`](ErrorKind::Expired) when they belong
+/// to another page or no longer fit the page's state.
+fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback)> {
     let other = || {
         Error::new(
             ErrorKind::Expired,
@@ -380,6 +413,7 @@ fn render<P: DataPage>(
     exchange: &Exchange,
     page: &Loaded<P::State, P::Data>,
     token: &StateToken,
+    feedback: &Feedback,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
     let urls = PageUrls {
@@ -388,7 +422,8 @@ fn render<P: DataPage>(
     };
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_texts(&app.texts, exchange.language.clone())
-        .with_routes(&app.routes);
+        .with_routes(&app.routes)
+        .with_feedback(feedback);
     root.render(Markup::empty(), page, &mut cx)?;
     let request_token = security::request_token(&app.secret, &exchange.session_id());
     let html = with_meta(cx.finish(), token.as_str(), &request_token);

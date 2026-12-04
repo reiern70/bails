@@ -5,6 +5,7 @@ use http::request::Parts;
 use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
+use crate::form::{Feedback, Level, Message};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, SessionData, SessionGuard, Texts};
@@ -14,6 +15,7 @@ use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, SessionDa
 pub struct Event {
     name: String,
     params: Params,
+    form: Params,
 }
 
 impl Event {
@@ -22,7 +24,14 @@ impl Event {
         Self {
             name: name.into(),
             params,
+            form: Params::new(),
         }
+    }
+
+    /// The same event, with `form`, the fields of the request's form body (#9): what [`form`](Self::form) gives.
+    pub fn with_form(mut self, form: Params) -> Self {
+        self.form = form;
+        self
     }
 
     /// The event's name: `click`, `submit`, `change`.
@@ -33,6 +42,12 @@ impl Event {
     /// The request's parameters: its query's and its form body's.
     pub fn params(&self) -> &Params {
         &self.params
+    }
+
+    /// The fields of the request's form body alone, without its query (#9): what a form's fields read, so a page's
+    /// own query parameter, `/search?q=shoes`, is not taken for the field `q`.
+    pub fn form(&self) -> &Params {
+        &self.form
     }
 }
 
@@ -89,7 +104,8 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
     }
 }
 
-/// What an event handler can do besides changing the state.
+/// What an event handler can do besides changing the state: look texts up, add feedback messages, send the browser to
+/// another page, and, with Ajax, choose what to update.
 ///
 /// # Ajax
 ///
@@ -104,7 +120,10 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// Without JavaScript the same handler runs, and the browser loads the page's new version: links and forms work
 /// either way.
 ///
-/// Later issues add what they need, each through a pull request of its own: feedback messages (#9).
+/// # Feedback
+///
+/// A handler adds messages for the page to show next, [`success`](Self::success) and its kin; a form's submit adds the
+/// error messages of the input it refuses (#9).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
@@ -121,6 +140,10 @@ pub struct EventContext<'r> {
     updates: Vec<String>,
     focus: Option<String>,
     calls: Vec<Call>,
+    /// The messages added and, after a refused submit, the input the form's fields keep (#9).
+    feedback: Feedback,
+    /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
+    rejected: bool,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -154,10 +177,12 @@ impl<'r> EventContext<'r> {
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),
+            feedback: Feedback::new(),
+            rejected: false,
         }
     }
 
-    /// The path of the component the event was sent to.
+    /// The path of the component the event was sent to; while a form's button runs its handler, the button's (#9).
     pub fn path(&self) -> &ComponentPath {
         &self.path
     }
@@ -230,6 +255,45 @@ impl<'r> EventContext<'r> {
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
         self.texts
             .find(&self.language, &self.scope, &self.path, key, Some(args))
+    }
+
+    /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
+    pub fn message(&mut self, level: Level, text: impl Into<String>) {
+        let path = self.path.clone();
+        self.message_for(path, level, text);
+    }
+
+    /// Adds a message of `level` for the component at `path`, which the page shows next, in its
+    /// [`FeedbackPanel`](crate::form::FeedbackPanel)s (#9): the page that renders after this event, and that version
+    /// of the page when it is shown again. The messages do not go with [`redirect`](Self::redirect) to another page.
+    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<String>) {
+        self.feedback.push(Message::new(path, level, text));
+    }
+
+    /// Adds an information message for the component the event was sent to: [`message`](Self::message) with
+    /// [`Level::Info`].
+    pub fn info(&mut self, text: impl Into<String>) {
+        self.message(Level::Info, text);
+    }
+
+    /// Adds a message of success, such as "Saved.", for the component the event was sent to.
+    pub fn success(&mut self, text: impl Into<String>) {
+        self.message(Level::Success, text);
+    }
+
+    /// Adds a warning for the component the event was sent to.
+    pub fn warning(&mut self, text: impl Into<String>) {
+        self.message(Level::Warning, text);
+    }
+
+    /// Adds an error message for the component the event was sent to.
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.message(Level::Error, text);
+    }
+
+    /// The messages added so far while handling the event, in order.
+    pub fn messages(&self) -> &[Message] {
+        self.feedback.messages()
     }
 
     /// Whether the event came by Ajax, so the answer can update components instead of the whole page (#10).
@@ -315,6 +379,48 @@ impl<'r> EventContext<'r> {
     /// The templates the component sits in, which the dispatch finds on its way down.
     pub(crate) fn scope_mut(&mut self) -> &mut Scope {
         &mut self.scope
+    }
+
+    /// The templates the component sits in.
+    pub(crate) fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
+    /// Acts for the component at `path`, which sits in the templates of `scope`, such as a form's field or button
+    /// (#9); gives back what the context acted for before, for [`leave`](Self::leave).
+    pub(crate) fn enter(&mut self, path: ComponentPath, scope: Scope) -> (ComponentPath, Scope) {
+        (
+            std::mem::replace(&mut self.path, path),
+            std::mem::replace(&mut self.scope, scope),
+        )
+    }
+
+    /// Acts again for the component [`enter`](Self::enter) gave back.
+    pub(crate) fn leave(&mut self, (path, scope): (ComponentPath, Scope)) {
+        self.path = path;
+        self.scope = scope;
+    }
+
+    /// The text `key` with `args` for the component the context acts for; `None` when there is none (#9).
+    pub(crate) fn find_text(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
+        self.texts.try_find(&self.language, &self.scope, &self.path, key, args)
+    }
+
+    /// A form refused its input: the state goes back to what it was before the event, and the form's fields keep
+    /// `input`, the values they were sent, by their paths (#9).
+    pub(crate) fn reject(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
+        self.rejected = true;
+        self.feedback.set_input(input);
+    }
+
+    /// Whether a form refused its input, so the state must go back to what it was before the event.
+    pub(crate) fn is_rejected(&self) -> bool {
+        self.rejected
+    }
+
+    /// The messages added and the input kept, which the page shows next.
+    pub(crate) fn take_feedback(&mut self) -> Feedback {
+        std::mem::take(&mut self.feedback)
     }
 
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
