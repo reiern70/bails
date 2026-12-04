@@ -4,8 +4,9 @@
 //! # URLs
 //!
 //! A page is mounted at a path such as `/customers/{id}`; its `{…}` segments and its query are its typed
-//! [`Params`](Page::Params). A fresh visit to that URL, the page's bookmarkable URL, makes a new instance of the page
-//! with [`Page::init`], stores its state and renders it.
+//! [`Params`](crate::Page::Params). A fresh visit to that URL, the page's bookmarkable URL, makes a new instance of
+//! the page with [`Page::init`](crate::Page::init), stores its state and renders it. A [`DataPage`] loads its data for
+//! each request, after the state is there, and never stores it (#29).
 //!
 //! The query parameters `s` and `e` are Bails' own, so a page's parameters cannot be named so:
 //!
@@ -43,8 +44,8 @@ use routes::{EVENT_PARAM, Route, Routes, STATE_PARAM};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::{
-    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, Error, ErrorKind, Event, Language, MemoryStore, Mode, Page,
-    Params, Result, SessionId, StateKey, StateStore, StateToken, StoredState, Texts,
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language, MemoryStore,
+    Mode, Params, Result, SessionId, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 
 /// A Bails application: its pages, its state store and its mode, served as a `tower::Service`.
@@ -73,7 +74,7 @@ impl App {
     /// [`EventContext::redirect`](crate::EventContext::redirect).
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted or `params` do not fit its path.
-    pub fn url_of<P: Page>(&self, params: &P::Params) -> Result<String> {
+    pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
         self.inner.routes.url_of::<P>(params)
     }
 
@@ -82,8 +83,8 @@ impl App {
     /// tester (#8) reads the current page's parameters with it.
     ///
     /// An error of kind [`NotFound`](ErrorKind::NotFound) when a request for `url` would not go to `P`, and of kind
-    /// [`BadRequest`](ErrorKind::BadRequest) when its parameters do not fit [`P::Params`](Page::Params).
-    pub fn params_of<P: Page>(&self, url: &str) -> Result<P::Params> {
+    /// [`BadRequest`](ErrorKind::BadRequest) when its parameters do not fit [`P::Params`](DataPage::Params).
+    pub fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
         self.inner.routes.params_of::<P>(url)
     }
 }
@@ -138,8 +139,9 @@ impl fmt::Debug for AppBuilder {
 }
 
 impl AppBuilder {
-    /// Mounts page `P` at `path`, such as `/customers/{id}`; the `{…}` segments and the query become
-    /// [`P::Params`](Page::Params). A literal segment wins over a `{…}` one: `/customers/new` over `/customers/{id}`.
+    /// Mounts page `P` at `path`, such as `/customers/{id}`: a [`Page`](crate::Page), or a [`DataPage`]. The `{…}`
+    /// segments and the query become [`P::Params`](DataPage::Params). A literal segment wins over a `{…}` one:
+    /// `/customers/new` over `/customers/{id}`.
     ///
     /// # Panics
     ///
@@ -147,7 +149,7 @@ impl AppBuilder {
     /// parameter once, but not `s` or `e`), when it is under `/_bails/`, where Bails serves its own resources, when
     /// another page is mounted at the same path, or when `P` is mounted already: mistakes of the code, found at
     /// startup.
-    pub fn mount<P: Page>(mut self, path: &str) -> Self {
+    pub fn mount<P: DataPage>(mut self, path: &str) -> Self {
         self.routes.mount::<P>(path, Box::new(PageType::<P>::new()));
         self
     }

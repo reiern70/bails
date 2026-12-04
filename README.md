@@ -58,9 +58,10 @@ components (labels, containers, links, lists, panels, visibility and attribute b
 page state (`lens!(Order => lines[key].quantity)`), the page state and its stores (in memory, or sealed into the page),
 the application as a `tower` service: pages mounted at URLs with typed parameters, events by `POST` with
 post/redirect/get, expired pages and error pages, which `bails-axum` mounts in an Axum router behind tower middleware,
-and the headless tester (`bails-test`), which drives the application in memory as a browser does and asserts what the
-page shows by component path. The rest of the interfaces are `todo!()` until their issues fill them in. The Ajax
-protocol between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
+pages with data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`), and the
+headless tester (`bails-test`), which drives the application in memory as a browser does and asserts what the page
+shows by component path. The rest of the interfaces are `todo!()` until their issues fill them in. The Ajax protocol
+between the browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
@@ -75,8 +76,8 @@ The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
 parallel, in [#19](https://github.com/reiern70/bails/issues/19). Each issue has its branch, `issue-<number>-<topic>`.
 The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
-`Page`, the application's service and the Ajax protocol) change only through a pull request of their own, merged before
-the lanes that need the change go on.
+`Page` and `DataPage`, the application's service and the Ajax protocol) change only through a pull request of their
+own, merged before the lanes that need the change go on.
 
 ## License
 

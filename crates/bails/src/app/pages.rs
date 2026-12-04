@@ -1,5 +1,5 @@
 //! What the application does with a page's requests, for each mounted page type: a fresh visit, a version of its
-//! state shown again, and an event.
+//! state shown again, and an event. Each loads the page's data for its state, which lives for the request (#29).
 
 use std::future::ready;
 use std::marker::PhantomData;
@@ -11,14 +11,14 @@ use super::routes::{EVENT_PARAM, Route, STATE_PARAM, with_param};
 use super::{Exchange, Inner, html_response, security};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::{
-    Body, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
-    InstanceId, Markup, Page, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
+    Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls, HtmlWriter,
+    InstanceId, Loaded, Markup, PageContext, RenderContext, Result, StateKey, StateToken, StoredState,
 };
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
 pub(crate) trait PageHandler: Send + Sync {
-    /// A fresh visit to the page's URL: its state from its parameters, stored as version 0 of a new instance, and
-    /// rendered.
+    /// A fresh visit to the page's URL: its state from its parameters, its data loaded, the state stored as version 0
+    /// of a new instance, and the page rendered.
     fn fresh<'a>(
         &'a self,
         app: &'a Inner,
@@ -28,7 +28,7 @@ pub(crate) trait PageHandler: Send + Sync {
         query: &'a [(String, String)],
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
-    /// A stored version of the page's state, rendered again: a reload, or the back button.
+    /// A stored version of the page's state, rendered again with its data loaded anew: a reload, or the back button.
     fn show<'a>(
         &'a self,
         app: &'a Inner,
@@ -38,8 +38,10 @@ pub(crate) trait PageHandler: Send + Sync {
         token: StateToken,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
-    /// An event for the component at `target`: its handler changes the state, which is stored as the next version,
-    /// and the browser goes to the new version's URL, or to where the handler sent it.
+    /// An event for the component at `target`: its data is loaded, its handler reads it and changes the state, which
+    /// is stored as the next version, and the browser goes to the new version's URL, or to where the handler sent it.
+    /// The data is dropped: the request that shows the new version loads it again for the changed state. An Ajax
+    /// answer (#10) loads it again here, before it renders.
     fn event<'a>(
         &'a self,
         app: &'a Inner,
@@ -60,7 +62,7 @@ impl<P> PageType<P> {
     }
 }
 
-impl<P: Page> PageHandler for PageType<P> {
+impl<P: DataPage> PageHandler for PageType<P> {
     fn fresh<'a>(
         &'a self,
         app: &'a Inner,
@@ -71,14 +73,16 @@ impl<P: Page> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let params = route.params::<P::Params>(path, query)?;
-            let state = P::init(params, &PageContext::new(&exchange.parts)).await?;
+            let cx = PageContext::new(&exchange.parts);
+            let state = P::init(params, &cx).await?;
+            let page = load::<P>(state, &cx).await?;
             let key = StateKey {
                 session: exchange.session.clone(),
                 instance: InstanceId::generate(),
                 version: 0,
             };
-            let token = app.save(&key, seal::<P>(route, &state, app.state_limit)?).await?;
-            render::<P>(app, exchange, &state, &token)
+            let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
+            render::<P>(app, exchange, &page, &token)
         })
     }
 
@@ -90,8 +94,11 @@ impl<P: Page> PageHandler for PageType<P> {
         stored: StoredState,
         token: StateToken,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
-        let shown = open::<P>(route, &stored.state).and_then(|state| render::<P>(app, exchange, &state, &token));
-        Box::pin(ready(shown))
+        Box::pin(async move {
+            let state = open::<P>(route, &stored.state)?;
+            let page = load::<P>(state, &PageContext::new(&exchange.parts)).await?;
+            render::<P>(app, exchange, &page, &token)
+        })
     }
 
     fn event<'a>(
@@ -104,8 +111,9 @@ impl<P: Page> PageHandler for PageType<P> {
         event: Event,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let mut state = open::<P>(route, &stored.state)?;
-            let root = P::build(&state);
+            let state = open::<P>(route, &stored.state)?;
+            let mut page = load::<P>(state, &PageContext::new(&exchange.parts)).await?;
+            let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
             let mut cx = EventContext::new(
                 &exchange.parts,
@@ -121,7 +129,7 @@ impl<P: Page> PageHandler for PageType<P> {
                 &target,
                 &segments,
                 &event,
-                &mut state,
+                &mut page,
                 &mut cx,
             )
             .await?;
@@ -137,10 +145,16 @@ impl<P: Page> PageHandler for PageType<P> {
                 instance: stored.key.instance,
                 version: stored.key.version.wrapping_add(1),
             };
-            let token = app.save(&key, seal::<P>(route, &state, app.state_limit)?).await?;
+            let token = app.save(&key, seal::<P>(route, &page, app.state_limit)?).await?;
             app.redirect(exchange, &with_param(&exchange.base, STATE_PARAM, token.as_str()))
         })
     }
+}
+
+/// The page's data for `state`, loaded for this request, with the state.
+async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Loaded<P::State, P::Data>> {
+    let data = P::load(&state, cx).await?;
+    Ok(Loaded::new(state, data))
 }
 
 /// Walks from `component` down the `rest` of the path and sends the event to the component at its end. Every
@@ -178,14 +192,14 @@ fn dispatch<'a, S: Send + Sync>(
 }
 
 /// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
-/// state to another.
-fn seal<P: Page>(route: &Route, state: &P::State, limit: usize) -> Result<Bytes> {
-    crate::state::encode(&(route.pattern(), state), limit)
+/// state to another. Its data is not.
+fn seal<P: DataPage>(route: &Route, page: &Loaded<P::State, P::Data>, limit: usize) -> Result<Bytes> {
+    crate::state::encode(&(route.pattern(), &page.state), limit)
 }
 
 /// The state that [`seal`] stored; an error of kind [`Expired`](ErrorKind::Expired) when it belongs to another page
 /// or no longer fits the page's state.
-fn open<P: Page>(route: &Route, bytes: &[u8]) -> Result<P::State> {
+fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<P::State> {
     let other = || {
         Error::new(
             ErrorKind::Expired,
@@ -211,12 +225,17 @@ impl EventUrls for PageUrls<'_> {
     }
 }
 
-fn render<P: Page>(app: &Inner, exchange: &Exchange, state: &P::State, token: &StateToken) -> Result<Response<Body>> {
-    let root = P::build(state);
+fn render<P: DataPage>(
+    app: &Inner,
+    exchange: &Exchange,
+    page: &Loaded<P::State, P::Data>,
+    token: &StateToken,
+) -> Result<Response<Body>> {
+    let root = P::build(page);
     let urls = PageUrls { base: &exchange.base };
     let mut cx =
         RenderContext::new(ComponentPath::root(), app.mode, &urls).with_texts(&app.texts, exchange.language.clone());
-    root.render(Markup::empty(), state, &mut cx)?;
+    root.render(Markup::empty(), page, &mut cx)?;
     let request_token = security::request_token(&app.secret, &exchange.session);
     let html = with_meta(cx.finish(), token.as_str(), &request_token);
     Ok(html_response(StatusCode::OK, html))
