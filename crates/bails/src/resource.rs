@@ -13,6 +13,9 @@
 //!
 //! A resource makes no session: it reads the one the request brings, if any ([`ResourceContext::session`]).
 //!
+//! A component answers requests at its page's URL in the same way, reading the page's state:
+//! [`Component::on_resource`](crate::Component::on_resource) gives an [`Answer`] too, with a [`ResourceContext`] (#27).
+//!
 //! # Caching
 //!
 //! An answer with an [entity tag](Answer::etag) or a [time of last change](Answer::last_modified) is answered with
@@ -75,7 +78,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::app::routes::Routes;
-use crate::{Body, DataPage, Error, ErrorKind, Language, Result, SessionId};
+use crate::text::Scope;
+use crate::{Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, Result, SessionId, Texts};
 
 /// The request header that brings the session's request token to a resource, for the requests that change things:
 /// `Bails-Token: <request token>`, the content of the page's `<meta name="bails-token">`.
@@ -135,13 +139,19 @@ pub enum Callers {
     Anyone,
 }
 
-/// What a [`Resource`] can see of the request it answers.
+/// What a [`Resource`], or a component's resource ([`Component::on_resource`](crate::Component::on_resource), #27),
+/// can see of the request it answers.
 pub struct ResourceContext<'r> {
     parts: &'r Parts,
     session: Option<&'r SessionId>,
     body: &'r Bytes,
     language: &'r Language,
     routes: &'r Routes,
+    texts: &'r Texts,
+    /// The component whose resource is asked for; the root for a mounted resource.
+    path: ComponentPath,
+    /// The templates the component sits in, found on the way down to it.
+    scope: Scope,
 }
 
 impl<'r> ResourceContext<'r> {
@@ -151,6 +161,7 @@ impl<'r> ResourceContext<'r> {
         body: &'r Bytes,
         language: &'r Language,
         routes: &'r Routes,
+        texts: &'r Texts,
     ) -> Self {
         Self {
             parts,
@@ -158,7 +169,28 @@ impl<'r> ResourceContext<'r> {
             body,
             language,
             routes,
+            texts,
+            path: ComponentPath::root(),
+            scope: Scope::default(),
         }
+    }
+
+    /// The path of the component whose resource is asked for (#27); the root for a mounted [`Resource`].
+    pub fn path(&self) -> &ComponentPath {
+        &self.path
+    }
+
+    /// The text `key` in the request's language (#11): for a component's resource, the component's, as
+    /// [`RenderContext::text`](crate::RenderContext::text) finds it; for a mounted [`Resource`], the application's.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
+    pub fn text(&self, key: &str) -> Result<String> {
+        self.texts.find(self.language, &self.scope, &self.path, key, None)
+    }
+
+    /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
+    pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
+        self.texts.find(self.language, &self.scope, &self.path, key, Some(args))
     }
 
     /// The request's method: `GET`, or one of [`Resource::METHODS`].

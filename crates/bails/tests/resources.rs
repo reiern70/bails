@@ -6,8 +6,8 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::{
-    Answer, App, Callers, Component, ComponentPath, Error, ErrorKind, Label, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Resource, ResourceContext, Result, template,
+    Answer, App, Args, Callers, Component, ComponentPath, Error, ErrorKind, Label, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Resource, ResourceContext, Result, Texts, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -153,6 +153,19 @@ impl Resource for Whoami {
             Some(_) => "a session",
             None => "no session",
         }))
+    }
+}
+
+/// A greeting in the request's language, from the application's texts.
+struct Greeting;
+
+impl Resource for Greeting {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        assert!(cx.path().is_root(), "a mounted resource is no component's");
+        let text = cx.text_with("greeting", &Args::new().with("name", "Ana"))?;
+        Ok(Answer::text(format!("{text} ({})", cx.language())))
     }
 }
 
@@ -382,6 +395,25 @@ async fn pages_and_handlers_write_the_urls_of_resources() {
 
     tester.click("share").await;
     tester.assert_text("shared", "/reports/2025?name=Ventas+2025.csv");
+}
+
+#[tokio::test]
+async fn a_resource_answers_in_the_requests_language() {
+    let texts = Texts::builder()
+        .add("en", "greeting = Hello, { $name }!")
+        .add("es", "greeting = ¡Hola, { $name }!")
+        .default_language("en")
+        .build()
+        .unwrap();
+    let app = App::builder()
+        .mount_resource::<Greeting>("/greeting")
+        .texts(texts)
+        .build();
+    let mut tester = Tester::new(app);
+
+    assert_eq!(tester.fetch::<Greeting>(()).await.text(), "Hello, Ana! (en)");
+    tester.set_header(http::header::ACCEPT_LANGUAGE, "es-PA, es;q=0.9");
+    assert_eq!(tester.fetch::<Greeting>(()).await.text(), "¡Hola, Ana! (es)");
 }
 
 #[tokio::test]

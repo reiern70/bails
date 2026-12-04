@@ -22,8 +22,8 @@ pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
 use crate::{
-    Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Resource,
-    Result, Texts,
+    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Params,
+    Resource, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -94,6 +94,28 @@ pub trait Component<S>: Send + Sync {
         let _ = (state, cx);
         Box::pin(ready(Err(no_such_event(event))))
     }
+
+    /// Answers a request for this component's resource `name` (#27): a data table's rows, an auto-complete's choices,
+    /// an infinite list's next items, an upload, an export's download. It comes to the URL that
+    /// [`RenderContext::resource_url`] writes, the page's URL with the version of its state and the component's path:
+    /// `/customers/42?s=7f3a.4&r=orders.rows`. `params` are the request's: its query's, then its form body's. It gives
+    /// the same answers as a mounted [`Resource`]: bytes, JSON, a download.
+    ///
+    /// By `GET` it reads the state and changes nothing: what it changes is not kept. By `POST`, as an upload, it may
+    /// change the state, which is stored as the page's next version. The caller has checked that the component and
+    /// its ancestors are visible and enabled, that the request brings the page's session, and, for a `POST`, that it
+    /// comes from the page's own site with the session's request token. The default answers that the component has no
+    /// such resource; [`ComponentExt::with_resource`](crate::ComponentExt::with_resource) adds one to any component.
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        let _ = (params, state, cx);
+        Box::pin(ready(Err(no_such_resource(name))))
+    }
 }
 
 pub(crate) fn no_such_event(event: &Event) -> Error {
@@ -101,6 +123,10 @@ pub(crate) fn no_such_event(event: &Event) -> Error {
         ErrorKind::NotFound,
         format!("the component takes no `{}` events", event.name()),
     )
+}
+
+pub(crate) fn no_such_resource(name: &str) -> Error {
+    Error::new(ErrorKind::NotFound, format!("the component has no resource `{name}`"))
 }
 
 /// The components that fill the nested `bails:id`s of an element, found by id.
@@ -244,6 +270,12 @@ impl<'a, S> Child<'a, S> {
 pub trait EventUrls: Send + Sync {
     /// The URL that sends `event` (`click`, `submit`, `change`) to the component at `path`.
     fn event_url(&self, path: &ComponentPath, event: &str) -> String;
+
+    /// The URL of the resource `name` of the component at `path` (#27): in a page, its URL with the version of its
+    /// state and `r=<path>.<name>`. By default `?r=<path>.<name>`, which tests of components can read.
+    fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
+        format!("?r={path}.{name}")
+    }
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
@@ -388,6 +420,13 @@ impl<'r> RenderContext<'r> {
     /// The URL that sends `event` to the component being rendered.
     pub fn event_url(&self, event: &str) -> String {
         self.urls.event_url(&self.path, event)
+    }
+
+    /// The URL of the resource `name` of the component being rendered (#27), which [`Component::on_resource`]
+    /// answers, for the component to write into its markup: `data-rows-url`. It reads the version of the page's state
+    /// that is being rendered.
+    pub fn resource_url(&self, name: &str) -> String {
+        self.urls.resource_url(&self.path, name)
     }
 
     /// The URL of resource `R` with `params` (#26), for the component to write into its markup:

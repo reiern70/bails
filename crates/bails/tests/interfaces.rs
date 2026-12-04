@@ -1,6 +1,6 @@
 //! Checks that the shared interfaces fit together, by compiling a small counter page against them by hand: what the
 //! template macro (#2), the components (#3) and the lenses (#4) will later write for us, with a text in the page's
-//! language (#11).
+//! language (#11) and a resource of a component (#27).
 //!
 //! Nothing here runs a stub: compiling it is the test. Once the stubs are filled in, #12's examples take its place.
 
@@ -8,9 +8,9 @@ use std::convert::Infallible;
 use std::time::Duration;
 
 use bails::{
-    App, Args, Body, BoxFuture, Child, Component, ComponentPath, Constant, Event, EventContext, Language, Lens, Markup,
-    Mode, Model, Page, PageContext, RenderContext, Result, SessionId, StateKey, StateStore, StateToken, StoredState,
-    Texts,
+    Answer, App, Args, Body, BoxFuture, Child, Component, ComponentExt, ComponentPath, Constant, Event, EventContext,
+    Language, Lens, Markup, Mode, Model, Page, PageContext, Params, RenderContext, ResourceContext, Result, SessionId,
+    StateKey, StateStore, StateToken, StoredState, Texts,
 };
 use bytes::Bytes;
 use http::{Request, Response};
@@ -51,19 +51,41 @@ impl<M: Model<Counter, Value = u32>> Component<Counter> for CountLabel<M> {
     }
 }
 
-/// A link that adds one by Ajax and updates the label; its title is a text, `{ $count }` in Fluent.
+/// A link that adds one by Ajax and updates the label; its title is a text, `{ $count }` in Fluent. It answers the
+/// count as JSON at a URL of its own, `?s=…&r=increment.count`, and adds the number a form posts there.
 struct Increment;
 
 impl Component<Counter> for Increment {
     fn render(&self, _markup: &Markup, state: &Counter, cx: &mut RenderContext<'_>) -> Result<()> {
         let url = cx.event_url("click");
+        let count_url = cx.resource_url("count");
         let title = cx.text_with("increment-title", &Args::new().with("count", state.count))?;
         let _: &Language = cx.language();
         cx.out().markup("<a href=\"#\"");
         cx.out().attribute("data-bails-on-click", &url);
+        cx.out().attribute("data-count-url", &count_url);
         cx.out().attribute("title", &title);
         cx.out().markup(">More</a>");
         Ok(())
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut Counter,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        Box::pin(async move {
+            let _: &ComponentPath = cx.path();
+            if cx.method() == http::Method::POST {
+                state.count += params.get("add").and_then(|add| add.parse().ok()).unwrap_or(0);
+            }
+            match name {
+                "count" => Answer::json(&state.count),
+                _ => Err(bails::Error::new(bails::ErrorKind::NotFound, "no such resource")),
+            }
+        })
     }
 
     fn on_event<'a>(
@@ -137,6 +159,13 @@ impl Page for CounterPage {
     }
 }
 
+/// A label with a resource added by `ComponentExt`, which answers a text in the request's language.
+fn label_with_resource() -> impl Component<Counter> {
+    CountLabel { model: Constant(1) }.with_resource("title", |_params, _state: &mut Counter, cx| {
+        Ok(Answer::text(cx.text("title")?))
+    })
+}
+
 /// A store that keeps nothing.
 struct Forgetful;
 
@@ -180,4 +209,5 @@ fn the_interfaces_fit_together() {
     is_a_tower_service::<App>();
     let _: fn() -> App = app;
     let _: fn() -> CountLabel<Constant<u32>> = constant_label;
+    let _ = label_with_resource;
 }

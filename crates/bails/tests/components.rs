@@ -389,3 +389,27 @@ fn panels_nest_inside_panels() {
         Some(r#"<span id="bails-people:1:address:where:street">Calle 50</span>"#)
     );
 }
+
+#[test]
+fn a_component_writes_the_url_of_its_resource() {
+    struct Rows;
+
+    impl Component<Shop> for Rows {
+        fn render(
+            &self,
+            _markup: &bails::Markup,
+            _state: &Shop,
+            cx: &mut bails::RenderContext<'_>,
+        ) -> bails::Result<()> {
+            let url = cx.resource_url("rows");
+            cx.out().attribute("data-rows-url", &url);
+            Ok(())
+        }
+    }
+
+    let path = bails::ComponentPath::parse("orders").unwrap();
+    let mut cx = bails::RenderContext::new(path, Mode::Production, &common::Urls);
+    Rows.render(bails::Markup::empty(), &Shop::default(), &mut cx).unwrap();
+
+    assert_eq!(cx.finish(), " data-rows-url=\"?r=orders.rows\"");
+}

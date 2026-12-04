@@ -20,7 +20,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    BoxFuture, Child, Component, Event, EventContext, Lens, Markup, Model, RenderContext, Result, WithChildren,
+    Answer, BoxFuture, Child, Component, Event, EventContext, Lens, Markup, Model, Params, RenderContext,
+    ResourceContext, Result, WithChildren,
 };
 
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
@@ -280,6 +281,16 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     ) -> BoxFuture<'a, Result<()>> {
         self.0.on_event(event, &mut page.state, cx)
     }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        page: &'a mut Loaded<S, D>,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.0.on_resource(name, params, &mut page.state, cx)
+    }
 }
 
 /// A child, held as a component of its own, so [`InState`] can wrap it.
@@ -322,6 +333,16 @@ impl<S> Component<S> for Held<'_, S> {
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         self.0.component().on_event(event, state, cx)
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.0.component().on_resource(name, params, state, cx)
     }
 }
 
