@@ -80,3 +80,14 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+
+  browser:
+    name: The JavaScript client in a browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # The runner's own Chrome, which the tests find on the PATH.
+      - run: google-chrome --version
+      - run: cargo test -p bails-browser-tests --locked -- --ignored

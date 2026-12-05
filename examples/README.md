@@ -23,3 +23,6 @@ Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `B
 ```sh
 cargo test -p counter -p guestbook
 ```
+
+The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
+Chromium.

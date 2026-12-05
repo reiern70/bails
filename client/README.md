@@ -7,7 +7,8 @@ that keeps the focus, the caret and typed input, the focus, and calls of the fun
 the tests' answers.
 
 - `src/`: the client in TypeScript, without dependencies. `main.ts` makes it `window.Bails`.
-- `test/`: its tests, with Vitest in jsdom.
+- `test/`: its tests, with Vitest in jsdom. Its tests in a real Chrome or Chromium, against Bails pages and the
+  fixtures, are in [`crates/bails-browser-tests`](../crates/bails-browser-tests/) (#16).
 - `scripts/build.mjs`: the build, without dependencies. Node strips the types (`module.stripTypeScriptTypes`), the
   modules are put into one function, and `scripts/minify.mjs` takes out the comments and the white space. It writes
   `crates/bails/assets/client.js`, which is committed, so building Bails needs no Node; the application serves it at
