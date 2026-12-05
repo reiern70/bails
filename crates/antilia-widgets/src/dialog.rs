@@ -29,6 +29,10 @@
 //! </div>
 //! ```
 //!
+//! In a look of a framework of CSS ([`Dialog::look`]), the backdrop, the dialog and its content take the look's
+//! classes too, `modal-content` in Bootstrap's: [`Part::DIALOG_CONTENT`](crate::Part::DIALOG_CONTENT). The template
+//! gives its own elements the look's classes it wants, `modal-dialog-header modal-header`.
+//!
 //! ```
 //! use bails::{Link, lens};
 //! use antilia_widgets::{Dialog, DialogState};
@@ -64,11 +68,12 @@ use std::fmt;
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, RenderContext,
-    Result, WithChildren,
+    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
+    RenderContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::look::{Look, Part, WidgetLook};
 use crate::{Widget, assets};
 
 /// The event the browser sends when the user asks to close the dialog.
@@ -187,6 +192,7 @@ pub struct Dialog<S, L, C = ()> {
     children: C,
     options: DialogOptions,
     on_close: Option<Handler<S>>,
+    look: WidgetLook<S>,
 }
 
 impl<S, L> Dialog<S, L>
@@ -202,6 +208,7 @@ where
             children: (),
             options: DialogOptions::default(),
             on_close: None,
+            look: WidgetLook::default(),
         }
     }
 }
@@ -214,6 +221,7 @@ impl<S, L, C> Dialog<S, L, C> {
             children,
             options: self.options,
             on_close: self.on_close,
+            look: self.look,
         }
     }
 
@@ -257,6 +265,14 @@ impl<S, L, C> Dialog<S, L, C> {
     /// over the width of its size.
     pub fn width(mut self, width: impl Into<String>) -> Self {
         self.options.width = Some(width.into());
+        self
+    }
+
+    /// The same dialog, whose backdrop, dialog and content take the classes of the look `look` gives from the page's
+    /// state, as those of the widgets inside the element of a [`Styled`](crate::Styled) one; [`Look::ANTILIA`] without
+    /// it.
+    pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
+        self.look = WidgetLook::of(look);
         self
     }
 
@@ -314,10 +330,15 @@ where
         crate::mark_versioned::<Modal>(cx, &options, &dialog.opened.to_string())?;
         cx.open_tag(markup);
         if dialog.open {
-            cx.out().markup(
-                "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog\" role=\"dialog\" \
-                 aria-modal=\"true\"><div class=\"modal-dialog-content\">",
-            );
+            let look = self.look.get(state);
+            let out = cx.out();
+            out.markup("<div");
+            out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
+            out.markup("><div");
+            out.attribute("class", &look.classes(&[Part::DIALOG]));
+            out.markup(" role=\"dialog\" aria-modal=\"true\"><div");
+            out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
+            out.markup(">");
             cx.render_body(markup, &self.children, state)?;
             cx.out().markup("</div></div></div>");
         }

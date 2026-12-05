@@ -24,7 +24,8 @@ rest of the workspace's.
   auto-completes among those the server finds as the user types; the country, in a drop-down of choices in groups;
   the room, the extras, in a drop-down of several; the arrival and the airport pickup, in date pickers; and the wishes,
   chips typed in or suggested. Each converts and checks what it is sent and shows its error, and the form posts with
-  or without the client.
+  or without the client. Its theme and its look, Antilia's, Bootstrap's or daisyUI's, are chosen in drop-downs and
+  change the page by Ajax, or load it anew with the framework's style sheet when the choice needs another framework.
 - [`account`](account/): an account's settings in the tabs of Advanced Widgets: its profile, its plan and its
   invoices, each panel rendered by Ajax when its tab is chosen, the tab kept in the page's state and in its URL, so a
   page loaded again or a bookmark opens at it, and each tab a link that works without JavaScript; the plan upgraded in
@@ -109,3 +110,10 @@ Then open <http://localhost:3000/>, the index, whose links lead to each example.
 
 [`favicon`](favicon/) is not an example: it serves Bails' favicon, from [`docs/logo/`](../docs/logo/), which every
 example's router starts from and the examples' layout links.
+
+[`frameworks`](frameworks/) is not an example either: it serves the style sheets of Bootstrap 5.3.9 and daisyUI 5.7.50,
+which the looks and themes of the widgets made of them need (#223), as the booking example loads them. They are
+Bootstrap's and daisyUI's own files, each under its MIT license, which sits next to it in
+[`frameworks/vendor/`](frameworks/vendor/): [`LICENSE-bootstrap`](frameworks/vendor/LICENSE-bootstrap) and
+[`LICENSE-daisyui`](frameworks/vendor/LICENSE-daisyui). `node examples/frameworks/scripts/fetch.mjs` takes them out of
+their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails unless the committed files are those.

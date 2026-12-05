@@ -159,7 +159,7 @@
 //! Once it wrote a record, the panel announces it to the whole page (#185, [`bails::announce`]): a [`Changed`] of its
 //! records' type, the record added or saved with its key, or the key of the one deleted. The components next to it that show what
 //! the records hold, a count, a summary, another list, hear it with
-//! [`ComponentExt::on_announce`](bails::ComponentExt::on_announce) and update themselves, without the panel knowing
+//! [`ComponentExt::on_announce`] and update themselves, without the panel knowing
 //! them, nor they the panel; the page's [`load`](bails::DataPage::load) reads their data again before they render.
 //! A panel of `Product`s announces `Changed<Product>`, so the panels of other records are told apart. Nothing is
 //! announced when nothing was written: input refused, or a record changed or gone since it was read.
@@ -218,14 +218,15 @@ use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
 use bails::table::{self as core, TableRows, TableState};
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
-    ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, PageContext, Params,
-    RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Container, EachChild,
+    Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext,
+    Params, RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::dialog::{Dialog, DialogSize, DialogState};
+use crate::look::{Look, Part, WidgetLook};
 use crate::table::{self, AntiliaTable, Column, Extras};
 use crate::{NotifyExt, assets};
 
@@ -290,6 +291,9 @@ pub const EDIT_ACTION: &str = "antilia-crud-edit";
 
 /// The row's action of the data table that asks whether to delete its record, and the text of its button.
 pub const DELETE_ACTION: &str = "antilia-crud-delete";
+
+/// The parts of a row's action, a small button.
+const ROW_BUTTON: [Part; 2] = [Part::BUTTON, Part::BUTTON_SMALL];
 
 /// The column of the rows' actions: its id in the server's table, its CSS class and the text of its header.
 const ACTIONS: &str = "antilia-crud-actions";
@@ -498,6 +502,7 @@ pub struct Crud<T, P: Records, K = ()> {
     size: DialogSize,
     describe: Option<Box<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
+    look: Arc<WidgetLook<T>>,
 }
 
 impl<T, P> Crud<T, P>
@@ -534,6 +539,7 @@ where
             size: DialogSize::Medium,
             describe: None,
             validators: Vec::new(),
+            look: Arc::new(WidgetLook::default()),
         }
     }
 }
@@ -555,6 +561,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             size: self.size,
             describe: self.describe,
             validators: self.validators,
+            look: self.look,
         }
     }
 
@@ -577,6 +584,19 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// `.at("price")`.
     pub fn validator(mut self, validator: impl Validator<P::Row> + 'static) -> Self {
         self.validators.push(Box::new(validator));
+        self
+    }
+
+    /// The same panel, whose parts take the classes of the look `look` gives from the page's state, as those of the
+    /// widgets inside the element of a [`Styled`](crate::Styled) one: its buttons, its table, the plain one too, and
+    /// its dialogs' frames ([`AntiliaTable::look`], [`Dialog::look`]); `btn btn-primary` for «New» in Bootstrap's. They
+    /// are Antilia's without it. The headers, bodies and footers of its dialogs keep Antilia's classes.
+    pub fn look(mut self, look: impl Model<T, Value = Look> + 'static) -> Self
+    where
+        T: 'static,
+    {
+        self.look = Arc::new(WidgetLook::of(look));
+        self.table = self.table.look(self.look.model());
         self
     }
 
@@ -900,7 +920,11 @@ where
                     |crud| Some(&crud.search),
                     |crud| Some(&mut crud.search),
                 )),
-                find: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+                find: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
+                    "class",
+                    self.look.added(&[Part::BUTTON]),
+                    " ",
+                ),
             })
             // A form around the panel leaves the search alone (#163).
             .independent()
@@ -923,7 +947,8 @@ where
                     });
                     panel.edit.open(cx, below(&crud, &[EDIT]));
                 }
-            }),
+            })
+            .append_attribute("class", self.look.added(&[Part::BUTTON, Part::BUTTON_PRIMARY]), " "),
         })
     }
 
@@ -987,6 +1012,7 @@ where
                 Some(Links {
                     urls,
                     texts: [cx.text(EDIT_ACTION)?, cx.text(DELETE_ACTION)?],
+                    button: self.look.get(state).classes(&ROW_BUTTON),
                 })
             }
             None => None,
@@ -1003,6 +1029,7 @@ where
             |crud| Some(&mut crud.edit),
         ))
         .size(self.size)
+        .look(self.look.model())
         .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.editing = None;
@@ -1023,6 +1050,7 @@ where
             |crud| Some(&mut crud.delete),
         ))
         .size(DialogSize::Small)
+        .look(self.look.model())
         .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.deleting = None;
@@ -1042,7 +1070,11 @@ where
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => Some(Child::owned(Box::new(Listed(self)), columns)),
             PLAIN => Some(Child::owned(
-                Box::new(self.plain(columns, state, None)?),
+                Box::new(self.plain(columns, state, None)?.append_attribute(
+                    "class",
+                    self.look.added(&[Part::TABLE]),
+                    " ",
+                )),
                 part_markup(PLAIN),
             )),
             EDIT => Some(Child::owned(Box::new(self.edit_dialog(&parts)), part_markup(EDIT))),
@@ -1082,7 +1114,9 @@ where
                 ),
             ));
         }
-        let plain = self.plain(columns, state, Some(cx))?;
+        let plain =
+            self.plain(columns, state, Some(cx))?
+                .append_attribute("class", self.look.added(&[Part::TABLE]), " ");
         cx.append_attribute("class", CLASS, " ");
         cx.open_tag(markup);
         cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
@@ -1240,13 +1274,14 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        let button = self.0.look.get(state).classes(&ROW_BUTTON);
         let mut buttons = HtmlWriter::new();
         for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().enumerate() {
             if index > 0 {
                 buttons.markup(" ");
             }
             buttons.markup("<button type=\"button\"");
-            buttons.attribute("class", &format!("ant-button ant-button--small {action}"));
+            buttons.attribute("class", &format!("{button} {action}"));
             buttons.attribute("data-dt-action", action);
             buttons.markup(">");
             buttons.text(&cx.text(action)?);
@@ -1362,6 +1397,8 @@ impl<T, R: Keyed + Serialize> core::Column<T, R> for Filled {
 struct Links {
     urls: HashMap<String, [String; 2]>,
     texts: [String; 2],
+    /// The classes of the links, buttons in the panel's look.
+    button: String,
 }
 
 /// The column of the rows' actions in Bails' table: links to the panel's events.
@@ -1390,7 +1427,7 @@ impl<T, R: Keyed> core::Column<T, R> for RowLinks {
                 out.markup(" ");
             }
             out.markup("<a");
-            out.attribute("class", &format!("ant-button ant-button--small {action}"));
+            out.attribute("class", &format!("{} {action}", links.button));
             out.attribute("href", &urls[index]);
             out.markup(">");
             out.text(&links.texts[index]);
@@ -1563,14 +1600,19 @@ where
                 panel: fields,
                 markup,
             },
-            save: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+            save: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
+                "class",
+                crud.look.added(&[Part::BUTTON, Part::BUTTON_PRIMARY]),
+                " ",
+            ),
             cancel: Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
                 // `<panel>:edit:form:cancel`
                 let crud = ancestor(cx.path(), 3);
                 if let Some(panel) = state.get_mut(state_) {
                     close_edit(panel, cx, &crud);
                 }
-            }),
+            })
+            .append_attribute("class", crud.look.added(&[Part::BUTTON]), " "),
         });
         Self {
             crud,
@@ -1941,7 +1983,11 @@ where
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::delete::Confirm {
             question: Question(crud),
-            yes: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+            yes: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
+                "class",
+                crud.look.added(&[Part::BUTTON, Part::BUTTON_DANGER]),
+                " ",
+            ),
             no: Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
                 // `<panel>:delete:confirm:no`
                 let crud = ancestor(cx.path(), 3);
@@ -1949,7 +1995,8 @@ where
                     panel.deleting = None;
                     panel.delete.close(cx, below(&crud, &[DELETE]));
                 }
-            }),
+            })
+            .append_attribute("class", crud.look.added(&[Part::BUTTON]), " "),
         });
         Self {
             crud,

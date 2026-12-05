@@ -179,6 +179,13 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   adds its own with `Theme::custom`; `ThemeChoice` is the drop-down that changes it by Ajax, with each theme's label in
   the widgets' languages, as on the booking example. `Theme` takes the place of `Look`, which had light, dark and the
   browser's: `Look::Light` is `Theme::DEFAULT`.
+- **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
+  aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
+  its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
+  `LookChoice` changes it by Ajax. The parts the server writes take theirs from the CRUD panel's, the wizard's, the
+  dialog's and the data table's own `.look(model)`, and are written as before without one. `Styled::brings` asks for
+  the framework's own style sheet before the others; the booking example offers every theme and look, and loads
+  Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
 - **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
   `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
   visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site, behind its Caddy.

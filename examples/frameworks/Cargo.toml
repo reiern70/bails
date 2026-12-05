@@ -1,0 +1,21 @@
+[package]
+name = "frameworks"
+description = "Not an example: Bootstrap's and daisyUI's style sheets, which the examples serve for the looks of the widgets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+# Never published: it holds Bootstrap's and daisyUI's own style sheets, under their MIT licenses (vendor/).
+publish = false
+
+[dependencies]
+bails.workspace = true
+antilia-widgets.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+postcard.workspace = true
+
+[lints]
+workspace = true

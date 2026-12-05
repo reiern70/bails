@@ -1,7 +1,7 @@
 //! The texts of the widgets (#62, #11): in English, German, Spanish and French, with the same keys in each, added to
 //! the application's texts in the languages it asks for.
 
-use antilia_widgets::{Theme, WidgetTextsExt, text_languages};
+use antilia_widgets::{Look, Theme, WidgetTextsExt, text_languages};
 use bails::{Args, ComponentPath, EventUrls, Language, Mode, RenderContext, Texts};
 
 struct Urls;
@@ -101,6 +101,29 @@ fn every_theme_has_its_label_in_each_language() {
         assert_eq!(text(&texts, language, "antilia-theme-choice", &Args::new()), choice);
         for theme in Theme::all() {
             assert!(!text(&texts, language, &theme.label_key(), &Args::new()).is_empty());
+        }
+    }
+}
+
+#[test]
+fn every_look_has_its_label_in_each_language() {
+    let languages: Vec<&str> = text_languages().collect();
+    let texts = Texts::builder()
+        .widget_texts(&languages)
+        .default_language("en")
+        .build()
+        .expect("the texts parse");
+
+    for (language, choice) in [
+        ("en", "Look"),
+        ("de", "Darstellung"),
+        ("es", "Estilo"),
+        ("fr", "Apparence"),
+    ] {
+        assert_eq!(text(&texts, language, "antilia-look-choice", &Args::new()), choice);
+        assert_eq!(text(&texts, language, "antilia-look-daisyui", &Args::new()), "daisyUI");
+        for look in Look::all() {
+            assert!(!text(&texts, language, &look.label_key(), &Args::new()).is_empty());
         }
     }
 }

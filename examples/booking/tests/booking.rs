@@ -1,7 +1,9 @@
 //! The booking form, driven by the tester: its inputs, the choices of its guests, a booking, a refused one, the
-//! pickup told by Ajax, another look by Ajax, and the form without the client.
+//! pickup told by Ajax, another theme and another look by Ajax, a look or a theme of another framework, which loads the
+//! page anew with the framework's style sheet, and the form without the client.
 
-use antilia_widgets::Theme;
+use antilia_widgets::look::LOOK_ATTRIBUTE;
+use antilia_widgets::{Look, Theme};
 use bails::Mode;
 use bails_test::Tester;
 use booking::BookingPage;
@@ -31,6 +33,33 @@ fn options(tester: &Tester, path: &str) -> serde_json::Value {
             .expect("the input has options"),
     )
     .unwrap()
+}
+
+/// The classes of the page's `<body>` under `theme` and in `look`.
+fn classes(theme: &Theme, look: &Look) -> String {
+    format!("{} {}", theme.classes(), look.element_classes())
+}
+
+/// The style sheets the page has, by their URLs, in their order.
+fn sheets(tester: &Tester) -> Vec<String> {
+    tester
+        .head()
+        .into_iter()
+        .map(|item| item.url.to_string())
+        .filter(|url| url.ends_with(".css"))
+        .collect()
+}
+
+/// Whether the page has the framework's style sheet `name`, and as its first.
+fn first_sheet(tester: &Tester, name: &str) -> bool {
+    sheets(tester)
+        .first()
+        .is_some_and(|url| url.starts_with(&format!("/_bails/frameworks/{name}-")))
+}
+
+/// Whether the last event's Ajax answer loaded the page anew, instead of updating it.
+fn loaded_anew(tester: &Tester) -> bool {
+    tester.ajax_answer().expect("an Ajax answer").redirect.is_some()
 }
 
 /// The token of the page's state.
@@ -162,12 +191,12 @@ async fn the_form_works_without_the_client() {
 #[tokio::test]
 async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
     let mut tester = booking().await;
-    tester.assert_attribute("page", "class", &Theme::BROWSER.classes());
+    tester.assert_attribute("page", "class", &classes(&Theme::BROWSER, &Look::ANTILIA));
     let country = version(&tester, "page:form:country");
 
     tester
         .assert_contains("<option value=\"navy\">")
-        .assert_not_contains("<option value=\"bootstrap\"");
+        .assert_contains("<option value=\"bootstrap-dark\">");
 
     tester
         .fire_with("page:theme", "change", &[("page:theme", "dark")])
@@ -175,11 +204,95 @@ async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_we
 
     tester
         .assert_updated("page")
-        .assert_attribute("page", "class", &Theme::DARK.classes())
+        .assert_attribute("page", "class", &classes(&Theme::DARK, &Look::ANTILIA))
         .assert_value("page:theme", "dark");
     assert!(
         tester.ajax_answer().expect("an Ajax answer").redirect.is_none(),
         "the page is not loaded again"
     );
     assert_eq!(version(&tester, "page:form:country"), country);
+}
+
+#[tokio::test]
+async fn a_look_of_a_framework_loads_the_page_anew_with_the_frameworks_sheet_first() {
+    let mut tester = booking().await;
+    assert!(
+        !sheets(&tester).iter().any(|url| url.contains("/frameworks/")),
+        "Antilia's look needs no framework: {:?}",
+        sheets(&tester)
+    );
+    tester.assert_attribute("page", LOOK_ATTRIBUTE, "antilia");
+
+    // Bootstrap's look: the page loads anew, with Bootstrap's sheet before every other, and its bridge to the widgets.
+    tester
+        .fire_with("page:look", "change", &[("page:look", "bootstrap")])
+        .await;
+    assert!(loaded_anew(&tester), "Bootstrap's sheet goes before the others");
+    tester
+        .assert_attribute("page", "class", &classes(&Theme::BROWSER, &Look::BOOTSTRAP))
+        .assert_attribute("page", LOOK_ATTRIBUTE, "bootstrap")
+        .assert_no_attribute("page", "data-bs-theme")
+        .assert_value("page:look", "bootstrap");
+    assert!(first_sheet(&tester, "bootstrap.min"), "{:?}", sheets(&tester));
+    assert!(
+        sheets(&tester)
+            .iter()
+            .any(|url| url.contains("/widgets/look-bootstrap-"))
+    );
+
+    // A dark theme in the same look needs the same framework: an Ajax update, with Bootstrap's dark mode.
+    tester
+        .fire_with("page:theme", "change", &[("page:theme", "dark")])
+        .await;
+    assert!(!loaded_anew(&tester), "the frameworks stay");
+    tester
+        .assert_updated("page")
+        .assert_attribute("page", "data-bs-theme", "dark")
+        .assert_attribute("page", "class", &classes(&Theme::DARK, &Look::BOOTSTRAP));
+
+    // Back to Antilia's look: the page loads anew, without Bootstrap's sheet.
+    tester
+        .fire_with("page:look", "change", &[("page:look", "antilia")])
+        .await;
+    assert!(loaded_anew(&tester), "Bootstrap's sheet goes away");
+    tester
+        .assert_attribute("page", LOOK_ATTRIBUTE, "antilia")
+        .assert_no_attribute("page", "data-bs-theme");
+    assert!(
+        !sheets(&tester).iter().any(|url| url.contains("/frameworks/")),
+        "no framework's sheet is left: {:?}",
+        sheets(&tester)
+    );
+
+    // daisyUI's look brings daisyUI's sheet.
+    tester
+        .fire_with("page:look", "change", &[("page:look", "daisyui")])
+        .await;
+    assert!(loaded_anew(&tester));
+    assert!(first_sheet(&tester, "daisyui"), "{:?}", sheets(&tester));
+}
+
+#[tokio::test]
+async fn a_theme_of_bootstraps_colors_brings_bootstraps_sheet_in_any_look() {
+    let mut tester = booking().await;
+    tester
+        .fire_with("page:theme", "change", &[("page:theme", "bootstrap-dark")])
+        .await;
+    assert!(loaded_anew(&tester), "Bootstrap's sheet goes before the others");
+    tester
+        .assert_attribute("page", "data-bs-theme", "dark")
+        .assert_attribute("page", LOOK_ATTRIBUTE, "antilia");
+    assert!(first_sheet(&tester, "bootstrap.min"), "{:?}", sheets(&tester));
+
+    // Bootstrap's look under it needs the same framework: an Ajax update, which adds the look's bridge to the widgets.
+    tester
+        .fire_with("page:look", "change", &[("page:look", "bootstrap")])
+        .await;
+    assert!(!loaded_anew(&tester), "the frameworks stay");
+    tester.assert_attribute("page", LOOK_ATTRIBUTE, "bootstrap");
+    assert!(
+        sheets(&tester)
+            .iter()
+            .any(|url| url.contains("/widgets/look-bootstrap-"))
+    );
 }

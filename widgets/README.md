@@ -16,7 +16,8 @@ This folder holds no code of the widgets:
 - `scripts/assets.mjs`: copies the tarball's `dist/bails` into the crate, as it is: the scripts of the widgets, the
   chunks they share and the style sheets, with the themes (`themes.css`) and the looks (`look.css`, and the looks of
   Bootstrap and daisyUI), into `crates/antilia-widgets/assets/`; their table, from the build's `manifest.json`, into
-  `crates/antilia-widgets/src/assets.rs`; the themes, each one's name and whether it is dark, from the build's
+  `crates/antilia-widgets/src/assets.rs`; the themes, each one's name and whether it is dark, and the looks, the
+  aspects, each part with its aspect and each look's classes for it, with the `Part` constants, from the build's
   `looks.json`, into `crates/antilia-widgets/src/tables.rs`; and the fixtures of the widgets' options into
   `crates/antilia-widgets/tests/fixtures/`. All are committed, so building Bails needs no Node. With `--check`, which CI
   runs, it fails unless they are those of the tarball and the tarball is a tag's.
