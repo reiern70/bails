@@ -1,0 +1,57 @@
+/* The page of the products, its colors those of the look its body is under (bails_widgets::Look). */
+body {
+	max-width: 60em;
+	margin: 1.5em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+header {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 1em;
+}
+
+header h1 {
+	margin: 0 0 0.6em;
+	font-size: 1.6em;
+}
+
+a {
+	color: var(--antilia-theme-accent, LinkText);
+}
+
+table.ant-data-table td.number,
+table.ant-data-table th.number {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.product-form .field {
+	margin: 0 0 0.9em;
+}
+
+.product-form label {
+	display: block;
+	font-weight: 600;
+}
+
+.product-form input[type="text"] {
+	box-sizing: border-box;
+	width: 100%;
+	margin-top: 0.25em;
+	padding: 0.35em 0.5em;
+	border: 1px solid var(--antilia-theme-border, ButtonBorder);
+	border-radius: var(--antilia-look-radius, 0.3em);
+	background: var(--antilia-theme-surface, Field);
+	color: var(--antilia-theme-text, FieldText);
+	font: inherit;
+	font-weight: normal;
+}
+
+footer {
+	margin-top: 2em;
+	color: var(--antilia-theme-muted, #5b6474);
+	font-size: 0.9em;
+}

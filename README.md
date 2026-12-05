@@ -165,7 +165,9 @@ What works:
 - **Data**: data providers that read a table's rows a page at a time, sorted and filtered, for each request
   (`bails::data::DataProvider`), and the data table rendered on the server from such a provider
   (`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
-  post/redirect/get.
+  post/redirect/get; and records a screen also writes, each at the version it was read at (`bails::data::Records`), in
+  memory or in a table of SQLite or PostgreSQL (`bails-sqlx`), which the components find in each request
+  (`bails::data::InRequest`).
 - **Texts** in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language,
   looked up by component path in the language the user chose or the request's `Accept-Language` asks for, by
   components (`cx.text("title")`) and by templates, with a check for the tests that every language has the same texts
@@ -190,7 +192,9 @@ What works:
   (`tester.connect()`, `tester.receive()`).
 - **The widgets of Advanced Widgets** (`bails-widgets`): dialogs, notifications, tabs, a wizard, its data table, and
   its inputs as form fields: drop-downs, date pickers, chips, auto-completes whose choices the server finds as the user
-  types, and a resumable uploader.
+  types, and a resumable uploader; and a CRUD panel built on them, which lists, searches, sorts and pages records,
+  creates and edits one in a dialog with the application's form and deletes one after a question
+  ([docs/crud.md](docs/crud.md)).
 
 What Wicket has and Bails does not yet is listed, with its issues, in
 [Bails for Wicket developers](docs/for-wicket-developers.md#what-is-still-missing). The Ajax protocol between the
@@ -211,8 +215,8 @@ notifications, a booking form with its drop-downs, date pickers, chips and auto-
 tabs, with a wizard that invites to its team, an album whose photos go to the server in pieces that pause and
 resume, a repair claim whose photo and attachments go whole with its form, with a bar of how much went, a list of
 tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
-`BAILS_WEBSOCKETS=1`, WebSockets, and a notebook with a menu bar, its drop-downs and submenus, show more, each with
-its tests:
+`BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, and a shop's products in
+SQLite in the CRUD panel, in English and Spanish, show more, each with its tests:
 
 ```sh
 cargo run --example counter
@@ -226,6 +230,7 @@ cargo run --example album
 cargo run --example claims
 cargo run --example tasks
 cargo run --example notes
+cargo run --example crud
 ```
 
 The first version was built in the milestone [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1),

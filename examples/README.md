@@ -49,13 +49,20 @@ rest of the workspace's.
   enabled while the note has changes, the look chosen in «View» is the current one, and the administration's
   drop-down shows once the user signed in as an administrator. Without JavaScript the bar's links and events work as
   links.
+- [`crud`](crud/): a shop's products in a table of SQLite, in the CRUD panel of `bails-widgets` ([docs](../docs/crud.md)):
+  listed ten a page in the data table of Advanced Widgets, searched by name or category, sorted by any column and
+  paged; a new one created and one edited in a dialog with the application's form, its drop-down and date picker, and
+  one deleted after a question. Each is saved at the version it was read at, so an edit does not overwrite what
+  another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
+  showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
+  rest. In English and Spanish.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
 extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
-title. The guestbook's page has an `<html>` of its own, without `lang`, since it speaks English and Spanish. Run one from
-the workspace's root:
+title. The guestbook's page and the CRUD example's have an `<html>` of their own, without `lang`, since they speak English
+and Spanish. Run one from the workspace's root:
 
 ```sh
 cargo run --example counter
@@ -68,12 +75,13 @@ cargo run --example account
 cargo run --example album
 cargo run --example claims
 cargo run --example notes
+cargo run --example crud
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p crud
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

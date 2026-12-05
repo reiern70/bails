@@ -38,13 +38,19 @@
 //!
 //! The panel keeps what it shows in a [`CrudState`] in the page's state, through a lens: the table's page, sort and
 //! search, and the record the dialog edits, with the version it was read at. Never a page of rows: only the record
-//! being edited is kept, so the state stays small. The panel lives in a [`DataPage`](bails::DataPage), whose
+//! being edited is kept, so the state stays small. The record is stored as the rest of the state is, with `serde` in
+//! a compact form that does not name its fields' types: a field whose `Deserialize` reads any form, as
+//! `rust_decimal`'s `Decimal` does by default, is read back in its `str` form
+//! (`#[serde(with = "rust_decimal::serde::str_option")]`). The panel lives in a [`DataPage`](bails::DataPage), whose
 //! [`load`](bails::DataPage::load) reads the page of rows the state asks for with [`CrudState::rows`], as many a page
 //! as the panel shows ([`Crud::rows_per_page`]), and which the panel reads with a function of the tree's state, as
 //! Bails' own [`DataTable`](bails::table::DataTable) does.
 //!
+//! The records over a database hold its pool, which the application puts into every request's extensions: the page
+//! and the panel hold an [`InRequest`](bails::data::InRequest), which finds them in each request.
+//!
 //! ```
-//! use bails::data::MemoryRecords;
+//! use bails::data::{InRequest, MemoryRecords};
 //! use bails::table::TableRows;
 //! use bails::{Component, Container, DataPage, InState, Keyed, Loaded, PageContext, Result, TextField, lens};
 //! use bails_widgets::crud::{Columns, Crud, CrudState};
@@ -66,9 +72,8 @@
 //!     }
 //! }
 //!
-//! fn products() -> MemoryRecords<Product> {
-//!     MemoryRecords::builder(|product: &mut Product, id| product.id = id).build()
-//! }
+//! /// The products of the request, which the application puts into its extensions, as it would `SqlRecords`.
+//! const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
 //!
 //! #[derive(Default, Serialize, Deserialize)]
 //! struct Shop {
@@ -100,12 +105,12 @@
 //!     }
 //!
 //!     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
-//!         Ok(Shown { products: shop.products.rows(&products(), 10, cx).await? })
+//!         Ok(Shown { products: shop.products.rows(&PRODUCTS, 10, cx).await? })
 //!     }
 //!
 //!     fn build(_page: &View) -> Box<dyn Component<View>> {
 //!         Box::new(ShopView {
-//!             products: Crud::new(products(), InState(lens!(Shop => products)), |page: &View| {
+//!             products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
 //!                 &page.data().products
 //!             })
 //!             .rows_per_page(10)

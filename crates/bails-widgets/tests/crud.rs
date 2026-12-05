@@ -5,12 +5,12 @@
 //! it was shown, a made-up one, one of a record the user may not see and one of a record deleted since, which all
 //! get the same answer.
 
-use bails::data::{DataProvider, MemoryRecords, Query, Records, Versioned, Written};
+use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
 use bails::table::{TableRows, TableTextsExt};
 use bails::{
-    App, Button, Component, Container, DataPage, Error, ErrorKind, EventContext, Form, InState, Keyed, Label, Loaded,
-    Mode, PageContext, Result, TextField, Texts, lens, template,
+    App, Button, Component, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded, Mode, PageContext,
+    Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bails_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event};
@@ -60,51 +60,8 @@ fn store() -> MemoryRecords<Product> {
         .build()
 }
 
-/// The records of the request's store.
-#[derive(Clone)]
-struct Products;
-
-impl Products {
-    fn store<'r>(cx: &PageContext<'r>) -> Result<&'r MemoryRecords<Product>> {
-        cx.extension::<MemoryRecords<Product>>()
-            .ok_or_else(|| Error::new(ErrorKind::Internal, "the application adds the store"))
-    }
-}
-
-impl DataProvider for Products {
-    type Row = Product;
-    type Filter = String;
-
-    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
-        Self::store(cx)?.count(filter, cx).await
-    }
-
-    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Product>> {
-        Self::store(cx)?.rows(query, cx).await
-    }
-
-    async fn row(&self, key: &u64, cx: &PageContext<'_>) -> Result<Option<Product>> {
-        Self::store(cx)?.row(key, cx).await
-    }
-}
-
-impl Records for Products {
-    async fn get(&self, key: &u64, cx: &PageContext<'_>) -> Result<Option<Versioned<Product>>> {
-        Self::store(cx)?.get(key, cx).await
-    }
-
-    async fn insert(&self, record: &Product, cx: &PageContext<'_>) -> Result<u64> {
-        Self::store(cx)?.insert(record, cx).await
-    }
-
-    async fn update(&self, key: &u64, version: u64, record: &Product, cx: &PageContext<'_>) -> Result<Written> {
-        Self::store(cx)?.update(key, version, record, cx).await
-    }
-
-    async fn delete(&self, key: &u64, version: u64, cx: &PageContext<'_>) -> Result<Written> {
-        Self::store(cx)?.delete(key, version, cx).await
-    }
-}
+/// The records of the request's store, as the panel and the page hold them.
+const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
 
 // The page.
 
@@ -127,7 +84,7 @@ const PER_PAGE: u64 = 10;
 fn crud(per_page: u64) -> Box<dyn Component<View>> {
     Box::new(ShopView {
         notifications: Notifications::new(),
-        products: Crud::new(Products, InState(lens!(Shop => products)), |page: &View| {
+        products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
             &page.data().products
         })
         .rows_per_page(per_page)
@@ -162,7 +119,7 @@ impl DataPage for ShopPage {
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            products: shop.products.rows(&Products, PER_PAGE, cx).await?,
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
         })
     }
 
@@ -185,7 +142,7 @@ impl DataPage for MismatchedPage {
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            products: shop.products.rows(&Products, 20, cx).await?,
+            products: shop.products.rows(&PRODUCTS, 20, cx).await?,
         })
     }
 
@@ -220,7 +177,7 @@ impl DataPage for ShopInFormPage {
 
     async fn load(order: &Order, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            products: order.products.rows(&Products, PER_PAGE, cx).await?,
+            products: order.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
         })
     }
 
@@ -229,7 +186,7 @@ impl DataPage for ShopInFormPage {
             notifications: Notifications::new(),
             page: Form::new(shop_in_form_view::Page {
                 note: TextField::new(InState(lens!(Order => note))),
-                products: Crud::new(Products, InState(lens!(Order => products)), |page: &OrderView| {
+                products: Crud::new(PRODUCTS, InState(lens!(Order => products)), |page: &OrderView| {
                     &page.data().products
                 })
                 .with_children(shop_in_form_view::page::Products {

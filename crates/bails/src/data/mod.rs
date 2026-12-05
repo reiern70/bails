@@ -87,7 +87,11 @@
 //! record at the version it was read at, refusing to overwrite what was written since. Every one of its methods keeps
 //! to the records the user may see. [`MemoryRecords`] are held in memory, for tests and examples; `bails-sqlx` has
 //! records in a table of a SQL database.
+//!
+//! A page builds its components without a request, and records over a database hold its pool, which the application
+//! puts into the requests' extensions: [`InRequest`] stands for the provider or the records of each request.
 
+mod in_request;
 mod memory;
 mod records;
 
@@ -98,6 +102,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Keyed, PageContext, Result};
 
+pub use in_request::InRequest;
 pub use memory::{MemoryRecords, MemoryRecordsBuilder};
 pub use records::{KeyOf, Records, Versioned, Written};
 

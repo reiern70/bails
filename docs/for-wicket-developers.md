@@ -35,6 +35,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
+| A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `bails_widgets::crud::Crud` over `Records` |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
@@ -742,14 +743,74 @@ paging, sorting and filter in the same `TableState` ([#135](https://github.com/r
 ## CRUD: a list with new, edit and delete
 
 In Wicket a screen that lists records, searches, sorts and pages them, and creates, edits and deletes them in a
-dialog is wired by hand: a `DataTable` and its provider, a `ModalDialog` with a form panel, a confirmation for the
-delete, and the Ajax that refreshes the table after each. Bails has the pieces, shown apart in
-[`examples/people`](../examples/people/) (the tables) and [`examples/contacts`](../examples/contacts/) (dialogs,
-a form that refuses by Ajax inside a dialog, notifications), and the same wiring by hand today.
+dialog is wired by hand: a `DataTable` and its provider, a column of links, a `ModalDialog` with a form panel, a
+confirmation for the delete, the Ajax that refreshes the table after each, and a check that nobody saved the record
+in the meantime:
 
-[#155](https://github.com/reiern70/bails/issues/155) makes that screen one reusable panel in `bails-widgets`, generic
-over the record type and fed by a source the application implements, with `examples/crud` beside it. This section
-will show it next to the Wicket code once it is merged.
+```java
+List<IColumn<Product, String>> columns = List.of(
+        new PropertyColumn<>(Model.of("Name"), "name", "name"),
+        new PropertyColumn<>(Model.of("Price"), "price", "price"),
+        new AbstractColumn<>(Model.of("Actions")) {
+            @Override
+            public void populateItem(Item<ICellPopulator<Product>> cell, String id, IModel<Product> row) {
+                cell.add(new EditDeletePanel(id, row, dialog, table));
+            }
+        });
+table = new AjaxFallbackDefaultDataTable<>("products", columns, new ProductProvider(), 10);
+add(table.setOutputMarkupId(true), dialog, new SearchForm("search", table));
+add(new AjaxLink<Void>("new") {
+    @Override
+    public void onClick(AjaxRequestTarget target) {
+        dialog.open(new ProductForm(ModalDialog.CONTENT_ID, Model.of(new Product()), table), target);
+    }
+});
+// ProductForm saves, closes the dialog and adds the table to the target; EditDeletePanel opens the form,
+// or a confirmation, for its row; the version check is the application's.
+```
+
+In Bails it is one panel of `bails-widgets`, [`Crud`](crud.md), over [`Records`](../crates/bails/src/data/records.rs):
+a provider that also reads a record with its version and writes one at that version, in memory or in a table of
+SQLite or PostgreSQL (`bails-sqlx`'s `SqlRecords`). The page's HTML writes the columns and the form's fields, and the
+panel the rest:
+
+```rust
+        products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
+            &page.data().products
+        })
+        .rows_per_page(PER_PAGE)
+        .with_children(page_view::Products {
+            columns: Columns::new(page_view::products::Columns {
+                name: Column::new(fields!(Product: name)).sortable("name"),
+                category: Column::new(fields!(Product: category)).sortable("category"),
+                price: Column::new(fields!(Product: price)).sortable("price"),
+                added: Column::new(fields!(Product: added)).sortable("added"),
+            }),
+            form: Container::new(page_view::products::Form {
+                name: TextField::new(lens!(Product => name)).required(),
+                price: TextField::new(lens!(Product => price)).required(),
+                category: Dropdown::new(lens!(Product => category), categories)
+                    .renderer((category_name, category_name))
+                    .required(),
+                added: DatePicker::new(lens!(Product => added)).required(),
+            }),
+        })
+        .describe(|product: &Product| product.name.clone()),
+```
+
+From [`examples/crud/src/lib.rs`](../examples/crud/src/lib.rs), the products of a shop in SQLite, in English and
+Spanish.
+
+What Wicket leaves to the application, the panel does:
+
+- **The version.** An edit is saved at the version it was read at; a record someone else saved since is not
+  overwritten, and the dialog stays open and says so. A delete is at the version read too.
+- **The keys.** The panel takes a key only from the rows its page loaded, as Wicket's row models hold their rows; a
+  key the browser made up, of another page, or of a record the user may not see gets the same warning, and the list
+  loaded again. The table sorts only by its columns' keys (#151).
+- **Without JavaScript.** Bails' own table shows the same rows, its actions links, the dialogs forms the browser
+  posts: as an `AjaxFallbackLink` falls back to a full request.
+- **The state.** The page keeps the table's page, sort and search and the record being edited, never a page of rows.
 
 ## Texts: `.properties` and Fluent
 
@@ -973,7 +1034,6 @@ says how Bails names them, and how inheritance maps to Rust.
   [#160](https://github.com/reiern70/bails/issues/160).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
-- A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).
 - More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,
