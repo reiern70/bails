@@ -1052,7 +1052,7 @@ impl Inner {
             .map(|(_, value)| value.as_str())
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
         let stored = self.load(exchange, &StateToken::new(token)).await?;
-        if !exchange.session.is_link_key(stored.key.instance, target, key) {
+        if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
             return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
         }
         let event = Event::new(name, query.iter().cloned().collect());

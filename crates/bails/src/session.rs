@@ -657,11 +657,12 @@ impl SessionCell {
         crate::app::security::request_token(&self.secret, self.lock().id())
     }
 
-    /// The key that lets a link send `target`, `<path>.<event>`, to the page `instance` of the session without the
-    /// client (#131).
-    pub(crate) fn link_key(&self, instance: InstanceId, target: &str) -> String {
+    /// The keys that let the links of the page `instance` send their events to it without the client (#131), for the
+    /// session's id as it is now: one render's links, or one link's check, within the request. The session's key is
+    /// derived once for all of them (#168).
+    pub(crate) fn link_keys(&self, instance: InstanceId) -> crate::app::security::LinkKeys {
         let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
-        crate::app::security::link_key(&self.secret, &session, instance, target)
+        crate::app::security::LinkKeys::new(&self.secret, &session, instance)
     }
 
     /// The grant that lets the file field whose control is named `control`, on the page `instance`, bring files
@@ -669,12 +670,6 @@ impl SessionCell {
     pub(crate) fn file_grant(&self, instance: InstanceId, control: &str, limits: &str) -> String {
         let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
         crate::app::security::file_grant(&self.secret, &session, instance, control, limits)
-    }
-
-    /// Whether `key` is the [`link_key`](Self::link_key) of `target` on the page `instance` (#131).
-    pub(crate) fn is_link_key(&self, instance: InstanceId, target: &str, key: &str) -> bool {
-        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
-        crate::app::security::is_link_key(&self.secret, &session, instance, target, key)
     }
 
     /// The session, for the application, which never asks while a guard lives.

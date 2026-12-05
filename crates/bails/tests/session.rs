@@ -336,6 +336,36 @@ async fn a_login_renews_the_id_and_keeps_the_data() {
 }
 
 #[tokio::test]
+async fn after_a_login_by_a_link_the_pages_links_have_the_new_sessions_keys() {
+    let mut tester = Tester::new(builder().build());
+    tester.set_javascript(false);
+    tester.start::<HomePage>(()).await;
+    let old_id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    let old_visit = tester.element("visit").unwrap().attribute("href").unwrap().to_owned();
+
+    // Without the client, the login's link renews the id, and the browser goes on to the page, rendered under it.
+    tester.click("login").await.assert_text("user", "ana");
+    let id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    assert_ne!(id, old_id, "a new id");
+    let visit = tester.element("visit").unwrap().attribute("href").unwrap().to_owned();
+    let key = |href: &str| href.rsplit('~').next().unwrap().to_owned();
+    assert_ne!(key(&visit), key(&old_visit), "the link's key is the new session's");
+
+    // The new session's link goes with its cookie, the next versions' too, and again later from its own version.
+    tester.click("visit").await.assert_text("visits", "1");
+    tester.click("visit").await.assert_text("visits", "2");
+    tester.get(&visit).await.assert_text("visits", "3");
+
+    // The old id's cookie sends nothing, with either link, and the new one nothing with the old page's.
+    let mut kept = Tester::new(tester.app().clone());
+    kept.set_cookie(SESSION_COOKIE, &old_id);
+    kept.get(&visit).await.assert_status(StatusCode::GONE);
+    kept.get(&old_visit).await.assert_status(StatusCode::GONE);
+    tester.get(&old_visit).await.assert_status(StatusCode::GONE);
+    tester.start::<HomePage>(()).await.assert_text("visits", "3");
+}
+
+#[tokio::test]
 async fn the_session_key_names_the_session_without_its_id_and_a_login_changes_it() {
     let mut tester = Tester::new(builder().build());
     assert_eq!(tester.fetch_url("/key").await.text(), "none", "no session yet");
