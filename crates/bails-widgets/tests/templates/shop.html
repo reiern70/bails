@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html>
+<head><title>Shop</title></head>
+<body>
+<div bails:id="notifications"></div>
+<div bails:id="products">
+  <table bails:id="columns">
+    <td bails:id="name">{{name}}</td>
+    <td bails:id="price" class="number">{{price}}</td>
+  </table>
+  <div bails:id="form">
+    <p><label><bails:message key="name">Name</bails:message> <input type="text" bails:id="name"></label></p>
+    <p><label><bails:message key="price">Price</bails:message> <input type="text" bails:id="price"></label></p>
+  </div>
+</div>
+</body>
+</html>

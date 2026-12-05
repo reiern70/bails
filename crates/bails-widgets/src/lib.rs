@@ -79,6 +79,9 @@
 //! - [`wizard`]: the wizard, a form whose steps, each a panel of the template, show one at a time: Next checks the
 //!   step shown alone, Previous keeps what the user typed without checking it, Finish checks every step and runs its
 //!   handler, the step and the input kept in the page state (#65): `Wizard::new(lens!(Signup => wizard))`.
+//! - [`crud`]: the CRUD panel, [`Crud`](crud::Crud), the records of one type listed in the data table, searched,
+//!   sorted and paged, created and edited in a dialog with the application's own form, and deleted after a question,
+//!   each at the version it was read at; Bails' own table shows them without JavaScript (#155).
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
@@ -151,6 +154,7 @@
 //! texts.check().unwrap();
 //! ```
 
+pub mod crud;
 pub mod menu;
 pub mod table;
 pub mod tabs;
@@ -207,6 +211,7 @@ pub mod notifications;
 
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::LazyLock;
 
 use bails::ajax::WIDGET_ATTRIBUTE;
 use bails::asset::Asset;
@@ -396,9 +401,12 @@ impl<W: Widget, M, C> fmt::Debug for WidgetComponent<W, M, C> {
     }
 }
 
-/// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks'.
+/// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks';
+/// and the style sheets of this crate's own, the CRUD panel's (#155).
 pub fn assets() -> &'static [&'static Asset] {
-    assets::ALL
+    static ALL: LazyLock<Vec<&'static Asset>> =
+        LazyLock::new(|| assets::ALL.iter().copied().chain([&crud::CRUD_CSS]).collect());
+    &ALL
 }
 
 /// Adds the assets of this crate's widgets to an application.

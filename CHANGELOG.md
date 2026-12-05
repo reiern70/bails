@@ -62,9 +62,11 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
   answers, resources and pushes.
-- **Widgets** (#23): the dialogs, notifications, tabs, wizard, data table, drop-downs, date pickers, chips,
+- **Widgets** (#23, #155): the dialogs, notifications, tabs, wizard, data table, drop-downs, date pickers, chips,
   auto-completes, uploader, buttons that copy and menu (#113) of Advanced Widgets; their browser side is built by
-  Advanced Widgets from its own source and vendored from a release of it (#119).
+  Advanced Widgets from its own source and vendored from a release of it (#119). A CRUD panel built on them: records
+  listed, searched, sorted and paged, created and edited in a dialog with the application's own form, and deleted
+  after a question, each at the version it was read at.
 - **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, tasks and notes.
 
 ### Known limitations
