@@ -369,9 +369,13 @@ dependencies = [
  "bails",
  "bails-test",
  "bytes",
+ "futures-util",
  "redis",
+ "serde",
+ "serde_json",
  "testcontainers-modules",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

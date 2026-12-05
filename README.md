@@ -61,7 +61,8 @@ Dropped:
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each.
-- `bails-redis`: the state store in Redis, on one node or a cluster.
+- `bails-redis`: the state and session store in Redis, on one node or a cluster, and the bus that carries what the
+  servers push to the pages between them.
 - `bails-widgets`: the components of Advanced Widgets, drawn in the browser by their `@antilia/core` (#23), with their
   texts in English, German, Spanish and French.
 - `bails-browser-tests`: the JavaScript client's tests in a real Chrome or Chromium, not published.
@@ -86,7 +87,7 @@ cargo test -p bails-sqlx --features sqlite,postgres,mysql
 cargo test -p bails-sqlx --features sqlite,containers --test containers
 ```
 
-The Redis store's tests need a Redis server: the one `BAILS_REDIS_URL` names, as in CI, or one in Docker with the
+The Redis store's and bus's tests need a Redis server: the one `BAILS_REDIS_URL` names, as in CI, or one in Docker with the
 feature `containers`. Without either they are ignored.
 
 ```sh

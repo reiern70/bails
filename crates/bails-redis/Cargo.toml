@@ -1,6 +1,6 @@
 [package]
 name = "bails-redis"
-description = "Keeps Bails' page states in Redis, on one node or a cluster"
+description = "Keeps Bails' page states and sessions in Redis, on one node or a cluster, and carries pushes between servers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,12 +15,17 @@ containers = ["dep:testcontainers-modules"]
 [dependencies]
 bails.workspace = true
 bytes.workspace = true
+futures-util.workspace = true
 redis.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
 testcontainers-modules = { workspace = true, optional = true, features = ["redis"] }
 
 [dev-dependencies]
 bails-test.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "time"] }
 
 [lints]
 workspace = true
