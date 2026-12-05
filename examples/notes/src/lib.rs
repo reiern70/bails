@@ -12,8 +12,8 @@
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, Child, Children, Component, EventContext, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result,
-    Texts, WithChildren, template,
+    App, AppBuilder, Child, Children, Component, EventContext, Head, Label, Markup, Mode, Page, PageContext,
+    RenderContext, Result, Texts, WithChildren, template,
 };
 use bails_widgets::menu::{Design, Orientation};
 use bails_widgets::{Look, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
@@ -351,6 +351,12 @@ page-notebooks-antilia-menu-label = Notebooks
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .add_template("page", "en", PAGE_TEXTS)
@@ -363,5 +369,4 @@ pub fn app(mode: Mode) -> App {
         .asset(&STYLE)
         .texts(texts)
         .mode(mode)
-        .build()
 }

@@ -28,8 +28,8 @@ mod text;
 
 use bails::form::Length;
 use bails::{
-    Answer, App, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext,
-    FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
+    EventContext, FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
     ResourceContext, Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,17 @@ pub const NAME_LENGTH: usize = 40;
 
 /// The longest message the form takes, in characters.
 pub const MESSAGE_LENGTH: usize = 280;
+
+/// The entries the guestbook starts with, oldest first: who wrote each, and what.
+pub const FIRST_ENTRIES: [(&str, &str); 7] = [
+    ("Ana", "The first one here!"),
+    ("Bruno", "Saludos desde Panamá."),
+    ("Chen", "Nice and fast."),
+    ("Dora", "¡Me encanta!"),
+    ("Emil", "Hello from Berlin."),
+    ("Fátima", "Muy útil, gracias."),
+    ("Gus", "See you next time."),
+];
 
 /// What the page keeps between requests: which page of the entries it shows, `0` for the newest, and what the visitor
 /// is writing. Not the entries.
@@ -239,11 +250,16 @@ pub fn texts() -> Texts {
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. Each request it answers needs a [`Guestbook`] in its extensions.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<GuestbookPage>("/")
         .mount_resource::<EntriesJson>("/entries.json")
         .session::<Visitor>()
         .texts(texts())
         .mode(mode)
-        .build()
 }

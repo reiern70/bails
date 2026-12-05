@@ -233,6 +233,9 @@ cargo run --example notes
 cargo run --example crud
 ```
 
+[`deploy/site`](deploy/site/) serves most of them in one process, each at a host of its own, with an index of them, as
+they are to be online (#175): `cargo run -p bails-site`, then open <http://localhost:3000/>.
+
 The first version was built in the milestone [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1),
 in the order and the parallel lanes of [#19](https://github.com/reiern70/bails/issues/19); its release, and what
 makes Bails known, in [#33](https://github.com/reiern70/bails/issues/33). Each issue has its branch,

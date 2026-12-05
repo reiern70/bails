@@ -27,6 +27,8 @@ struct Book {
     /// The entries, oldest first.
     entries: Vec<Entry>,
     last_id: u64,
+    /// How many entries it keeps at most, when it is bounded.
+    limit: Option<usize>,
 }
 
 /// A page of the entries, newest first: what the guestbook's page loads for each request.
@@ -48,6 +50,14 @@ impl Guestbook {
         Self::default()
     }
 
+    /// An empty guestbook that keeps at most `entries` entries, at least one: an entry added to a full one removes the
+    /// oldest, so what visitors write cannot take the server's memory, as on the examples' site (#175).
+    pub fn with_limit(entries: usize) -> Self {
+        let guestbook = Self::new();
+        guestbook.book().limit = Some(entries.max(1));
+        guestbook
+    }
+
     /// Adds an entry by `name`, saying `message`, and gives its id.
     pub fn add(&self, name: impl Into<String>, message: impl Into<String>) -> u64 {
         let mut book = self.book();
@@ -58,6 +68,10 @@ impl Guestbook {
             name: name.into(),
             message: message.into(),
         });
+        if let Some(limit) = book.limit {
+            let over = book.entries.len().saturating_sub(limit);
+            book.entries.drain(..over);
+        }
         id
     }
 
@@ -113,6 +127,18 @@ mod tests {
 
     fn names(listing: &Listing) -> Vec<&str> {
         listing.entries.iter().map(|entry| entry.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_bounded_guestbook_drops_its_oldest_entries() {
+        let guestbook = Guestbook::with_limit(2);
+        guestbook.add("Ana", "one");
+        guestbook.add("Bruno", "two");
+        let third = guestbook.add("Chen", "three");
+        assert_eq!(third, 3, "the ids go on");
+        let listing = guestbook.page(0, 10);
+        assert_eq!(names(&listing), ["Chen", "Bruno"]);
+        assert_eq!(listing.total, 2);
     }
 
     #[test]

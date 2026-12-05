@@ -13,8 +13,8 @@
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode, Page,
-    PageContext, RenderContext, Result, WithChildren, template,
+    App, AppBuilder, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode,
+    Page, PageContext, RenderContext, Result, WithChildren, template,
 };
 use bails_widgets::{Clipboard, Look, WidgetsExt};
 use serde::{Deserialize, Serialize};
@@ -140,10 +140,15 @@ impl<C: Children<Coupons>> Component<Coupons> for Body<C> {
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and the page's.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<CouponsPage>("/")
         .widgets()
         .asset(&STYLE)
         .mode(mode)
-        .build()
 }

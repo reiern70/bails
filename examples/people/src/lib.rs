@@ -16,7 +16,8 @@ use std::sync::LazyLock;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Button, Component, Form, Keyed, Label, Link, Mode, Page, PageContext, Result, TextField, Texts, lens, template,
+    App, AppBuilder, Button, Component, Form, Keyed, Label, Link, Mode, Page, PageContext, Result, TextField, Texts,
+    lens, template,
 };
 use bails_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
 use bails_widgets::{WidgetTextsExt, WidgetsExt, fields};
@@ -251,6 +252,12 @@ search = Name or city
 /// paths in the page. It serves the people at `/`, in the browser's table, and at `/table`, rendered on the server;
 /// the widgets' scripts and style sheets; and the texts of the widgets and of Bails' table with the pages'.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
@@ -263,5 +270,4 @@ pub fn app(mode: Mode) -> App {
         .widgets()
         .texts(texts)
         .mode(mode)
-        .build()
 }

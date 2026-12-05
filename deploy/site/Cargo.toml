@@ -1,0 +1,41 @@
+[package]
+name = "bails-site"
+description = "Bails' examples online: each at a host of its own, each visitor with a copy of its own of their data (#175)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+bails.workspace = true
+bails-axum.workspace = true
+favicon.workspace = true
+getrandom.workspace = true
+http.workspace = true
+# The per-visitor databases of the CRUD example, bounded with a pragma.
+sqlx = { workspace = true, features = ["sqlite"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+# The examples' routers, called by the host's.
+tower = { workspace = true, features = ["util"] }
+# The errors Bails logs, such as a panic answered, written to the container's log; never a request.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+# The examples the site serves.
+account = { path = "../../examples/account" }
+booking = { path = "../../examples/booking" }
+contacts = { path = "../../examples/contacts" }
+counter = { path = "../../examples/counter" }
+coupons = { path = "../../examples/coupons" }
+crud = { path = "../../examples/crud" }
+guestbook = { path = "../../examples/guestbook" }
+notes = { path = "../../examples/notes" }
+people = { path = "../../examples/people" }
+
+[dev-dependencies]
+http-body-util.workspace = true
+
+[lints]
+workspace = true

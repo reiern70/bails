@@ -1,0 +1,74 @@
+:root {
+	color-scheme: light dark;
+	--ink: #1b1f24;
+	--muted: #57606a;
+	--paper: #ffffff;
+	--line: #d0d7de;
+	--link: #0b5cad;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--ink: #e6edf3;
+		--muted: #9da7b3;
+		--paper: #0d1117;
+		--line: #30363d;
+		--link: #6cb6ff;
+	}
+}
+
+body {
+	margin: 0 auto;
+	max-width: 46rem;
+	padding: 2rem 1.25rem 3rem;
+	background: var(--paper);
+	color: var(--ink);
+	font: 1rem/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+h1 {
+	margin: 0 0 1rem;
+}
+
+h1 img {
+	display: block;
+	height: 72px;
+	width: auto;
+}
+
+h2 {
+	margin-top: 2rem;
+	font-size: 1.2rem;
+}
+
+a {
+	color: var(--link);
+}
+
+.examples {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.examples li {
+	padding: 0.75rem 0;
+	border-top: 1px solid var(--line);
+}
+
+.examples a {
+	display: inline-block;
+	min-width: 6rem;
+	font-weight: 600;
+}
+
+.examples span,
+footer {
+	color: var(--muted);
+}
+
+footer {
+	margin-top: 2rem;
+	border-top: 1px solid var(--line);
+	font-size: 0.9rem;
+}
