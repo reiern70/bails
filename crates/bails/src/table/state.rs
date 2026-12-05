@@ -12,6 +12,9 @@ use crate::{Keyed, PageContext, Result};
 /// links change it: a header sorts the rows from the first page, the navigator turns the pages. The filter is the
 /// application's, and the fields of a filter row write into it through lenses, `lens!(Orders => table.filter.name)`;
 /// a new filter starts from the first page, which [`set_filter`](Self::set_filter) and the filter row's buttons see to.
+///
+/// The data table of Advanced Widgets (`bails-widgets`) keeps its page, sort and filter in one too, with its selected
+/// rows, so a page shows the same state in either table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableState<F = ()> {
     page: u64,
@@ -41,6 +44,12 @@ impl<F> TableState<F> {
         self.page = page;
     }
 
+    /// The page shown of `count` rows, `per_page` a page (at least one), counting from 0: the one asked for, or the
+    /// [last](last_page) when that is past it, as when rows went since.
+    pub fn page_shown(&self, count: u64, per_page: u64) -> u64 {
+        self.page.min(last_page(count, per_page))
+    }
+
     /// The order of the rows; `None` for the provider's own.
     pub fn sort(&self) -> Option<&Sort> {
         self.sort.as_ref()
@@ -58,11 +67,22 @@ impl<F> TableState<F> {
         self.set_sort(Some(Sort::toggled(self.sort.as_ref(), key)));
     }
 
+    /// What keeps rows out.
+    pub fn filter(&self) -> &F {
+        &self.filter
+    }
+
     /// Keeps the rows out that `filter` keeps out, from the first page.
     pub fn set_filter(&mut self, filter: F) {
         self.filter = filter;
         self.page = 0;
     }
+}
+
+/// The last page of `count` rows, `per_page` a page (at least one), counting from 0; 0 when there are none. A table
+/// never shows a page after it.
+pub fn last_page(count: u64, per_page: u64) -> u64 {
+    count.saturating_sub(1) / per_page.max(1)
 }
 
 /// The page of rows a [`DataTable`](super::DataTable) shows, loaded for one request, with how many rows its filter
@@ -146,7 +166,7 @@ impl<R: Keyed> TableRows<R> {
     {
         let per_page = per_page.max(1);
         let count = provider.count(&table.filter, cx).await?;
-        let page = table.page().min(count.saturating_sub(1) / per_page);
+        let page = table.page_shown(count, per_page);
         let rows = if count == 0 {
             Vec::new()
         } else {
@@ -231,6 +251,19 @@ mod tests {
         state.set_filter("Ana".into());
         assert_eq!((state.page(), state.filter.as_str()), (0, "Ana"));
         assert_eq!(state.sort(), Some(&Sort::descending("name")), "the sort stays");
+    }
+
+    #[test]
+    fn the_page_shown_is_never_past_the_last() {
+        assert_eq!((last_page(0, 10), last_page(10, 10), last_page(11, 10)), (0, 0, 1));
+        assert_eq!(last_page(5, 0), 4, "a page shows one row at least");
+
+        let mut state = TableState::<()>::default();
+        state.set_page(7);
+        assert_eq!(state.page_shown(1000, 10), 7);
+        assert_eq!(state.page_shown(41, 10), 4, "rows went since: the last page");
+        assert_eq!(state.page_shown(0, 10), 0, "no rows: the first page");
+        assert_eq!(state.page(), 7, "the state keeps the page asked for");
     }
 
     #[test]

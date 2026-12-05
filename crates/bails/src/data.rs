@@ -105,6 +105,8 @@ pub trait DataProvider: Send + Sync {
 
     /// The rows `query` asks for: those its filter keeps, in its sort, from its first one, at most its count of them;
     /// fewer, or none, past the end. A sort by a key the provider does not know leaves the rows in its own order.
+    /// The data table of Advanced Widgets (`bails-widgets`) passes on the key the browser sends, any key, until #151,
+    /// so a provider checks it against those it knows before it builds a query with it, never writing it into SQL.
     fn rows(
         &self,
         query: &Query<'_, Self::Filter>,

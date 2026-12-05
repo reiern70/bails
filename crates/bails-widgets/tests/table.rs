@@ -1,15 +1,18 @@
 //! The data table of Advanced Widgets (#62), server side: its columns, headers and navigation from its HTML and its
 //! code; the rows of a thousand people as JSON at the table's resource, paged, sorted, filtered and loaded further for
 //! an infinite table; row actions that get the row their key names; the navigation's and the headers' actions; and
-//! the selection kept in the page's state. Driven with the tester (#8), as the widget drives the table in a browser:
+//! the selection kept in the page's state, the core's `TableState` or the widgets', which Bails' own table shows as
+//! well (#135). Driven with the tester (#8), as the widget drives the table in a browser:
 //! it fetches the `dataUrl` of the table's options with the page's state token, and sends a row's action and key to
 //! the table's `data-bails-on-action`.
 
 use std::sync::Arc;
 
 use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Component, Error, ErrorKind, Keyed, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Component, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page, PageContext, Result,
+    Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bails_widgets::table::{
@@ -727,4 +730,222 @@ async fn one_row_at_a_time_has_no_checkbox_for_the_page() {
     tester
         .assert_contains("<th class=\"ant-data-table-selection\"></th>")
         .assert_not_contains("ant-data-table-select-page");
+}
+
+// One state for both tables (#135): a page keeps the core's `TableState`, or the widgets', and shows either table.
+
+/// The core's state, which keeps no selection.
+type CoreState = bails::table::TableState<String>;
+
+/// A page's state, `T` the core's `TableState` or the widgets'.
+#[derive(Serialize, Deserialize)]
+struct Kept<T> {
+    people: T,
+}
+
+type CoreKept = Kept<CoreState>;
+type WidgetsKept = Kept<TableState<String>>;
+
+/// The people whose names hold a 7, sorted by name down, on their third page.
+fn kept<T: From<CoreState>>() -> Kept<T> {
+    let mut people = CoreState::new("7".to_owned());
+    people.sort_by("name");
+    people.sort_by("name");
+    people.set_page(2);
+    Kept { people: people.into() }
+}
+
+#[template("templates/kept.html")]
+struct KeptView;
+
+/// The browser's table, over the core's state.
+struct BrowserOverCore;
+
+impl Page for BrowserOverCore {
+    type Params = ();
+    type State = CoreKept;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<CoreKept> {
+        Ok(kept())
+    }
+
+    fn build(_kept: &CoreKept) -> Box<dyn Component<CoreKept>> {
+        Box::new(KeptView {
+            people: AntiliaTable::new(People, lens!(CoreKept => people)).columns(kept_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+            }),
+        })
+    }
+}
+
+/// The same, whose rows may be selected: the core's state cannot keep them.
+struct SelectingOverCore;
+
+impl Page for SelectingOverCore {
+    type Params = ();
+    type State = CoreKept;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<CoreKept> {
+        Ok(kept())
+    }
+
+    fn build(_kept: &CoreKept) -> Box<dyn Component<CoreKept>> {
+        Box::new(KeptView {
+            people: AntiliaTable::new(People, lens!(CoreKept => people))
+                .columns(kept_view::People {
+                    name: Column::new(fields!(Person: name)),
+                })
+                .selection(Selection::Many),
+        })
+    }
+}
+
+/// The browser's table, over the widgets' state.
+struct BrowserOverWidgets;
+
+impl Page for BrowserOverWidgets {
+    type Params = ();
+    type State = WidgetsKept;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<WidgetsKept> {
+        Ok(kept())
+    }
+
+    fn build(_kept: &WidgetsKept) -> Box<dyn Component<WidgetsKept>> {
+        Box::new(KeptView {
+            people: AntiliaTable::new(People, lens!(WidgetsKept => people))
+                .columns(kept_view::People {
+                    name: Column::new(fields!(Person: name)).sortable("name"),
+                })
+                .selection(Selection::Many),
+        })
+    }
+}
+
+#[template("templates/kept_server.html")]
+struct KeptServerView;
+
+/// Bails' own table, rendered on the server, over the widgets' state: through its core's part, `people.table`.
+struct ServerOverWidgets;
+
+impl DataPage for ServerOverWidgets {
+    type Params = ();
+    type State = WidgetsKept;
+    type Data = TableRows<Person>;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<WidgetsKept> {
+        Ok(kept())
+    }
+
+    async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<TableRows<Person>> {
+        TableRows::load(&People, &kept.people, 20, cx).await
+    }
+
+    fn build(
+        _page: &Loaded<WidgetsKept, TableRows<Person>>,
+    ) -> Box<dyn Component<Loaded<WidgetsKept, TableRows<Person>>>> {
+        let table = DataTable::new(
+            InState(lens!(WidgetsKept => people.table)),
+            |page: &Loaded<WidgetsKept, TableRows<Person>>| page.data(),
+        )
+        .column(PropertyColumn::new("name", lens!(Person => name)).sortable("name"));
+        Box::new(KeptServerView { people: table })
+    }
+}
+
+fn kept_tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<BrowserOverCore>("/core")
+        .mount::<SelectingOverCore>("/selecting")
+        .mount::<BrowserOverWidgets>("/widgets")
+        .mount::<ServerOverWidgets>("/server")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(Db::new())
+}
+
+/// The keys of the rows Bails' own table shows, in their order.
+fn rendered(tester: &Tester) -> Vec<u32> {
+    let html = tester.html();
+    let marker = "bails:path=\"people:rows:";
+    html.match_indices(marker)
+        .filter_map(|(at, _)| {
+            let rest = &html[at + marker.len()..];
+            rest[..rest.find('"')?].parse().ok()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn both_tables_show_the_same_rows_for_the_same_state() {
+    let mut tester = kept_tester();
+
+    tester.start::<ServerOverWidgets>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let server = rendered(&tester);
+    assert_eq!(server.len(), 20);
+
+    tester.start::<BrowserOverWidgets>(()).await;
+    let widgets = rows(&mut tester, "").await;
+    assert_eq!(widgets.current_page, Some(2));
+    assert_eq!(keys(&widgets), server, "the widgets' state, in either table");
+    tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
+
+    tester.start::<BrowserOverCore>(()).await;
+    let core = rows(&mut tester, "").await;
+    assert_eq!(keys(&core), server, "the core's state, in the browser's table");
+    assert!(core.rows.iter().all(|row| !row.selected));
+}
+
+#[tokio::test]
+async fn the_browsers_table_turns_and_sorts_the_cores_state() {
+    let mut tester = kept_tester();
+    tester.start::<BrowserOverCore>(()).await;
+    let count = rows(&mut tester, "")
+        .await
+        .item_count
+        .expect("the rows tell their count");
+
+    act(&mut tester, "_bails-last", "").await;
+    let last = bails::table::last_page(count, 20);
+    assert_eq!(rows(&mut tester, "").await.current_page, Some(last));
+    act(&mut tester, "_bails-next", "").await;
+    assert_eq!(
+        rows(&mut tester, "").await.current_page,
+        Some(last),
+        "never past the last page"
+    );
+
+    act(&mut tester, "_bails-sort:name", "").await;
+    let sorted = rows(&mut tester, "").await;
+    assert_eq!(sorted.current_page, Some(0), "a new sort starts over");
+    assert_eq!(sorted.rows[0].data.name, "Person 007", "up by name, the filter kept");
+
+    act(&mut tester, "_antilia-select", "7").await;
+    tester.assert_status(StatusCode::OK);
+    assert!(
+        rows(&mut tester, "").await.rows.iter().all(|row| !row.selected),
+        "a table whose rows may not be selected selects none"
+    );
+}
+
+#[tokio::test]
+async fn the_cores_state_keeps_no_selection() {
+    let mut tester = kept_tester();
+
+    tester.start::<SelectingOverCore>(()).await;
+
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        tester.html().contains("bails_widgets::table::TableState"),
+        "{}",
+        tester.html()
+    );
 }

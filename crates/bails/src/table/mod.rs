@@ -151,7 +151,7 @@ use crate::{
 };
 
 pub use column::{Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
-pub use state::{TableRows, TableState};
+pub use state::{TableRows, TableState, last_page};
 
 #[template("data_table.html")]
 #[allow(dead_code)]
