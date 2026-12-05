@@ -1,0 +1,4 @@
+{
+	"click": { "text": "INV-0042", "on": "click" },
+	"dblclick": { "text": "INV-0042", "on": "dblclick", "copied": "Copiado" }
+}

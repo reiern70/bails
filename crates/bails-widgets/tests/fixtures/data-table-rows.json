@@ -1,0 +1,23 @@
+{
+	"page": {
+		"rows": [
+			{
+				"key": "42",
+				"number": 21,
+				"selected": true,
+				"data": { "number": "INV-0042", "total": "12.50" },
+				"hiddenActions": ["delete"],
+				"disabledActions": { "send": "Already sent" }
+			},
+			{ "key": "43", "number": 22, "selected": false, "data": { "number": "INV-0043", "total": "7.00" } }
+		],
+		"itemCount": 900,
+		"currentPage": 1,
+		"top": true,
+		"footer": { "total": "19.50" },
+		"navigation": { "label": "Showing 21 to 40 of 900", "page": 1, "pages": 45 }
+	},
+	"more": {
+		"rows": [{ "key": "44", "number": 41, "selected": false, "data": { "number": "INV-0044", "total": "3.25" } }]
+	}
+}

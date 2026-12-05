@@ -6,7 +6,8 @@ tabs, a wizard, a data table, drop-downs, date pickers, chips, auto-completes, a
 copy, with their texts in English, German, Spanish and French. The inputs are form fields, which convert and validate
 as Bails' own; the browser side is served by the application, under `/_bails/`.
 
-The browser side includes `@antilia/core`, under the Apache License, Version 2.0.
+The browser side, `@antilia/core` and its glue for Bails, is built by Advanced Widgets and is under the Apache License,
+Version 2.0.
 
 [The repository](https://github.com/reiern70/bails) · Licensed under either of Apache License, Version 2.0 or MIT
 license, at your option.

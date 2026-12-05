@@ -1,0 +1,29 @@
+{
+	"date": { "time": false },
+	"time": {
+		"locale": "es-PA",
+		"time": true,
+		"min": "2026-01-01T08:00",
+		"max": "2026-12-31T18:00",
+		"minuteStep": 15,
+		"firstDayOfWeek": 1,
+		"hour12": false,
+		"placeholder": "dd/mm/aaaa hh:mm",
+		"symbols": "d m a h min",
+		"open": "Elegir fecha y hora",
+		"previousMonth": "Mes anterior",
+		"nextMonth": "Mes siguiente",
+		"previousYear": "Año anterior",
+		"nextYear": "Año siguiente",
+		"previousYears": "Años anteriores",
+		"nextYears": "Años siguientes",
+		"chooseMonth": "Elegir mes",
+		"chooseYear": "Elegir año",
+		"today": "Hoy",
+		"now": "Ahora",
+		"clear": "Borrar",
+		"close": "Cerrar",
+		"hour": "Hora",
+		"minute": "Minuto"
+	}
+}

@@ -1,0 +1,5 @@
+{
+	"bar": { "orientation": "horizontal", "design": "bar", "inline": false, "openOnHover": false, "label": "Menu" },
+	"hover": { "orientation": "horizontal", "design": "pills", "inline": false, "openOnHover": true, "label": "Shop" },
+	"side": { "orientation": "vertical", "design": "sidebar", "inline": true, "openOnHover": false, "label": "Sections" }
+}

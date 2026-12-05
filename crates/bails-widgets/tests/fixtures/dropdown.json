@@ -1,0 +1,11 @@
+{
+	"plain": {},
+	"texts": {
+		"placeholder": "Choose",
+		"filter": "Filter",
+		"noMatch": "No match",
+		"more": "+{0}",
+		"remove": "Remove {0}",
+		"filterThreshold": 5
+	}
+}

@@ -1,0 +1,19 @@
+{
+	"one": {
+		"url": "/orders?r=form:customer.choices",
+		"multiple": false,
+		"chosen": [],
+		"highlightMatch": false
+	},
+	"many": {
+		"url": "/orders?r=form:tags.choices",
+		"multiple": true,
+		"chosen": [{ "id": "7", "label": "Ana Pérez" }],
+		"minLength": 2,
+		"highlightMatch": true,
+		"placeholder": "Search",
+		"noMatch": "No match",
+		"searching": "Searching…",
+		"remove": "Remove {0}"
+	}
+}
