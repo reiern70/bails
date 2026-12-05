@@ -13,6 +13,7 @@ use std::future::ready;
 
 use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
+    TIMER_ATTRIBUTE, TIMER_EVENT, Timer,
 };
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
@@ -597,6 +598,68 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).ajax_attributes(events, attributes)
     }
 
+    /// Runs `handler` at each tick of `timer` (#186), as Wicket's `AbstractAjaxTimerBehavior`: the client sends the
+    /// event [`TIMER_EVENT`] from the component's element every [interval](Timer::every),
+    /// while the page shows the element, the browser shows the page, the component is enabled and the timer
+    /// [runs](Timer::when). Each tick is an event as the others: it waits its turn in the page's queue, with the state
+    /// token of the answer before it, and shows no veil; the next tick is counted from its answer, so ticks never pile
+    /// up behind a slow server. A tick that fails stops the timer until the page renders the element anew.
+    ///
+    /// ```no_run
+    /// # use std::time::Duration;
+    /// # use bails::ajax::Timer;
+    /// # use bails::{ComponentExt, Label};
+    /// # struct Job { progress: u32 }
+    /// // The job's progress, asked for every second until it is done.
+    /// let progress = Label::new(|job: &Job| job.progress)
+    ///     .on_timer(Timer::every(Duration::from_secs(1)).when(|job: &Job| job.progress < 100), |job: &mut Job, cx| {
+    ///         job.progress = (job.progress + 10).min(100);
+    ///         cx.add("progress");
+    ///     });
+    /// ```
+    ///
+    /// A tick is a request with the session's cookie, so a page that shows a timer keeps its session alive while the
+    /// browser shows it, however long nobody touches it; hidden, it sends none, and the session ends after its timeout
+    /// as any other. Without JavaScript there is no tick: the page shows what it rendered until it is loaded again.
+    ///
+    /// The server does not hold the client to the interval: a script can send the event as often as any other, so what
+    /// limits the application's requests limits the ticks too. Each tick saves a version of the page's state, as every
+    /// event does, within the store's limit of versions a page.
+    ///
+    /// # Panics
+    ///
+    /// When the component has a timer already: an element has one.
+    fn on_timer<F>(self, timer: Timer<S>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_timer(timer, handler)
+    }
+
+    /// Renders the component again at each tick of `timer` (#186), as Wicket's `AjaxSelfUpdatingTimerBehavior`: a
+    /// clock, a job's progress, what another user changed, read again from the state as it loads. See
+    /// [`on_timer`](Self::on_timer).
+    ///
+    /// ```no_run
+    /// # use std::time::Duration;
+    /// # use bails::ajax::Timer;
+    /// # use bails::{ComponentExt, Label};
+    /// # #[derive(Default)] struct Board;
+    /// # fn now() -> String { String::new() }
+    /// let clock = Label::new(|_: &Board| now()).self_updating(Timer::every(Duration::from_secs(1)));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on_timer`](Self::on_timer).
+    fn self_updating(self, timer: Timer<S>) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).self_updating(timer)
+    }
+
     /// Names the Ajax call listener `name` for the Ajax calls of the component's element (#152), as Wicket's
     /// `AjaxCallListener`: the client runs the handlers a page's script registered under `name` around each of them,
     /// `init`, `before`, `precondition`, which cancels the call by returning `false`, `beforeSend`, `after`, `success`,
@@ -779,6 +842,8 @@ pub struct Decorated<S, C> {
     hears: Vec<(TypeId, Box<HearHandler<S>>)>,
     /// The attributes of the Ajax calls of its element's events, each event's in the order they came (#186).
     ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
+    /// Its timer, and what runs at each tick (#186).
+    timer: Option<(Timer<S>, Box<HandlerFn<S>>)>,
 }
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
@@ -831,6 +896,7 @@ impl<S, C> Decorated<S, C> {
             download_failed: None,
             hears: Vec::new(),
             ajax: Vec::new(),
+            timer: None,
         }
     }
 
@@ -962,6 +1028,35 @@ impl<S, C> Decorated<S, C> {
             self.ajax.push((event, attributes.clone()));
         }
         self
+    }
+
+    /// Runs `handler` at each tick of `timer`: see [`ComponentExt::on_timer`].
+    ///
+    /// # Panics
+    ///
+    /// When the component has a timer already.
+    pub fn on_timer<F>(mut self, timer: Timer<S>, handler: F) -> Self
+    where
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        assert!(
+            self.timer.is_none(),
+            "a component has one timer, and this one has one already"
+        );
+        self.timer = Some((timer, Box::new(handler)));
+        self
+    }
+
+    /// Renders the component again at each tick of `timer`: see [`ComponentExt::self_updating`].
+    ///
+    /// # Panics
+    ///
+    /// When the component has a timer already.
+    pub fn self_updating(self, timer: Timer<S>) -> Self {
+        self.on_timer(timer, |_: &mut S, cx| {
+            let path = cx.path().to_string();
+            cx.add(path);
+        })
     }
 
     /// Names the Ajax call listener `name` for the Ajax calls of the component's element: see
@@ -1146,6 +1241,13 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
+            if let Some((timer, _)) = self.timer.as_ref().filter(|(timer, _)| timer.runs(state)) {
+                let url = escape_owned(cx.event_url(TIMER_EVENT));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{TIMER_EVENT}");
+                cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+                let interval = timer.interval().as_millis().to_string();
+                cx.change(Cow::Borrowed(TIMER_ATTRIBUTE), ChangeKind::Set(Some(interval)), true);
+            }
             for (event, attributes) in &self.ajax {
                 cx.set_ajax_attributes(event.clone(), attributes.clone());
             }
@@ -1207,6 +1309,16 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
     ) -> BoxFuture<'a, Result<()>> {
         if event.name() == PUSH_EVENT && !self.topics.is_empty() {
             return Box::pin(ready(self.pushed(event, state, cx)));
+        }
+        if event.name() == TIMER_EVENT
+            && let Some((timer, handler)) = &self.timer
+        {
+            // A tick that comes once the timer stopped, sent before the answer that stopped it, changes nothing.
+            cx.keep_page();
+            if timer.runs(state) {
+                handler(state, cx);
+            }
+            return Box::pin(ready(Ok(())));
         }
         if event.name() == DOWNLOAD_FAILED_EVENT
             && let Some(handler) = &self.download_failed

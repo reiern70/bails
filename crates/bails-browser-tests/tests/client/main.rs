@@ -10,8 +10,8 @@
 //! answers: the application's, the page's scripts' and its elements' (#152), a handler that panics (#156), the CRUD
 //! panel (#155), with the client, with the widgets' scripts blocked, and without JavaScript, the downloads a handler
 //! orders, in each of their modes and without the client (#179), the Content Security Policy every page runs under,
-//! which the browser fails a test for breaking (#183), and the attributes of an element's Ajax calls: a debounce, a
-//! channel and a child selector (#186).
+//! which the browser fails a test for breaking (#183), the attributes of an element's Ajax calls: a debounce, a
+//! channel, a child selector, parameters and an indicator, and timers (#186).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -46,6 +46,7 @@ mod socket;
 mod submit;
 mod table;
 mod tabs;
+mod timers;
 mod uploads;
 mod veil;
 mod widgets;

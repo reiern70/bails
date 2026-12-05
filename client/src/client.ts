@@ -26,11 +26,14 @@ import {
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
+	SHORTEST_TIMER_INTERVAL,
 	SOCKET_META,
 	STATE_FIELD,
 	STATE_PARAM,
 	STATUS_FIELD,
 	TEXT_FIELD,
+	TIMER_ATTRIBUTE,
+	TIMER_EVENT,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
@@ -281,6 +284,22 @@ interface Request {
 	listeners: string[];
 	/** Whether its indicator shows (#186), until it is done. */
 	indicated?: boolean;
+	/** The timer whose tick it is (#186), armed again once it is done. */
+	ticking?: Ticking;
+}
+
+/** A timer of an element (#186): its ticks are its element's event `timer`, one at a time. */
+interface Ticking {
+	/** The milliseconds between a tick's answer and the next tick. */
+	interval: number;
+	/** When the interval started: the timer's start, or the last tick's end. */
+	since: number;
+	/** The timeout of the next tick; absent while a tick waits or is on its way, while the page is hidden, and once stopped. */
+	timeout?: ReturnType<typeof setTimeout>;
+	/** Whether a tick waits or is on its way. */
+	busy: boolean;
+	/** Whether a tick failed, which stops the timer. */
+	failed: boolean;
 }
 
 /** A push to apply, in order with the answers (#13). */
@@ -327,6 +346,8 @@ export class Client {
 	#leaving = false;
 	/** Whether the function `listen` returned stopped the client: it sends nothing more (#72). */
 	#stopped = false;
+	/** The timers of the page's elements (#186). */
+	readonly #timers = new Map<Element, Ticking>();
 	/** The events a throttle holds (#186), by the id they are held under. */
 	readonly #held = new Map<string, { request: Request; timer: ReturnType<typeof setTimeout> }>();
 	/** When each form control was last changed by the user, by the count of changes. */
@@ -375,10 +396,21 @@ export class Client {
 				this.#leaving = false;
 				this.#busy.stop();
 				this.#subscribe();
+				this.#syncTimers();
 			}
 		};
-		// The connection closes when the page goes, and opens again if the browser shows it again from its cache.
-		const hidden = (): void => this.#push?.close();
+		// The connection closes when the page goes, and opens again if the browser shows it again from its cache; its
+		// timers stop, and start again.
+		const hidden = (): void => {
+			this.#push?.close();
+			this.#stopTimers();
+		};
+		// The timers wait while the browser hides the page, and the ticks they missed go once it shows it (#186).
+		const visibility = (): void => {
+			for (const [element, ticking] of this.#timers) {
+				this.#arm(element, ticking);
+			}
+		};
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
@@ -389,6 +421,7 @@ export class Client {
 		}
 		window.addEventListener('pageshow', shown);
 		window.addEventListener('pagehide', hidden);
+		this.#document.addEventListener('visibilitychange', visibility);
 		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
 		// the page connects for its pushes.
 		let loaded = false;
@@ -397,6 +430,7 @@ export class Client {
 				loaded = true;
 				this.#pageCalls();
 				this.#subscribe();
+				this.#syncTimers();
 			}
 		};
 		if (this.#document.readyState === 'loading') {
@@ -417,6 +451,7 @@ export class Client {
 			this.#document.removeEventListener('DOMContentLoaded', load);
 			window.removeEventListener('pageshow', shown);
 			window.removeEventListener('pagehide', hidden);
+			this.#document.removeEventListener('visibilitychange', visibility);
 			this.#halt();
 		};
 	}
@@ -622,6 +657,75 @@ export class Client {
 		}
 	}
 
+	/**
+	 * Starts the timers of the elements with `data-bails-timer` that the page shows (#186), one each, and stops those of
+	 * the elements that left it or lost the attribute; a timer whose interval changed starts anew. A timer that runs
+	 * keeps its interval, and one that a failed tick stopped stays stopped.
+	 */
+	#syncTimers(): void {
+		if (this.#stopped || this.#leaving) {
+			return;
+		}
+		const shown = new Set<Element>();
+		for (const element of this.#document.querySelectorAll(`[${TIMER_ATTRIBUTE}][${EVENT_ATTRIBUTE_PREFIX}${TIMER_EVENT}]`)) {
+			const interval = Number(element.getAttribute(TIMER_ATTRIBUTE));
+			if (!(interval >= SHORTEST_TIMER_INTERVAL)) {
+				continue;
+			}
+			shown.add(element);
+			const ticking = this.#timers.get(element);
+			if (ticking?.interval === interval) {
+				continue;
+			}
+			clearTimeout(ticking?.timeout);
+			const started: Ticking = { interval, since: Date.now(), busy: false, failed: false };
+			this.#timers.set(element, started);
+			this.#arm(element, started);
+		}
+		for (const [element, ticking] of this.#timers) {
+			if (!shown.has(element)) {
+				clearTimeout(ticking.timeout);
+				this.#timers.delete(element);
+			}
+		}
+	}
+
+	/**
+	 * Sets the timeout of the next tick of `element`'s timer, an interval after its start or its last tick's answer:
+	 * none while a tick waits or is on its way, once one failed, and while the page is hidden; one that is due goes at
+	 * once.
+	 */
+	#arm(element: Element, ticking: Ticking): void {
+		clearTimeout(ticking.timeout);
+		ticking.timeout = undefined;
+		if (ticking.busy || ticking.failed || this.#document.hidden || this.#stopped || this.#leaving) {
+			return;
+		}
+		const wait = Math.max(0, ticking.since + ticking.interval - Date.now());
+		ticking.timeout = setTimeout(() => this.#tick(element, ticking), wait);
+	}
+
+	/** Sends a tick of `element`'s timer: its event `timer`, as the others, without the veil. */
+	#tick(element: Element, ticking: Ticking): void {
+		ticking.timeout = undefined;
+		const url = element.getAttribute(EVENT_ATTRIBUTE_PREFIX + TIMER_EVENT);
+		if (this.#timers.get(element) !== ticking || !element.isConnected || !url) {
+			return;
+		}
+		ticking.busy = true;
+		const request = requestOf(url, element, TIMER_EVENT, [], { quiet: true });
+		request.ticking = ticking;
+		this.#take(request);
+	}
+
+	/** Stops every timer: the page goes away, or the client stops. */
+	#stopTimers(): void {
+		for (const ticking of this.#timers.values()) {
+			clearTimeout(ticking.timeout);
+		}
+		this.#timers.clear();
+	}
+
 	/** Lets go of the events the throttles hold, unsent: they had no `init`, so they have no `done`. */
 	#release(): void {
 		for (const { timer } of this.#held.values()) {
@@ -823,6 +927,15 @@ export class Client {
 			request.indicated = false;
 			this.#indicators.hide(request.attrs.i ?? '', request.source);
 		}
+		const ticking = moment === 'done' ? request.ticking : undefined;
+		if (ticking) {
+			request.ticking = undefined;
+			ticking.busy = false;
+			ticking.since = Date.now();
+			if (this.#timers.get(request.source) === ticking) {
+				this.#arm(request.source, ticking);
+			}
+		}
 		if (this.#stopped) {
 			return moment !== 'precondition';
 		}
@@ -871,6 +984,13 @@ export class Client {
 	 * `beforeSend`, and its `after` once it is on its way (#152).
 	 */
 	async #send(request: Request): Promise<void> {
+		// A tick whose timer stopped while it waited, as its element left the page, is not sent (#186).
+		if (request.ticking && this.#timers.get(request.source) !== request.ticking) {
+			this.#moment('done', request);
+			this.#current = null;
+			this.#next();
+			return;
+		}
 		this.#moment('before', request);
 		if (this.#current !== request) {
 			return;
@@ -1048,6 +1168,7 @@ export class Client {
 				this.#downloaded(download, outcome);
 			}
 			this.#subscribe();
+			this.#syncTimers();
 			this.#next();
 		}
 	}
@@ -1183,6 +1304,7 @@ export class Client {
 			this.#current = null;
 			this.#controller = null;
 			this.#subscribe();
+			this.#syncTimers();
 			this.#next();
 		}
 	}
@@ -1286,6 +1408,7 @@ export class Client {
 		controller?.abort();
 		this.#busy.end();
 		this.#indicators.end();
+		this.#stopTimers();
 	}
 
 	/**
@@ -1294,6 +1417,9 @@ export class Client {
 	 */
 	#fail(request: Request, status: number, error: unknown): void {
 		console.error(`Bails: the request failed (${status})`, error);
+		if (request.ticking) {
+			request.ticking.failed = true;
+		}
 		const dropped = this.#queue;
 		this.#queue = [];
 		this.#current = null;
@@ -1407,6 +1533,7 @@ export class Client {
 	#leave(): void {
 		this.#leaving = true;
 		this.#release();
+		this.#stopTimers();
 		this.#push?.close();
 		const dropped = this.#queue;
 		this.#queue = [];

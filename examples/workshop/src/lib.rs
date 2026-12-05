@@ -7,14 +7,20 @@
 //!   which the handler reads typed, as a [`Zone`], to say when the reminder goes. It is the user's input: one that is no
 //!   time zone fails the call as a bad request.
 //!
-//! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time.
+//!
+//! The workshop's clock renders itself again every second, by a timer: each tick is an Ajax call of its own, which
+//! shows no veil, waits while the browser hides the page, and keeps the visitor's session alive while it shows it.
+//!
+//! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time; the
+//! clock shows the time the page loaded.
 //!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
 use std::fmt;
 use std::str::FromStr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::ajax::AjaxAttributes;
+use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
@@ -142,6 +148,8 @@ impl Page for WorkshopPage {
     fn build(_workshop: &Workshop) -> Box<dyn Component<Workshop>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                clock: Label::new(|_: &Workshop| clock(SystemTime::now()))
+                    .self_updating(Timer::every(Duration::from_secs(1))),
                 morning: Container::new(page_view::page::Morning {
                     left: seats_left(Session::Morning),
                     reserve: reserve(Session::Morning),
@@ -156,6 +164,12 @@ impl Page for WorkshopPage {
             }),
         })
     }
+}
+
+/// The time of the workshop's clock at `now`, `hh:mm:ss UTC`.
+pub fn clock(now: SystemTime) -> String {
+    let seconds = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % 86_400;
+    format!("{:02}:{:02}:{:02} UTC", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
 /// The seats `session` has left.

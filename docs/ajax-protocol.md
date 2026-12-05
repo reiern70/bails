@@ -68,6 +68,23 @@ the browser download without leaving the page (#179). The names are constants in
 
   A component sets them with `ComponentExt::ajax_attributes(events, attributes)`, and the application's listeners
   change them for every event of every page (see [The application's](#the-applications)).
+- An element whose component has a timer (#186, `ComponentExt::on_timer`, `self_updating`) has
+  `data-bails-on-timer="<url>"`, the URL of its event `timer`, and `data-bails-timer="<milliseconds>"`, its interval, at
+  least 100, while the component is enabled and the timer runs (`Timer::when`). The client starts one timer for each
+  such element the page shows, after it loads and after each answer and push it applies: it sends the element's
+  `timer` an interval after the timer started, then an interval after each tick's answer, so no tick waits behind
+  another. A tick is an event as the others: it waits its turn in the queue, with the state token of the answer before
+  it, it goes as its element's Ajax attributes say, and it shows no veil. A tick that waits when its element leaves
+  the page or loses its timer is not sent. The timer stops when an answer takes the attribute away or the element out
+  of the page, starts anew when the interval changes, and stops for good when a tick fails; it waits while the
+  browser hides the page (`document.hidden`), and the tick it missed goes once it shows it again; it stops when the
+  page goes away or the client stops. A tick is a request with the session's cookie, so a page whose timer runs keeps
+  its session alive while the browser shows it; hidden, it sends none, and its session ends after its timeout as any
+  other, after which the next tick loads the page anew. A tick the server gets once the timer stopped, sent before the
+  answer that stopped it, runs no handler. The server does not hold the client to the interval: a script can send
+  `timer` as often as any other event, so what limits an application's requests, as the examples' site's limit per
+  address (#204), limits its ticks too. Each tick saves a version of the page's state, as every event does, within the
+  store's limit of versions a page (#218).
 - A form inside another form is a `<div>` with `data-bails-on-submit` in the outer `<form>` (#142), as HTML has no form
   inside a form. A submit with one of its buttons goes to it, with the fields of the whole `<form>`, which are named
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
@@ -142,7 +159,8 @@ the browser download without leaving the page (#179). The names are constants in
   - an event an element took through its child selector (#186): `bails-child`, the child's `id`, after its own fields.
   - an element's parameters (#186): those of its `ep`, then those of the functions of its `dep`, after the event's own
     fields and before `bails-child`, in order.
-  - other events: nothing more, as `downloaded`, which the client sends itself once a download came.
+  - other events: nothing more, as `downloaded`, which the client sends itself once a download came, and a timer's
+    `timer` (#186).
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
   the request goes.
@@ -507,6 +525,10 @@ call whose element names a listener that no script registered logs it, and goes 
 | `getExtraParameters().put(name, value)`; `attrs.ep` | `AjaxAttributes::param(name, value)`, which refuses the client's own names and a value over 4 KiB; `attrs.ep`, written as `[name, value]` pairs, after which the call's own fields come in the client's `attrs.ep`. Read with `EventContext::param::<T>(name)`, typed |
 | `getDynamicExtraParameters().add("return {…}")`; `attrs.dep`, script that `eval` runs | `AjaxAttributes::dynamic_params(name)`; `attrs.dep`, the names of functions the page's script registered with `Bails.parameters(name, fn)`: no code in the attribute, so a strict CSP holds. At most 32 values a call, strings of up to 4 KiB, none of the client's names |
 | `AjaxIndicatorAppender`, `IAjaxIndicatorAware.getAjaxIndicatorMarkupId()`; `attrs.i` | `AjaxAttributes::indicator(id)`; `attrs.i`: the element of the id, rendered `hidden`, shows while the call waits or is on its way, in place of the veil, and the call's element is `aria-busy` |
+| `AbstractAjaxTimerBehavior(duration)`, its `onTimer(target)` | `ComponentExt::on_timer(Timer::every(duration), handler)`: the client sends the element's `timer`, one tick at a time, the next an interval after the last one's answer; none shorter than 100 ms |
+| `AjaxSelfUpdatingTimerBehavior(duration)` | `ComponentExt::self_updating(Timer::every(duration))` |
+| the timer's `stop(target)` and `restart(target)`, `isStopped()` | `Timer::when(model)`: the element has the timer while it gives `true`, so a handler that changes the state and adds the component stops it, or starts it again; a tick that comes once it stopped runs no handler |
+| the timer while the page is hidden | it waits, and the tick it missed goes once the browser shows the page again |
 | `AbortWithHttpErrorCodeException(400)` from a handler | `EventContext::fail(error)`: the answer is the error's, a `400` for one of kind `BadRequest`, as `param` gives for a parameter that is no `T` |
 | `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
 | `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
@@ -846,6 +868,7 @@ These send events only through the client, and do nothing without it:
 - Pushes (#13) and the WebSocket (#14): their connections, the `push` events they fire, and the events the client
   sends over the socket.
 - Calls (`calls`, `bails-calls`), focus and the veil.
+- Timers (#186): without the client no tick goes, and the page shows what it rendered until it is loaded again.
 - The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
   the browser's default actions are its own, an element's child selector takes nothing, no parameter of `ep` or `dep`
   goes, so `EventContext::param` gives `None` and a handler does without, and no indicator shows: the browser shows
