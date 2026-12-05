@@ -16,3 +16,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `32-server-table/`: the server-rendered data table (#32) on the people example's /table page: first page, third page, sorted by name, filtered with a row's link clicked, no records; light and dark.
 - `13-push/`: server push (#13), the tasks example: a shared to-do list in two browsers, a change in one shown in the other by a push.
 - `14-websocket/`: the tasks example over WebSockets (#14): pushes and events over the socket, the login's cookies set through the sealed handoff, and the fallback when the socket is refused.
+- `113-menu/`: the menu bar of Advanced Widgets on Bails (#113), light and dark: the File menu with its Export submenu open, the admin entries shown once signed in, and the View menu marking the current look.
