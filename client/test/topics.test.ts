@@ -181,6 +181,12 @@ describe('the topics', () => {
 		expect(Topic.WEBSOCKET_CLOSED).toBe('/websocket/closed');
 		expect(Object.isFrozen(Topic)).toBe(true);
 	});
+
+	test('have names of Bails\' own for the downloads (#179)', () => {
+		expect(Topic.DOWNLOAD_BEFORE).toBe('/download/before');
+		expect(Topic.DOWNLOAD_SUCCESS).toBe('/download/success');
+		expect(Topic.DOWNLOAD_FAILURE).toBe('/download/failure');
+	});
 });
 
 describe('an Ajax call', () => {

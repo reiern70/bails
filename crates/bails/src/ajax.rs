@@ -59,6 +59,41 @@ pub const HEAD_ATTRIBUTE: &str = "data-bails-head";
 /// there.
 pub const RESOURCES_PATH: &str = "/_bails/";
 
+/// The path of a download's one-time URL (#179), `/_bails/download?t=<ticket>`, which an answer's
+/// [`download`](AjaxResponse::download) gives the client: a `GET` of it, by the session the ticket was made for,
+/// answers as the resource the ticket names, once and for a short while.
+pub const DOWNLOAD_PATH: &str = "/_bails/download";
+
+/// The query parameter of a download's URL that holds its ticket: `/_bails/download?t=<ticket>` (#179).
+pub const TICKET_PARAM: &str = "t";
+
+/// The query parameter of the URL of a download in a frame or a window that holds its [`key`](DownloadOrder::key),
+/// after the ticket: `/_bails/download?t=<ticket>&k=<key>` (#179). It names the cookie of the download's outcome, so
+/// the server answers with the cookie even when it cannot open the ticket, as when the session ended meanwhile.
+pub const KEY_PARAM: &str = "k";
+
+/// The prefix of the name of the cookie that tells a page how a download in a frame or a window went (#179):
+/// `bails-download-<key>`, the [`key`](DownloadOrder::key) of the answer's download. Its value is the status of the
+/// download's answer, and for a failure `:` and the failure's text, percent-encoded: `200`, `404:Not%20Found`.
+pub const DOWNLOAD_COOKIE_PREFIX: &str = "bails-download-";
+
+/// The event the client sends from the element of the component that ordered a download, once the file came (#179),
+/// when the element has its attribute, `data-bails-on-downloaded`.
+pub const DOWNLOADED_EVENT: &str = "downloaded";
+
+/// The event the client sends from the element of the component that ordered a download, when it failed (#179), with
+/// the fields [`STATUS_FIELD`] and [`TEXT_FIELD`], when the element has its attribute, `data-bails-on-download-failed`.
+pub const DOWNLOAD_FAILED_EVENT: &str = "download-failed";
+
+/// The field of a [`DOWNLOAD_FAILED_EVENT`] that holds the status of the download's answer, `0` for none (#179).
+pub const STATUS_FIELD: &str = "status";
+
+/// The field of a [`DOWNLOAD_FAILED_EVENT`] that holds the text of the download's failure (#179).
+pub const TEXT_FIELD: &str = "text";
+
+/// The most bytes of a download's failure text, in its answer, its cookie and its event (#179).
+pub const FAILURE_TEXT_LIMIT: usize = 1024;
+
 /// The URL of the JavaScript client, `/_bails/client-<hash>.js`, with a hash of its content; every page's `<head>` has
 /// its `<script>`. The application serves it there, with long cache headers.
 pub fn client_url() -> &'static str {
@@ -68,7 +103,7 @@ pub fn client_url() -> &'static str {
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
 /// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `head`,
-/// whose items it waits for; then `updates`, `focus` and `calls`.
+/// whose items it waits for; then `updates`, `focus` and `calls`; then `download`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
     /// The protocol version, [`PROTOCOL_VERSION`].
@@ -105,6 +140,10 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<Call>,
 
+    /// The file the browser downloads once the calls are made, without leaving the page (#179). A push brings none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<DownloadOrder>,
+
     /// A URL to go to instead of applying anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<String>,
@@ -125,6 +164,7 @@ impl Default for AjaxResponse {
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),
+            download: None,
             redirect: None,
             reload: false,
         }
@@ -151,6 +191,47 @@ pub struct Call {
     /// Its arguments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<serde_json::Value>,
+}
+
+/// A file an answer has the browser download without leaving the page (#179): its one-time URL, how the client fetches
+/// it, and the element whose component hears how it went.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadOrder {
+    /// The download's one-time URL, `/_bails/download?t=<ticket>` ([`DOWNLOAD_PATH`]), with `&k=<key>`
+    /// ([`KEY_PARAM`]) for a download in a frame or a window.
+    pub url: String,
+
+    /// How the client fetches it.
+    #[serde(default)]
+    pub mode: DownloadMode,
+
+    /// The markup id of the element of the component that ordered the download, which sends the events
+    /// [`DOWNLOADED_EVENT`] and [`DOWNLOAD_FAILED_EVENT`] when it has their attributes; absent for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+
+    /// What names the cookie that tells how a download in a frame or a window went, after [`DOWNLOAD_COOKIE_PREFIX`]:
+    /// 16 hexadecimal digits; absent for a [`Blob`](DownloadMode::Blob), whose answer the client reads itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+}
+
+/// How the client fetches a download (#179), as Wicket's `AjaxDownloadBehavior` offers it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DownloadMode {
+    /// By `fetch`, whole in memory, then saved with a link's `download`: the client reads the answer, so it knows its
+    /// status and its error's text, and saves no failure. The default.
+    #[default]
+    Blob,
+    /// In a hidden `<iframe>`, for a large file, which the browser saves as it comes, never whole in memory; a cookie
+    /// tells the page how it went.
+    Frame,
+    /// In a new window, as for a file the browser shows, such as a PDF; a cookie tells the page how it went.
+    NewWindow,
+    /// In the page's own window, which stays where it is while the answer is a file the browser saves; a cookie tells
+    /// the page how it went.
+    SameWindow,
 }
 
 fn is_false(value: &bool) -> bool {

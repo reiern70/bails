@@ -243,7 +243,8 @@ impl From<PageKey> for Audience {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Push {
     /// The Ajax answer, applied as an answer to a request is; its [`state`](AjaxResponse::state),
-    /// [`url`](AjaxResponse::url) and [`mark`](AjaxResponse::mark) are never sent.
+    /// [`url`](AjaxResponse::url), [`mark`](AjaxResponse::mark) and [`download`](AjaxResponse::download) are never
+    /// sent.
     #[serde(flatten)]
     pub answer: AjaxResponse,
 
@@ -268,13 +269,15 @@ impl Push {
         Self::default()
     }
 
-    /// A push of `answer`, without its state, URL and push mark: a push makes no version of the page's state.
+    /// A push of `answer`, without its state, URL, push mark and download: a push makes no version of the page's state,
+    /// and orders no download (#179).
     pub fn answer(answer: AjaxResponse) -> Self {
         Self {
             answer: AjaxResponse {
                 state: None,
                 url: None,
                 mark: None,
+                download: None,
                 ..answer
             },
             ..Self::default()

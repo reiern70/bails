@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/orders?s=7f3a.5",
+  "updates": [
+    { "id": "bails-export", "html": "<button id=\"bails-export\" data-bails-on-click=\"/orders?e=export.click\" data-bails-on-downloaded=\"/orders?e=export.downloaded\" data-bails-on-download-failed=\"/orders?e=export.download-failed\">Exporting…</button>" }
+  ],
+  "download": {
+    "url": "/_bails/download?t=BWwAvwyZA44nyNrD8zhjZ8eKAlfaRbMvnq7FRO6Gc5ab-umMUMHG6jnhJ_KPQoIl-5gzxDn2h60StFwTbyjQ8TmPN3QjBv46COoCLwwD-qw78hSlYwE7SzUiAIxduSJi&k=3f1a9c0d5e7b2468",
+    "mode": "frame",
+    "id": "bails-export",
+    "key": "3f1a9c0d5e7b2468"
+  }
+}
