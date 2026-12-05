@@ -11,8 +11,8 @@
 //! - the wishes, chips typed in or chosen among those suggested.
 //!
 //! Each converts and checks what it is sent, and shows its error on its control; the form posts with or without the
-//! client. The page's look, light, dark or the browser's, is kept in its state and written on its `<body>`; the page
-//! loads again in another, since the widgets take their look as they start.
+//! client. The page's look, light, dark or the browser's, is kept in its state and written on its `<body>`, which an
+//! Ajax answer updates whole when the look changes: the inputs go on in the new look (#104).
 //!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
@@ -367,11 +367,12 @@ impl Page for BookingPage {
     }
 }
 
-/// The link that gives the page `chosen` look, disabled while it has it. It adds no component to an Ajax answer, so
-/// the browser loads the page's new version whole: the widgets take their look as they start, and start again in it.
+/// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
+/// client morphs it, and leaves the inputs alone, since their versions stay the same; they go on in the new look.
 fn look(chosen: Look) -> impl Component<Booking> {
-    Link::new(move |booking: &mut Booking, _cx| {
+    Link::new(move |booking: &mut Booking, cx| {
         booking.look = chosen;
+        cx.add("page");
     })
     .enabled_when(move |booking: &Booking| booking.look != chosen)
 }

@@ -9,7 +9,9 @@ page, is [`crates/bails-widgets`](../crates/bails-widgets/).
 - `src/mount.ts`: the mounter. It starts a widget on each element that names it (`data-antilia="<widget>"`), with its
   options (`data-antilia-options`), when the page loads and when an update adds the element, and destroys it when an
   update takes the element out. It registers the widgets' functions with the client as `antilia.<widget>.<what>`,
-  which an Ajax answer's `calls` name.
+  which an Ajax answer's `calls` name. When an update gives an element another look's classes, or the browser comes
+  to prefer dark colors or light ones, it fits the scroll bars of `@antilia/core` inside it to the new look: they paint
+  what is below them in the color their element had (#104); the rest of the widgets read the look's colors at once.
 - `src/widgets/<widget>.ts`: a widget's module, which defines how it starts: `clipboard.ts`, the copy-to-clipboard
   button; `data-table.ts`, the data table; `dialog.ts`, the dialog the server opens and closes, which fires `close`
   when the user closes it; `notifications.ts`, the notifications, with `antilia.notifications.show`.

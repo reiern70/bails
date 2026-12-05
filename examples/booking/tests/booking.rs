@@ -1,9 +1,19 @@
 //! The booking form, driven by the tester: its inputs, the choices of its guests, a booking, a refused one, the
-//! pickup told by Ajax, and the form without the client.
+//! pickup told by Ajax, another look by Ajax, and the form without the client.
 
 use bails::Mode;
 use bails_test::Tester;
 use booking::BookingPage;
+
+/// The version of the widget at `path`.
+#[track_caller]
+fn version(tester: &Tester, path: &str) -> String {
+    let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
+    element
+        .attribute("data-bails-widget")
+        .expect("a widget's version")
+        .to_owned()
+}
 
 async fn booking() -> Tester {
     let mut tester = Tester::new(booking::app(Mode::Development));
@@ -149,15 +159,19 @@ async fn the_form_works_without_the_client() {
 }
 
 #[tokio::test]
-async fn another_look_loads_the_page_again_so_the_widgets_start_in_it() {
+async fn another_look_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
     let mut tester = booking().await;
+    let country = version(&tester, "page:form:country");
 
     tester.click("page:dark").await;
 
-    let answer = tester.ajax_answer().expect("an Ajax answer");
+    tester
+        .assert_updated("page")
+        .assert_attribute("page", "class", "antilia-theme antilia-theme-dark")
+        .assert_attribute("page:dark", "aria-disabled", "true");
     assert!(
-        answer.updates.is_empty() && answer.redirect.is_some(),
-        "it sends the browser to the page's new version: {answer:?}"
+        tester.ajax_answer().expect("an Ajax answer").redirect.is_none(),
+        "the page is not loaded again"
     );
-    tester.assert_attribute("page", "class", "antilia-theme antilia-theme-dark");
+    assert_eq!(version(&tester, "page:form:country"), country);
 }

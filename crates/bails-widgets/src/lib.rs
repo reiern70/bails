@@ -107,6 +107,10 @@
 //! (see [`Look`]). The page's own style sheet may still give its background and its text other colors: its rules win
 //! over the look's.
 //!
+//! A page changes its look by Ajax as it changes any attribute, an answer that updates the element with the look's
+//! classes: the widgets already started go on in the new look, without starting again (#104), and so do they when
+//! the browser comes to prefer dark colors or light ones under [`Look::Browser`].
+//!
 //! # The browser side
 //!
 //! The browser side is in `widgets/`, in TypeScript: the host of `@antilia/core` backed by the Bails client, which

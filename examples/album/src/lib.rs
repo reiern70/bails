@@ -9,8 +9,8 @@
 //!
 //! The form's handler moves the files into the album's folder and lists them; a refused form keeps the files sent.
 //! When the uploader does not start, the form sends the files whole with the submit, with the same checks. The page's
-//! look, light, dark or the browser's, is kept in its state and written on its `<body>`; the page loads again in
-//! another, since the widgets take their look as they start.
+//! look, light, dark or the browser's, is kept in its state and written on its `<body>`, which an Ajax answer updates
+//! whole when the look changes: the uploader goes on in the new look (#104).
 //!
 //! `main.rs` serves the application on Axum, and `tests/album.rs` drives it with the tester.
 
@@ -149,11 +149,12 @@ fn save(album: &mut Album, cx: &mut bails::EventContext<'_>) {
     cx.success("Saved.");
 }
 
-/// The link that gives the page `chosen` look, disabled while it has it. It adds no component to an Ajax answer, so
-/// the browser loads the page's new version whole: the widgets take their look as they start, and start again in it.
+/// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
+/// client morphs it, and leaves the uploader alone, since its version stays the same; it goes on in the new look.
 fn look(chosen: Look) -> impl Component<Album> {
-    Link::new(move |album: &mut Album, _cx| {
+    Link::new(move |album: &mut Album, cx| {
         album.look = chosen;
+        cx.add("page");
     })
     .enabled_when(move |album: &Album| album.look != chosen)
 }

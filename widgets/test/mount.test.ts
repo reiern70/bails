@@ -1,4 +1,5 @@
 import { getHost } from '@antilia/core/host';
+import { Scrollbar } from '@antilia/core/scrollbar';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { BailsApi } from '../src/host.ts';
@@ -235,6 +236,97 @@ describe('the functions of the widgets', () => {
 
 		expect(flash).not.toHaveBeenCalled();
 		expect(errors).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('a change of look', () => {
+	/** The look classes of `look`, as bails_widgets::Look writes them. */
+	const look = (name: string) => `antilia-theme antilia-theme-${name}`;
+
+	/** A list with the scroll bars of @antilia/core, in a box of the page, whose updates the test counts. */
+	function scrolling(box: Element) {
+		const list = document.createElement('div');
+		box.append(list);
+		return { update: vi.spyOn(Scrollbar.attach(list, { axis: 'y' })!, 'update') };
+	}
+
+	/** Lets the mutation observers hear of the changes made so far. */
+	const observed = () => new Promise((resolve) => setTimeout(resolve));
+
+	/** The page in the look `name`, once the mounters of the tests before heard of it. */
+	async function page(name: string, html = '') {
+		document.body.className = look(name);
+		document.body.innerHTML = html;
+		await observed();
+		mounter.define('counting', counting().start);
+	}
+
+	afterEach(() => {
+		[...Scrollbar.instances].forEach((bars) => bars.destroy());
+	});
+
+	test('fits the scroll bars inside an element to the look an update gives it, and those outside not', async () => {
+		await page('light', '<main class="page"></main><aside></aside>');
+		const inside = scrolling(document.querySelector('main')!);
+		const outside = scrolling(document.querySelector('aside')!);
+
+		document.querySelector('main')!.className = `page ${look('dark')}`;
+		await observed();
+
+		expect(inside.update).toHaveBeenCalled();
+		expect(outside.update).not.toHaveBeenCalled();
+
+		inside.update.mockClear();
+		document.body.className = `${look('dark')} wide`;
+		await observed();
+
+		expect(inside.update).toHaveBeenCalled();
+		expect(outside.update).toHaveBeenCalled();
+	});
+
+	test('leaves the scroll bars alone when an element changes other classes than its look', async () => {
+		await page('dark');
+		const { update } = scrolling(document.body);
+
+		document.body.className = 'wide antilia-theme-dark antilia-theme';
+		document.body.classList.add('busy');
+		document.body.classList.remove('wide');
+		await observed();
+
+		expect(update).not.toHaveBeenCalled();
+	});
+
+	test("fits every scroll bar to the browser's look when the browser prefers other colors", async () => {
+		const scheme = new EventTarget();
+		const queries: string[] = [];
+		window.matchMedia = ((query: string) => (queries.push(query), scheme)) as unknown as typeof window.matchMedia;
+		try {
+			await page('browser');
+			const { update } = scrolling(document.body);
+
+			scheme.dispatchEvent(new Event('change'));
+
+			expect(queries).toEqual(['(prefers-color-scheme: dark)']);
+			expect(update).toHaveBeenCalled();
+		} finally {
+			delete (window as { matchMedia?: unknown }).matchMedia;
+		}
+	});
+
+	test('logs scroll bars that fail to take the new look, and goes on', async () => {
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		await page('light');
+		const failing = scrolling(document.body);
+		failing.update.mockImplementation(() => {
+			throw new Error('no');
+		});
+		const other = scrolling(document.body);
+
+		document.body.className = look('dark');
+		await observed();
+
+		expect(other.update).toHaveBeenCalled();
+		expect(errors.mock.calls.map(([message]) => message)).toContain('antilia: scroll bars did not take the new look');
 	});
 });
 

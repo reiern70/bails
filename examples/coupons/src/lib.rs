@@ -96,7 +96,7 @@ impl Page for CouponsPage {
 }
 
 /// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
-/// client morphs it, and leaves the buttons alone, since their versions stay the same.
+/// client morphs it, and leaves the buttons alone, since their versions stay the same; they go on in the new look.
 fn look(chosen: Look) -> impl Component<Coupons> {
     Link::new(move |coupons: &mut Coupons, cx| {
         coupons.look = chosen;
