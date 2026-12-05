@@ -30,12 +30,20 @@ pub trait FileParts: Send + Sync + 'static {
 
 /// Where the bytes of a file part go, as they come: a file the [`FileParts`] opened.
 ///
-/// A sink dropped without [`finish`](Self::finish), as when the request broke off, another part of it was refused,
-/// or a refusal of its own stopped it, deletes what it kept: a file is kept only when the whole body came.
+/// Its bytes come to [`write`](Self::write), then [`end`](Self::end) hears they ended, and once the whole body came
+/// [`finish`](Self::finish) keeps the file. A sink dropped without `finish`, as when the request broke off, another
+/// part of it was refused, or a refusal of its own stopped it, deletes what it kept: a file is kept only when the whole
+/// body came.
 pub trait FileSink: Send {
     /// Takes the next bytes of the file; why it is refused, as when they make it too large or show a type its field
     /// does not take. A refusal drops the sink and the rest of the file's bytes.
     fn write(&mut self, bytes: &[u8]) -> Result<(), ValidationError>;
+
+    /// The file's bytes ended, before the rest of the body comes: why it is refused after all, as when its last bytes
+    /// cut a character of a text, or it is too short to tell its type. Nothing by default. A refusal drops the sink.
+    fn end(&mut self) -> Result<(), ValidationError> {
+        Ok(())
+    }
 
     /// The whole body came: keeps the file, and gives the text its field gets in place of it, as the id it is kept
     /// under. An error fails the request.
