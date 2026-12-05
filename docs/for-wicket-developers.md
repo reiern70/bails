@@ -597,6 +597,11 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `AjaxRequestTarget.IListener.updateAjaxAttributes` is `AjaxRequestListener::update_ajax_attributes`. Unlike Wicket's,
   a page's channels share one queue, so no two calls of a page go at once; there is no `GET` for events, nor
   synchronous calls, nor a data type: [the protocol's table](ajax-protocol.md#wicket--bails) says why.
+- `AbstractAjaxTimerBehavior` is `.on_timer(Timer::every(Duration::from_secs(5)), |state, cx| …)`, and
+  `AjaxSelfUpdatingTimerBehavior` is `.self_updating(Timer::every(…))` (#186). Its `stop(target)` is
+  `Timer::when(|state| …)`: the element has the timer while it gives `true`, so the handler that makes it `false` and
+  adds the component stops it. Each tick waits for the last one's answer, shows no veil, and waits while the browser
+  hides the page; none is shorter than 100 ms.
 - `target.focusComponent(c)` is `cx.focus("path")`.
 - `target.appendJavaScript("…")` has no equivalent on purpose: the server never sends code, so pages keep a strict
   Content Security Policy. `cx.call("name", args)` calls a function the page's own script registered with

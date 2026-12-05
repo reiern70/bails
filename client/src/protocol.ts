@@ -39,6 +39,15 @@ export const AJAX_ATTRIBUTE = 'data-bails-ajax';
 /** The field of a call that holds the id of the child an element's child selector matched (#186). */
 export const CHILD_FIELD = 'bails-child';
 
+/** The event a component's timer sends (#186), from an element with its attribute and {@link TIMER_ATTRIBUTE}. */
+export const TIMER_EVENT = 'timer';
+
+/** The attribute of an element whose component has a timer (#186): its interval, in milliseconds. */
+export const TIMER_ATTRIBUTE = 'data-bails-timer';
+
+/** The shortest interval of a timer (#186), in milliseconds: the client starts none shorter. */
+export const SHORTEST_TIMER_INTERVAL = 100;
+
 /** The most bytes of a value of a call's parameter that a function of the page's script gives (#186). */
 export const PARAM_VALUE_LIMIT = 4096;
 

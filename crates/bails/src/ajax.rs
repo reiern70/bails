@@ -8,8 +8,10 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
 pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle};
+pub use timer::{SHORTEST_TIMER_INTERVAL, Timer};
 
 mod attributes;
+mod timer;
 
 /// The version of the protocol, the `v` of every answer.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -61,6 +63,15 @@ pub const AJAX_ATTRIBUTE: &str = "data-bails-ajax";
 /// [child selector](AjaxAttributes::child_selector) (#186): the client's own, read by
 /// [`EventContext::child`](crate::EventContext::child).
 pub const CHILD_FIELD: &str = "bails-child";
+
+/// The event a component's timer sends (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
+/// sends it from an element with `data-bails-on-timer="<url>"` and [`TIMER_ATTRIBUTE`] at the element's interval,
+/// never from the browser's own events.
+pub const TIMER_EVENT: &str = "timer";
+
+/// The attribute of an element whose component has a timer (#186): `data-bails-timer="<milliseconds>"`, its interval,
+/// written with its event's attribute, `data-bails-on-timer`, while the timer runs.
+pub const TIMER_ATTRIBUTE: &str = "data-bails-timer";
 
 /// The most bytes of a value of a call's parameter (#186): one an element's attributes give
 /// ([`AjaxAttributes::param`]), which panics at a longer one, and one a function of the page's script gives

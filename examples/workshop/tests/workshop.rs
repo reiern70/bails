@@ -3,10 +3,12 @@
 //! disabled. What the client does with the attributes, the indicator and the page script's parameters, is tested in a
 //! real Chromium by `bails-browser-tests`.
 
+use std::time::{Duration, UNIX_EPOCH};
+
 use bails::Mode;
-use bails::ajax::AJAX_ATTRIBUTE;
+use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
 use bails_test::{StatusCode, Tester};
-use workshop::{SCRIPT, SEATS, WorkshopPage};
+use workshop::{SCRIPT, SEATS, WorkshopPage, clock};
 
 async fn started() -> Tester {
     let mut tester = Tester::new(workshop::app(Mode::Development));
@@ -109,5 +111,27 @@ async fn without_javascript_the_links_reserve_as_links() {
     tester.assert_text("page:afternoon:left", "11").assert_text(
         "page:said",
         "A seat is yours in the afternoon session. The reminder goes the day before, at 9:00 the workshop's time.",
+    );
+}
+
+#[tokio::test]
+async fn the_clock_renders_itself_again_every_second() {
+    let mut tester = started().await;
+    tester.assert_attribute("page:clock", TIMER_ATTRIBUTE, "1000");
+
+    tester.fire("page:clock", "timer").await;
+
+    tester.assert_updated("page:clock");
+    let shown = tester.element("page:clock").expect("the clock shows").text().to_owned();
+    assert_eq!(shown.len(), "00:00:00 UTC".len(), "{shown}");
+    assert!(shown.ends_with(" UTC"), "{shown}");
+}
+
+#[test]
+fn the_clock_tells_the_time_of_day_in_utc() {
+    assert_eq!(clock(UNIX_EPOCH), "00:00:00 UTC");
+    assert_eq!(
+        clock(UNIX_EPOCH + Duration::from_secs(86_400 * 3 + 13 * 3600 + 5 * 60 + 9)),
+        "13:05:09 UTC"
     );
 }

@@ -100,6 +100,15 @@ h2 {
 	}
 }
 
+.clock {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.85;
+}
+
+.clock time {
+	font-weight: 600;
+}
+
 .said {
 	margin-top: 1.5em;
 	padding: 0.7em 1em;
