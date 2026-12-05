@@ -611,6 +611,27 @@ impl<'r> PageContext<'r> {
         self.session.key()
     }
 
+    /// Sets `cookie` on the answer, should the request succeed or redirect (#239); in place of one of the same name,
+    /// domain and path the request set before. See [`cookie`](crate::cookie) for its defaults and its rules.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when the cookie breaks one of the rules, or the answer
+    /// sets [`MAX_COOKIES`](crate::cookie::MAX_COOKIES) already.
+    pub fn set_cookie(&self, cookie: crate::cookie::Cookie) -> Result<()> {
+        self.session.cookies().set(&cookie)
+    }
+
+    /// Removes the cookie `name` of the whole site, the host's own; [`set_cookie`](Self::set_cookie) with a
+    /// [`Cookie::removal`](crate::cookie::Cookie::removal) removes one set with a path or a domain.
+    pub fn remove_cookie(&self, name: &str) -> Result<()> {
+        self.set_cookie(crate::cookie::Cookie::removal(name))
+    }
+
+    /// The value of the cookie `name` the request brings; the first, when it brings several
+    /// ([`cookie::values`](crate::cookie::values)).
+    pub fn cookie(&self, name: &str) -> Option<&'r str> {
+        crate::cookie::value(&self.parts.headers, name)
+    }
+
     /// The request's headers.
     pub fn headers(&self) -> &'r http::HeaderMap {
         &self.parts.headers

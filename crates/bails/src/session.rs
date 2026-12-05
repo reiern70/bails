@@ -782,6 +782,8 @@ pub(crate) struct SessionCell {
     /// Whether the request keeps the session it makes when it brings none: a page's or an event's does, a resource's
     /// does not.
     keeps_new: bool,
+    /// The cookies the request's handlers set, which its answer gets (#239).
+    cookies: crate::cookie::AnswerCookies,
 }
 
 impl SessionCell {
@@ -790,7 +792,19 @@ impl SessionCell {
             session: Mutex::new(session),
             secret: [0; 32],
             keeps_new: false,
+            cookies: crate::cookie::AnswerCookies::default(),
         }
+    }
+
+    /// The same cell, whose request's handlers set `cookies` on its answer (#239).
+    pub(crate) fn answering(mut self, cookies: crate::cookie::AnswerCookies) -> Self {
+        self.cookies = cookies;
+        self
+    }
+
+    /// The cookies the request's handlers set, which its answer gets (#239).
+    pub(crate) fn cookies(&self) -> &crate::cookie::AnswerCookies {
+        &self.cookies
     }
 
     /// The same cell, whose session's key is made with `secret`; `keeps_new` when the request keeps the session it

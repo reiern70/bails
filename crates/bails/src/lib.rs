@@ -103,6 +103,8 @@
 //!   for applications that take them: the [`Socket`](socket::Socket) a server's adapter upgrades a request to.
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
+//! - [`cookie`]: the [`Cookie`](cookie::Cookie)s an event's handler, a page and a resource set on their answers, safe
+//!   by default, and those the request brings (#239).
 //! - [`headers`]: the [`SecurityHeaders`] every answer carries, `X-Content-Type-Options`, `Referrer-Policy`, framing
 //!   and the opener's policy by default, and HSTS when asked (#188); and the strict `Content-Security-Policy` of the
 //!   pages, with a nonce per answer, and the reports of what it refused (#183).
@@ -117,6 +119,7 @@ pub mod body;
 pub mod client_info;
 pub mod component;
 pub mod components;
+pub mod cookie;
 pub mod current;
 pub mod data;
 pub mod download;

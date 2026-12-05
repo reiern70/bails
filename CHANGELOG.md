@@ -103,6 +103,14 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   in its extensions.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
+- **Cookies** (#239): an event's handler, a page's `init` or `load` and a resource set a cookie on their answer with
+  `set_cookie(Cookie::new(name, value))`, remove one with `remove_cookie`, and read one with `cookie(name)`. A cookie
+  is `HttpOnly`, `SameSite=Lax`, `Secure` and `Path=/` unless the application loosens one of them, and always `Secure`
+  over HTTPS. Its domain is one the application named with `AppBuilder::cookie_domain`, written only for the hosts
+  under it. Bails' own names are refused, and so are names and values outside RFC 6265, the `__Host-` and `__Secure-`
+  rules broken, and more than 16 cookies an answer. The cookies reach a page, an Ajax answer, a redirect, a resource
+  and a download, and over the socket the client's cookie path; a request that fails sets none. The tester's
+  `take_set_cookies` gives the `Set-Cookie` headers its answers carried.
 - **The current request** (#187): code without a context reads the request it runs in, as Wicket's
   `RequestCycle.get()`, `Session.get()` and `Application.get()`: the page, route, component and event it reached, its
   language, its session data, the application's texts and values, and its headers but those that carry credentials;

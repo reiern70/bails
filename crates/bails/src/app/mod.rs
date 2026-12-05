@@ -160,6 +160,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets};
+use crate::cookie::{self, AnswerCookies};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
@@ -259,6 +260,7 @@ pub struct AppBuilder {
     detached_events: usize,
     body_limit: usize,
     origins: Vec<String>,
+    cookie_domains: Vec<String>,
     error_pages: Option<Box<dyn ErrorPages>>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
@@ -320,6 +322,7 @@ impl Default for AppBuilder {
             detached_events: 256,
             body_limit: 1024 * 1024,
             origins: Vec::new(),
+            cookie_domains: Vec::new(),
             error_pages: None,
             texts: Texts::default(),
             session_store: None,
@@ -544,6 +547,24 @@ impl AppBuilder {
         self
     }
 
+    /// Lets the cookies the application sets name `domain`, such as `example.com`, so the hosts under it share them
+    /// (#239): a [`Cookie::domain`](crate::cookie::Cookie::domain) must be one of the domains named so, never one a
+    /// request brings. By default there are none, and every cookie is its host's own.
+    ///
+    /// # Panics
+    ///
+    /// When `domain` is not a host name: letters, digits and hyphens, with a dot between its labels. A leading dot is
+    /// left out.
+    pub fn cookie_domain(mut self, domain: impl Into<String>) -> Self {
+        let domain = domain.into();
+        let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+        assert!(cookie::is_domain(&domain), "`{domain}` cannot be a cookie's domain");
+        if !self.cookie_domains.contains(&domain) {
+            self.cookie_domains.push(domain);
+        }
+        self
+    }
+
     /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
     pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
         self.error_pages = Some(Box::new(pages));
@@ -744,6 +765,7 @@ impl AppBuilder {
                 detached: Arc::new(AtomicUsize::new(0)),
                 body_limit: self.body_limit,
                 origins: self.origins,
+                cookie_domains: self.cookie_domains.into(),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 texts: self.texts,
                 assets: self.assets,
@@ -823,6 +845,8 @@ pub(crate) struct Inner {
     detached: Arc<AtomicUsize>,
     body_limit: usize,
     origins: Vec<String>,
+    /// The domains the application's cookies may name (#239).
+    pub(crate) cookie_domains: Arc<[String]>,
     error_pages: Box<dyn ErrorPages>,
     pub(crate) texts: Texts,
     sessions: Sessions,
@@ -1218,9 +1242,14 @@ impl Inner {
             }
             _ => opened,
         };
+        let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), &parts);
         let exchange = Exchange {
             parts,
-            session: Arc::new(SessionCell::new(session).keyed(self.secret, !resource)),
+            session: Arc::new(
+                SessionCell::new(session)
+                    .keyed(self.secret, !resource)
+                    .answering(cookies),
+            ),
             ajax,
             base,
             language,
@@ -1306,24 +1335,35 @@ impl Inner {
                 }
                 (response, kept)
             }
-            // A failure a request listener mapped to an answer of its own keeps nothing either (#181).
-            Err(failure) => match self.failure_mapped(exchange, failure, true) {
-                (response, true) => (response, false),
-                // The answer to an Ajax request for a page whose state is gone, `reload`, keeps the session it made.
-                (response, false) => {
-                    let kept = is_kept(response.status());
-                    (response, kept)
+            // A failure a request listener mapped to an answer of its own keeps nothing either (#181), and a failed
+            // request sets no cookie its handlers set (#239).
+            Err(failure) => {
+                exchange.session.cookies().clear();
+                match self.failure_mapped(exchange, failure, true) {
+                    (response, true) => (response, false),
+                    // The answer to an Ajax request for a page whose state is gone, `reload`, keeps the session it
+                    // made.
+                    (response, false) => {
+                        let kept = is_kept(response.status());
+                        (response, kept)
+                    }
                 }
-            },
+            }
         };
         self.finish(exchange, response, kept).await
     }
 
     /// Ends the request of `exchange`, answered with `response`: its session is written or removed, and the answer gets
     /// its cookies. Only a `kept` answer, a success or a redirect, keeps what the request did to the session, but the
-    /// download ticket it spent (#179); a resource makes no session, so what it did to one the request did not bring is
-    /// not kept.
+    /// download ticket it spent (#179), and gets the cookies its handlers set (#239); a resource makes no session, so
+    /// what it did to one the request did not bring is not kept.
     async fn finish(&self, exchange: &Exchange, mut response: Response<Body>, kept: bool) -> Response<Body> {
+        let set = if kept {
+            exchange.session.cookies().take()
+        } else {
+            exchange.session.cookies().clear();
+            Vec::new()
+        };
         let kept = kept && !(exchange.resource && exchange.new_session());
         let closing = self.sessions.closing(&exchange.session.lock(), kept);
         let ended = closing.as_ref().ok().and_then(|closing| closing.ended().cloned());
@@ -1338,7 +1378,7 @@ impl Inner {
         }
         match cookies {
             Ok(cookies) => {
-                for cookie in cookies {
+                for cookie in cookies.into_iter().chain(set) {
                     response.headers_mut().append(SET_COOKIE, cookie);
                 }
             }

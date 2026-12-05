@@ -28,6 +28,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `IModel`, `PropertyModel`, `CompoundPropertyModel`, `IModel.map` | Closures (`Fn(&S) -> T`) and lenses, `lens!(Order => customer.name)` |
 | `LoadableDetachableModel` | `DataPage`: data loaded for each request, never stored |
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
+| `getResponse().addCookie(…)`, `CookieUtils` | `cx.set_cookie(Cookie::new(…))`, `cx.cookie(name)`, safe by default (#239) |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
@@ -366,6 +367,35 @@ in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. An
 `IAuthorizationStrategy` and wicket-auth-roles' `@AuthorizeInstantiation` with a sign-in page that returns the user
 where they were going, is not there yet: today each page checks in `init` or `load`, and events to a hidden or
 disabled component are refused; [#160](https://github.com/reiern70/bails/issues/160).
+
+## Cookies: `addCookie` and `CookieUtils`
+
+A Wicket page adds a cookie to its answer with `((WebResponse) getResponse()).addCookie(cookie)`, or with
+`CookieUtils`, and the cookie is as safe as the code that built it: a `javax.servlet.http.Cookie` is neither
+`HttpOnly` nor `Secure` until it is told so. In Bails an event's handler, a page's `init` or `load`, and a resource
+set a [`Cookie`](../crates/bails/src/cookie.rs) (#239) that is `HttpOnly`, `SameSite=Lax`, `Secure` and `Path=/`
+until the application loosens one, and always `Secure` over HTTPS:
+
+```rust
+use std::time::Duration;
+
+use bails::cookie::Cookie;
+
+// In a handler: kept for half a year, by every host under example.com.
+cx.set_cookie(
+    Cookie::new("units", "metric")
+        .domain("example.com")
+        .max_age(Duration::from_secs(180 * 24 * 60 * 60)),
+)?;
+// And read in the next request.
+let units = cx.cookie("units");
+```
+
+The domain must be one the builder named, `App::builder().cookie_domain("example.com")`, and is written only when the
+request's host is under it, so the same code keeps the cookie the host's own on `localhost`. Bails refuses its own
+cookies' names, names and values RFC 6265 does not allow, and a `__Host-` or `__Secure-` cookie that breaks its
+prefix's rules. A request that fails sets none of the cookies its handler set, as it keeps nothing else. An event sent
+over the socket gets its cookies to the browser through the client, sealed, as a login's.
 
 ## The current request: `RequestCycle.get()`, `Session.get()` and `Application.get()`
 
