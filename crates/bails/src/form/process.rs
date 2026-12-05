@@ -1,8 +1,10 @@
 //! What Bails does with a form's submit, in the order the [module](super) describes.
 
+use std::future::ready;
+
 use super::{FormHandler, FormPart, Level, ValidationError, default_message};
 use crate::text::Scope;
-use crate::{Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Result};
+use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
 
 /// A field or a button of the form, as the page rendered it.
 struct Part {
@@ -31,7 +33,7 @@ struct Refusal {
 
 /// Processes `event`, a submit, for `form`, whose element is `markup` and whose handler is `handler`; `cx` acts for
 /// the form. When the input is refused, `cx` is [rejected](EventContext::reject) and the caller puts the state back.
-pub(crate) fn submit<S>(
+pub(crate) async fn submit<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
     handler: &dyn FormHandler<S>,
@@ -54,19 +56,11 @@ pub(crate) fn submit<S>(
 
     let mut input = Vec::new();
     let mut refusals = Vec::new();
+    let page = cx.page_context();
     for part in parts.iter().filter(|part| part.kind == Kind::Field) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
         let path = path_of(&base, &part.segments)?;
-        let result = with_part(
-            form,
-            markup,
-            state,
-            &part.segments,
-            &mut |component, state| match component.form_part() {
-                Some(FormPart::Field(field)) => field.update(&values, state),
-                _ => Ok(()),
-            },
-        );
+        let result = update(form, markup, state, &part.segments, &values, &page).await;
         if let Some(Err(error)) = result {
             refusals.push(Refusal {
                 path: path.clone(),
@@ -176,6 +170,31 @@ fn with_part<S, R>(
             let child = component.child(markup, state, id)?;
             with_part(child.component(), child.markup(), state, rest, f)
         }
+    }
+}
+
+/// Finds the field at `segments` from `component`, whose element is `markup`, and has it convert, check and write
+/// `values` into the state, with the request's context `cx`; `None` when there is no such component, as when the
+/// state changed the tree.
+fn update<'a, S: Send + Sync>(
+    component: &'a dyn Component<S>,
+    markup: &'a Markup,
+    state: &'a mut S,
+    segments: &'a [String],
+    values: &'a [String],
+    cx: &'a PageContext<'_>,
+) -> BoxFuture<'a, Option<std::result::Result<(), ValidationError>>> {
+    match segments.split_first() {
+        None => match component.form_part() {
+            Some(FormPart::Field(field)) => Box::pin(async move { Some(field.update(values, state, cx).await) }),
+            _ => Box::pin(ready(Some(Ok(())))),
+        },
+        Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) => {
+                Box::pin(async move { update(child.component(), child.markup(), state, rest, values, cx).await })
+            }
+            None => Box::pin(ready(None)),
+        },
     }
 }
 

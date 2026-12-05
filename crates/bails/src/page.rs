@@ -332,10 +332,15 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
 impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
-    fn update(&self, input: &[String], page: &mut Loaded<S, D>) -> std::result::Result<(), ValidationError> {
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        page: &'a mut Loaded<S, D>,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         match self.0.form_part() {
-            Some(FormPart::Field(field)) => field.update(input, &mut page.state),
-            _ => Ok(()),
+            Some(FormPart::Field(field)) => field.update(input, &mut page.state, cx),
+            _ => Box::pin(ready(Ok(()))),
         }
     }
 }

@@ -1,9 +1,10 @@
 //! The fields: [`TextField`], [`TextArea`], [`CheckBox`] and [`DropDownChoice`].
 
 use std::fmt::Display;
+use std::future::ready;
 
 use super::{Convert, Field, FormPart, INVALID_CLASS, RESERVED_NAMES, ValidationError, Validator};
-use crate::{Component, Error, ErrorKind, Lens, Markup, Model, RenderContext, Result};
+use crate::{BoxFuture, Component, Error, ErrorKind, Lens, Markup, Model, PageContext, RenderContext, Result};
 
 /// Refuses an element other than those named `names`, for `what`, such as "a TextField".
 pub(crate) fn expect_element(markup: &Markup, names: &[&str], what: &str) -> Result<()> {
@@ -180,8 +181,13 @@ where
     L: Lens<S, Target = T>,
     T: Convert,
 {
-    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
-        self.input.update(input, state)
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(ready(self.input.update(input, state)))
     }
 }
 
@@ -243,8 +249,13 @@ where
     L: Lens<S, Target = T>,
     T: Convert,
 {
-    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
-        self.input.update(input, state)
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(ready(self.input.update(input, state)))
     }
 }
 
@@ -302,13 +313,20 @@ impl<S, L> Field<S> for CheckBox<L>
 where
     L: Lens<S, Target = bool>,
 {
-    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let checked = !input.is_empty();
-        if self.required && !checked {
-            return Err(ValidationError::required());
-        }
-        self.lens.set(state, checked);
-        Ok(())
+        let result = if self.required && !checked {
+            Err(ValidationError::required())
+        } else {
+            self.lens.set(state, checked);
+            Ok(())
+        };
+        Box::pin(ready(result))
     }
 }
 
@@ -473,7 +491,24 @@ where
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
 {
-    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError> {
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(ready(self.choose(input, state)))
+    }
+}
+
+impl<L, M, R> DropDownChoice<L, M, R> {
+    /// Writes the choice whose option's value is the first of `input` into `state`.
+    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    where
+        L: Lens<S, Target = T>,
+        M: Model<S, Value = Vec<T>>,
+        R: ChoiceRenderer<T>,
+    {
         let Some(sent) = input.first() else {
             return if self.required {
                 Err(ValidationError::required())

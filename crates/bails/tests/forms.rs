@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use bails::form::{FeedbackPanel, Length, Range, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormPart, Length, Range, ValidationError};
 use bails::{
-    App, Button, CheckBox, Component, ComponentExt, DataPage, DropDownChoice, Form, InState, Label, Link, ListView,
-    Loaded, Mode, Page, PageContext, Result, TextArea, TextField, Texts, keys, lens, template,
+    App, BoxFuture, Button, CheckBox, Component, ComponentExt, DataPage, DropDownChoice, Form, InState, Label, Link,
+    ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, Texts, keys, lens,
+    template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -603,6 +604,194 @@ async fn a_form_on_a_page_with_data_refuses_its_input_by_the_fields_and_by_the_d
         .assert_feedback("form:feedback", &["Hotel Uno takes at most 7 nights."])
         .assert_value("form:to", "2026-12-25")
         .assert_text("booked", "Nothing booked");
+}
+
+// Fields of their own (#64): one that finds its value with the request's context, a guest by the key of their card in
+// the database the request brings, and one of several values, the extras chosen in a `<select multiple>`.
+
+/// The guests by the keys of their cards, put into the requests' extensions as a database pool would be.
+#[derive(Clone)]
+struct Cards(Arc<BTreeMap<String, String>>);
+
+#[derive(Default, Serialize, Deserialize)]
+struct CheckIn {
+    guest: Option<String>,
+    extras: Vec<String>,
+}
+
+/// A text field of a card's key, which writes the name of the card's guest, found in the database.
+struct CardField;
+
+impl Component<CheckIn> for CardField {
+    fn render(&self, markup: &Markup, _state: &CheckIn, cx: &mut RenderContext<'_>) -> Result<()> {
+        let name = cx.field_name();
+        cx.set_attribute("name", &name);
+        if let Some(input) = cx.input().and_then(<[String]>::first) {
+            let input = input.clone();
+            cx.set_attribute("value", &input);
+        }
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, CheckIn>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl Field<CheckIn> for CardField {
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut CheckIn,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(async move {
+            let key = input.first().map_or("", |key| key.trim());
+            let Cards(cards) = cx.extension::<Cards>().expect("the cards are there");
+            // As a database would answer: later.
+            tokio::task::yield_now().await;
+            let guest = cards.get(key).ok_or_else(|| ValidationError::new("not-a-choice"))?;
+            state.guest = Some(guest.clone());
+            Ok(())
+        })
+    }
+}
+
+const EXTRAS: [&str; 3] = ["breakfast", "parking", "late-checkout"];
+
+/// A `<select multiple>` of the extras.
+struct ExtrasField;
+
+impl Component<CheckIn> for ExtrasField {
+    fn render(&self, markup: &Markup, state: &CheckIn, cx: &mut RenderContext<'_>) -> Result<()> {
+        let name = cx.field_name();
+        let chosen = cx.input().map_or_else(|| state.extras.clone(), <[String]>::to_vec);
+        cx.set_attribute("name", &name);
+        cx.open_tag(markup);
+        let out = cx.out();
+        for extra in EXTRAS {
+            out.markup("<option");
+            out.attribute("value", extra);
+            if chosen.iter().any(|chosen| chosen == extra) {
+                out.markup(" selected");
+            }
+            out.markup(">");
+            out.text(extra);
+            out.markup("</option>");
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, CheckIn>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl Field<CheckIn> for ExtrasField {
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut CheckIn,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        let result = if input.iter().all(|extra| EXTRAS.contains(&extra.as_str())) {
+            state.extras = input.to_vec();
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-a-choice"))
+        };
+        Box::pin(std::future::ready(result))
+    }
+}
+
+#[template("templates/check_in.html")]
+struct CheckInView;
+
+struct CheckInPage;
+
+impl Page for CheckInPage {
+    type Params = ();
+    type State = CheckIn;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<CheckIn> {
+        Ok(CheckIn::default())
+    }
+
+    fn build(_state: &CheckIn) -> Box<dyn Component<CheckIn>> {
+        Box::new(CheckInView {
+            guest: Label::new(|check_in: &CheckIn| check_in.guest.clone().unwrap_or_else(|| "Nobody".into())),
+            form: Form::new(check_in_view::Form {
+                feedback: FeedbackPanel::within_parent(),
+                card: CardField,
+                extras: ExtrasField,
+                check_in: Button::new(|_: &mut CheckIn, cx| cx.success("Checked in.")),
+            }),
+        })
+    }
+}
+
+async fn check_in() -> Tester {
+    let app = App::builder()
+        .mount::<CheckInPage>("/check-in")
+        .mode(Mode::Development)
+        .build();
+    let cards = BTreeMap::from([("C-7".to_owned(), "Ana".to_owned())]);
+    let mut tester = Tester::new(app).with_extension(Cards(Arc::new(cards)));
+    tester.start::<CheckInPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_field_finds_its_value_with_the_requests_context_and_refuses_a_key_of_none() {
+    let mut tester = check_in().await;
+
+    tester
+        .form("form")
+        .fill("card", "C-7")
+        .select_many("extras", &["breakfast", "late-checkout"])
+        .submit_with("check-in")
+        .await;
+    tester
+        .assert_feedback("form:feedback", &["Checked in."])
+        .assert_text("guest", "Ana")
+        .assert_values("form:extras", &["breakfast", "late-checkout"]);
+
+    tester
+        .form("form")
+        .fill("card", "C-9")
+        .select_many("extras", &[])
+        .submit_with("check-in")
+        .await;
+    tester
+        .assert_feedback("form:feedback", &["card must be one of the choices."])
+        .assert_text("guest", "Ana")
+        .assert_value("form:card", "C-9")
+        .assert_values("form:extras", &[]);
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "cannot choose \"wifi\" in `extras`: its options are [\"breakfast\", \"parking\", \"late-checkout\"]"
+)]
+async fn the_tester_chooses_several_options_only_among_them() {
+    let mut tester = check_in().await;
+
+    tester
+        .form("form")
+        .select_many("extras", &["parking", "wifi"])
+        .submit()
+        .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "cannot choose several options in `card`: it is no drop-down choice of several choices")]
+async fn the_tester_chooses_several_options_only_in_a_select_multiple() {
+    let mut tester = check_in().await;
+
+    tester.form("form").select_many("card", &["C-7"]).submit().await;
 }
 
 // A page whose URL has a parameter of the same name as a field.
