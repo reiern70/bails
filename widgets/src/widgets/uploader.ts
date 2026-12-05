@@ -11,8 +11,8 @@ import { type ResumableItem, resumableUploader, terminate } from '@antilia/core/
 
 import { define, type Started } from '../mount.ts';
 
-/** The attribute that holds the field's grant. */
-export const GRANT_ATTRIBUTE = 'data-antilia-grant';
+/** What the name of the hidden input that holds the field's grant ends with, after the field's name. */
+export const GRANT_SUFFIX = '.grant';
 
 /** The options of an uploader, as bails_widgets::upload::UploaderOptions writes them. */
 export interface UploaderOptions {
@@ -51,7 +51,9 @@ export function idOf(url: string): string {
 export function startUploader(element: HTMLElement, options: UploaderOptions): Started {
 	const document = element.ownerDocument;
 	const token = document.querySelector('meta[name="bails-token"]')?.getAttribute('content') ?? '';
-	const grant = element.getAttribute(GRANT_ATTRIBUTE) ?? '';
+	const grant =
+		element.querySelector<HTMLInputElement>(`input[type="hidden"][name="${options.name}${GRANT_SUFFIX}"]`)?.value ??
+		'';
 	const requests = { headers: { 'Bails-Token': token }, query: `grant=${encodeURIComponent(grant)}` };
 	const input = element.querySelector<HTMLInputElement>('input[type="file"]');
 	// The uploader sends the files: the form sends their ids.

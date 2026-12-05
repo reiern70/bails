@@ -1,0 +1,25 @@
+//! Serves the album on Axum.
+//!
+//! ```sh
+//! cargo run --example album
+//! ```
+//!
+//! Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. The
+//! files go into `bails-album` in the system's temporary folder: the pieces under `incoming`, the files kept under
+//! `album`.
+
+use axum::Router;
+use bails::Mode;
+use bails_axum::RouterExt;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let folder = std::env::temp_dir().join("bails-album");
+    let router = Router::new().bails(album::app(Mode::Development, &folder)?);
+
+    let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    println!("Listening on http://{}", listener.local_addr()?);
+    println!("Keeping the files in {}", folder.display());
+    axum::serve(listener, router).await
+}

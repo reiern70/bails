@@ -107,7 +107,8 @@ const OPTIONS: UploaderOptions = {
 function field(inside = ''): HTMLElement {
 	document.head.innerHTML = '<meta name="bails-token" content="t0k3n">';
 	document.body.innerHTML =
-		'<form><div id="photos" data-antilia-grant="g.r+a=nt">' +
+		'<form><div id="photos">' +
+		'<input type="hidden" name="photos.grant" value="g.r+a=nt">' +
 		'<input type="file" name="photos" multiple>' +
 		inside +
 		'</div></form>';

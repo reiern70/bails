@@ -7,6 +7,9 @@
 //! - [`Uploads`] is the tus server's side the application sets up: where the pieces are kept, an [`UploadStore`]
 //!   ([`DiskStore`] first), how long an upload not finished, or not taken, is kept, and the key its grants are signed
 //!   with. [`UploadsExt::uploads`] mounts its resources and puts it into every request's extensions.
+//! - When the uploader does not start, the field's file input stays in the form, which sends its files whole with the
+//!   submit, as `multipart/form-data`: [`Uploads`] takes them too, as the application's
+//!   [`FileParts`](bails::form::FileParts), into the same store and within the same limits.
 //!
 //! ```no_run
 //! use bails::{App, Button, Component, Form, Page, PageContext, Result, lens, template};
@@ -61,7 +64,8 @@
 //! # The protocol
 //!
 //! The field writes into its page a grant: its path, its limits and when the grant expires, signed with the uploads'
-//! key and the key of the session the page is rendered for, which the page does not hold. The uploader starts each
+//! key and the key of the session the page is rendered for, which the page does not hold, in a hidden input before
+//! its file input, named after the field with [`GRANT_SUFFIX`]: `photos.grant`. The uploader starts each
 //! file with a `POST` to the uploads' path (the creation of tus) with the grant; the server checks it with the
 //! request's own session, so a grant copied into another session is refused, and keeps the upload with the session's
 //! key and the grant's limits. Then the pieces come by `PATCH` to the upload's URL, `HEAD` tells how far it got after
@@ -75,8 +79,17 @@
 //! deleted at once. The answers name what was refused in the header `Wicket-Upload-Error`, the uploader's, with the
 //! key of its text.
 //!
-//! On a submit, the field takes the uploads the browser names, each finished, made by the same session, and within the
-//! field's own limits, whatever field started it.
+//! On a submit, the field takes the uploads the browser names, each finished, made by the same session for the field
+//! itself, and within its limits; any other id, such as one made up, is the field's error.
+//!
+//! # Files sent whole
+//!
+//! A form whose uploader did not start sends its files with the submit, after the field's grant (`docs/ajax-protocol.md`
+//! of Bails). Each goes into the store as its bytes come, once the request token proved the page and the grant the
+//! field: no larger than the field's largest, nor than the application's
+//! [file limit](bails::AppBuilder::file_limit), of a type it takes, told by the content as for pieces, and no more
+//! files than it takes. The field's value is their ids, as if the uploader had sent them; a file refused is the field's
+//! error, and a body broken off keeps none of its files.
 //!
 //! # Expiry
 //!
@@ -86,6 +99,7 @@
 
 mod field;
 mod grant;
+mod multipart;
 mod store;
 mod tus;
 mod types;
@@ -102,10 +116,11 @@ use bails::AppBuilder;
 use bails::asset::Asset;
 use serde::{Deserialize, Serialize};
 
-pub use field::{GRANT_ATTRIBUTE, UploadField, UploaderOptions};
+pub use field::{GRANT_SUFFIX, UploadField, UploaderOptions};
 pub use store::{DiskStore, UploadId, UploadRecord, UploadStore};
 pub use types::FileType;
 
+use self::grant::Grant;
 use crate::{Widget, assets};
 
 /// An upload finished, the value of an [`UploadField`]: what the browser said of the file, and the type its content
@@ -152,6 +167,9 @@ impl Upload {
 
 /// The application's resumable uploads: where they are kept, for how long, and the key their grants are signed with.
 /// See the [module](self).
+///
+/// It is also the application's [`FileParts`](bails::form::FileParts), which takes the files of the upload fields
+/// a form sends whole, as [`UploadsExt::uploads`] sets it up.
 ///
 /// Clones share everything, as the requests' extensions need.
 #[derive(Clone)]
@@ -261,12 +279,30 @@ impl Uploads {
     }
 
     /// Marks upload `id` as in use, until the guard goes; `None` while another request uses it.
-    pub(crate) fn lock(&self, id: &UploadId) -> Option<Busy<'_>> {
+    pub(crate) fn lock(&self, id: &UploadId) -> Option<Busy> {
         let mut busy = self.inner.busy.lock().unwrap_or_else(PoisonError::into_inner);
         busy.insert(id.clone()).then(|| Busy {
-            uploads: self,
+            uploads: self.clone(),
             id: id.clone(),
         })
+    }
+
+    /// Whether the session `session` may start one more upload with `grant` at `now`: `None` when it may; else the
+    /// key of the refusal's text, the field's files at most or the session's uploads unfinished at once at most, and
+    /// that number.
+    pub(crate) fn admit(&self, session: &str, grant: &Grant, now: u64) -> io::Result<Option<(&'static str, usize)>> {
+        let records = self.store().records()?;
+        let mine: Vec<&UploadRecord> = records
+            .iter()
+            .filter(|record| record.session == session && !self.expired(record, now))
+            .collect();
+        if mine.iter().filter(|record| record.field == grant.field).count() >= grant.max_files {
+            return Ok(Some((tus::keys::TOO_MANY, grant.max_files)));
+        }
+        if mine.iter().filter(|record| !record.is_finished()).count() >= self.max_unfinished() {
+            return Ok(Some((tus::keys::TOO_MANY_AT_ONCE, self.max_unfinished())));
+        }
+        Ok(None)
     }
 
     pub(crate) fn key(&self) -> &[u8; 32] {
@@ -373,12 +409,12 @@ impl UploadsBuilder {
 }
 
 /// An upload in use by a request, until it goes.
-pub(crate) struct Busy<'a> {
-    uploads: &'a Uploads,
+pub(crate) struct Busy {
+    uploads: Uploads,
     id: UploadId,
 }
 
-impl Drop for Busy<'_> {
+impl Drop for Busy {
     fn drop(&mut self) {
         let mut busy = self.uploads.inner.busy.lock().unwrap_or_else(PoisonError::into_inner);
         busy.remove(&self.id);
@@ -399,19 +435,22 @@ pub(crate) fn now() -> u64 {
 /// Mounts the resumable uploads in an application.
 pub trait UploadsExt {
     /// Mounts the tus server of `uploads` at `path`, such as `/uploads`, where uploads start, and below it, at
-    /// `<path>/{id}`, where their pieces go; and puts `uploads` into every request's extensions, where the fields and
-    /// the handlers find them ([`EventContext::extension`](bails::EventContext::extension)).
+    /// `<path>/{id}`, where their pieces go; puts `uploads` into every request's extensions, where the fields and the
+    /// handlers find them ([`EventContext::extension`](bails::EventContext::extension)); and makes them the
+    /// application's [`FileParts`](bails::form::FileParts), which take the files forms send whole.
     ///
     /// # Panics
     ///
     /// As [`AppBuilder::mount_resource`]: when the path is malformed, or a page or a resource is mounted there, or the
-    /// uploads are mounted already.
+    /// uploads are mounted already; and as [`AppBuilder::file_parts`], when the application has its `FileParts`
+    /// already.
     fn uploads(self, path: &str, uploads: Uploads) -> Self;
 }
 
 impl UploadsExt for AppBuilder {
     fn uploads(self, path: &str, uploads: Uploads) -> Self {
-        self.extension(uploads)
+        self.extension(uploads.clone())
+            .file_parts(uploads)
             .mount_resource::<tus::Start>(path)
             .mount_resource::<tus::Piece>(&format!("{path}/{{id}}"))
     }

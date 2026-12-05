@@ -32,6 +32,8 @@ pub struct Exchange {
     pub fields: Vec<(String, String)>,
     /// The status of the answer, once it is answered.
     pub status: Option<StatusCode>,
+    /// The answer's headers, once it is answered.
+    pub answered_headers: HeaderMap,
     /// The answer's body, when it is JSON.
     pub answer: Option<serde_json::Value>,
 }
@@ -194,6 +196,7 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
         headers: parts.headers.clone(),
         fields: form_urlencoded::parse(&body).into_owned().collect(),
         status: None,
+        answered_headers: HeaderMap::new(),
         answer: None,
     };
     let ajax = exchange.is_ajax();
@@ -217,6 +220,7 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
     {
         let mut log = shared.log();
         log[index].status = Some(parts.status);
+        log[index].answered_headers = parts.headers.clone();
         log[index].answer = json.then(|| serde_json::from_slice(&body).ok()).flatten();
     }
     Response::from_parts(parts, Body::from(body))

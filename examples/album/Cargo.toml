@@ -1,0 +1,33 @@
+[package]
+name = "album"
+description = "A Bails example: photos and a note sent in pieces with the resumable uploader of Advanced Widgets, which pause, resume and go on after a broken connection"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `album`, run with `cargo run --example album`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "album"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bails-widgets.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+http.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tower-service.workspace = true
+
+[lints]
+workspace = true

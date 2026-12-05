@@ -30,6 +30,10 @@ rest of the workspace's.
   its tab shows in the invoices' tab. The team's tab invites someone with the wizard of Advanced Widgets, step by
   step: Next checks the step shown, Previous keeps what was typed, a note's step shows when asked for, and Finish adds
   the invitee to the team.
+- [`album`](album/): an album whose photos and notes the resumable uploader of Advanced Widgets sends in pieces over
+  tus: each file shows its progress, pauses, resumes where the server says it got, and is refused, with the field's
+  text, when it is too large, of a type the field does not take, told by its content, or one too many; the form saves
+  the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from
@@ -43,12 +47,13 @@ cargo run --example people
 cargo run --example contacts
 cargo run --example booking
 cargo run --example account
+cargo run --example album
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
