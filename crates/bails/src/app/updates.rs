@@ -30,12 +30,21 @@ pub(crate) struct Rendering<'a> {
     pub(crate) page: PageContext<'a>,
 }
 
-/// What a handler asked the answer for, with its paths read.
+/// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
+#[derive(Default)]
 pub(crate) struct Wanted {
-    /// The components to render, none within another one.
-    updates: Vec<ComponentPath>,
-    focus: Option<ComponentPath>,
+    /// The components to render, none within another one, in the order they came.
+    updates: Vec<Target>,
+    focus: Option<Target>,
     calls: Vec<Call>,
+}
+
+/// A component the answer renders or focuses.
+struct Target {
+    path: ComponentPath,
+    /// Whether the answer leaves it out when the page has no component at its path, as when an Ajax listener, which
+    /// serves every page, added it (#152); else that is an error.
+    lenient: bool,
 }
 
 impl Wanted {
@@ -53,17 +62,51 @@ impl Wanted {
             return Ok(None);
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
-        Ok(Some(Self {
-            updates: outermost(updates),
-            focus,
+        let mut wanted = Self {
             calls: requested.calls,
-        }))
+            ..Self::default()
+        };
+        for path in updates {
+            wanted.add(path, false);
+        }
+        if let Some(path) = focus {
+            wanted.focus(path, false);
+        }
+        Ok(Some(wanted))
+    }
+
+    /// Renders the component at `path`, which is not the root, unless a component added before holds it; it takes the
+    /// place of those it holds. `lenient`: see [`Target::lenient`].
+    pub(crate) fn add(&mut self, path: ComponentPath, lenient: bool) {
+        if let Some(held) = self.updates.iter_mut().find(|other| path.is_within(&other.path)) {
+            if held.path == path {
+                held.lenient &= lenient;
+            }
+            return;
+        }
+        self.updates.retain(|other| !other.path.is_within(&path));
+        self.updates.push(Target { path, lenient });
+    }
+
+    /// Moves the focus to the component at `path`, in place of the one asked for before.
+    pub(crate) fn focus(&mut self, path: ComponentPath, lenient: bool) {
+        self.focus = Some(Target { path, lenient });
+    }
+
+    /// Makes `call` after the others.
+    pub(crate) fn call(&mut self, call: Call) {
+        self.calls.push(call);
+    }
+
+    /// The paths of the components to render, none within another one, in the order they came.
+    pub(crate) fn updates(&self) -> impl Iterator<Item = &ComponentPath> {
+        self.updates.iter().map(|target| &target.path)
     }
 
     /// The answer, with the components rendered from `root` and `state`, as the page has them now.
     ///
-    /// An error of kind [`Internal`](ErrorKind::Internal) when a path names no component, or one that writes no
-    /// element of its own; the errors of rendering.
+    /// An error of kind [`Internal`](ErrorKind::Internal) when a path names no component, unless it is lenient, or one
+    /// that writes no element of its own; the errors of rendering.
     pub(crate) fn answer<S>(
         self,
         root: &dyn Component<S>,
@@ -72,8 +115,8 @@ impl Wanted {
     ) -> Result<AjaxResponse> {
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
-        for path in &self.updates {
-            if let Some((found, items)) = update(root, state, path, rendering)? {
+        for target in &self.updates {
+            if let Some((found, items)) = update(root, state, target, rendering)? {
                 updates.push(found);
                 for item in items {
                     head.add(item);
@@ -81,7 +124,7 @@ impl Wanted {
             }
         }
         let focus = match &self.focus {
-            Some(path) => focus(root, state, path)?,
+            Some(target) => focus(root, state, target)?,
             None => None,
         };
         Ok(AjaxResponse {
@@ -98,29 +141,19 @@ fn read(path: &str) -> Result<ComponentPath> {
     ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
 }
 
-/// The paths that no other one holds, once each, in the order they came.
-fn outermost(paths: Vec<ComponentPath>) -> Vec<ComponentPath> {
-    let mut kept: Vec<ComponentPath> = Vec::with_capacity(paths.len());
-    for path in &paths {
-        let held = paths.iter().any(|other| other != path && path.is_within(other));
-        if !held && !kept.contains(path) {
-            kept.push(path.clone());
-        }
-    }
-    kept
-}
-
-/// The update of the component at `path`, with the head items it and the components in it asked for (#60); `None`
-/// when the page does not show it, because a component around it is hidden.
+/// The update of the component at `target`'s path, with the head items it and the components in it asked for (#60);
+/// `None` when the page does not show it, because a component around it is hidden, or has no component there and the
+/// target is lenient.
 fn update<S>(
     root: &dyn Component<S>,
     state: &S,
-    path: &ComponentPath,
+    target: &Target,
     rendering: &Rendering<'_>,
 ) -> Result<Option<(Update, Vec<HeadItem>)>> {
+    let path = &target.path;
     let parent = path.parent().unwrap_or_default();
     let mut found = None;
-    walk(root, state, path, &mut |leaf| {
+    walk(root, state, target, &mut |leaf| {
         let Some(leaf) = leaf else {
             return Ok(());
         };
@@ -147,10 +180,11 @@ fn update<S>(
     Ok(found)
 }
 
-/// The markup id of the element of the component at `path`, to focus; `None` when the page does not show it.
-fn focus<S>(root: &dyn Component<S>, state: &S, path: &ComponentPath) -> Result<Option<String>> {
+/// The markup id of the element of the component at `target`'s path, to focus; `None` when the page does not show it.
+fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Option<String>> {
+    let path = &target.path;
     let mut found = None;
-    walk(root, state, path, &mut |leaf| {
+    walk(root, state, target, &mut |leaf| {
         if let Some(leaf) = leaf
             && leaf.component.is_visible(state)
         {
@@ -181,16 +215,19 @@ struct Leaf<'a, S> {
     form: Option<usize>,
 }
 
-/// Walks from the page's `root` down to the component at `path`, which is not the root, and calls `found` with it, or
-/// with `None` when a component on the way is hidden, so the page does not show it.
+/// Walks from the page's `root` down to the component at `target`'s path, which is not the root, and calls `found` with
+/// it, or with `None` when a component on the way is hidden, so the page does not show it, or when there is no
+/// component there and the target is lenient.
 ///
-/// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at `path`.
+/// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at the path and the target is not
+/// lenient.
 fn walk<S>(
     root: &dyn Component<S>,
     state: &S,
-    path: &ComponentPath,
+    target: &Target,
     found: &mut dyn FnMut(Option<Leaf<'_, S>>) -> Result<()>,
 ) -> Result<()> {
+    let path = &target.path;
     let segments: Vec<&str> = path.segments().collect();
     if segments.is_empty() {
         return Err(Error::new(
@@ -200,6 +237,7 @@ fn walk<S>(
     }
     let way = Way {
         path,
+        lenient: target.lenient,
         state,
         scope: Scope::default(),
         enabled: true,
@@ -212,6 +250,8 @@ fn walk<S>(
 /// the innermost form on the way.
 struct Way<'p, S> {
     path: &'p ComponentPath,
+    /// Whether a path that names no component leads nowhere, instead of being an error.
+    lenient: bool,
     state: &'p S,
     scope: Scope,
     enabled: bool,
@@ -238,6 +278,9 @@ impl<S> Way<'_, S> {
             return found(None);
         };
         let Some(child) = component.child(markup, self.state, id) else {
+            if self.lenient {
+                return found(None);
+            }
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!("the Ajax answer names `{}`, but there is no component there", self.path),
@@ -269,19 +312,31 @@ mod tests {
         texts.iter().map(|text| ComponentPath::parse(text).unwrap()).collect()
     }
 
+    fn outermost(texts: &[&str]) -> Vec<ComponentPath> {
+        let mut wanted = Wanted::default();
+        for path in paths(texts) {
+            wanted.add(path, false);
+        }
+        wanted.updates().cloned().collect()
+    }
+
     #[test]
     fn a_component_within_another_one_renders_with_it_once() {
         assert_eq!(
-            outermost(paths(&[
-                "form:name",
-                "count",
-                "form",
-                "count",
-                "form:buttons:save",
-                "formal"
-            ])),
+            outermost(&["form:name", "count", "form", "count", "form:buttons:save", "formal"]),
             paths(&["count", "form", "formal"])
         );
+    }
+
+    #[test]
+    fn a_path_added_by_the_handler_and_by_a_listener_is_not_lenient() {
+        let mut wanted = Wanted::default();
+        wanted.add(ComponentPath::parse("feedback").unwrap(), true);
+        wanted.add(ComponentPath::parse("feedback").unwrap(), false);
+        wanted.add(ComponentPath::parse("count").unwrap(), false);
+        wanted.add(ComponentPath::parse("count").unwrap(), true);
+
+        assert!(wanted.updates.iter().all(|target| !target.lenient));
     }
 
     #[test]
