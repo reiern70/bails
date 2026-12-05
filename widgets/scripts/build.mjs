@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
 export const WIDGETS = [
 	{ name: 'autocomplete', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
 	{ name: 'chips', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
-	{ name: 'clipboard', styles: ['clipboard.css'] },
+	{ name: 'clipboard', styles: ['clipboard.css'], own: ['clipboard.css'] },
 	{ name: 'data-table', styles: ['data-table.css'] },
 	{ name: 'date-picker', styles: ['date-picker.css'] },
 	{ name: 'dialog', styles: ['modal.css'] },

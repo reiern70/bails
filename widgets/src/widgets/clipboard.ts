@@ -1,6 +1,6 @@
 /*
  * The copy-to-clipboard button: an element that copies a text when it is clicked, or double clicked, and shows a
- * check mark in itself once it did, with @antilia/core's Clipboard.
+ * check mark in place of its label once it did, with @antilia/core's Clipboard and styles/clipboard.css.
  */
 
 import { Clipboard } from '@antilia/core/clipboard';

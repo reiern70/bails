@@ -14,6 +14,9 @@ page, is [`crates/bails-widgets`](../crates/bails-widgets/).
   button; `data-table.ts`, the data table; `dialog.ts`, the dialog the server opens and closes, which fires `close`
   when the user closes it; `notifications.ts`, the notifications, with `antilia.notifications.show`.
 - `styles/look.css`: the looks, light, dark and the browser's, with the values of Advanced Widgets' themes.
+- `styles/<widget>.css`: what a widget adds to `@antilia/core`'s style sheets in a Bails page, built after them (the
+  `own` entries of `WIDGETS`): `clipboard.css`, the check mark in place of a copy button's label; `tabs.css`, the tabs
+  written as links.
 - `test/`: the tests, with Vitest in jsdom. Their tests in a real Chrome or Chromium, on the examples, are in
   [`crates/bails-browser-tests`](../crates/bails-browser-tests/).
 - `scripts/build.mjs`: the build, with esbuild: an ES module for each widget, the code they share in chunks named with a
