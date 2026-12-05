@@ -36,12 +36,11 @@ pub trait Dialect: Send + Sync + 'static {
     /// `expires_at` (in milliseconds since the Unix epoch).
     fn create_session_table(table: &str) -> Vec<String>;
 
-    /// Inserts a session, or replaces the one with its id: binds `session_id`, `data` and `expires_at`.
-    fn upsert_session(table: &str) -> String;
+    /// How a session is saved without bringing back one whose time ran out (#181): see [`SessionSaving`].
+    fn save_session(table: &str) -> SessionSaving;
 
-    /// Deletes up to a batch of sessions whose `expires_at` is at or before a time: binds the time and the batch's
-    /// size.
-    fn delete_expired_sessions(table: &str) -> String;
+    /// How the store takes the sessions whose time ran out (#181): see [`SessionTaking`].
+    fn take_expired_sessions(table: &str) -> SessionTaking;
 
     /// The statements that create the renders' table (#176) and its index on `expires_at`, unless they are there: the
     /// columns are `session_id` (a string of up to 64 characters), `instance`, `render_id`, `version` and
@@ -74,6 +73,34 @@ pub enum Spending {
         /// Inserts the render's row.
         insert: String,
     },
+}
+
+/// How a dialect saves a session (#181): it inserts the session's row, or replaces the one with its id, but never
+/// writes over a row whose time ran out, which the store takes as forgotten first, so that the application hears of its
+/// end even when the browser brings its id back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionSaving {
+    /// An upsert that leaves the row with the session's id as it is, and changes none, when it expired: it binds
+    /// `session_id`, `data`, `expires_at` and the time now. When it changes none, the store deletes the expired row,
+    /// takes it as forgotten, and saves again.
+    Conditional(String),
+    /// Where the rows an upsert changed do not tell an update from a row left as it was, as in MySQL and MariaDB with
+    /// `CLIENT_FOUND_ROWS`, which `sqlx` sets: the store deletes the session's row first when it expired, takes it as
+    /// forgotten, then runs this upsert, which binds `session_id`, `data` and `expires_at`.
+    DeleteFirst(String),
+}
+
+/// How a dialect takes the sessions whose time ran out (#181): it deletes their rows and gives their ids, each to one
+/// of the servers that take them at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SessionTaking {
+    /// One statement deletes up to a batch of them and gives their ids: it binds the time now, the batch's size and the
+    /// time now again.
+    Returning(String),
+    /// Where a `DELETE` gives no rows, as in MySQL and MariaDB, this selects the ids of up to a batch of them, binding
+    /// the time now and the batch's size, and the store deletes each with its id and `expires_at` at or before the
+    /// time now: the one that deleted the row took it.
+    SelectThenDelete(String),
 }
 
 /// The columns, which every dialect's table has, in this order.
@@ -146,12 +173,12 @@ impl Dialect for Postgres {
         ]
     }
 
-    fn upsert_session(table: &str) -> String {
-        session_on_conflict(table)
+    fn save_session(table: &str) -> SessionSaving {
+        SessionSaving::Conditional(session_on_conflict(table))
     }
 
-    fn delete_expired_sessions(table: &str) -> String {
-        sessions_by_key(table)
+    fn take_expired_sessions(table: &str) -> SessionTaking {
+        SessionTaking::Returning(sessions_returning(table))
     }
 
     fn create_render_table(table: &str) -> Vec<String> {
@@ -209,12 +236,12 @@ impl Dialect for Sqlite {
         ]
     }
 
-    fn upsert_session(table: &str) -> String {
-        session_on_conflict(table)
+    fn save_session(table: &str) -> SessionSaving {
+        SessionSaving::Conditional(session_on_conflict(table))
     }
 
-    fn delete_expired_sessions(table: &str) -> String {
-        sessions_by_key(table)
+    fn take_expired_sessions(table: &str) -> SessionTaking {
+        SessionTaking::Returning(sessions_returning(table))
     }
 
     fn create_render_table(table: &str) -> Vec<String> {
@@ -272,15 +299,15 @@ impl Dialect for MySql {
         )]
     }
 
-    fn upsert_session(table: &str) -> String {
-        format!(
+    fn save_session(table: &str) -> SessionSaving {
+        SessionSaving::DeleteFirst(format!(
             "INSERT INTO {table} (session_id, data, expires_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE \
              data = VALUES(data), expires_at = VALUES(expires_at)"
-        )
+        ))
     }
 
-    fn delete_expired_sessions(table: &str) -> String {
-        format!("DELETE FROM {table} WHERE expires_at <= ? LIMIT ?")
+    fn take_expired_sessions(table: &str) -> SessionTaking {
+        SessionTaking::SelectThenDelete(format!("SELECT session_id FROM {table} WHERE expires_at <= ? LIMIT ?"))
     }
 
     fn create_render_table(table: &str) -> Vec<String> {
@@ -330,11 +357,17 @@ fn by_key(table: &str) -> String {
 fn session_on_conflict(table: &str) -> String {
     format!(
         "INSERT INTO {table} (session_id, data, expires_at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET \
-         data = excluded.data, expires_at = excluded.expires_at"
+         data = excluded.data, expires_at = excluded.expires_at WHERE {table}.expires_at > ?"
     )
 }
 
+/// The expired sessions' rows, deleted and given. PostgreSQL reads a row again when the statement waited for another's
+/// lock on it: one deleted meanwhile it skips, so two servers never take the same session, and the second test of
+/// `expires_at` keeps one that a save gave more time meanwhile.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-fn sessions_by_key(table: &str) -> String {
-    format!("DELETE FROM {table} WHERE session_id IN (SELECT session_id FROM {table} WHERE expires_at <= ? LIMIT ?)")
+fn sessions_returning(table: &str) -> String {
+    format!(
+        "DELETE FROM {table} WHERE session_id IN (SELECT session_id FROM {table} WHERE expires_at <= ? LIMIT ?) \
+         AND expires_at <= ? RETURNING session_id"
+    )
 }

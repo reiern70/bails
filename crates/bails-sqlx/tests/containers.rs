@@ -10,6 +10,7 @@ mod suite;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{InstanceId, SessionId, StateKey, StateStore};
 use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
@@ -74,8 +75,8 @@ async fn the_mysql_store_passes_the_store_suite_on_mariadb() {
     check(MySqlStore::new(pool.clone()), MySqlStore::new(pool)).await;
 }
 
-/// The store suite with the default and with tight limits, the session store suite, the cleanup, and the cleanup of
-/// two servers at once.
+/// The store suite with the default and with tight limits, the session store suite, the cleanup and the sessions it
+/// took, and the cleanup of two servers at once.
 async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<D>) {
     store.create_table().await.unwrap();
     store
@@ -114,10 +115,20 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
             .await
             .unwrap();
     }
+    let expired: Vec<SessionId> = (0..3).map(|_| SessionId::generate()).collect();
+    for id in &expired {
+        store.sessions().save(id, Bytes::new(), Duration::ZERO).await.unwrap();
+    }
     let deleted = store.clean_up().await.unwrap().expect("no one else cleans up");
     assert!(
-        deleted >= 5,
-        "the expired states of the suite and these five: {deleted}"
+        deleted >= 5 + 3,
+        "the expired states of the suite, these five, and three sessions: {deleted}"
+    );
+    let told = store.sessions().take_expired(10).await.unwrap();
+    assert_eq!(told.len(), 3, "the sessions the cleanup deleted are told (#181)");
+    assert!(
+        told.iter()
+            .all(|(id, why)| expired.contains(id) && *why == Forgotten::Expired)
     );
     assert_eq!(store.clean_up().await.unwrap(), Some(0), "the lease went back");
 

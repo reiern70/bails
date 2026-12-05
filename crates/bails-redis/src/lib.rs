@@ -28,7 +28,8 @@
 //!   the version each one's event makes;
 //! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved;
 //! - `bails:{<session>}:session`: the user's session, for the store's [`sessions`](RedisStore::sessions), which
-//!   expires with it.
+//!   expires with it;
+//! - `bails:{sessions}:expiries`: the sessions by when they expire (#181), a sorted set, for all the sessions.
 //!
 //! The sets live as long as the longest-lived state they name, or render. A save keeps the last versions of its page and the
 //! last pages of its session ([`RedisStoreLimits`]), in a Lua script, so it is one round trip and happens at once;
@@ -36,12 +37,39 @@
 //! trip: the render's score, if it was spent, or else the next version number, one higher than the highest of the
 //! page's spent renders, its versions kept and the version rendered. All the keys of a session share the hash tag `{<session>}`, so in
 //! a cluster they are on one node, where the scripts can reach them all.
+//!
+//! # Sessions that ended on their own
+//!
+//! Redis lets a session's key expire and says nothing, so the sessions note when each expires in
+//! `bails:{sessions}:expiries`, to tell the application which of them ended on their own
+//! ([`SessionStore::take_expired`], #181), each once, to one of the servers:
+//!
+//! - A save writes the session's key, then notes its expiry, by Redis' clock, in a script of its own; one round trip
+//!   more per save of a session, which Bails saves when it changes, or at most once a minute to renew it.
+//! - `take_expired` reads the entries past their time, and asks for each whether its key is gone; a script then takes
+//!   the entry only if it is still past its time, so of the servers that ask at once one alone takes it. An entry
+//!   whose key lives on, as after a save that stopped between its two steps, gets the key's time to live instead.
+//! - A save whose entry was past its time, as when a browser brings back the cookie of a session that ended, takes it
+//!   there, and keeps its id for `take_expired` on that server, the newest 10,000.
+//! - [`take`](SessionStore::take) deletes the key: the call that deleted it took the session, and removes its entry.
+//!   A key that expired is not taken: its entry stays for `take_expired`.
+//! - Entries more than a day past their time go at the next save: the sessions of an application that never takes
+//!   them, or that stopped for that long, are not told.
+//!
+//! The expiries are one key, with a hash tag of its own, `{sessions}`, so in a cluster they live on one node, apart
+//! from the sessions' keys, and no script reaches both: a save writes the session's key and then the entry, and the
+//! entry is taken only when its key is gone. The scripts read Redis' clock with `TIME`, which needs Redis 5 or later.
+//! With a `maxmemory` policy of `allkeys-*`, Redis may evict the expiries themselves, and with them what the
+//! application would be told; a `volatile-*` policy keeps them, as they have no time to live, and a session's key it
+//! evicts is told of when the session's time would have run out. Each session costs an entry there of about a hundred
+//! bytes while it lives.
 
+use std::collections::VecDeque;
 use std::fmt;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::SessionStore;
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
@@ -164,6 +192,74 @@ return {1, version}
 /// How many spent renders a page keeps (#176); those of the lowest version numbers go first.
 const RENDERS_PER_PAGE: usize = 64;
 
+/// Notes in the sessions' expiries when a session saved now expires (#181), and gives 1 when the session's last entry
+/// there had expired, so the save brings back the id of a session that ended.
+///
+/// KEYS: the sessions' expiries. ARGV: the session, and its time to live in milliseconds, 0 when the save removed it.
+/// Entries more than a day past their time go: their sessions were not taken by then.
+static NOTE_EXPIRY: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local last = redis.call('ZSCORE', KEYS[1], ARGV[1])
+local ttl = tonumber(ARGV[2])
+if ttl > 0 then
+    redis.call('ZADD', KEYS[1], now + ttl, ARGV[1])
+else
+    redis.call('ZREM', KEYS[1], ARGV[1])
+end
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now - 86400000)
+if last and tonumber(last) <= now then
+    return 1
+end
+return 0
+",
+    )
+});
+
+/// The sessions whose entry in the sessions' expiries is past its time (#181). KEYS: the sessions' expiries. ARGV:
+/// how many at most.
+static EXPIRED: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+return redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', now, 'LIMIT', 0, tonumber(ARGV[1]))
+",
+    )
+});
+
+/// Takes a session from the sessions' expiries (#181): gives 1 to the one call that removes its entry, when it is
+/// past its time and the session's key is gone. When the key lives on, as after a save that stopped before it noted
+/// the new expiry, its entry gets the key's time to live, and stays.
+///
+/// KEYS: the sessions' expiries. ARGV: the session, and the time to live of its key in milliseconds, 0 when it is
+/// gone.
+static TAKE_EXPIRED: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not score or tonumber(score) > now then
+    return 0
+end
+local ttl = tonumber(ARGV[2])
+if ttl > 0 then
+    redis.call('ZADD', KEYS[1], now + ttl, ARGV[1])
+    return 0
+end
+redis.call('ZREM', KEYS[1], ARGV[1])
+return 1
+",
+    )
+});
+
+/// How many ids of sessions whose expired key a save replaced a store keeps until the sessions' `take_expired` takes
+/// them (#181).
+const FORGOTTEN_KEPT: usize = 10_000;
+
 /// How much a [`RedisStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RedisStoreLimits {
@@ -195,6 +291,7 @@ pub struct RedisStore<C = ConnectionManager> {
     prefix: Arc<str>,
     limits: RedisStoreLimits,
     clock: Arc<std::sync::atomic::AtomicI64>,
+    forgotten: Arc<Mutex<VecDeque<SessionId>>>,
 }
 
 impl<C> fmt::Debug for RedisStore<C> {
@@ -233,6 +330,7 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
             prefix: Arc::from(DEFAULT_PREFIX),
             limits: RedisStoreLimits::default(),
             clock: Arc::default(),
+            forgotten: Arc::default(),
         }
     }
 
@@ -419,8 +517,10 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> StateStore for RedisStor
 }
 
 /// The users' sessions, kept in a [`RedisStore`]'s Redis, as a [`SessionStore`]: each under the key
-/// `<prefix>:{<session>}:session`, which expires with it. The store's [`sessions`](RedisStore::sessions) give it, and
-/// it shares the store's connection and prefix.
+/// `<prefix>:{<session>}:session`, which expires with it, and noted by when it expires in
+/// `<prefix>:{sessions}:expiries`, to tell which ended ([`take_expired`](SessionStore::take_expired)): see
+/// [the crate](crate#sessions-that-ended-on-their-own). The store's [`sessions`](RedisStore::sessions) give it, and it
+/// shares the store's connection and prefix.
 #[derive(Clone, Debug)]
 pub struct RedisSessionStore<C = ConnectionManager> {
     store: RedisStore<C>,
@@ -449,13 +549,29 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSe
             };
             let key = format!("{keys}session");
             let ttl = u64::try_from(ttl.min(LONGEST_TTL).as_millis()).expect("a hundred years of milliseconds fit");
+            let failed = |error| Error::internal("the Redis store cannot save a session", error);
             let mut connection = self.store.connection.clone();
             let saved: redis::RedisResult<()> = if ttl == 0 {
                 connection.del(key).await
             } else {
                 connection.pset_ex(key, session.as_ref(), ttl).await
             };
-            saved.map_err(|error| Error::internal("the Redis store cannot save a session", error))?;
+            saved.map_err(failed)?;
+            // Apart from the session's own keys, as in a cluster the expiries are on another node.
+            let revived: i64 = NOTE_EXPIRY
+                .key(self.expiries())
+                .arg(id.as_str())
+                .arg(ttl)
+                .invoke_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            if revived == 1 {
+                let mut forgotten = self.store.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+                if forgotten.len() >= FORGOTTEN_KEPT {
+                    forgotten.pop_front();
+                }
+                forgotten.push_back(id.clone());
+            }
             Ok(None)
         })
     }
@@ -479,13 +595,104 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSe
             let Some(keys) = self.store.session_keys(id) else {
                 return Ok(());
             };
+            let failed = |error| Error::internal("the Redis store cannot remove a session", error);
             let mut connection = self.store.connection.clone();
-            let _: () = connection
-                .del(format!("{keys}session"))
-                .await
-                .map_err(|error| Error::internal("the Redis store cannot remove a session", error))?;
+            let _: i64 = connection.del(format!("{keys}session")).await.map_err(failed)?;
+            let _: i64 = connection.zrem(self.expiries(), id.as_str()).await.map_err(failed)?;
             Ok(())
         })
+    }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, bails::Result<bool>> {
+        Box::pin(async move { self.take_now(id).await })
+    }
+
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, bails::Result<Vec<(SessionId, Forgotten)>>> {
+        Box::pin(async move {
+            let mut taken: Vec<SessionId> = {
+                let mut forgotten = self.store.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+                let kept = forgotten.len().min(limit);
+                forgotten.drain(..kept).collect()
+            };
+            if taken.len() < limit {
+                match self.take_expired_now(limit - taken.len()).await {
+                    Ok(more) => taken.extend(more),
+                    Err(error) => {
+                        // What the saves took waits for the next call.
+                        let mut forgotten = self.store.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+                        for id in taken.into_iter().rev() {
+                            forgotten.push_front(id);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(taken.into_iter().map(|id| (id, Forgotten::Expired)).collect())
+        })
+    }
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisSessionStore<C> {
+    /// The key of the sessions' expiries (#181): `<prefix>:{sessions}:expiries`, a sorted set of the sessions by when
+    /// they expire, in milliseconds since the Unix epoch by Redis' clock, with a hash tag of its own.
+    fn expiries(&self) -> String {
+        format!("{}:{{sessions}}:expiries", self.store.prefix)
+    }
+
+    /// Deletes the session's key, and its entry in the expiries when this call deleted it: whether it did.
+    async fn take_now(&self, id: &SessionId) -> bails::Result<bool> {
+        let Some(keys) = self.store.session_keys(id) else {
+            return Ok(false);
+        };
+        let failed = |error| Error::internal("the Redis store cannot take a session", error);
+        let mut connection = self.store.connection.clone();
+        let deleted: i64 = connection.del(format!("{keys}session")).await.map_err(failed)?;
+        if deleted == 0 {
+            // Its key expired, or another took it: the entry stays for `take_expired`, or went with the other.
+            return Ok(false);
+        }
+        let _: i64 = connection.zrem(self.expiries(), id.as_str()).await.map_err(failed)?;
+        Ok(true)
+    }
+
+    /// Takes up to `limit` of the sessions whose entry in the expiries is past its time and whose key is gone.
+    async fn take_expired_now(&self, limit: usize) -> bails::Result<Vec<SessionId>> {
+        let failed = |error| Error::internal("the Redis store cannot take the expired sessions", error);
+        let expiries = self.expiries();
+        let mut connection = self.store.connection.clone();
+        let candidates: Vec<String> = EXPIRED
+            .key(&expiries)
+            .arg(limit)
+            .invoke_async(&mut connection)
+            .await
+            .map_err(failed)?;
+        let mut taken = Vec::with_capacity(candidates.len());
+        for id in candidates {
+            let id = SessionId::new(id);
+            let ttl = match self.store.session_keys(&id) {
+                Some(keys) => {
+                    let ttl: i64 = connection.pttl(format!("{keys}session")).await.map_err(failed)?;
+                    // -2: no key; -1: a key without a time to live, which a save never leaves: looked at a day later.
+                    match ttl {
+                        -2 => 0,
+                        -1 => 86_400_000,
+                        ttl => ttl.max(1),
+                    }
+                }
+                None => 0,
+            };
+            let took: i64 = TAKE_EXPIRED
+                .key(&expiries)
+                .arg(id.as_str())
+                .arg(ttl)
+                .invoke_async(&mut connection)
+                .await
+                .map_err(failed)?;
+            if took == 1 {
+                taken.push(id);
+            }
+        }
+        Ok(taken)
     }
 }
 
