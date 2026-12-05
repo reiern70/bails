@@ -207,23 +207,11 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
         return Err(Box::new(with(refused, "tus-max-size", grant.max_size)));
     }
 
-    let records = uploads.store().records().map_err(|error| failed(&error))?;
-    let mine: Vec<&UploadRecord> = records
-        .iter()
-        .filter(|record| record.session == session && !uploads.expired(record, now))
-        .collect();
-    if mine.iter().filter(|record| record.field == grant.field).count() >= grant.max_files {
+    if let Some((key, _)) = uploads.admit(&session, &grant, now).map_err(|error| failed(&error))? {
         return Err(Box::new(refusal(
             StatusCode::FORBIDDEN,
-            keys::TOO_MANY,
-            "the field takes no more files",
-        )));
-    }
-    if mine.iter().filter(|record| !record.is_finished()).count() >= uploads.max_unfinished() {
-        return Err(Box::new(refusal(
-            StatusCode::FORBIDDEN,
-            keys::TOO_MANY_AT_ONCE,
-            "too many uploads at once",
+            key,
+            "the field takes no more files, or the session no more uploads at once",
         )));
     }
 
@@ -346,11 +334,8 @@ fn piece(uploads: &Uploads, params: &PieceParams, cx: &ResourceContext<'_>) -> A
     }
     record.offset = end;
     record.touched = now();
-    if record.is_finished()
-        && let Some(detected) = record.detected
-        && !(detected == FileType::Text && record.content_type.starts_with("text/"))
-    {
-        record.content_type = detected.mime().to_owned();
+    if record.is_finished() {
+        show_type(&mut record);
     }
     uploads.store().update(&record).map_err(|error| failed(&error))?;
     let done = with(answer(StatusCode::NO_CONTENT), "upload-offset", record.offset);
@@ -405,12 +390,26 @@ fn told(record: &mut UploadRecord, head: &[u8]) -> std::result::Result<(), Refus
     taken(record)
 }
 
+/// Whether `record`'s type, once told, is not one the field takes.
+pub(crate) fn wrong_type(record: &UploadRecord) -> bool {
+    !record.types.is_empty()
+        && record.typed
+        && !record.detected.is_some_and(|detected| record.types.contains(&detected))
+}
+
+/// Gives a finished upload the content type its content shows, when it shows one: a text keeps the type of text the
+/// browser told, as `text/csv`.
+pub(crate) fn show_type(record: &mut UploadRecord) {
+    if let Some(detected) = record.detected
+        && !(detected == FileType::Text && record.content_type.starts_with("text/"))
+    {
+        record.content_type = detected.mime().to_owned();
+    }
+}
+
 /// Refuses a file whose type, once told, is not one the field takes.
 fn taken(record: &UploadRecord) -> std::result::Result<(), Refused> {
-    let refused = !record.types.is_empty()
-        && record.typed
-        && !record.detected.is_some_and(|detected| record.types.contains(&detected));
-    if refused {
+    if wrong_type(record) {
         Err(Box::new(refusal(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             keys::WRONG_TYPE,
@@ -441,7 +440,7 @@ fn metadata(text: &str) -> Option<Vec<(String, String)>> {
 
 /// A file's name as it is kept: its last segment, without control characters, trimmed and at most 255 characters;
 /// `upload` for none.
-fn file_name(name: &str) -> String {
+pub(crate) fn file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean: String = last.chars().filter(|c| !c.is_control()).take(MAX_NAME).collect();
     let clean = clean.trim();
@@ -453,7 +452,7 @@ fn file_name(name: &str) -> String {
 }
 
 /// A file's type as the browser told it, when it looks like one; `application/octet-stream` otherwise.
-fn content_type(told: &str) -> String {
+pub(crate) fn content_type(told: &str) -> String {
     let valid = !told.is_empty()
         && told.len() <= MAX_NAME
         && told.contains('/')

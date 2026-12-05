@@ -1,7 +1,8 @@
 //! Resumable uploads (#66): the tus server, which takes a file in pieces, tells how far it got, and refuses what the
 //! field's grant does not allow, a file too large, of another type or one too many, and every request of another
-//! session; and the upload field, which writes the uploader with its grant, and whose value on a submit is the uploads
-//! finished, which the handler takes.
+//! session; the upload field, which writes the uploader with its grant, and whose value on a submit is the uploads
+//! finished, which the handler takes, and nothing else; and the files a form sends whole when the uploader did not
+//! start, which go into the store within the same limits.
 
 use std::future::poll_fn;
 use std::path::PathBuf;
@@ -12,7 +13,7 @@ use bails::{App, Body, Button, Component, FeedbackPanel, Form, Label, Mode, Page
 use bails::{Texts, lens, template};
 use bails_test::Tester;
 use bails_widgets::upload::{DiskStore, UploadsExt};
-use bails_widgets::upload::{FileType, GRANT_ATTRIBUTE, Upload, UploadField, UploadId, Uploads};
+use bails_widgets::upload::{FileType, GRANT_SUFFIX, Upload, UploadField, UploadId, Uploads};
 use bails_widgets::{WidgetTextsExt, WidgetsExt};
 use http::{HeaderMap, Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -159,10 +160,7 @@ impl Uploader {
             .and_then(|rest| rest.split('"').next())
             .expect("the page has its request token")
             .replace("&amp;", "&");
-        let grant = tester
-            .element(path)
-            .and_then(|element| element.attribute(GRANT_ATTRIBUTE).map(str::to_owned))
-            .expect("the field has its grant");
+        let grant = grant_of(tester, path);
         Self {
             app: tester.app().clone(),
             cookies,
@@ -251,6 +249,23 @@ impl Uploader {
     }
 }
 
+/// The content of the page's `<meta>` named `name`, as the client reads it.
+fn meta(tester: &Tester, name: &str) -> String {
+    let start = format!("<meta name=\"{name}\" content=\"");
+    let html = tester.html();
+    let at = html.find(&start).expect("the page has its tokens") + start.len();
+    html[at..].split('"').next().unwrap().replace("&amp;", "&")
+}
+
+/// The grant of the upload field at `path`, from the hidden input before its file input.
+fn grant_of(tester: &Tester, path: &str) -> String {
+    let name = path.rsplit(':').next().unwrap();
+    let start = format!("<input type=\"hidden\" name=\"{name}{GRANT_SUFFIX}\" value=\"");
+    let html = tester.html();
+    let at = html.find(&start).expect("the field has its grant") + start.len();
+    html[at..].split('"').next().unwrap().to_owned()
+}
+
 fn base64(text: &str) -> String {
     const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -323,12 +338,16 @@ async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
         "The server no longer has the upload: choose the file again."
     );
 
-    // The grant is signed with the session's key, which the page does not hold, and kept out of the options, which
-    // stay the same from one render to the next.
-    let grant = element.attribute(GRANT_ATTRIBUTE).unwrap();
+    // The grant comes before the file input, so a form that sends its files whole sends it first. It is signed with
+    // the session's key, which the page does not hold, and kept out of the options, which stay the same from one
+    // render to the next.
+    let grant = grant_of(&tester, "form:photos");
+    tester.assert_contains(&format!(
+        r#"<input type="hidden" name="photos.grant" value="{grant}"><input type="file" name="photos""#
+    ));
     let session = tester.cookie("bails-session").unwrap();
     assert!(!grant.contains(session) && !tester.html().contains(session));
-    assert!(!element.attribute("data-antilia-options").unwrap().contains(grant));
+    assert!(!element.attribute("data-antilia-options").unwrap().contains(&grant));
     let version = element.attribute("data-bails-widget").unwrap().to_owned();
     let mut again = visit(&setup).await;
     again.reload().await;
@@ -663,4 +682,266 @@ async fn a_submit_with_an_upload_unfinished_too_many_or_another_sessions_is_refu
     tester.fire_with("form", "submit", &fields(&[])).await;
     tester.assert_feedback("messages", &["photos is required."]);
     assert_eq!(tester.element("saved").unwrap().text(), "");
+}
+
+#[tokio::test]
+async fn a_forged_id_an_upload_of_another_field_or_a_made_up_refusal_is_only_the_fields_error() {
+    let setup = setup("forged", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let id = photos.upload("beach.png", PNG).await;
+    // An upload within the field's limits, but made for another field.
+    let key = UploadId::parse(&id).unwrap();
+    let mut record = setup.uploads.store().record(&key).unwrap().unwrap();
+    record.field = "form:notes".to_owned();
+    setup.uploads.store().update(&record).unwrap();
+
+    for forged in [id.as_str(), "!antilia-upload-too-large", "../../etc/passwd"] {
+        tester
+            .fire_with(
+                "form",
+                "submit",
+                &[("title", "Summer"), ("photos", forged), ("save", "")],
+            )
+            .await;
+        tester
+            .assert_feedback(
+                "messages",
+                &["An upload is not finished, or no longer there: choose its file again."],
+            )
+            .assert_attribute("form:photos", "aria-invalid", "true");
+    }
+    assert_eq!(tester.element("saved").unwrap().text(), "");
+    assert!(
+        setup.uploads.store().record(&key).unwrap().is_some(),
+        "another field's upload stays its own"
+    );
+}
+
+// Files sent whole, when the uploader did not start.
+
+/// A part of a submit's body: a field, or a file with its name, type and bytes.
+enum Part<'a> {
+    Text(&'a str, &'a str),
+    File(&'a str, &'a str, &'a str, &'a [u8]),
+}
+
+const BOUNDARY: &str = "----bails-uploads-boundary";
+
+/// The body of a submit of the album's form with `parts`, sent as `multipart/form-data`, as the client sends a form
+/// whose file input holds a file: the page's state and request token first.
+fn body(tester: &Tester, parts: &[Part<'_>]) -> Vec<u8> {
+    let (state, token) = (meta(tester, "bails-state"), meta(tester, "bails-token"));
+    let tokens = [Part::Text("bails-state", &state), Part::Text("bails-token", &token)];
+    let mut body = Vec::new();
+    for part in tokens.iter().chain(parts) {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        match part {
+            Part::Text(name, value) => {
+                body.extend_from_slice(format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes());
+                body.extend_from_slice(value.as_bytes());
+            }
+            Part::File(name, file, kind, bytes) => {
+                body.extend_from_slice(
+                    format!(
+                        "Content-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\nContent-Type: \
+                         {kind}\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+                body.extend_from_slice(bytes);
+            }
+        }
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    body
+}
+
+/// Posts `body` to the album's form, without the client's Ajax, and follows the answer to the page's new version; the
+/// answer's status.
+async fn post(tester: &mut Tester, body: Vec<u8>) -> StatusCode {
+    let url = tester
+        .element("form")
+        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
+        .expect("the form takes a submit");
+    let mut sender = Uploader::of(tester, "form:photos");
+    let request = Request::post(&url)
+        .header("host", "bails.test")
+        .header("origin", "http://bails.test")
+        .header("cookie", &sender.cookies)
+        .header("content-type", format!("multipart/form-data; boundary={BOUNDARY}"))
+        .body(Body::from(body))
+        .unwrap();
+    let app = &mut sender.app;
+    poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx))
+        .await
+        .unwrap();
+    let answer = app.call(request).await.unwrap();
+    let status = answer.status();
+    if status == StatusCode::SEE_OTHER {
+        let location = answer.headers()["location"].to_str().unwrap().to_owned();
+        tester.get(&location).await;
+    }
+    status
+}
+
+/// The files the handler kept, sorted.
+fn kept(setup: &Setup) -> Vec<Vec<u8>> {
+    let mut files: Vec<Vec<u8>> = std::fs::read_dir(&setup.kept)
+        .unwrap()
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    files.sort();
+    files
+}
+
+#[tokio::test]
+async fn a_file_sent_whole_with_the_form_goes_into_the_store_and_the_handler_takes_it() {
+    let setup = setup("whole", |store| Uploads::builder(store).chunk_size(8).build());
+    let mut tester = visit(&setup).await;
+    let (photos, notes) = (grant_of(&tester, "form:photos"), grant_of(&tester, "form:notes"));
+    let csv = "day,sun\n1,yes\n".as_bytes();
+
+    let body = body(
+        &tester,
+        &[
+            Part::Text("title", "Summer"),
+            Part::Text("photos.grant", &photos),
+            Part::File("photos", "C:\\holiday\\beach.png", "image/png", PNG),
+            Part::Text("notes.grant", &notes),
+            Part::File("notes", "days.csv", "text/csv", csv),
+            Part::Text("save", ""),
+        ],
+    );
+    assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+
+    tester
+        .assert_feedback("messages", &[])
+        .assert_text("saved", "beach.png (image/png), days.csv (text/csv)");
+    assert_eq!(kept(&setup), [csv.to_vec(), PNG.to_vec()]);
+    assert_eq!(setup.uploads.store().records().unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_file_sent_whole_too_large_of_another_type_or_one_too_many_is_its_fields_error_and_is_deleted() {
+    let setup = setup("whole-refused", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let large = [PNG, &[0; 1000]].concat();
+
+    for (file, bytes, message) in [
+        ("big.png", &large[..], "Larger than 1000 B, the most for a file."),
+        (
+            "fake.png",
+            "text, named as an image".as_bytes(),
+            "The file is not of a type this field takes.",
+        ),
+        // Too short for its type to be anything but text, which the field tells once it ended.
+        ("short.png", b"PNG", "The file is not of a type this field takes."),
+    ] {
+        let grant = grant_of(&tester, "form:photos");
+        let body = body(
+            &tester,
+            &[
+                Part::Text("title", "Summer"),
+                Part::Text("photos.grant", &grant),
+                Part::File("photos", file, "image/png", bytes),
+                Part::Text("save", ""),
+            ],
+        );
+        assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+        tester
+            .assert_feedback("messages", &[message])
+            .assert_attribute("form:photos", "aria-invalid", "true")
+            .assert_value("form:title", "Summer");
+        assert_eq!(setup.uploads.store().records().unwrap(), [], "{file}");
+    }
+
+    // One file more than the field takes: the two before it are kept, and listed, for the form to send again.
+    let grant = grant_of(&tester, "form:photos");
+    let body = body(
+        &tester,
+        &[
+            Part::Text("title", "Summer"),
+            Part::Text("photos.grant", &grant),
+            Part::File("photos", "1.png", "image/png", PNG),
+            Part::File("photos", "2.png", "image/png", PNG),
+            Part::File("photos", "3.png", "image/png", PNG),
+            Part::Text("save", ""),
+        ],
+    );
+    assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+    tester.assert_feedback("messages", &["2 files at most: take one out first."]);
+    assert_eq!(setup.uploads.store().records().unwrap().len(), 2);
+    assert_eq!(
+        tester
+            .element("form:photos")
+            .unwrap()
+            .html()
+            .matches("<li data-upload-id=")
+            .count(),
+        2
+    );
+
+    tester.set_javascript(false);
+    tester.form("form").submit_with("save").await;
+    tester
+        .assert_feedback("messages", &[])
+        .assert_text("saved", "1.png (image/png), 2.png (image/png)");
+}
+
+#[tokio::test]
+async fn a_file_sent_whole_needs_its_fields_grant_for_the_same_session() {
+    let setup = setup("whole-grant", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let theirs = grant_of(&visit(&setup).await, "form:photos");
+    let notes = grant_of(&tester, "form:notes");
+
+    for grant in [None, Some(theirs.as_str()), Some("forged.grant")] {
+        let mut parts = vec![Part::Text("title", "Summer")];
+        parts.extend(grant.map(|grant| Part::Text("photos.grant", grant)));
+        parts.extend([Part::File("photos", "a.png", "image/png", PNG), Part::Text("save", "")]);
+        let body = body(&tester, &parts);
+        assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+        tester.assert_feedback("messages", &["This page is too old to continue the upload: reload it."]);
+    }
+    assert_eq!(setup.uploads.store().records().unwrap(), []);
+
+    // The grant of another field keeps the file for that one, which this field does not take.
+    let body = body(
+        &tester,
+        &[
+            Part::Text("title", "Summer"),
+            Part::Text("photos.grant", &notes),
+            Part::File("photos", "a.txt", "text/plain", b"Sunny."),
+            Part::Text("save", ""),
+        ],
+    );
+    assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+    tester.assert_feedback(
+        "messages",
+        &["An upload is not finished, or no longer there: choose its file again."],
+    );
+    assert_eq!(tester.element("saved").unwrap().text(), "");
+}
+
+#[tokio::test]
+async fn a_body_broken_off_keeps_none_of_its_files() {
+    let setup = setup("whole-broken", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let grant = grant_of(&tester, "form:photos");
+    let mut body = body(
+        &tester,
+        &[
+            Part::Text("title", "Summer"),
+            Part::Text("photos.grant", &grant),
+            Part::File("photos", "a.png", "image/png", PNG),
+            Part::File("photos", "b.png", "image/png", PNG),
+        ],
+    );
+    body.truncate(body.len() - 20);
+
+    assert_eq!(post(&mut tester, body).await, StatusCode::BAD_REQUEST);
+    assert_eq!(setup.uploads.store().records().unwrap(), []);
+    assert_eq!(kept(&setup), Vec::<Vec<u8>>::new());
 }

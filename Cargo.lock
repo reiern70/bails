@@ -41,6 +41,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "album"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "bails-widgets",
+ "http",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower-service",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -313,6 +329,7 @@ name = "bails-browser-tests"
 version = "0.1.0"
 dependencies = [
  "account",
+ "album",
  "axum",
  "bails",
  "bails-axum",
@@ -325,6 +342,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "guestbook",
+ "http",
  "people",
  "serde",
  "serde_json",

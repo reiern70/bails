@@ -11,21 +11,24 @@ use super::grant::Grant;
 use super::tus::{self, StartParams, keys};
 use super::{FileType, Upload, UploadId, Uploader, Uploads, now};
 
-/// The key of the text of an upload a form sends that is not finished, not there any longer, another session's, or
-/// outside the field's limits.
+/// The key of the text of an upload a form sends that is not finished, not there any longer, another session's or
+/// another field's, or outside the field's limits.
 const MISSING: &str = "antilia-upload-missing";
 
-/// The attribute that holds the field's grant, which the uploader adds to the query of each request:
-/// `data-antilia-grant="<grant>"`.
-pub const GRANT_ATTRIBUTE: &str = "data-antilia-grant";
+/// What the name of the hidden input that holds an upload field's grant ends with, after the field's name:
+/// `<input type="hidden" name="photos.grant" value="<grant>">`. The uploader adds the grant to the query of each of
+/// its requests; a form that sends its files whole sends it before them. No field's name has a dot.
+pub const GRANT_SUFFIX: &str = ".grant";
 
 /// A form field (#9) for files, which the uploader of Advanced Widgets draws in the browser and sends in pieces to the
 /// [`Uploads`]' tus server: its value, through a lens, is the uploads finished, a `Vec<`[`Upload`]`>`, which the
 /// form's handler takes with [`Uploads::persist`]. See the [module](super).
 ///
-/// Its element, a `<div>`, holds a file input, `<input type="file">`, which the uploader takes in, and one hidden input
-/// for each upload it holds, with the upload's id under the field's name, which the uploader adds as each file is
-/// finished. A form refused shows them again, with the files' names.
+/// Its element, a `<div>`, holds the field's grant in a hidden input ([`GRANT_SUFFIX`]), a file input,
+/// `<input type="file">`, which the uploader takes in, and one hidden input for each upload it holds, with the
+/// upload's id under the field's name, which the uploader adds as each file is finished. A form refused shows them
+/// again, with the files' names. When the uploader does not start, the form sends the file input's files whole, and
+/// the field takes them as the uploader's ([`Uploads`] as `FileParts`).
 ///
 /// By default it takes one file, of any type, of up to 100 MiB.
 pub struct UploadField<L> {
@@ -72,22 +75,23 @@ impl<L> UploadField<L> {
         self
     }
 
-    /// Whether the field takes `record` from the session `session`: finished, not expired, the session's, and within
-    /// the field's own limits, whatever field started it.
-    fn takes(&self, uploads: &Uploads, record: &super::UploadRecord, session: Option<&str>) -> bool {
+    /// Whether the field at `path` takes `record` from the session `session`: finished, not expired, made by the
+    /// session for the field, and within the field's limits.
+    fn takes(&self, uploads: &Uploads, record: &super::UploadRecord, session: &str, path: &str) -> bool {
         record.is_finished()
-            && Some(record.session.as_str()) == session
+            && record.session == session
+            && record.field == path
             && !uploads.expired(record, now())
             && record.length <= self.max_size
             && (self.types.is_empty() || record.detected.is_some_and(|kind| self.types.contains(&kind)))
     }
 
-    /// The uploads of `ids` the field takes, in their order; `None` when it does not take one of them.
-    fn uploads(&self, uploads: &Uploads, ids: &[&str], session: Option<&str>) -> Option<Vec<Upload>> {
+    /// The uploads of `ids` the field at `path` takes, in their order; `None` when it does not take one of them.
+    fn uploads(&self, uploads: &Uploads, ids: &[&str], session: &str, path: &str) -> Option<Vec<Upload>> {
         let mut found = Vec::new();
         for id in ids {
             let record = uploads.store().record(&UploadId::parse(id)?).ok()??;
-            if !self.takes(uploads, &record, session) {
+            if !self.takes(uploads, &record, session, path) {
                 return None;
             }
             found.push(Upload::of(&record));
@@ -112,8 +116,8 @@ fn ids(input: &[String]) -> Vec<&str> {
 #[serde(rename_all = "camelCase")]
 pub struct UploaderOptions {
     /// Where uploads start: the URL the uploads are mounted at. The field's grant, which each request of the uploader
-    /// adds to its query, is in the element's `data-antilia-grant`, apart from the options: it changes with each
-    /// render, and the element is started anew only when the options change.
+    /// adds to its query, is in a hidden input of the element ([`GRANT_SUFFIX`]), apart from the options: it changes
+    /// with each render, and the element is started anew only when the options change.
     pub endpoint: String,
     /// The name of the hidden inputs of the uploads finished: the field's.
     pub name: String,
@@ -262,9 +266,9 @@ where
         let kept: Vec<Upload> = match cx.input() {
             Some(input) => {
                 let ids = ids(input);
-                let session = session.to_string();
+                let (session, path) = (session.to_string(), cx.path().to_string());
                 ids.iter()
-                    .filter_map(|id| self.uploads(uploads, &[id], Some(&session)))
+                    .filter_map(|id| self.uploads(uploads, &[id], &session, &path))
                     .flatten()
                     .collect()
             }
@@ -314,7 +318,6 @@ where
         // The element is started anew when its options change, or the uploads it holds.
         let ids: Vec<&str> = kept.iter().map(|upload| upload.id().as_str()).collect();
         crate::mark_versioned::<Uploader>(cx, &options, &ids.join(","))?;
-        cx.set_attribute(GRANT_ATTRIBUTE, &grant.seal(uploads.key(), session.as_str()));
         if self.required {
             cx.set_attribute("aria-required", "true");
         }
@@ -324,7 +327,11 @@ where
         }
         cx.open_tag(markup);
         let out = cx.out();
-        out.markup("<input type=\"file\"");
+        // Before the file input, so a form that sends the files whole sends the grant first.
+        out.markup("<input type=\"hidden\"");
+        out.attribute("name", &format!("{name}{GRANT_SUFFIX}"));
+        out.attribute("value", &grant.seal(uploads.key(), session.as_str()));
+        out.markup("><input type=\"file\"");
         out.attribute("name", &name);
         if self.max_files > 1 {
             out.markup(" multiple");
@@ -388,9 +395,11 @@ where
             Err(ValidationError::new(keys::TOO_MANY).with("count", self.max_files))
         } else {
             let session = cx.session_key().map(|key| key.to_string());
+            let path = cx.field_path().map(ToString::to_string);
             let found = cx
                 .extension::<Uploads>()
-                .and_then(|uploads| self.uploads(uploads, &ids, session.as_deref()));
+                .zip(session.zip(path))
+                .and_then(|(uploads, (session, path))| self.uploads(uploads, &ids, &session, &path));
             match found {
                 Some(found) => {
                     self.lens.set(state, found);

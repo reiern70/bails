@@ -21,6 +21,7 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"
 
 [dev-dependencies]
 account = { path = "../../examples/account" }
+album = { path = "../../examples/album" }
 bails-axum.workspace = true
 booking = { path = "../../examples/booking" }
 bytes.workspace = true
@@ -28,6 +29,7 @@ counter = { path = "../../examples/counter" }
 contacts = { path = "../../examples/contacts" }
 coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
+http.workspace = true
 people = { path = "../../examples/people" }
 
 [lints]

@@ -1,0 +1,60 @@
+/* The page of the album, in the colors of the look its body has (bails_widgets::Look). */
+body {
+	max-width: 44em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+	background: var(--antilia-theme-page, #ffffff);
+	color: var(--antilia-theme-text, #1c2333);
+}
+
+a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+h2 {
+	margin: 1.2em 0 0.3em;
+	font-size: 1.1em;
+}
+
+.field {
+	margin: 0.8em 0;
+}
+
+.hint {
+	margin: 0 0 0.5em;
+	font-size: 0.9em;
+	opacity: 0.75;
+}
+
+input[type='text'] {
+	padding: 0.3em 0.5em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: 0.4em;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: inherit;
+	font: inherit;
+}
+
+.messages {
+	padding-left: 1.2em;
+}
+
+.bails-invalid,
+input.bails-invalid {
+	outline: 2px solid #c62828;
+	outline-offset: 2px;
+}
+
+button {
+	padding: 0.3em 1em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: 0.4em;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: inherit;
+	font: inherit;
+}
+
+.kept {
+	padding-left: 1.2em;
+}
