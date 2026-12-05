@@ -95,7 +95,8 @@
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
 //! - [`headers`]: the [`SecurityHeaders`] every answer carries, `X-Content-Type-Options`, `Referrer-Policy`, framing
-//!   and the opener's policy by default, and HSTS when asked (#188).
+//!   and the opener's policy by default, and HSTS when asked (#188); and the strict `Content-Security-Policy` of the
+//!   pages, with a nonce per answer, and the reports of what it refused (#183).
 //!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 

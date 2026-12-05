@@ -17,7 +17,7 @@ use crud::Products;
 use crud::product::{database, database_with, products};
 use http::{HeaderValue, StatusCode};
 
-use crate::no_client::{next_version, open};
+use crate::no_client::{next_version, open, take_refused_scripts};
 
 /// The selector of the data table of Advanced Widgets.
 const TABLE: &str = "[id=\"bails-products:table\"]";
@@ -429,5 +429,6 @@ async fn without_javascript_the_server_s_table_edits_and_deletes_with_links_and_
     assert!(!tab.eval::<Vec<String>>(PLAIN_KEYS).await.contains(&"3".to_owned()));
     changes(&tab, "Since you opened the page: added 0, saved 1, deleted 1.").await;
     assert!(server.ajax().is_empty(), "no Ajax without the client");
+    take_refused_scripts(&browser);
     browser.close().await;
 }

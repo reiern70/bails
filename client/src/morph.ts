@@ -106,15 +106,23 @@ function morphElement(from: Element, to: Element, cx: MorphContext): void {
 
 function syncAttributes(from: Element, to: Element): void {
 	for (const attribute of Array.from(from.attributes)) {
-		if (!to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
+		if (!isNonce(attribute) && !to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
 			from.removeAttributeNS(attribute.namespaceURI, attribute.localName);
 		}
 	}
 	for (const attribute of Array.from(to.attributes)) {
-		if (from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
+		if (!isNonce(attribute) && from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
 			from.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
 		}
 	}
+}
+
+/**
+ * Whether `attribute` is a nonce (#183), which the page's element keeps: the page's, whose value the browser hid, not
+ * an update's, which carries none.
+ */
+function isNonce(attribute: Attr): boolean {
+	return attribute.namespaceURI === null && attribute.localName === 'nonce';
 }
 
 /** The attributes are the update's now; the value and the checkedness follow them unless the user's are kept. */

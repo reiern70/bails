@@ -982,7 +982,7 @@ fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Ve
                 messages(child, ids, found);
                 ids.pop();
             }
-            Node::Text(_) => {}
+            Node::Text(_) | Node::Nonce => {}
         }
     }
 }

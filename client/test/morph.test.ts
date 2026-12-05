@@ -56,6 +56,16 @@ describe('parse', () => {
 });
 
 describe('morph', () => {
+	test("leaves the nonces of the page's elements as they are", () => {
+		const { cx } = context();
+
+		const kept = update('<div id="d" nonce="" class="a"></div>', '<div id="d" class="b"></div>', cx);
+		expect(kept.outerHTML).toBe('<div id="d" nonce="" class="b"></div>');
+
+		const unchanged = update('<div id="d"></div>', '<div id="d" nonce="abc"></div>', cx);
+		expect(unchanged.hasAttribute('nonce')).toBe(false);
+	});
+
 	test("keeps the page's body, and changes its attributes and children", () => {
 		const { cx } = context();
 		const body = document.body;

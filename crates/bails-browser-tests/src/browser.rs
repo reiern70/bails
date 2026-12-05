@@ -8,12 +8,13 @@ use std::time::Duration;
 use chromiumoxide::BrowserConfig;
 use chromiumoxide::cdp::browser_protocol::browser::{SetDownloadBehaviorBehavior, SetDownloadBehaviorParams};
 use chromiumoxide::cdp::browser_protocol::input::{DispatchKeyEventParams, DispatchKeyEventType};
-use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
+use chromiumoxide::cdp::js_protocol::runtime::{AddBindingParams, EvaluateParams, EventBindingCalled};
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
 use chromiumoxide::layout::Point;
+use chromiumoxide::listeners::EventStream;
 use chromiumoxide::page::Page;
 use chromiumoxide::types::ClickOptions;
-use futures_util::StreamExt;
+use futures_util::{FutureExt, StreamExt};
 use serde::de::DeserializeOwned;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::JoinHandle;
@@ -29,12 +30,30 @@ static SLOTS: Semaphore = Semaphore::const_new(4);
 /// Numbers the browsers' profiles.
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
+/// The function through which a page tells the test what its Content Security Policy refused (#183).
+const VIOLATION_BINDING: &str = "cspViolation";
+
+/// What every document of a tab runs first: it tells the test each violation of its Content Security Policy.
+const VIOLATION_LISTENER: &str = "document.addEventListener('securitypolicyviolation', (event) => {
+    if (typeof cspViolation === 'function') {
+        cspViolation(`${event.disposition} ${event.effectiveDirective}: ${event.blockedURI || 'inline'} at \
+${event.sourceFile}:${event.lineNumber}:${event.columnNumber}${event.sample ? ` (${event.sample})` : ''} \
+on ${event.documentURI}`);
+    }
+}, true);";
+
 /// A headless browser, with a profile of its own, which it removes when it is dropped.
+///
+/// Its tabs run under the Content Security Policy their pages send, as Bails' are by default (#183): every violation
+/// of it fails the test, when the browser is [closed](Self::close) or dropped, unless the test
+/// [takes](Self::take_violations) it.
 pub struct Browser {
     browser: chromiumoxide::Browser,
     handler: JoinHandle<()>,
     profile: PathBuf,
     _slot: SemaphorePermit<'static>,
+    /// What the tabs' pages report of the violations of their policies.
+    violations: Mutex<Vec<EventStream<EventBindingCalled>>>,
 }
 
 impl Browser {
@@ -73,6 +92,7 @@ impl Browser {
             handler,
             profile,
             _slot: slot,
+            violations: Mutex::new(Vec::new()),
         }
     }
 
@@ -88,11 +108,16 @@ impl Browser {
     pub async fn open(&self, url: &str) -> Tab {
         let page = self
             .browser
-            .new_page(url)
+            .new_page("about:blank")
             .await
-            .unwrap_or_else(|error| panic!("cannot open {url}: {error}"));
+            .unwrap_or_else(|error| panic!("cannot open a tab: {error}"));
+        self.watch(&page).await;
+        // The page takes the place of the blank one, which the history then does not keep.
         let tab = Tab { page };
-        tab.wait_for("document.readyState === 'complete'").await;
+        let url = serde_json::to_string(url).expect("a string is JSON");
+        tab.run(&format!("location.replace({url})")).await;
+        tab.wait_for("location.href !== 'about:blank' && document.readyState === 'complete'")
+            .await;
         tab
     }
 
@@ -117,17 +142,83 @@ impl Browser {
         folder
     }
 
+    /// Hears from every document `page` shows what its Content Security Policy refused (#183).
+    async fn watch(&self, page: &Page) {
+        let calls = page
+            .event_listener::<EventBindingCalled>()
+            .await
+            .unwrap_or_else(|error| panic!("cannot listen to the tab: {error}"));
+        page.execute(AddBindingParams::new(VIOLATION_BINDING))
+            .await
+            .unwrap_or_else(|error| panic!("cannot add the tab's binding: {error}"));
+        page.evaluate_on_new_document(VIOLATION_LISTENER)
+            .await
+            .unwrap_or_else(|error| panic!("cannot listen to the tab's violations: {error}"));
+        self.violations.lock().unwrap().push(calls);
+    }
+
+    /// The violations of their Content Security Policies the tabs' pages reported so far, which then fail the test no
+    /// more: for a test that makes one on purpose.
+    ///
+    /// A page reports a violation as it happens, so the step that made it, and any that awaited the page after it,
+    /// brought it.
+    pub fn take_violations(&self) -> Vec<String> {
+        let mut found = Vec::new();
+        for calls in self
+            .violations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter_mut()
+        {
+            while let Some(Some(call)) = calls.next().now_or_never() {
+                if call.name == VIOLATION_BINDING {
+                    found.push(call.payload.clone());
+                }
+            }
+        }
+        found
+    }
+
     /// Closes the browser and waits for it to end.
+    ///
+    /// # Panics
+    ///
+    /// When a page reported a violation of its Content Security Policy that the test did not
+    /// [take](Self::take_violations).
     pub async fn close(mut self) {
+        let violations = self.take_violations();
         // Closing a browser whose connection is gone fails: then it is killed when it is dropped.
         if self.browser.close().await.is_ok() {
             let _ = self.browser.wait().await;
         }
+        assert!(
+            violations.is_empty(),
+            "the Content Security Policy refused what a page asked for (#183):\n{}",
+            violations.join("\n")
+        );
     }
 }
 
 impl Drop for Browser {
     fn drop(&mut self) {
+        // A browser the test did not close: its violations fail it too, unless it failed already.
+        if !std::thread::panicking() {
+            let violations = self.take_violations();
+            if !violations.is_empty() {
+                self.kill();
+                panic!(
+                    "the Content Security Policy refused what a page asked for (#183):\n{}",
+                    violations.join("\n")
+                );
+            }
+        }
+        self.kill();
+    }
+}
+
+impl Browser {
+    /// Kills the browser, unless it ended, and removes its profile.
+    fn kill(&mut self) {
         self.handler.abort();
         if let Some(child) = self.browser.get_mut_child() {
             // A browser that was not closed, as when its test failed, is killed, and its profile removed once it ended.

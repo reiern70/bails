@@ -37,7 +37,7 @@ its issue. The first version, built in the milestone
 - **No inline JavaScript.** The application serves the JavaScript client as a file of its own, and the server never
   sends code to run: only HTML, and the names of functions the application's own scripts registered with the client. The
   scripts and style sheets components need are files too, named by their URLs (#60). So pages work under a strict
-  Content Security Policy (#18, #10). Works today; the application sets the policy's header itself.
+  Content Security Policy (#18, #10), which Bails sends by default, with a nonce per page (#183). Works today.
 - **The look of Advanced Widgets** (#23): its data table, dialogs, notifications, tabs, wizard, inputs and uploader,
   reusing their browser side, and its menu (#113), in `bails-widgets`. Works today. Its browser code has one source,
   built by Advanced Widgets for Bails and for Wicket (#119); its tree, split panel, infinite list and breadcrumb come

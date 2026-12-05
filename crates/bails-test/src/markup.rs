@@ -40,6 +40,14 @@ pub(crate) fn element(html: &str, id: &str) -> Option<Range<usize>> {
     None
 }
 
+/// The start tags of `html`, in order: each element's name and its attributes' names, in lower case, with their values
+/// as written, escaped.
+pub(crate) fn start_tags(html: &str) -> impl Iterator<Item = (String, Vec<(String, &str)>)> {
+    Tags::new(html)
+        .filter(|tag| !tag.end)
+        .map(|tag| (tag.name, tag.attributes))
+}
+
 /// Where the start tag of the `<meta>` element named `name` is in `html`.
 pub(crate) fn meta(html: &str, name: &str) -> Option<Range<usize>> {
     Tags::new(html)

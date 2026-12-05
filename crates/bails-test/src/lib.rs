@@ -84,6 +84,12 @@
 //! without JavaScript only when a real browser would: a click on what is no `<a href>`, or an event only the client
 //! sends, fails the test.
 //!
+//! Each page is checked against its `Content-Security-Policy` (#183), and each Ajax update against the page's, as the
+//! browser would hold them: an inline handler (`onclick="…"`), a `style="…"` attribute, a `javascript:` URL, or an
+//! inline `<script>` or `<style>` without the page's nonce, that its policy refuses, or only reports, fails the test
+//! with what to do instead. The page's HTML shows its nonces as `nonce=""`, as a browser does once the page has
+//! loaded, so it is the same on every request; [`nonce`](Tester::nonce) gives the nonce.
+//!
 //! A form (#9) is filled and submitted through a [`FormTester`], which [`form`](Tester::form) gives: it collects the
 //! form's fields as the browser does, with the values the page shows, changes those the test fills, and submits the
 //! form with the button the test chooses, or none:
@@ -183,6 +189,7 @@ use tower_service::Service;
 
 pub use http::StatusCode;
 
+mod csp;
 mod markup;
 mod push;
 mod socket;
@@ -233,6 +240,50 @@ struct Answer {
     status: StatusCode,
     headers: HeaderMap,
     body: String,
+    /// Its Content Security Policy (#183), which its updates are checked against.
+    policies: csp::Policies,
+    /// The nonce its policy names, which the tester hides in its HTML as a browser does.
+    nonce: Option<String>,
+}
+
+impl Answer {
+    /// The answer to `url` with `status`, `headers` and `body`. An HTML page is checked against its Content Security
+    /// Policy, as a browser enforces it (#183), and its nonces are hidden, as a browser hides them: `nonce=""`.
+    ///
+    /// # Panics
+    ///
+    /// When the page holds what its policy refuses.
+    fn new(url: String, status: StatusCode, headers: HeaderMap, body: String) -> Self {
+        let mut answer = Self {
+            url,
+            status,
+            headers,
+            body,
+            policies: csp::Policies::default(),
+            nonce: None,
+        };
+        if answer.is_html() {
+            answer.policies = csp::Policies::of(&answer.headers);
+            answer.nonce = answer.policies.nonce().map(str::to_owned);
+            let place = format!("the page at `{}`", answer.url);
+            answer
+                .policies
+                .check_page(&answer.body, answer.nonce.as_deref(), &place);
+            if let Some(nonce) = &answer.nonce {
+                answer.body = answer.body.replace(&format!("nonce=\"{nonce}\""), "nonce=\"\"");
+            }
+        }
+        answer
+    }
+
+    /// Whether the answer is HTML.
+    fn is_html(&self) -> bool {
+        self.headers
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("text/html"))
+    }
 }
 
 /// What a component's path finds on the current page.
@@ -569,9 +620,19 @@ impl Tester {
     }
 
     /// The current page's HTML, or whatever else its answer holds, as text.
+    ///
+    /// Its `nonce` attributes are empty, `nonce=""`, as a browser hides them once the page is loaded: the nonce of its
+    /// Content Security Policy (#183) is [`nonce`](Self::nonce).
     #[track_caller]
     pub fn html(&self) -> &str {
         &self.current().body
+    }
+
+    /// The nonce of the current page's Content Security Policy (#183), which the `nonce` attributes of its `<script>` and
+    /// `<style>` elements carried; `None` when the page has no policy with one.
+    #[track_caller]
+    pub fn nonce(&self) -> Option<&str> {
+        self.current().nonce.as_deref()
     }
 
     /// The scripts and style sheets in the current page's `<head>` that its components asked for (#60): the elements
@@ -1091,22 +1152,17 @@ impl Tester {
                 panic!("the socket's answer to `{url}` is no answer of the Ajax protocol: {error}")
             }),
             Some(socket::Reply::Error(status, text)) => {
-                self.current = Some(Answer {
-                    url,
-                    status,
-                    headers: HeaderMap::new(),
-                    body: text,
-                });
+                self.current = Some(Answer::new(url, status, HeaderMap::new(), text));
                 return None;
             }
             None => {
                 let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
-                let answer = Answer {
-                    url: url.clone(),
+                let answer = Answer::new(
+                    url.clone(),
                     status,
                     headers,
-                    body: String::from_utf8_lossy(&body).into_owned(),
-                };
+                    String::from_utf8_lossy(&body).into_owned(),
+                );
                 let is_json = answer
                     .headers
                     .get(CONTENT_TYPE)
@@ -1275,6 +1331,8 @@ impl Tester {
             }
         }
         for update in &ajax.updates {
+            page.policies
+                .check_update(&update.html, &format!("the update of `{}`", update.id));
             if let Some(at) = markup::element(&page.body, &update.id) {
                 page.body.replace_range(at, &update.html);
             }
@@ -1298,12 +1356,12 @@ impl Tester {
                 });
                 return;
             }
-            let answer = Answer {
-                url: url.clone(),
+            let answer = Answer::new(
+                url.clone(),
                 status,
                 headers,
-                body: String::from_utf8_lossy(&body).into_owned(),
-            };
+                String::from_utf8_lossy(&body).into_owned(),
+            );
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
             let Some(location) = location else {
                 self.current = Some(answer);

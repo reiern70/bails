@@ -30,7 +30,8 @@ the browser download without leaving the page (#179). The names are constants in
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
-  `<script>` follows them (see [The client](#the-client)).
+  `<script>` follows them (see [The client](#the-client)), with the nonce of the page's Content Security Policy,
+  `nonce="<nonce>"`, when it has one (see [Content Security Policy](#content-security-policy)).
 - The page of an application that takes WebSockets (#14) holds after them `<meta name="bails-socket"
   content="/_bails/socket">`, the path of its socket (see [WebSocket](#websocket)).
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
@@ -38,9 +39,9 @@ the browser download without leaving the page (#179). The names are constants in
   `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
 - After the client come the scripts and style sheets the page's components asked for (#60), each once, in the order
   first asked: `<link rel="stylesheet" href="<url>" data-bails-head="<url>">` and
-  `<script type="module" src="<url>" data-bails-head="<url>"></script>`. `data-bails-head` holds the item's key, its
-  URL, so the client knows what the page has. They are URLs, never inline code. Modules are deferred, so they run once
-  the page is read, and find the client.
+  `<script type="module" src="<url>" data-bails-head="<url>"></script>`, with the page's `nonce` too. `data-bails-head`
+  holds the item's key, its URL, so the client knows what the page has. They are URLs, never inline code. Modules are
+  deferred, so they run once the page is read, and find the client.
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
 - An element whose component subscribes the page to topics (#13) has `data-bails-push="<token> <token>"`, a token per
@@ -117,7 +118,8 @@ the browser download without leaving the page (#179). The names are constants in
 - `head` (array of `{ "kind": "script" | "style", "url" }`): the scripts (ES modules) and style sheets of the components
   the answer updates (#60), each URL once, in the order first asked; the server sends them whether or not the page has
   them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes
-  them, and waits until each has loaded, or failed to, before it goes on. It skips an item of a kind it does not know.
+  them, with the page's nonce, and waits until each has loaded, or failed to, before it goes on. It skips an item of a
+  kind it does not know.
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
@@ -194,6 +196,8 @@ The page's own scripts reach the client as `window.Bails`:
 - `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes (#13), a push's `messages`,
   in order, whether they came by server-sent events or over the socket: it subscribes to `/push/message` and
   `/websocket/message`. It returns a function that stops listening.
+- `Bails.nonce`: the nonce of the page's Content Security Policy, or `''` without one (see
+  [Content Security Policy](#content-security-policy)). It cannot be changed.
 - `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
   after which a request with no answer is an error (60 000); `errorText`, the message of an error; `websocket`, whether
   a page of an application that takes WebSockets connects by socket (`true`), or by server-sent events, with its events
@@ -201,6 +205,26 @@ The page's own scripts reach the client as `window.Bails`:
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+### Content Security Policy
+
+Bails sends a strict `Content-Security-Policy` on its pages (#183, `bails::headers`): scripts and style sheets of the
+application's own origin, or with the page's nonce, a value made for that answer alone. The page writes it on the
+client's `<script>`, on its head items and on the plain `<script>` and `<style>` elements of its templates. The answers
+to Ajax requests, and the pushes, are not documents: they carry no policy and no nonce, and the page keeps the policy
+it loaded with.
+
+- The client reads the nonce from its own `<script>`, `document.currentScript.nonce`, as it starts: once the page has
+  loaded, the browser hides the nonce of its elements, which show `nonce=""`.
+- It gives the scripts and style sheets an answer's `head` brings the page's nonce, so they load under a policy that
+  allows only what carries it.
+- An update never changes an element's `nonce`: morphing leaves the attribute as it is.
+- `Bails.nonce` gives it to the page's own scripts, for the elements they add whose URLs the application controls, as
+  a module of the application loads another. Never for elements made from data read out of the page or the request:
+  markup an attacker slipped into the page would then run (a script gadget).
+
+The policy refuses inline event handlers, `style` attributes and `javascript:` URLs, in the page and in the `html` of an
+update: an update brings classes from style sheets, and a script that sets `element.style` changes the look.
 
 ### Listeners
 

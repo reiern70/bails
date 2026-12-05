@@ -538,6 +538,38 @@ describe('head items', () => {
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
 	});
 
+	test("the items an answer adds carry the page's nonce, as those the page wrote", async () => {
+		stop();
+		client = new Client({ ...environment, nonce: 'r4nd0m+/=' });
+		stop = client.listen();
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, head: [{ kind: 'style', url: STYLE }, { kind: 'script', url: SCRIPT }] })
+		);
+		await settle();
+
+		expect([element(STYLE).nonce, element(SCRIPT).nonce]).toEqual(['r4nd0m+/=', 'r4nd0m+/=']);
+		expect(client.api().nonce).toBe('r4nd0m+/=');
+		element(STYLE).dispatchEvent(new Event('load'));
+		element(SCRIPT).dispatchEvent(new Event('load'));
+		await settle();
+	});
+
+	test('without a nonce, the items an answer adds carry none', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, head: [{ kind: 'style', url: STYLE }] }));
+		await settle();
+
+		expect(element(STYLE).nonce ?? '').toBe('');
+		expect(client.api().nonce).toBe('');
+		element(STYLE).dispatchEvent(new Event('load'));
+		await settle();
+	});
+
 	test('the items the page has are not added again, and the answer is applied at once', async () => {
 		page(TABLE + COUNTER);
 		document.head.insertAdjacentHTML(

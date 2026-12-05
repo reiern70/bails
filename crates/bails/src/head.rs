@@ -8,8 +8,10 @@
 //! ([`AjaxResponse::head`](crate::AjaxResponse::head)); the client adds those the page lacks and waits for them to load
 //! before it applies the updates and the calls.
 //!
-//! Items are URLs, never inline code, so pages keep a strict Content Security Policy. A mounted resource (#26) gives
-//! the URL ([`Head::url_of_resource`]), best with a hash of its content in it, so browsers keep it for long.
+//! Items are URLs, never inline code, so pages keep a strict Content Security Policy (#183). Each element carries the
+//! answer's nonce, `nonce="…"`, so an item of another origin, a CDN's, loads under the policy too; the client sets the
+//! page's nonce on the elements of the items an Ajax answer brings. A mounted resource (#26) gives the URL
+//! ([`Head::url_of_resource`]), best with a hash of its content in it, so browsers keep it for long.
 //!
 //! A template adds to the head too, with `<bails:head>` (#36): its style sheets and modules are items as these, and the
 //! rest, such as the page's `<title>`, is markup the page writes among the items, in the order first asked, once per
@@ -129,14 +131,15 @@ impl<'r> Head<'r> {
         }
     }
 
-    /// Writes the items and the templates' markup, in the order first asked, as the page's `<head>` has them.
-    pub(crate) fn write(&self, out: &mut HtmlWriter) {
+    /// Writes the items and the templates' markup, in the order first asked, as the page's `<head>` has them; the
+    /// items with `nonce`, the answer's (#183), when the page renders under a Content Security Policy.
+    pub(crate) fn write(&self, out: &mut HtmlWriter, nonce: Option<&str>) {
         let mut markup = self.markup.iter().peekable();
         for (index, item) in self.items.iter().enumerate() {
             while let Some(part) = markup.next_if(|part| part.after == index) {
                 out.push_raw(&part.html);
             }
-            item.write(out);
+            item.write(out, nonce);
         }
         for part in markup {
             out.push_raw(&part.html);
@@ -201,8 +204,9 @@ impl HeadItem {
     }
 
     /// Writes the item's element, as the page's `<head>` has it: `<link rel="stylesheet" href="<url>"
-    /// data-bails-head="<url>">` or `<script type="module" src="<url>" data-bails-head="<url>"></script>`.
-    pub(crate) fn write(&self, out: &mut HtmlWriter) {
+    /// data-bails-head="<url>">` or `<script type="module" src="<url>" data-bails-head="<url>"></script>`, with
+    /// `nonce="…"` after its key when the page renders under a Content Security Policy (#183).
+    pub(crate) fn write(&self, out: &mut HtmlWriter, nonce: Option<&str>) {
         match self.kind {
             HeadKind::Script => {
                 out.markup("<script type=\"module\"");
@@ -214,6 +218,9 @@ impl HeadItem {
             }
         }
         out.attribute(HEAD_ATTRIBUTE, self.key());
+        if let Some(nonce) = nonce {
+            out.attribute("nonce", nonce);
+        }
         out.markup(match self.kind {
             HeadKind::Script => "></script>",
             HeadKind::Style => ">",
@@ -262,7 +269,7 @@ mod tests {
         head.add_markup("panel.html:9:1", "<!-- last -->".to_owned());
 
         let mut out = HtmlWriter::new();
-        head.write(&mut out);
+        head.write(&mut out, None);
 
         assert_eq!(
             out.as_str(),
@@ -291,13 +298,13 @@ mod tests {
     #[test]
     fn the_elements_of_the_items_carry_their_keys() {
         let mut out = HtmlWriter::new();
-        HeadItem::style("/a.css?v=1&b=2").write(&mut out);
-        HeadItem::script("/a.js").write(&mut out);
+        HeadItem::style("/a.css?v=1&b=2").write(&mut out, None);
+        HeadItem::script("/a.js").write(&mut out, Some("n0+/="));
 
         assert_eq!(
             out.as_str(),
             "<link rel=\"stylesheet\" href=\"/a.css?v=1&amp;b=2\" data-bails-head=\"/a.css?v=1&amp;b=2\">\
-             <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script>"
+             <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\" nonce=\"n0+/=\"></script>"
         );
     }
 

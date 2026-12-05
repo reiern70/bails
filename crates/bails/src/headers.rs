@@ -11,11 +11,14 @@
 //!   so another site cannot lay them under its own to steal clicks.
 //! - `Cross-Origin-Opener-Policy: same-origin`, on HTML answers: a page of another site that opened the application's,
 //!   or that it opened, gets no hold on its window.
+//! - `Content-Security-Policy`, strict, with a nonce of its own, on HTML answers (#183): only the application's own
+//!   scripts and style sheets run, and those Bails gave the answer's nonce. See
+//!   [Content Security Policy](self#content-security-policy).
 //! - `Strict-Transport-Security`: none, but when asked, with [`Hsts`].
 //!
 //! HTML answers are those whose `Content-Type` is `text/html` or `application/xhtml+xml`: pages, error pages and
-//! resources that answer HTML. Framing and the opener act on documents only. Other answers keep without them, so a PDF
-//! or an image a resource serves can still be shown inside another site's page.
+//! resources that answer HTML. Framing, the opener and the policy act on documents only. Other answers keep without
+//! them, so a PDF or an image a resource serves can still be shown inside another site's page.
 //!
 //! The headers go on every answer, whatever made it: pages, their Ajax answers, the `303` after an event, error pages
 //! and the answers to panics, mounted resources and components' resources, the assets under `/_bails/`, the stream of
@@ -57,10 +60,111 @@
 //! ```
 //!
 //! The application's own header wins over Bails' default: Bails adds a header only to an answer that does not have it
-//! yet. A resource sets its own with [`Answer::header`](crate::Answer::header). An HTML resource meant to be shown in
-//! other sites' frames can send `Content-Security-Policy: frame-ancestors https://partner.example`. Browsers that know
-//! `frame-ancestors` follow it and ignore `X-Frame-Options`. A `tower` layer in front of the application sees Bails'
-//! answer, with these headers, and changes them as it likes.
+//! yet. A resource sets its own with [`Answer::header`](crate::Answer::header): an HTML resource with a
+//! `Content-Security-Policy` of its own gets none of Bails', nor its `frame-ancestors`. Pages shown in a partner's
+//! frames are [`Framing::Sites`]. A `tower` layer in front of the application sees Bails' answer, with these headers,
+//! and changes them as it likes.
+//!
+//! # Content Security Policy
+//!
+//! A `Content-Security-Policy` tells the browser which scripts, style sheets, images and the like a page may load, and
+//! from where. Markup an attacker slipped into a page, past the escaping, then runs nothing: its `<script>`, its
+//! `onclick="…"` and its `javascript:` link are refused. [`Csp::strict`], the default, lets the pages load scripts and
+//! style sheets from the application's own origin and those that carry the answer's nonce; images from the origin and
+//! `data:` URLs; no plugins; and no `<base>` elsewhere. It is enforced in development too, so what a page breaks shows
+//! on the developer's machine first.
+//!
+//! Each HTML answer gets a nonce of its own: 128 bits from the operating system's random source, in base64, made when
+//! the answer needs it and never again. It is never put in a page's state, and a page's answer is not cached. Bails
+//! writes it on the `<script>` and `<style>` elements it writes: the client, the scripts and style sheets the
+//! components ask for with [`Head`](crate::Head), the plain `<script>` and `<style>` of a template, and the error
+//! pages'. A template writes no `nonce` of its own: the macro refuses it. A component of a
+//! `<script bails:id="…">` or `<style bails:id="…">` writes its element itself, with
+//! [`RenderContext::nonce`](crate::RenderContext::nonce); an error page of the application's, with
+//! [`ErrorPage::nonce`](crate::ErrorPage::nonce).
+//!
+//! The policy goes on HTML answers only. It governs a document, the page the browser shows; a script, a style sheet,
+//! an image or the JSON of an Ajax answer is no document, and the policy on it would govern nothing. An Ajax answer so
+//! carries no policy and no nonce: the page keeps the policy it loaded with, and the client gives the scripts and style
+//! sheets an answer brings the page's nonce, which it read from its own `<script>`. Browsers hide a page's nonces once
+//! it has loaded: its elements show `nonce=""`, so a script of the page cannot read the nonce out of its markup. The
+//! client's `Bails.nonce` gives it (`docs/ajax-protocol.md`, "Content Security Policy"), for a script that adds
+//! elements whose URLs the application controls; never for elements made from data read out of the page or the
+//! request, as that runs whatever an attacker put there.
+//!
+//! What the strict policy refuses, and what to do instead:
+//!
+//! - an inline event handler, `onclick="…"`: [`ComponentExt::on`](crate::ComponentExt::on), or a listener added by a
+//!   script;
+//! - a `style="…"` attribute, in a page or in the markup of an Ajax update: a class from a style sheet, or the
+//!   element's `style` set by a script, as `element.style.width = …`;
+//! - a `javascript:` URL: a link with a handler;
+//! - `eval`, `new Function` and strings passed to `setTimeout`: plain functions;
+//! - a script or style sheet of another origin: allow it, as below.
+//!
+//! `bails-test`'s `Tester` fails a test for a page, or an Ajax update of it, that the policy would refuse, and says
+//! what to do; the browser tests fail on any violation the browser reports.
+//!
+//! A policy is changed with [`Csp::allow`], [`Csp::set`] and [`Csp::remove`]:
+//!
+//! ```
+//! use bails::App;
+//! use bails::headers::{Csp, Directive, SecurityHeaders};
+//!
+//! let app = App::builder()
+//!     .security_headers(
+//!         SecurityHeaders::default().csp(
+//!             Csp::strict()
+//!                 .allow(Directive::ScriptSrc, "https://cdn.example")
+//!                 .allow(Directive::ImgSrc, "https://images.example")
+//!                 .allow(Directive::ConnectSrc, "https://stats.example"),
+//!         ),
+//!     )
+//!     .build();
+//!
+//! // Only what carries the answer's nonce runs: not even the application's own files.
+//! const NONCE_ALONE: [&str; 0] = [];
+//! let nonces = Csp::strict().set(Directive::ScriptSrc, NONCE_ALONE);
+//!
+//! // Without a policy, as a proxy in front sends its own.
+//! let without = App::builder().security_headers(SecurityHeaders::default().csp(None)).build();
+//! ```
+//!
+//! The strict policy has no `form-action`, on purpose: browsers hold the redirect after a submit to it too, so
+//! `form-action 'self'` would stop a form posted without the client whose answer is a `303` to another site, such as a
+//! payment page. An application whose forms post only to itself adds it with `allow`. `connect-src` falls back to
+//! `default-src 'self'`, which covers the socket's `ws:` or `wss:` URL of the same origin in current browsers (Safari
+//! since 15.4); for an older Safari, `connect-src` names the `wss:` URL itself.
+//!
+//! `frame-ancestors` is written from [`Framing`], the setting `X-Frame-Options` is written from too: a page whose
+//! framing is [`Framing::Sites`] gets `frame-ancestors 'self'` and the sites, which `X-Frame-Options` cannot say. A
+//! policy that [only reports](Csp::report_only) goes as `Content-Security-Policy-Report-Only`, where browsers ignore
+//! `frame-ancestors`, so the framing stays enforced: by `X-Frame-Options`, and for the sites by a
+//! `Content-Security-Policy` that holds `frame-ancestors` alone.
+//!
+//! # Reports
+//!
+//! The browser posts a report of each violation to the URIs of the policy's `report-uri`: those of
+//! [`Csp::report_uri`], and Bails' own endpoint, `/_bails/csp-report`, with [`Csp::log_reports`]. A policy that only
+//! reports, with reports, tries a stricter policy on the users' browsers before it is enforced:
+//!
+//! ```
+//! use bails::headers::{Csp, Directive, SecurityHeaders};
+//!
+//! let trial = SecurityHeaders::default().csp(
+//!     Csp::strict()
+//!         .set(Directive::ScriptSrc, ["'self'"])
+//!         .report_only()
+//!         .log_reports(),
+//! );
+//! ```
+//!
+//! Bails' endpoint takes `POST`s only, of `application/csp-report` or `application/reports+json`, of at most 8 KiB,
+//! and at most 20 reports at once and 60 a minute on each server; it drops the rest and counts them. It logs each
+//! report with `tracing`, target `bails::csp`, at `WARN`: the page, the directive, what was blocked and where, each cut
+//! short and without controls, as anyone can post there. It answers `204` without a body: nothing of a report is ever
+//! written back, into a page or anywhere else. The endpoint answers only when the policy asks for it; without
+//! [`Csp::log_reports`], `/_bails/csp-report` is a page not found.
 //!
 //! # HSTS
 //!
@@ -78,14 +182,20 @@
 //! asked for: the `Host` with TLS ended by the server, or the proxy's `Forwarded: host=` or `X-Forwarded-Host`. A proxy
 //! that sends its own name in `Host`, such as `localhost:3000`, does not stop the header.
 
+mod csp;
+
 use std::fmt;
 use std::time::Duration;
 
 use http::header::{
-    CONTENT_TYPE, FORWARDED, HOST, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, CONTENT_TYPE, FORWARDED, HOST, REFERRER_POLICY,
+    STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use http::uri::Scheme;
 use http::{HeaderMap, HeaderName, HeaderValue, Request, Uri};
+
+pub use csp::{Csp, Directive};
+pub(crate) use csp::{CspNonce, REPORT_PATH};
 
 /// The response header `Cross-Origin-Opener-Policy`.
 const CROSS_ORIGIN_OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
@@ -101,22 +211,25 @@ const PRELOAD_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// The security headers the application sends on its answers (#188); see the [module](self) for what each does.
 ///
-/// [`SecurityHeaders::default`] sends `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options` and
-/// `Cross-Origin-Opener-Policy`, and no `Strict-Transport-Security`; [`SecurityHeaders::none`] sends none of them.
+/// [`SecurityHeaders::default`] sends `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`,
+/// `Cross-Origin-Opener-Policy` and the strict `Content-Security-Policy`, and no `Strict-Transport-Security`;
+/// [`SecurityHeaders::none`] sends none of them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecurityHeaders {
     nosniff: bool,
     referrer_policy: Option<ReferrerPolicy>,
-    /// Who may show the pages in a frame: the one setting `X-Frame-Options` is written from, and the
-    /// `frame-ancestors` of the `Content-Security-Policy` too, once Bails sends one (#183).
+    /// Who may show the pages in a frame: the one setting `X-Frame-Options` and the `frame-ancestors` of the
+    /// `Content-Security-Policy` are written from (#183).
     framing: Option<Framing>,
     opener_policy: Option<OpenerPolicy>,
     hsts: Option<Hsts>,
+    csp: Option<Csp>,
 }
 
 impl Default for SecurityHeaders {
     /// `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin` on every answer, and
-    /// `X-Frame-Options: SAMEORIGIN` and `Cross-Origin-Opener-Policy: same-origin` on HTML answers; no HSTS.
+    /// `X-Frame-Options: SAMEORIGIN`, `Cross-Origin-Opener-Policy: same-origin` and the strict
+    /// `Content-Security-Policy` ([`Csp::strict`]) on HTML answers; no HSTS.
     fn default() -> Self {
         Self {
             nosniff: true,
@@ -124,6 +237,7 @@ impl Default for SecurityHeaders {
             framing: Some(Framing::SameOrigin),
             opener_policy: Some(OpenerPolicy::SameOrigin),
             hsts: None,
+            csp: Some(Csp::strict()),
         }
     }
 }
@@ -138,6 +252,7 @@ impl SecurityHeaders {
             framing: None,
             opener_policy: None,
             hsts: None,
+            csp: None,
         }
     }
 
@@ -155,8 +270,23 @@ impl SecurityHeaders {
     }
 
     /// Who may show the application's pages in a frame, or anyone with `None`; [`Framing::SameOrigin`] by default.
+    ///
+    /// # Panics
+    ///
+    /// When a site of [`Framing::Sites`] is not an origin, `https://partner.example` (see there): a mistake of the
+    /// code, found at startup.
     pub fn framing(mut self, framing: impl Into<Option<Framing>>) -> Self {
-        self.framing = framing.into();
+        let framing = framing.into();
+        if let Some(Framing::Sites(sites)) = &framing {
+            for site in sites {
+                assert!(
+                    is_site(site),
+                    "`{site}` is not a site that may frame the pages: write its origin, `https://partner.example`, \
+                     with a port or `*.` before the host if need be, and no path"
+                );
+            }
+        }
+        self.framing = framing;
         self
     }
 
@@ -187,6 +317,18 @@ impl SecurityHeaders {
         self
     }
 
+    /// The `Content-Security-Policy` of HTML answers, or none with `None`; [`Csp::strict`] by default. See
+    /// [Content Security Policy](self#content-security-policy).
+    pub fn csp(mut self, csp: impl Into<Option<Csp>>) -> Self {
+        self.csp = csp.into();
+        self
+    }
+
+    /// The `Content-Security-Policy` of HTML answers, if any.
+    pub(crate) fn policy(&self) -> Option<&Csp> {
+        self.csp.as_ref()
+    }
+
     /// The `Strict-Transport-Security` value for the answer to `request`: the application's, when the request came over
     /// HTTPS to another host than `localhost`; read before the request is answered.
     pub(crate) fn transport<B>(&self, request: &Request<B>) -> Option<HeaderValue> {
@@ -196,8 +338,9 @@ impl SecurityHeaders {
     }
 
     /// Adds the headers to the answer of `headers`, but those it has already; with `transport`, the
-    /// `Strict-Transport-Security` of [`transport`](Self::transport).
-    pub(crate) fn apply(&self, headers: &mut HeaderMap, transport: Option<HeaderValue>) {
+    /// `Strict-Transport-Security` of [`transport`](Self::transport), and with `nonce`, the answer's, which its
+    /// `Content-Security-Policy` names.
+    pub(crate) fn apply(&self, headers: &mut HeaderMap, transport: Option<HeaderValue>, nonce: Option<&CspNonce>) {
         if self.nosniff {
             add(headers, X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
         }
@@ -210,9 +353,9 @@ impl SecurityHeaders {
         if !is_html(headers) {
             return;
         }
-        // The `frame-ancestors` of the Content-Security-Policy (#183) is to be written from the same setting; this
-        // header stays for the browsers that do not know it.
-        if let Some(framing) = self.framing {
+        // The `frame-ancestors` of the Content-Security-Policy is written from the same setting (#183); this header
+        // stays for the browsers that do not know it.
+        if let Some(framing) = &self.framing {
             add(
                 headers,
                 X_FRAME_OPTIONS,
@@ -226,7 +369,43 @@ impl SecurityHeaders {
                 HeaderValue::from_static(policy.as_str()),
             );
         }
+        self.apply_csp(headers, nonce);
     }
+
+    /// Adds the `Content-Security-Policy` to an HTML answer, with `nonce` and `frame-ancestors`; or, report-only, its
+    /// `Content-Security-Policy-Report-Only`. The framing stays enforced: when no enforced policy carries
+    /// `frame-ancestors` and the pages may be framed by other [sites](Framing::Sites), which `X-Frame-Options` cannot
+    /// name, an enforced policy holds `frame-ancestors` alone.
+    fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<&CspNonce>) {
+        let ancestors = self.framing.as_ref().map(Framing::ancestors);
+        let mut enforced = None;
+        if let (Some(csp), Some(nonce)) = (&self.csp, nonce) {
+            if !csp.is_report_only() {
+                enforced = Some(csp);
+            } else if !headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY) {
+                headers.insert(
+                    CONTENT_SECURITY_POLICY_REPORT_ONLY,
+                    policy_value(csp.value(nonce.value(), None)),
+                );
+            }
+        }
+        if headers.contains_key(CONTENT_SECURITY_POLICY) {
+            return;
+        }
+        let value = match (enforced, nonce) {
+            (Some(csp), Some(nonce)) => csp.value(nonce.value(), ancestors.as_deref()),
+            _ => match (&self.framing, ancestors) {
+                (Some(Framing::Sites(_)), Some(ancestors)) => format!("frame-ancestors {ancestors}"),
+                _ => return,
+            },
+        };
+        headers.insert(CONTENT_SECURITY_POLICY, policy_value(value));
+    }
+}
+
+/// A policy as a header's value: ASCII, as its sources and sites were checked to be.
+fn policy_value(value: String) -> HeaderValue {
+    HeaderValue::try_from(value).expect("a policy is ASCII")
 }
 
 /// Sets header `name` to `value`, unless the answer has it already: the application's own wins.
@@ -283,25 +462,85 @@ impl fmt::Display for ReferrerPolicy {
 
 /// Who may show the application's pages in a frame; anyone, without one ([`SecurityHeaders::framing`] with `None`).
 ///
-/// It is written as `X-Frame-Options` now. With the `Content-Security-Policy` of #183, the same setting is written as
-/// its `frame-ancestors` too: `'self'` for [`SameOrigin`](Self::SameOrigin), `'none'` for [`Deny`](Self::Deny). Only
-/// `frame-ancestors` can name other sites, so the choice of those will come with it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// One setting gives both headers that say it: `X-Frame-Options`, and the `frame-ancestors` of the
+/// `Content-Security-Policy` (#183): `'self'` for [`SameOrigin`](Self::SameOrigin), `'none'` for [`Deny`](Self::Deny),
+/// and `'self'` with the sites for [`Sites`](Self::Sites). Browsers that know `frame-ancestors` follow it and ignore
+/// `X-Frame-Options`.
+///
+/// ```
+/// use bails::App;
+/// use bails::headers::{Framing, SecurityHeaders};
+///
+/// // The partner's portal shows the application's pages in a frame.
+/// let app = App::builder()
+///     .security_headers(
+///         SecurityHeaders::default().framing(Framing::Sites(vec!["https://portal.partner.example".into()])),
+///     )
+///     .build();
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Framing {
-    /// Only the application's own pages, the default: `X-Frame-Options: SAMEORIGIN`.
+    /// Only the application's own pages, the default: `X-Frame-Options: SAMEORIGIN`, `frame-ancestors 'self'`.
     SameOrigin,
-    /// No page at all, the application's own neither: `X-Frame-Options: DENY`.
+    /// No page at all, the application's own neither: `X-Frame-Options: DENY`, `frame-ancestors 'none'`.
     Deny,
+    /// The application's own pages, and those of these sites: `frame-ancestors 'self' https://partner.example`. Each
+    /// site is an origin: `http` or `https`, `://`, the host, which may start with `*.` for every name under it, and a
+    /// port or `:*` if need be; no path.
+    ///
+    /// Only `frame-ancestors` can name other sites, so it is sent enforced even when the policy is
+    /// [report-only](Csp::report_only) or [off](SecurityHeaders::csp), as `Content-Security-Policy: frame-ancestors …`
+    /// alone. `X-Frame-Options: SAMEORIGIN` stays for the old browsers that do not know `frame-ancestors`.
+    Sites(Vec<String>),
 }
 
 impl Framing {
-    fn frame_options(self) -> &'static str {
+    fn frame_options(&self) -> &'static str {
         match self {
-            Self::SameOrigin => "SAMEORIGIN",
+            Self::SameOrigin | Self::Sites(_) => "SAMEORIGIN",
             Self::Deny => "DENY",
         }
     }
+
+    /// The sources of `frame-ancestors`: `'self'`.
+    fn ancestors(&self) -> String {
+        match self {
+            Self::SameOrigin => "'self'".to_owned(),
+            Self::Deny => "'none'".to_owned(),
+            Self::Sites(sites) => {
+                let mut ancestors = "'self'".to_owned();
+                for site in sites {
+                    ancestors.push(' ');
+                    ancestors.push_str(site);
+                }
+                ancestors
+            }
+        }
+    }
+}
+
+/// Whether `site` is an origin [`Framing::Sites`] takes: `https://partner.example`, `https://*.partner.example`,
+/// `http://partner.example:8080` or `https://partner.example:*`, in ASCII.
+fn is_site(site: &str) -> bool {
+    let Some(rest) = site.strip_prefix("https://").or_else(|| site.strip_prefix("http://")) else {
+        return false;
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (rest, None),
+    };
+    let port_ok = port.is_none_or(|port| {
+        port == "*" || (!port.is_empty() && port.len() <= 5 && port.bytes().all(|byte| byte.is_ascii_digit()))
+    });
+    let host = host.strip_prefix("*.").unwrap_or(host);
+    let label_ok = |label: &str| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    };
+    port_ok && host.split('.').all(label_ok)
 }
 
 /// What a page of another site that opens the application's page, or that it opens, may do with its window: the
@@ -570,7 +809,8 @@ mod tests {
         let mut html = HeaderMap::new();
         html.insert(CONTENT_TYPE, HeaderValue::from_static("Text/HTML; charset=utf-8"));
         html.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-        SecurityHeaders::default().apply(&mut html, None);
+        let nonce = CspNonce::default();
+        SecurityHeaders::default().apply(&mut html, None, Some(&nonce));
         assert_eq!(html[REFERRER_POLICY], "no-referrer");
         assert_eq!(html[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(html[X_FRAME_OPTIONS], "SAMEORIGIN");
@@ -579,17 +819,161 @@ mod tests {
 
         let mut pdf = HeaderMap::new();
         pdf.insert(CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
-        SecurityHeaders::default().apply(&mut pdf, Some(HeaderValue::from_static("max-age=60")));
+        SecurityHeaders::default().apply(&mut pdf, Some(HeaderValue::from_static("max-age=60")), Some(&nonce));
         assert_eq!(pdf[REFERRER_POLICY], "strict-origin-when-cross-origin");
         assert_eq!(pdf[STRICT_TRANSPORT_SECURITY], "max-age=60");
         assert!(!pdf.contains_key(X_FRAME_OPTIONS));
         assert!(!pdf.contains_key(CROSS_ORIGIN_OPENER_POLICY));
+        assert!(!pdf.contains_key(CONTENT_SECURITY_POLICY));
 
         let mut none = html.clone();
         none.remove(X_FRAME_OPTIONS);
         none.remove(CROSS_ORIGIN_OPENER_POLICY);
         none.remove(X_CONTENT_TYPE_OPTIONS);
-        SecurityHeaders::none().apply(&mut none, None);
+        none.remove(CONTENT_SECURITY_POLICY);
+        SecurityHeaders::none().apply(&mut none, None, None);
         assert_eq!(none.len(), 2, "{none:?}");
+    }
+
+    fn html() -> HeaderMap {
+        let mut html = HeaderMap::new();
+        html.insert(CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        html
+    }
+
+    #[test]
+    fn html_answers_get_the_strict_policy_with_their_nonce_and_framing() {
+        let nonce = CspNonce::default();
+        let mut headers = html();
+        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce));
+        let n = nonce.value();
+        assert_eq!(
+            headers[CONTENT_SECURITY_POLICY],
+            format!(
+                "default-src 'self'; script-src 'self' 'nonce-{n}'; style-src 'self' 'nonce-{n}'; \
+                 img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+            )
+            .as_str()
+        );
+        assert!(!headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY));
+
+        let mut deny = html();
+        SecurityHeaders::default()
+            .framing(Framing::Deny)
+            .apply(&mut deny, None, Some(&nonce));
+        assert!(
+            deny[CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .ends_with("; frame-ancestors 'none'")
+        );
+        assert_eq!(deny[X_FRAME_OPTIONS], "DENY");
+
+        let mut anyone = html();
+        SecurityHeaders::default()
+            .framing(None)
+            .apply(&mut anyone, None, Some(&nonce));
+        assert!(
+            !anyone[CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .contains("frame-ancestors")
+        );
+        assert!(!anyone.contains_key(X_FRAME_OPTIONS));
+    }
+
+    #[test]
+    fn the_app_s_own_policy_wins() {
+        let nonce = CspNonce::default();
+        let mut headers = html();
+        headers.insert(
+            CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors https://partner.example"),
+        );
+        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce));
+        assert_eq!(
+            headers.get_all(CONTENT_SECURITY_POLICY).iter().count(),
+            1,
+            "{headers:?}"
+        );
+        assert_eq!(
+            headers[CONTENT_SECURITY_POLICY],
+            "frame-ancestors https://partner.example"
+        );
+    }
+
+    #[test]
+    fn a_report_only_policy_keeps_the_framing_enforced() {
+        let nonce = CspNonce::default();
+        let report_only = SecurityHeaders::default().csp(Csp::strict().report_only().log_reports());
+        let mut headers = html();
+        report_only.apply(&mut headers, None, Some(&nonce));
+        let value = headers[CONTENT_SECURITY_POLICY_REPORT_ONLY].to_str().unwrap();
+        assert!(
+            value.starts_with("default-src 'self'; script-src 'self' 'nonce-"),
+            "{value}"
+        );
+        assert!(
+            value.ends_with("; base-uri 'self'; report-uri /_bails/csp-report"),
+            "{value}"
+        );
+        assert!(!headers.contains_key(CONTENT_SECURITY_POLICY), "XFO says it");
+        assert_eq!(headers[X_FRAME_OPTIONS], "SAMEORIGIN");
+
+        let sites = Framing::Sites(vec![
+            "https://portal.partner.example".into(),
+            "https://*.shop.example:8443".into(),
+        ]);
+        for headers_of in [
+            report_only.framing(sites.clone()),
+            SecurityHeaders::default().csp(None).framing(sites),
+        ] {
+            let mut headers = html();
+            headers_of.apply(&mut headers, None, Some(&nonce));
+            assert_eq!(
+                headers[CONTENT_SECURITY_POLICY],
+                "frame-ancestors 'self' https://portal.partner.example https://*.shop.example:8443"
+            );
+            assert_eq!(headers[X_FRAME_OPTIONS], "SAMEORIGIN");
+        }
+
+        let mut off = html();
+        SecurityHeaders::default().csp(None).apply(&mut off, None, None);
+        assert!(!off.contains_key(CONTENT_SECURITY_POLICY));
+        assert!(!off.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY));
+    }
+
+    #[test]
+    fn the_sites_that_may_frame_the_pages_are_origins() {
+        for site in [
+            "https://partner.example",
+            "http://partner.example:8080",
+            "https://*.partner.example",
+            "https://partner.example:*",
+            "https://localhost",
+        ] {
+            assert!(is_site(site), "{site}");
+        }
+        for site in [
+            "partner.example",
+            "ftp://partner.example",
+            "https://partner.example/",
+            "https://partner.example/portal",
+            "https://*",
+            "https://a.*.example",
+            "https://partner.example:80a",
+            "https://partner.example:123456",
+            "https://-partner.example",
+            "https://partner..example",
+            "https://partner.example; script-src *",
+            "https://pärtner.example",
+            "https://[::1]",
+            "*",
+        ] {
+            assert!(!is_site(site), "{site}");
+            let set =
+                std::panic::catch_unwind(|| SecurityHeaders::default().framing(Framing::Sites(vec![site.to_owned()])));
+            assert!(set.is_err(), "{site}");
+        }
     }
 }

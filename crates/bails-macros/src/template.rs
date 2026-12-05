@@ -60,6 +60,8 @@ pub enum Piece {
     },
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
     Child,
+    /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
+    Nonce,
 }
 
 /// The element of a slot, with its attributes ready to be written between double quotes.
@@ -83,7 +85,7 @@ impl Slot {
     pub fn children(&self) -> impl Iterator<Item = &Slot> {
         self.body.iter().filter_map(|piece| match piece {
             Piece::Slot(slot) => Some(slot),
-            Piece::Text(_) | Piece::Message { .. } | Piece::Child => None,
+            Piece::Text(_) | Piece::Message { .. } | Piece::Child | Piece::Nonce => None,
         })
     }
 
@@ -103,7 +105,7 @@ pub fn has_messages(body: &[Piece]) -> bool {
     body.iter().any(|piece| match piece {
         Piece::Message { .. } => true,
         Piece::Slot(slot) => slot.has_messages(),
-        Piece::Text(_) | Piece::Child => false,
+        Piece::Text(_) | Piece::Child | Piece::Nonce => false,
     })
 }
 
@@ -341,7 +343,8 @@ impl Reader<'_> {
                 });
             }
             // A plain element: its tags are static text, and its ids belong to the same level as its siblings.
-            push_text(out, &self.source[element.start..element.start_tag_end]);
+            refuse_nonce(element)?;
+            self.start_tag(element, out);
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -359,6 +362,7 @@ impl Reader<'_> {
             });
         }
         siblings.push((id.clone(), element.start));
+        refuse_nonce(element)?;
 
         let kind = if container {
             if let Some(attribute) = element.attributes.iter().find(|a| !a.name.eq_ignore_ascii_case(ID)) {
@@ -575,7 +579,8 @@ impl Reader<'_> {
         if let Some(attribute) = element.attributes.iter().find(|a| is_bails(&a.name)) {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
-        push_text(out, &self.source[element.start..element.start_tag_end]);
+        refuse_nonce(element)?;
+        self.start_tag(element, out);
         for node in &element.children {
             match node {
                 Node::Text { start, end } => push_text(out, &self.source[*start..*end]),
@@ -586,6 +591,47 @@ impl Reader<'_> {
             push_text(out, &self.source[start..end]);
         }
         Ok(())
+    }
+}
+
+impl Reader<'_> {
+    /// Adds the start tag of the plain element `element` to `out`: static text, but for the answer's nonce, which a
+    /// `<script>` or a `<style>` gets before its `>` (#183). Their content is raw text, the template's own, so the
+    /// nonce vouches for nothing read at runtime.
+    fn start_tag(&self, element: &Element, out: &mut Vec<Piece>) {
+        let tag = &self.source[element.start..element.start_tag_end];
+        if !takes_nonce(element) {
+            push_text(out, tag);
+            return;
+        }
+        let end = tag.len() - if element.self_closing { 2 } else { 1 };
+        push_text(out, &tag[..end]);
+        out.push(Piece::Nonce);
+        push_text(out, &tag[end..]);
+    }
+}
+
+/// Whether `element` is a `<script>` or a `<style>`, whose start tag gets the answer's nonce when it is plain (#183).
+fn takes_nonce(element: &Element) -> bool {
+    element.is("script") || element.is("style")
+}
+
+/// Refuses a `nonce` attribute on a `<script>` or a `<style>` (#183): Bails writes the answer's on the plain ones, and a
+/// component the one of its own element.
+fn refuse_nonce(element: &Element) -> Result<(), Error> {
+    if !takes_nonce(element) {
+        return Ok(());
+    }
+    match element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case("nonce")) {
+        Some(attribute) => Err(Error {
+            offset: attribute.offset,
+            message: format!(
+                "a template writes no nonce: Bails writes each answer's on a plain <{0}>, and the component of a \
+                 <{0} bails:id=\"…\"> writes it with RenderContext::nonce",
+                element.name
+            ),
+        }),
+        None => Ok(()),
     }
 }
 
@@ -714,6 +760,7 @@ mod tests {
                 Piece::Slot(slot) => format!("[{}]", slot.id),
                 Piece::Message { key, line, column, .. } => format!("{{{key} at {line}:{column}}}"),
                 Piece::Child => "<child>".to_owned(),
+                Piece::Nonce => "{nonce}".to_owned(),
             })
             .collect()
     }
@@ -1012,6 +1059,56 @@ mod tests {
             head("<bails:head><link rel=\"stylesheet\" href=\"/a&eacute;.css\"></bails:head>"),
             ["1:13 <link rel=\"stylesheet\" href=\"/a&eacute;.css\">"],
             "a reference it does not know keeps the element as markup"
+        );
+    }
+
+    #[test]
+    fn plain_scripts_and_styles_get_the_nonce_and_write_none_of_their_own() {
+        let template = read(
+            "<STYLE media=\"print\">p > b {}</STYLE><script>if (a < b) {}</script><script src=\"/a.js\"/>\
+             <p><svg><style>circle {}</style></svg></p><b bails:id=\"x\"></b>",
+        )
+        .unwrap();
+        assert_eq!(
+            texts_and_ids(&template),
+            [
+                "<STYLE media=\"print\"",
+                "{nonce}",
+                ">p > b {}</STYLE><script",
+                "{nonce}",
+                ">if (a < b) {}</script><script src=\"/a.js\"",
+                "{nonce}",
+                "/><p><svg><style",
+                "{nonce}",
+                ">circle {}</style></svg></p>",
+                "[x]",
+            ]
+        );
+        assert_eq!(
+            head(
+                "<bails:head><title>x</title><style>a {}</style><script type=\"module\" src=\"/m.js\"></script>\
+                  <script src=\"/classic.js\"></script></bails:head>"
+            ),
+            [
+                "1:13 <title>x</title><style|{nonce}|>a {}</style>",
+                "script /m.js",
+                "1:91 <script src=\"/classic.js\"|{nonce}|></script>",
+            ]
+        );
+
+        for source in [
+            "<script nonce=\"abc\">x()</script>",
+            "<style NONCE>a {}</style>",
+            "<script bails:id=\"s\" nonce=\"abc\"></script>",
+            "<bails:head><style nonce=\"x\"></style></bails:head>",
+        ] {
+            assert!(refused(source).starts_with("a template writes no nonce"), "{source}");
+        }
+        let element = read("<script bails:id=\"s\" src=\"/a.js\"></script>").unwrap();
+        assert_eq!(
+            texts_and_ids(&element),
+            ["[s]"],
+            "a component's own element gets none by itself"
         );
     }
 

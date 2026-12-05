@@ -31,6 +31,7 @@ pub struct ErrorPage<'a> {
     pub(crate) kind: ErrorKind,
     pub(crate) details: Option<&'a str>,
     pub(crate) restart: Option<&'a str>,
+    pub(crate) nonce: Option<&'a str>,
 }
 
 impl<'a> ErrorPage<'a> {
@@ -53,6 +54,13 @@ impl<'a> ErrorPage<'a> {
     /// For an expired page: the page's bookmarkable URL, where it starts again.
     pub fn restart_url(&self) -> Option<&'a str> {
         self.restart
+    }
+
+    /// The nonce of the answer's `Content-Security-Policy` (#183), which an error page's own `<script>` and `<style>`
+    /// elements carry, `nonce="…"`, to run under the policy; none when the application sends no policy. Style sheets
+    /// and scripts of the application's own origin need none.
+    pub fn nonce(&self) -> Option<&'a str> {
+        self.nonce
     }
 }
 
@@ -110,6 +118,7 @@ mod tests {
             kind,
             details: None,
             restart: None,
+            nonce: None,
         }
     }
 

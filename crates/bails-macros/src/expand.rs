@@ -430,6 +430,7 @@ impl Statics {
                 }
                 // Where the content of a template that extends this one goes: nothing, rendered alone.
                 Piece::Child => None,
+                Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
             })
             .collect()
     }

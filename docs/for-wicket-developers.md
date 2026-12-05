@@ -1064,8 +1064,30 @@ let app = App::builder()
 Each is changed, or turned off with `None`. `SecurityHeaders::none()` leaves them all to a proxy. A header the
 application sets itself wins: on a resource's answer, with `Answer::header`, or in a `tower` layer in front. The keys
 in the URLs of links followed without JavaScript stay on the site. The browser never keeps such a URL in its address
-bar, and the `Referrer-Policy` sends other sites only the origin. The Content-Security-Policy, Wicket's
-`getCspSettings()`, is [#183](https://github.com/reiern70/bails/issues/183).
+bar, and the `Referrer-Policy` sends other sites only the origin.
+
+The Content-Security-Policy, Wicket's `getCspSettings()`, is `SecurityHeaders::csp` (#183). Wicket's
+`blocking()` is Bails' default, `Csp::strict()`: scripts and style sheets of the application's own origin, or with the
+answer's nonce, a new one for each HTML answer. Bails writes the nonce on the elements it writes: the client's
+`<script>`, the scripts and style sheets of `Component::head`, and the plain `<script>` and `<style>` of a template.
+A component of a `<script bails:id>` writes it with `cx.nonce()`, as Wicket's `getNonce()` gives it. The policy is
+enforced in development too; Wicket's `reporting()` is `Csp::report_only()`, and `Csp::log_reports()` logs the
+browser's reports at an endpoint of Bails' own. `Framing::Sites` writes `frame-ancestors` with the sites that may show
+the pages in a frame:
+
+```rust
+let app = App::builder()
+    .mount::<Home>("/")
+    .security_headers(
+        SecurityHeaders::default()
+            .csp(Csp::strict().allow(Directive::ImgSrc, "https://images.example"))
+            .framing(Framing::Sites(vec!["https://portal.partner.example".into()])),
+    )
+    .build();
+```
+
+The tester fails a test for a page that the policy would refuse, such as one with a `style` attribute, and the browser
+tests for any violation the browser reports.
 
 ## Reusing components without subclassing
 

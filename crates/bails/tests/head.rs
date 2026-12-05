@@ -191,10 +191,10 @@ async fn components_used_several_times_bring_their_items_once_after_the_client()
     let html = tester.html();
     let client = html.find(client_url()).unwrap();
     let style = html
-        .find(r#"<link rel="stylesheet" href="/assets/chart.css" data-bails-head="/assets/chart.css">"#)
+        .find(r#"<link rel="stylesheet" href="/assets/chart.css" data-bails-head="/assets/chart.css" nonce="">"#)
         .unwrap();
     let script = html
-        .find(r#"<script type="module" src="/assets/chart.js" data-bails-head="/assets/chart.js"></script>"#)
+        .find(r#"<script type="module" src="/assets/chart.js" data-bails-head="/assets/chart.js" nonce=""></script>"#)
         .unwrap();
     let end = html.find("</head>").unwrap();
     assert!(client < style && style < script && script < end, "{html}");

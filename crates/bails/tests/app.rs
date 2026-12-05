@@ -883,7 +883,8 @@ async fn a_page_loads_the_client_after_its_tokens() {
     let page = Browser::new(app()).get("/counter").await;
 
     let tokens = page.body.find("<meta name=\"bails-token\"").unwrap();
-    let script = format!("<script src=\"{}\"></script>", client_url());
+    // The client's script carries the answer's nonce (#183).
+    let script = format!("<script src=\"{}\" nonce=\"", client_url());
     assert!(page.body[tokens..].contains(&script), "{}", page.body);
     assert!(page.body.find(&script) < page.body.find("<p>"), "{}", page.body);
 }
