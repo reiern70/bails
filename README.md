@@ -11,3 +11,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `66-uploads/`: the album example, resumable uploads (#66): empty, uploading with progress, paused, resumed and finished, a refused file, the form saved with its uploads, dark.
 - `99-dark-tables/`: the people, contacts and account examples in the dark look, before and after the fix of the table's dark colours (#99).
 - `100-copy-label/`: the copy button's check mark in place of its label after copying (#100), light and dark, and the button after the mark goes.
+- `104-look-ajax/`: the booking example's scroll bars follow a look changed by Ajax (#104): light, dark by Ajax, dark with the country drop-down open.
