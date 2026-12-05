@@ -1,0 +1,21 @@
+{
+	"closed": {
+		"open": false,
+		"closeOnEscape": true,
+		"closeOnClick": false,
+		"trapFocus": true,
+		"draggable": true,
+		"foldable": true
+	},
+	"open": {
+		"open": true,
+		"closeOnEscape": false,
+		"closeOnClick": true,
+		"trapFocus": false,
+		"draggable": false,
+		"foldable": false,
+		"size": "medium",
+		"width": "40em",
+		"closeLabel": "Close"
+	}
+}

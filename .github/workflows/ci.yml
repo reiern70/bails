@@ -82,21 +82,14 @@ jobs:
       - run: npm test
 
   widgets:
-    name: The browser side of the widgets' types, tests and build
+    name: The widgets' assets are those of the vendored tarball of a tag of Advanced Widgets
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: widgets
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: widgets/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
+      - run: node widgets/scripts/assets.mjs --check
 
   browser:
     name: The JavaScript client in a browser

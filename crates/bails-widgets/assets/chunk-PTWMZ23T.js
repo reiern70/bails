@@ -1,2 +1,0 @@
-/* bails-widgets, built from widgets/ by widgets/scripts/build.mjs. MIT OR Apache-2.0. With @antilia/core of Advanced Widgets v11.0.0-RC12, Apache-2.0. */
-import{d as t,f as e}from"./chunk-5OHAA6BQ.js";function l(n={}){let{variant:o="secondary",size:s="medium",iconOnly:r=!1,className:a,look:i=t}=n;return[e(i,"button",`button-${o}`,`button-${s}`,r&&"button-icon-only"),a??""].filter(Boolean).join(" ")}export{l as a};

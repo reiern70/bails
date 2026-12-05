@@ -1,0 +1,18 @@
+{
+	"paged": {
+		"id": "bails-orders",
+		"dataUrl": "/orders?r=orders.rows",
+		"columns": [
+			{ "template": "{{number}}" },
+			{ "template": "{{total}}", "cssClass": "amount", "footerTemplate": "{{total}}" }
+		],
+		"selection": "none"
+	},
+	"infinite": {
+		"id": "bails-people",
+		"dataUrl": "/people?r=people.rows",
+		"columns": [{ "template": "{{name}}", "cssClass": "name" }],
+		"selection": "many",
+		"infinite": true
+	}
+}

@@ -1,0 +1,12 @@
+{
+	"typed": { "chosen": [], "suggestions": [], "free": false },
+	"suggested": {
+		"chosen": ["rust"],
+		"suggestions": ["rust", "wicket"],
+		"free": true,
+		"minLength": 1,
+		"placeholder": "Tags",
+		"noMatch": "No match",
+		"remove": "Remove {0}"
+	}
+}

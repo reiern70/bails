@@ -1,18 +1,20 @@
-// The files of the browser side of the widgets in `assets/`, as `widgets/scripts/build.mjs` wrote them: do not
-// edit, run `npm run build` in `widgets/`.
+// The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC13.tgz`.
+// Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     script AUTOCOMPLETE_JS "autocomplete.js";
     style CHIPS_CSS "chips.css";
     script CHIPS_JS "chips.js";
-    chunk CHUNK_5OHAA6BQ_JS "chunk-5OHAA6BQ.js";
-    chunk CHUNK_7QEBO434_JS "chunk-7QEBO434.js";
-    chunk CHUNK_A34WGN4T_JS "chunk-A34WGN4T.js";
-    chunk CHUNK_B5YMEIRY_JS "chunk-B5YMEIRY.js";
-    chunk CHUNK_PTWMZ23T_JS "chunk-PTWMZ23T.js";
-    chunk CHUNK_XLTXWWCT_JS "chunk-XLTXWWCT.js";
-    chunk CHUNK_ZPN635ED_JS "chunk-ZPN635ED.js";
+    chunk CHUNK_C4WFXWSF_JS "chunk-C4WFXWSF.js";
+    chunk CHUNK_FY3K7ZHN_JS "chunk-FY3K7ZHN.js";
+    chunk CHUNK_ILT7WLY2_JS "chunk-ILT7WLY2.js";
+    chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
+    chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
+    chunk CHUNK_PWNUANPS_JS "chunk-PWNUANPS.js";
+    chunk CHUNK_RJIWNE5Y_JS "chunk-RJIWNE5Y.js";
+    chunk CHUNK_WPN5KWEB_JS "chunk-WPN5KWEB.js";
     style CLIPBOARD_CSS "clipboard.css";
     script CLIPBOARD_JS "clipboard.js";
     style DATA_TABLE_CSS "data-table.css";
@@ -24,6 +26,8 @@ assets! {
     style DROPDOWN_CSS "dropdown.css";
     script DROPDOWN_JS "dropdown.js";
     style LOOK_CSS "look.css";
+    style MENU_CSS "menu.css";
+    script MENU_JS "menu.js";
     style NOTIFICATIONS_CSS "notifications.css";
     script NOTIFICATIONS_JS "notifications.js";
     style TABS_CSS "tabs.css";
