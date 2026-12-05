@@ -33,3 +33,10 @@ npm run check   # types
 npm test        # the tests, and that the committed build is the build of the sources
 npm run build   # after a change to the sources
 ```
+
+## License
+
+`@antilia/core`, in `vendor/` and in the built modules, is part of
+[Advanced Widgets](https://github.com/reiern70/advanced-widgets) and is licensed under the
+[Apache License, Version 2.0](../LICENSE-APACHE); every built module says so in its first line. The rest of this folder
+is Bails', under MIT or Apache-2.0.
