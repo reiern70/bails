@@ -25,8 +25,8 @@ use crate::markup::{ElementKind, HeadPart, Node};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
-    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter,
-    Language, Mode, PageContext, Params, Resource, ResourceContext, Result, Texts,
+    Announcement, Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem,
+    HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -96,6 +96,19 @@ pub trait Component<S>: Send + Sync {
     ) -> BoxFuture<'a, Result<()>> {
         let _ = (state, cx);
         Box::pin(ready(Err(no_such_event(event))))
+    }
+
+    /// Lets the component hear an announcement another component made (#185, [`announce`](crate::announce)): it calls
+    /// [`Announcement::hear`] once for each type of payload it listens for, with the handler that runs when the
+    /// payload is of that type. The default hears nothing; [`ComponentExt::on_announce`](crate::ComponentExt::on_announce)
+    /// adds a listener to any component.
+    ///
+    /// Bails calls it for each component the announcement may reach, also only to ask whether the component hears it,
+    /// when the handlers do not run; it has checked that the component and those around it are visible and enabled.
+    /// A component that holds another one at its own path, as [`Decorated`](crate::Decorated) does, lets that one
+    /// hear too; one that holds others leaves theirs to them, since each is asked in turn.
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        let _ = announcement;
     }
 
     /// Answers a request for this component's resource `name` (#27): a data table's rows, an auto-complete's choices,

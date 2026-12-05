@@ -499,6 +499,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.head(state, head)
     }
 
+    fn on_announcement(&self, announcement: &mut crate::Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }

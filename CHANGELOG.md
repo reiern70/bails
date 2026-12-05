@@ -48,6 +48,12 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
   (#131).
+- **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the
+  components around it, those inside it or inside another one, or one component (`cx.announce`, `cx.announce_to`,
+  `Reach`), and the components that listen for that type (`ComponentExt::on_announce`, `Component::on_announcement`),
+  the page's root and the application (`AppBuilder::on_announce`) hear it in the same request, in a fixed order, and
+  change the state and update themselves. Hidden and disabled components hear nothing; listeners that announce again
+  are held to 8 deep and 64 announcements an event.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64); forms inside forms (#142); file fields of one file or several, whose
   limits and kinds are checked as their bytes come and whose files live for their request unless a handler keeps

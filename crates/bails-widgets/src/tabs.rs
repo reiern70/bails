@@ -107,8 +107,8 @@ use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::asset::Asset;
 use bails::form::FormPart;
 use bails::{
-    Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens,
-    Markup, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
+    Head, Lens, Markup, Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -595,6 +595,13 @@ impl<S> Component<S> for Panel<'_, S> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         if self.rendered { self.inner.form_part() } else { None }
+    }
+
+    /// The panel of a tab not chosen hears nothing (#185).
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        if self.rendered {
+            self.inner.on_announcement(announcement);
+        }
     }
 }
 

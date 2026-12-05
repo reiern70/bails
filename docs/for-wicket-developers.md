@@ -28,6 +28,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
+| `send(sink, Broadcast, payload)`, `onEvent(IEvent)` | `cx.announce(payload)`, `cx.announce_to(Reach, payload)`, `ComponentExt::on_announce` |
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
@@ -548,6 +549,67 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   handlers a script registers under it, `Bails.ajaxCallListener('confirm-delete', { precondition: … })`: no
   JavaScript goes from the server. [The client's listeners](ajax-protocol.md#listeners) has the full table.
 
+## Events between components: `send` and `onEvent`
+
+In Wicket a component sends an event to others that it does not know: a panel saves a record and broadcasts it, and a
+list elsewhere on the page, written by someone else, hears it in `onEvent` and adds itself to the
+`AjaxRequestTarget`:
+
+```java
+// In the panel that saves.
+send(getPage(), Broadcast.BREADTH, new ProductSaved(product, target));
+
+// In the summary, anywhere on the page.
+@Override
+public void onEvent(IEvent<?> event) {
+    if (event.getPayload() instanceof ProductSaved saved) {
+        saved.target().add(this);
+    }
+}
+```
+
+In Bails a handler announces a value of a type of the application's, and a component listens for that type: the
+payload comes typed, with no `instanceof` and no cast, and the listener's context is the one a handler gets, so it
+changes the state and adds itself to the Ajax answer, which needs no target in the payload.
+
+```rust
+struct ProductSaved {
+    name: String,
+}
+
+// In the panel that saves.
+cx.announce(ProductSaved { name: product.name.clone() });
+
+// The summary, anywhere on the page.
+let summary = Container::new(page_view::Summary { last: Label::new(|shop: &Shop| shop.last.clone()) })
+    .on_announce(|saved: &ProductSaved, shop: &mut Shop, cx| {
+        shop.last = saved.name.clone();
+        cx.add(cx.path().clone());
+    });
+```
+
+The documentation of [`crates/bails/src/announce.rs`](../crates/bails/src/announce.rs) has a whole page that does it,
+and says in which order the listeners hear and what they can do.
+
+- `Broadcast` is `Reach`, given to `cx.announce_to(reach, payload)`; `cx.announce(payload)` is `Reach::Page`.
+  `BREADTH` from the application is `Reach::Page`: the application's listeners, then every component, each before the
+  components inside it. `DEPTH` from the page is `Reach::PageInnermostFirst`, the root last. `BUBBLE` is
+  `Reach::Ancestors`, from the sender's parent up to the root and the application, without the sender itself. A
+  broadcast from another sink is `Reach::Within(path)`, that component and those inside it, or `Reach::Descendants`,
+  those inside the sender; `EXACT` is `Reach::Component(path)`.
+- `onEvent` of a component is `.on_announce::<T>(…)` on any component, one handler for each type, or
+  `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
+  its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's
+  `AppBuilder::on_announce::<T>(…)`. A session's `onEvent` has no equivalent: the lifecycle hooks of sessions and
+  requests are [#181](https://github.com/reiern70/bails/issues/181), and finding the request and the session from
+  anywhere is [#187](https://github.com/reiern70/bails/issues/187).
+- The listeners hear in the same request, once the handler is done, before the state is kept; what they announce is
+  heard after what the handler announced. Hidden and disabled components hear nothing, as they get no events, and an
+  event takes at most 64 announcements, 8 deep, so listeners that announce one another in a loop fail it with an
+  error rather than run for ever.
+- Wicket's events reach the behaviors of a component too; in Bails what a component's decorations add,
+  `.on_announce` among them, is the component's.
+
 ## Markup inheritance
 
 `<wicket:extend>` and `<wicket:child>` are `<bails:extend layout="layout.html">` and `<bails:child/>`, merged by the
@@ -1000,6 +1062,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `ISessionStore` | `SessionStore` |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
+| `IEventSink`, `IEvent<T>` | No trait: `Component::on_announcement`, a method every component has, and the typed `Announcement` it gets; `ComponentExt::on_announce` for a closure |
 | `IAjaxCallListener` | No trait: the handlers a script registers with `Bails.ajaxCallListener(name, { … })`, named by `ComponentExt::ajax_call_listener(name)` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
@@ -1032,6 +1095,9 @@ says how Bails names them, and how inheritance maps to Rust.
   automatic links, [#159](https://github.com/reiern70/bails/issues/159).
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
+- The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
+  the page's root and the application; lifecycle hooks are [#181](https://github.com/reiern70/bails/issues/181), and
+  the request and the session from anywhere [#187](https://github.com/reiern70/bails/issues/187).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

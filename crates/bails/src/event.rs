@@ -3,6 +3,7 @@
 use http::request::Parts;
 
 use crate::ajax::Call;
+use crate::announce::{Announcements, Reach};
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
 use crate::download::{Download, Ordered};
@@ -190,6 +191,12 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// its own page, [keeps the page](Self::keep_page) as it is, so its scroll position and typed input stay: else the
 /// page renders anew, as after any event that adds no component. The new version catches up on what was pushed while it
 /// loaded, from the mark it was rendered with (#139).
+///
+/// # Announcements
+///
+/// A handler [announces](Self::announce) a payload of a type of the application's to the other components of the
+/// page, which hear it once the handler is done, in the same request, and update themselves: a panel that saves a
+/// record and a summary next to it, which knows nothing of the panel (#185, [`announce`](crate::announce)).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
@@ -219,6 +226,15 @@ pub struct EventContext<'r> {
     pushes: Vec<(Audience, Push)>,
     /// The download the handler ordered (#179).
     download: Option<Ordered>,
+    /// What the handler and the listeners announced, which the listeners hear once the handler is done (#185).
+    announcements: Announcements,
+}
+
+/// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
+pub(crate) struct Acting {
+    path: ComponentPath,
+    scope: Scope,
+    form: Option<usize>,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -258,6 +274,7 @@ impl<'r> EventContext<'r> {
             instance: None,
             pushes: Vec::new(),
             download: None,
+            announcements: Announcements::default(),
         }
     }
 
@@ -531,6 +548,31 @@ impl<'r> EventContext<'r> {
         self.pushes.push((to.into(), push));
     }
 
+    /// Announces `payload` to the whole page (#185): the application's listeners, then every component of the page
+    /// that listens for a `T`, as [`ComponentExt::on_announce`](crate::ComponentExt::on_announce) does, hears it once
+    /// the handler is done, in the same request; [`announce_to`](Self::announce_to) with [`Reach::Page`]. The
+    /// [module](crate::announce) says in which order, and what a listener can do.
+    ///
+    /// ```
+    /// # use bails::EventContext;
+    /// struct Saved {
+    ///     id: u64,
+    /// }
+    ///
+    /// # fn saved(cx: &mut EventContext<'_>) {
+    /// cx.announce(Saved { id: 42 });
+    /// # }
+    /// ```
+    pub fn announce<T: Send + Sync + 'static>(&mut self, payload: T) {
+        self.announce_to(Reach::Page, payload);
+    }
+
+    /// Announces `payload` to the components `reach` names (#185): the page, the components around the one the
+    /// context acts for, those inside it, or those at a path. See [`announce`](Self::announce).
+    pub fn announce_to<T: Send + Sync + 'static>(&mut self, reach: Reach, payload: T) {
+        self.announcements.push(reach, payload, &self.path);
+    }
+
     /// The key of the page the event is sent to (#13), for a background task that pushes to it later, such as the
     /// progress of the work the handler starts.
     ///
@@ -586,6 +628,29 @@ impl<'r> EventContext<'r> {
     pub(crate) fn leave(&mut self, (path, scope): (ComponentPath, Scope)) {
         self.path = path;
         self.scope = scope;
+    }
+
+    /// Acts for the listener at `path` (#185), which sits in the templates of `scope` and, when `form` is some, in a
+    /// form at that depth, the outermost; gives back what the context acted for before, for
+    /// [`act_again`](Self::act_again).
+    pub(crate) fn act_for(&mut self, path: ComponentPath, scope: Scope, form: Option<usize>) -> Acting {
+        Acting {
+            path: std::mem::replace(&mut self.path, path),
+            scope: std::mem::replace(&mut self.scope, scope),
+            form: std::mem::replace(&mut self.form, form),
+        }
+    }
+
+    /// Acts again for the component [`act_for`](Self::act_for) gave back.
+    pub(crate) fn act_again(&mut self, acting: Acting) {
+        self.path = acting.path;
+        self.scope = acting.scope;
+        self.form = acting.form;
+    }
+
+    /// What the handler and the listeners announced (#185).
+    pub(crate) fn announcements(&mut self) -> &mut Announcements {
+        &mut self.announcements
     }
 
     /// The text `key` with `args` for the component the context acts for; `None` when there is none (#9).
