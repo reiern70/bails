@@ -6,6 +6,7 @@
 //! [`crate::download`] says what an application sees of them; `docs/ajax-protocol.md` of the repository, what the
 //! client does.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -20,8 +21,9 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
-use super::{Answering, Exchange, Failure, Inner, accept_language, panics, security};
+use super::{Exchange, Failure, Inner, accept_language, answering, panics, security};
 use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
+use crate::current::{self, Scope};
 use crate::download::{DownloadMode, Ordered, failure_text};
 use crate::headers;
 use crate::session::{SessionCell, now_millis};
@@ -128,20 +130,15 @@ impl Inner {
     /// A failure is never the file: the client of a blob reads its status and text; in the other modes the answer is
     /// `204 No Content`, which leaves the frame or the window as it is, and the cookie of the URL's key tells how it
     /// went, as it does after a success.
-    pub(super) async fn download<B>(&self, parts: Parts, body: B) -> Response<Body> {
+    pub(super) async fn download<B>(self: &Arc<Self>, parts: Parts, body: B) -> Response<Body> {
         // A `GET` has no body worth reading.
         drop(body);
-        let https = headers::is_https(&parts.uri, &parts.headers);
-        let key = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
-            .find(|(name, _)| name == KEY_PARAM)
-            .map(|(_, key)| key.into_owned())
-            .filter(|key| key.len() == 16 && key.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let language = self.texts.choose(session.language(), accept_language(&parts));
-        let mut exchange = Exchange {
+        let exchange = Exchange {
             base: routes::base_url(&parts.uri),
             parts,
-            session: SessionCell::new(session).keyed(self.secret, false),
+            session: Arc::new(SessionCell::new(session).keyed(self.secret, false)),
             ajax: false,
             language,
             resource: true,
@@ -149,11 +146,29 @@ impl Inner {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
         };
+        // The current request (#187), which reads as the resource's once its URL is known.
+        let scope = Scope::new(Arc::clone(self), exchange, None);
+        current::scoped(
+            Some(Arc::clone(&scope)),
+            self.download_exchange(&scope.exchange, opened),
+        )
+        .await
+    }
+
+    /// Answers the request of `exchange` at a download's URL, as [`download`](Self::download) says, its session
+    /// `opened` or not.
+    async fn download_exchange(self: &Arc<Self>, exchange: &Exchange, opened: Result<()>) -> Response<Body> {
+        let parts = &exchange.parts;
+        let https = headers::is_https(&parts.uri, &parts.headers);
+        let key = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == KEY_PARAM)
+            .map(|(_, key)| key.into_owned())
+            .filter(|key| key.len() == 16 && key.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
 
         // A request another site sent, or a prefetch's, hears no more than its refusal: no cookie.
-        if let Err(failure) = self.check_download(&exchange) {
-            let response = self.failure(&exchange, failure);
-            return self.finish(&exchange, response, false).await;
+        if let Err(failure) = self.check_download(exchange) {
+            let response = self.failure(exchange, failure);
+            return self.finish(exchange, response, false).await;
         }
         // Refused here, the request does not know the mode: the URL's key says whether a cookie tells how it went.
         let mut mode = if key.is_some() {
@@ -163,17 +178,17 @@ impl Inner {
         };
         let ticket = opened
             .map_err(Failure::from)
-            .and_then(|()| self.spend_ticket(&exchange, key.as_deref()));
+            .and_then(|()| self.spend_ticket(exchange, key.as_deref()));
         let answered = match ticket {
             Ok(ticket) => {
                 mode = ticket.mode;
-                self.redispatch(&mut exchange, &ticket.url, InstanceId(ticket.instance))
+                self.redispatch(exchange, &ticket.url, InstanceId(ticket.instance))
                     .await
             }
             Err(failure) => Err(failure),
         };
-        let (response, kept) = self.downloaded(&exchange, answered, mode, key.as_deref(), https);
-        self.finish(&exchange, response, kept).await
+        let (response, kept) = self.downloaded(exchange, answered, mode, key.as_deref(), https);
+        self.finish(exchange, response, kept).await
     }
 
     /// Whether a request may be answered at a download's URL: a `GET` of the page's own site, not a prefetch.
@@ -222,15 +237,15 @@ impl Inner {
     /// URL: the request is the same, but for its URL and its method, and it asks for no part of the resource, nor
     /// whether it changed.
     async fn redispatch(
-        &self,
-        exchange: &mut Exchange,
+        self: &Arc<Self>,
+        exchange: &Exchange,
         url: &str,
         instance: InstanceId,
     ) -> Result<Response<Body>, Failure> {
         let uri: Uri = url
             .parse()
             .map_err(|error| Error::internal(format!("a download's URL, `{url}`, is no URL"), error))?;
-        let parts = &mut exchange.parts;
+        let mut parts = exchange.parts.clone();
         parts.method = Method::GET;
         parts.uri = uri;
         for name in [
@@ -243,14 +258,12 @@ impl Inner {
         ] {
             parts.headers.remove(name);
         }
-        exchange.base = routes::base_url(&exchange.parts.uri);
-        exchange.instance = Some(instance);
 
-        let mounted = self.routes.find(exchange.parts.uri.path());
+        let mounted = self.routes.find(parts.uri.path());
         // The URL was sealed by the application: its own resource's, or a component's.
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
             route.is_resource()
-                || form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
+                || form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
                     .any(|(name, _)| name == RESOURCE_PARAM)
         });
         if !resource {
@@ -260,20 +273,35 @@ impl Inner {
             )
             .into());
         }
-        let answering = mounted.as_ref().map(|(route, _)| Answering::of(route, &exchange.parts));
-        let exchange = &*exchange;
-        match panics::catch(
-            self.route(exchange, mounted, Empty::<Bytes>::new()),
-            self.forward_panics,
-        )
-        .await
-        {
-            Ok(answered) => answered,
-            Err(panic) => Err(Failure::panicked(
-                &answering.expect("only a mounted resource panics"),
-                &panic,
-            )),
-        }
+        let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
+        // The same request, with the same session, for the resource, which is the current request while it answers.
+        let redispatched = Exchange {
+            base: routes::base_url(&parts.uri),
+            parts,
+            session: Arc::clone(&exchange.session),
+            ajax: exchange.ajax,
+            language: exchange.language.clone(),
+            resource: exchange.resource,
+            instance: Some(instance),
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
+        };
+        let scope = Scope::new(Arc::clone(self), redispatched, answering);
+        let answered = async {
+            match panics::catch(
+                self.route(&scope.exchange, mounted, Empty::<Bytes>::new()),
+                self.forward_panics,
+            )
+            .await
+            {
+                Ok(answered) => answered,
+                Err(panic) => Err(Failure::panicked(
+                    scope.answering.as_ref().expect("only a mounted resource panics"),
+                    &panic,
+                )),
+            }
+        };
+        current::scoped(Some(Arc::clone(&scope)), answered).await
     }
 
     /// The answer at a download's URL, made of the resource's `answered` in `mode`, with the cookie of `key` for the
@@ -348,8 +376,8 @@ impl Inner {
     /// the browser saves the file and stays on the page; a failure is answered as the event's would be, never as the
     /// file.
     pub(super) async fn scriptless_download(
-        &self,
-        exchange: &mut Exchange,
+        self: &Arc<Self>,
+        exchange: &Exchange,
         download: ScriptlessDownload,
     ) -> Result<Response<Body>, Failure> {
         let mut response = self.redispatch(exchange, &download.url, download.instance).await?;

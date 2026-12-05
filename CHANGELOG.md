@@ -84,6 +84,11 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   in its extensions.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
+- **The current request** (#187): code without a context reads the request it runs in, as Wicket's
+  `RequestCycle.get()`, `Session.get()` and `Application.get()`: the page, route, component and event it reached, its
+  language, its session data, the application's texts and values, and its headers but those that carry credentials;
+  read only, `None` outside a request, carried by the request's future and into a spawned task only with
+  `current::scope`.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.

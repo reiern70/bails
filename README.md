@@ -191,6 +191,10 @@ What works:
 - **The session data** (`cx.session::<Visit>()`): kept in memory, sealed into a cookie, in a SQL database or in Redis,
   written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout (`cx.end_session()`) and
   after its timeouts.
+- **The current request** from code without a context (`bails::current::request()`), read only, as Wicket's
+  `RequestCycle.get()` and `Session.get()`: what the request reached, its language, its session data, the
+  application's texts and values, carried by the request's future across threads, and into a spawned task only on
+  purpose (`current::scope`).
 - **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
   `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several buttons, feedback messages by
   component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler

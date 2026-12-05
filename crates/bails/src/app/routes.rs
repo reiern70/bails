@@ -4,6 +4,7 @@
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::Uri;
@@ -67,7 +68,8 @@ pub(crate) struct Routes {
 
 /// A page or a resource mounted at a path.
 pub(crate) struct Route {
-    pattern: String,
+    /// Shared with what a request reached (#187).
+    pattern: Arc<str>,
     /// The type of the page or resource, for the log (#156).
     name: &'static str,
     segments: Vec<Segment>,
@@ -122,7 +124,7 @@ impl Routes {
             panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<T>());
         }
         self.routes.push(Route {
-            pattern: pattern.to_owned(),
+            pattern: Arc::from(pattern),
             name: type_name::<T>(),
             segments,
             target,
@@ -211,6 +213,11 @@ impl Routes {
 impl Route {
     /// The path the page or resource is mounted at, as written: `/customers/{id}`.
     pub(crate) fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    /// The same pattern, shared (#187).
+    pub(crate) fn shared_pattern(&self) -> &Arc<str> {
         &self.pattern
     }
 
@@ -534,7 +541,7 @@ mod tests {
 
     fn route(pattern: &str) -> Route {
         Route {
-            pattern: pattern.to_owned(),
+            pattern: Arc::from(pattern),
             name: "page",
             segments: parse_pattern(pattern).unwrap(),
             target: Target::Page(Box::new(())),

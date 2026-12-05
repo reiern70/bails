@@ -1,7 +1,8 @@
 //! Events on tasks of their own (#176): an event whose browser stops waiting for it runs to its end once the
 //! application detached it, so the second click finds what it made, as many at once as the application allows; past
 //! that, it is cancelled with its connection, as any request. On its task, a handler that panics is answered as the
-//! application answers a panic. That what it logs is in the request's span is tested in `tests/spans.rs`.
+//! application answers a panic, and its request is the current one (#187). That what it logs is in the request's span
+//! is tested in `tests/spans.rs`.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -171,4 +172,46 @@ async fn an_event_that_panics_on_its_task_is_answered_as_a_panic() {
 
     assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", answer.text());
     assert!(answer.text().contains("Something went wrong"), "{}", answer.text());
+}
+
+/// What the click saw of the current request (#187).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Seen {
+    route: String,
+}
+
+/// A page whose click notes the route of the current request, on the event's own task.
+struct WherePage;
+
+impl Page for WherePage {
+    type Params = ();
+    type State = Seen;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Seen> {
+        Ok(Seen::default())
+    }
+
+    fn build(_state: &Seen) -> Box<dyn Component<Seen>> {
+        Box::new(ClickView {
+            count: Label::new(|seen: &Seen| seen.route.clone()),
+            increment: Link::new(|seen: &mut Seen, _cx| {
+                seen.route = bails::current::request()
+                    .and_then(|request| request.route().map(str::to_owned))
+                    .unwrap_or_else(|| "none".to_owned());
+            }),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_event_on_its_own_task_has_its_request_as_the_current_one() {
+    let app = App::builder().mount::<WherePage>("/where").build();
+    let mut browser = Browser::new(Router::new().bails(app));
+    let page = browser.get("/where").await;
+
+    let answer = browser.click(&page, "/where", "increment").await;
+
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.text());
+    let page = browser.get(answer.location()).await;
+    assert!(page.text().contains(">/where</span>"), "{}", page.text());
 }
