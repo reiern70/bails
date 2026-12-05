@@ -413,6 +413,10 @@ impl<S> Component<S> for Held<'_, S> {
 
 /// What a page's [`init`](Page::init) and [`load`](DataPage::load) can see of the request: its headers and
 /// extensions, its language, and its session (#28).
+///
+/// A [`DataProvider`](crate::data::DataProvider) reads with it too, wherever it reads (#62): in a page's `load`, and in
+/// a component's resource and an event's handler, whose contexts give it with
+/// [`ResourceContext::page_context`] and [`EventContext::page_context`].
 pub struct PageContext<'r> {
     parts: &'r Parts,
     session: &'r SessionCell,
@@ -421,10 +425,15 @@ pub struct PageContext<'r> {
 
 impl<'r> PageContext<'r> {
     pub(crate) fn new(exchange: &'r Exchange) -> Self {
+        Self::of(&exchange.parts, &exchange.session, &exchange.language)
+    }
+
+    /// The context of the request of `parts`, with its `session` and `language`.
+    pub(crate) fn of(parts: &'r Parts, session: &'r SessionCell, language: &'r Language) -> Self {
         Self {
-            parts: &exchange.parts,
-            session: &exchange.session,
-            language: &exchange.language,
+            parts,
+            session,
+            language,
         }
     }
 

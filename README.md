@@ -113,8 +113,9 @@ and Ajax behaviors on any component (`.on("change", …)`), expired pages and er
 Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
 answered with `304` to a conditional `GET`), resources of a component, at URLs that answer from the page's state (a
 table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after
-Wicket's `LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a
-browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
+Wicket's `LoadableDetachableModel`), data providers that read a table's rows a page at a time, sorted and filtered,
+for each request (`bails::data::DataProvider`), the headless tester (`bails-test`), which drives the application in
+memory as a browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
 which sends the pages' events by Ajax and applies the answers, tested in a real browser, texts in [Fluent](https://projectfluent.org) bundles, the
 application's and each template's, one per language, looked up by component path in the language the user chose or the
 request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
@@ -149,8 +150,8 @@ The work toward the first version is tracked in the milestone
 [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
 parallel, in [#19](https://github.com/reiern70/bails/issues/19). Each issue has its branch, `issue-<number>-<topic>`.
 The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
-`Page` and `DataPage`, the application's service and the Ajax protocol) change only through a pull request of their
-own, merged before the lanes that need the change go on.
+`Page` and `DataPage`, `DataProvider`, the application's service and the Ajax protocol) change only through a pull
+request of their own, merged before the lanes that need the change go on.
 
 ## License
 

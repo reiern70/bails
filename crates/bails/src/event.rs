@@ -8,7 +8,7 @@ use crate::app::{Exchange, accept_language};
 use crate::form::{Feedback, Level, Message};
 use crate::session::SessionCell;
 use crate::text::Scope;
-use crate::{Args, ComponentPath, DataPage, Language, Resource, Result, SessionData, SessionGuard, Texts};
+use crate::{Args, ComponentPath, DataPage, Language, PageContext, Resource, Result, SessionData, SessionGuard, Texts};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -374,6 +374,13 @@ impl<'r> EventContext<'r> {
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
         self.parts.extensions.get::<T>()
+    }
+
+    /// What a page's [`load`](DataPage::load) can see of this request, the same request: its headers and extensions,
+    /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that finds the row an event is
+    /// about (#62).
+    pub fn page_context(&self) -> PageContext<'_> {
+        PageContext::of(self.parts, self.session, &self.language)
     }
 
     /// The templates the component sits in, which the dispatch finds on its way down.
