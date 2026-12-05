@@ -1,6 +1,6 @@
 //! The stores that come with Bails pass the store suite (#15).
 
-use bails::state::{MemoryStore, MemoryStoreLimits, SealedStore, SealingKey};
+use bails::state::{CachedStore, MemoryStore, MemoryStoreLimits, SealedStore, SealingKey};
 use bails_test::stores::StoreSuite;
 
 #[tokio::test]
@@ -38,4 +38,23 @@ async fn the_sealed_store_passes_the_store_suite() {
     ] {
         StoreSuite::new(&store).in_the_page().run().await;
     }
+}
+
+#[tokio::test]
+async fn a_cache_in_front_of_a_store_passes_the_store_suite() {
+    let limits = MemoryStoreLimits::default();
+    let store = CachedStore::new(MemoryStore::with_limits(limits));
+
+    StoreSuite::new(&store)
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
+        .run()
+        .await;
+}
+
+#[tokio::test]
+async fn a_cache_in_front_of_a_sealed_store_passes_the_store_suite() {
+    let store = CachedStore::new(SealedStore::encrypted(vec![SealingKey::generate(1)]));
+
+    StoreSuite::new(&store).in_the_page().run().await;
 }

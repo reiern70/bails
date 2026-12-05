@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken};
+use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
 use bails_redis::{RedisStore, RedisStoreLimits};
 use bails_test::stores::StoreSuite;
 use bytes::Bytes;
@@ -107,6 +107,23 @@ async fn the_redis_store_passes_the_store_suite_with_tight_limits() {
     StoreSuite::new(&store)
         .versions_per_page(2)
         .pages_per_session(2)
+        .run()
+        .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_store_with_a_cache_in_front_passes_the_store_suite() {
+    let server = Server::start().await;
+    let store = CachedStore::new(server.store().await);
+
+    let limits = RedisStoreLimits::default();
+    StoreSuite::new(&store)
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
         .run()
         .await;
 }

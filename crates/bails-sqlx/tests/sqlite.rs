@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken};
+use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
 use bails_test::stores::StoreSuite;
@@ -100,6 +100,19 @@ async fn the_sqlite_store_passes_the_store_suite_with_tight_limits_in_a_table_of
         .run()
         .await;
     assert!(database.rows("page_states").await > 0);
+}
+
+#[tokio::test]
+async fn the_sqlite_store_with_a_cache_in_front_passes_the_store_suite() {
+    let database = Database::new().await;
+    let store = CachedStore::new(database.store().await);
+
+    let limits = DatabaseStoreLimits::default();
+    StoreSuite::new(&store)
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
+        .run()
+        .await;
 }
 
 #[tokio::test]
