@@ -15,3 +15,38 @@ antilia-table-next = Gehe zur nächsten Seite
 antilia-table-last = Gehe zur letzten Seite
 antilia-table-select-row = Zeile auswählen
 antilia-table-select-page = Alle Zeilen dieser Seite auswählen
+
+## The drop-down (#64).
+
+antilia-dropdown-placeholder = Bitte wählen…
+antilia-dropdown-filter = Filtern…
+antilia-dropdown-no-match = Keine Treffer
+antilia-dropdown-more = +{ $count } weitere
+antilia-dropdown-remove = { $choice } entfernen
+
+## The date picker (#64).
+
+antilia-datepicker-symbols = TT MM JJJJ hh mm
+antilia-datepicker-open = Datum wählen
+antilia-datepicker-open-time = Datum und Uhrzeit wählen
+antilia-datepicker-previous-month = Vorheriger Monat
+antilia-datepicker-next-month = Nächster Monat
+antilia-datepicker-previous-year = Vorheriges Jahr
+antilia-datepicker-next-year = Nächstes Jahr
+antilia-datepicker-previous-years = Vorherige Jahre
+antilia-datepicker-next-years = Nächste Jahre
+antilia-datepicker-choose-month = Monat wählen
+antilia-datepicker-choose-year = Jahr wählen
+antilia-datepicker-today = Heute
+antilia-datepicker-now = Jetzt
+antilia-datepicker-clear = Leeren
+antilia-datepicker-close = Schließen
+antilia-datepicker-hour = Stunde
+antilia-datepicker-minute = Minute
+
+## The auto-complete and the chips (#64).
+
+antilia-autocomplete-placeholder = Tippen zum Suchen…
+antilia-autocomplete-no-match = Keine Treffer
+antilia-autocomplete-searching = Suche…
+antilia-autocomplete-remove = { $choice } entfernen

@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head><title>Trip</title></head>
+<body>
+<p>Country: <span bails:id="country-shown"></span></p>
+<p>Extras: <span bails:id="extras-shown"></span></p>
+<p>Leaves: <span bails:id="leaves-shown"></span></p>
+<p>Returns: <span bails:id="returns-shown"></span></p>
+<p>Tags: <span bails:id="tags-shown"></span></p>
+<p>Colors: <span bails:id="colors-shown"></span></p>
+<ul bails:id="messages"></ul>
+<form bails:id="form">
+  <label>Country <select bails:id="country"></select></label>
+  <label>Extras <select bails:id="extras" multiple></select></label>
+  <label>Leaves <input type="date" bails:id="leaves"></label>
+  <label>Returns <input type="datetime-local" bails:id="returns"></label>
+  <label>Tags <input type="text" bails:id="tags"></label>
+  <label>Colors <input type="text" bails:id="colors"></label>
+  <button bails:id="book">Book</button>
+</form>
+</body>
+</html>

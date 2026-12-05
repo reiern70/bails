@@ -66,6 +66,16 @@
 //! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
 //!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
 //!
+//! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
+//! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
+//! sends:
+//!
+//! - [`dropdown`]: [`Dropdown`] and [`MultiDropdown`], a drop-down of one or several choices over a `<select>`, its
+//!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many.
+//! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
+//!   `type="datetime-local"`, with a calendar in the page's language.
+//! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list.
+//!
 //! # The look
 //!
 //! The widgets take their colors from the look of the element they are in, or of one above it: [`Look::Light`],
@@ -148,7 +158,11 @@ macro_rules! assets {
 }
 
 mod assets;
+pub mod chips;
 mod clipboard;
+pub mod date_picker;
+pub mod dropdown;
+mod input;
 mod look;
 
 use std::fmt;
@@ -164,7 +178,10 @@ use bails::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
+pub use date_picker::{DatePicker, DatePickerOptions};
+pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use look::Look;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
