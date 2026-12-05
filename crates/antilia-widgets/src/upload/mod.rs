@@ -474,6 +474,6 @@ impl Widget for Uploader {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::UPLOADER_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::UPLOADER_CSS]
     }
 }

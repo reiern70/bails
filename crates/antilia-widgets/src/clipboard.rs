@@ -42,7 +42,7 @@ impl Widget for Clipboard {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::CLIPBOARD_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::CLIPBOARD_CSS]
     }
 }
 

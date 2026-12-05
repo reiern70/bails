@@ -1,7 +1,7 @@
 //! The texts of the widgets (#62, #11): in English, German, Spanish and French, with the same keys in each, added to
 //! the application's texts in the languages it asks for.
 
-use antilia_widgets::{WidgetTextsExt, text_languages};
+use antilia_widgets::{Theme, WidgetTextsExt, text_languages};
 use bails::{Args, ComponentPath, EventUrls, Language, Mode, RenderContext, Texts};
 
 struct Urls;
@@ -80,4 +80,27 @@ fn the_application_writes_the_texts_in_a_language_the_widgets_lack() {
     let error = texts.check().expect_err("Italian lacks the widgets' texts");
 
     assert!(error.message().contains("antilia-table-next"), "{error}");
+}
+
+#[test]
+fn every_theme_has_its_label_in_each_language() {
+    let languages: Vec<&str> = text_languages().collect();
+    let texts = Texts::builder()
+        .widget_texts(&languages)
+        .default_language("en")
+        .build()
+        .expect("the texts parse");
+
+    for (language, dark, choice) in [
+        ("en", "Dark", "Theme"),
+        ("de", "Dunkel", "Design"),
+        ("es", "Oscuro", "Tema"),
+        ("fr", "Sombre", "Thème"),
+    ] {
+        assert_eq!(text(&texts, language, "antilia-theme-dark", &Args::new()), dark);
+        assert_eq!(text(&texts, language, "antilia-theme-choice", &Args::new()), choice);
+        for theme in Theme::all() {
+            assert!(!text(&texts, language, &theme.label_key(), &Args::new()).is_empty());
+        }
+    }
 }

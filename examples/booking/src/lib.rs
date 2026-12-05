@@ -11,13 +11,13 @@
 //! - the wishes, chips typed in or chosen among those suggested.
 //!
 //! Each converts and checks what it is sent, and shows its error on its control; the form posts with or without the
-//! client. The page's look, light, dark or the browser's, is kept in its state and written on its `<body>`, which an
-//! Ajax answer updates whole when the look changes: the inputs go on in the new look (#104).
+//! client. The page's theme, light, dark or the browser's, is kept in its state and written on its `<body>`, which an
+//! Ajax answer updates whole when the theme changes: the inputs go on in the new theme (#104).
 //!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, Look, MultiAutocomplete, MultiDropdown, WidgetTextsExt,
+    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, MultiAutocomplete, MultiDropdown, Theme, WidgetTextsExt,
     WidgetsExt,
 };
 use bails::asset::Asset;
@@ -220,8 +220,8 @@ pub const WISHES: [&str; 6] = [
 /// What the page keeps between requests.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Booking {
-    /// The page's look.
-    pub look: Look,
+    /// The page's theme.
+    pub theme: Theme,
     /// The rooms free, of which the drop-down offers one.
     pub rooms: Vec<String>,
     /// The guest who books.
@@ -289,7 +289,7 @@ impl Page for BookingPage {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Booking> {
         Ok(Booking {
-            look: Look::Browser,
+            theme: Theme::BROWSER,
             rooms: vec!["Garden room".into(), "Sea suite".into(), "Attic".into()],
             extras: vec!["Breakfast".into()],
             ..Booking::default()
@@ -299,9 +299,9 @@ impl Page for BookingPage {
     fn build(_booking: &Booking) -> Box<dyn Component<Booking>> {
         Box::new(PageView {
             page: Body(page_view::Page {
-                light: look(Look::Light),
-                dark: look(Look::Dark),
-                browser: look(Look::Browser),
+                light: theme(Theme::DEFAULT),
+                dark: theme(Theme::DARK),
+                browser: theme(Theme::BROWSER),
                 messages: FeedbackPanel::new(),
                 form: Form::new(page_view::page::Form {
                     guest: Autocomplete::new(lens!(Booking => guest), Guests)
@@ -367,17 +367,18 @@ impl Page for BookingPage {
     }
 }
 
-/// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
-/// client morphs it, and leaves the inputs alone, since their versions stay the same; they go on in the new look.
-fn look(chosen: Look) -> impl Component<Booking> {
+/// The link that gives the page `chosen` theme, disabled while it has it. The answer updates the whole `<body>`: the
+/// client morphs it, and leaves the inputs alone, since their versions stay the same; they go on in the new theme.
+fn theme(chosen: Theme) -> impl Component<Booking> {
+    let current = chosen.clone();
     Link::new(move |booking: &mut Booking, cx| {
-        booking.look = chosen;
+        booking.theme = chosen.clone();
         cx.add("page");
     })
-    .enabled_when(move |booking: &Booking| booking.look != chosen)
+    .enabled_when(move |booking: &Booking| booking.theme != current)
 }
 
-/// The page's `<body>`, in the page's look, which asks for the page's style sheet.
+/// The page's `<body>`, in the page's theme, which asks for the page's style sheet.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -386,7 +387,7 @@ impl<C> WithChildren for Body<C> {
 
 impl<C: Children<Booking>> Component<Booking> for Body<C> {
     fn render(&self, markup: &Markup, booking: &Booking, cx: &mut RenderContext<'_>) -> Result<()> {
-        cx.append_attribute("class", booking.look.classes(), " ");
+        cx.append_attribute("class", &booking.theme.classes(), " ");
         cx.render_element(markup, &self.0, booking)
     }
 

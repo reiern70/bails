@@ -38,7 +38,7 @@ impl Widget for ChipsWidget {
     }
 
     fn styles() -> Vec<&'static bails::asset::Asset> {
-        vec![&assets::LOOK_CSS, &assets::CHIPS_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::CHIPS_CSS]
     }
 }
 

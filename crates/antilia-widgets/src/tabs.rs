@@ -276,7 +276,7 @@ impl Widget for TabsWidget {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::TABS_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::TABS_CSS]
     }
 }
 

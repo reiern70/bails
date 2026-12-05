@@ -177,3 +177,21 @@ antilia-crud-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie i
 antilia-crud-delete-changed = Jemand anderes hat diesen Datensatz geändert, seit Sie ihn löschen wollten; er wurde nicht gelöscht.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = Dieser Datensatz ist nicht mehr in der Liste. Die Liste wurde neu geladen.
+
+## The themes (#223), Advanced Widgets' ThemeChoice.
+
+# The label of the choice, and the label of each theme: the browser's light or dark one, then Advanced Widgets'.
+antilia-theme-choice = Design
+antilia-theme-browser = Automatisch (hell oder dunkel)
+antilia-theme-default = Standard (orange)
+antilia-theme-blue = Blau
+antilia-theme-red = Rot
+antilia-theme-grey = Grau
+antilia-theme-green = Grün
+antilia-theme-navy = Marineblau
+antilia-theme-light-blue = Hellblau
+antilia-theme-magenta = Magenta
+antilia-theme-rose = Rosé
+antilia-theme-dark = Dunkel
+antilia-theme-bootstrap = Bootstrap
+antilia-theme-bootstrap-dark = Bootstrap (dunkel)

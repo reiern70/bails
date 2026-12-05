@@ -1,5 +1,5 @@
 //! The widgets of Advanced Widgets (#61) in a browser, on the coupons example: the copy buttons start when the page
-//! loads, a button an Ajax answer adds starts, one it takes out stops, the page's look gives its colors, and a
+//! loads, a button an Ajax answer adds starts, one it takes out stops, the page's theme gives its colors, and a
 //! button's check mark takes its label's place (#100).
 
 use axum::Router;
@@ -12,7 +12,7 @@ use serde::Deserialize;
 /// may refuse to write.
 const COPIED: &str = "window.copied ?? []";
 
-/// The JavaScript expression of the value of the look's primary color on the page's `<body>`.
+/// The JavaScript expression of the value of the theme's primary color on the page's `<body>`.
 const PRIMARY: &str = "getComputedStyle(document.body).getPropertyValue('--antilia-theme-primary').trim()";
 
 /// How the order's copy button shows, read by [`SHOWN`].
@@ -109,7 +109,8 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     )
     .await;
 
-    // The page loaded the widget's module and the style sheets once, and the buttons it had copy.
+    // The page loaded the widget's module and the style sheets once, the themes', the looks', the button's and the
+    // page's own, and the buttons it had copy.
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('script[data-bails-head]').length")
             .await,
@@ -118,7 +119,7 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('link[data-bails-head]').length")
             .await,
-        3
+        4
     );
     copy(&tab, "bails-page:copy", 0, "A-1001").await;
     copy(&tab, "bails-page:codes:rows:1:copy", 1, "SAVE-1").await;
@@ -167,7 +168,7 @@ async fn the_page_takes_the_look_chosen_and_its_buttons_go_on_copying() {
     )
     .await;
 
-    // The browser's look, light in a headless browser, then the dark one.
+    // The browser's theme, light in a headless browser, then the dark one.
     assert_eq!(tab.eval::<String>(PRIMARY).await, "#c2410c");
     tab.click(&by_id("bails-page:dark")).await;
     tab.wait_for(&format!(
