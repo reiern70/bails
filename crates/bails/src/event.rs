@@ -96,6 +96,38 @@ impl Event {
     }
 }
 
+/// Refuses `name` when it is Bails' own, which no handler reads as a call's parameter (#186).
+fn own_param(name: &str) -> Result<()> {
+    if crate::ajax::is_reserved_param(name) {
+        return Err(crate::Error::new(
+            crate::ErrorKind::Internal,
+            format!("`{name}` is Bails' own field, which no handler reads as a parameter"),
+        ));
+    }
+    Ok(())
+}
+
+/// `value`, the parameter `name` of a call (#186), as a `T`; a bad request when it is too long or no `T`, which says
+/// what it should be, without the value.
+fn parsed_param<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
+    if value.len() > crate::ajax::PARAM_VALUE_LIMIT {
+        return Err(crate::Error::new(
+            crate::ErrorKind::BadRequest,
+            format!(
+                "the parameter `{name}` has {} bytes, more than {}",
+                value.len(),
+                crate::ajax::PARAM_VALUE_LIMIT
+            ),
+        ));
+    }
+    value.parse().map_err(|_| {
+        crate::Error::new(
+            crate::ErrorKind::BadRequest,
+            format!("the parameter `{name}` is no {}", std::any::type_name::<T>()),
+        )
+    })
+}
+
 /// The parameters of a request, in their order: its query's, then its form body's. A name may repeat, as check boxes
 /// do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -229,6 +261,8 @@ pub struct EventContext<'r> {
     download: Option<Ordered>,
     /// What the handler and the listeners announced, which the listeners hear once the handler is done (#185).
     announcements: Announcements,
+    /// Why the event failed, which a handler said (#186).
+    failure: Option<crate::Error>,
 }
 
 /// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
@@ -277,6 +311,7 @@ impl<'r> EventContext<'r> {
             pushes: Vec::new(),
             download: None,
             announcements: Announcements::default(),
+            failure: None,
         }
     }
 
@@ -323,6 +358,75 @@ impl<'r> EventContext<'r> {
     /// [markup id](ComponentPath::markup_id), `bails-` and its path.
     pub fn child(&self) -> Option<&'r str> {
         self.event.form().get(crate::ajax::CHILD_FIELD)
+    }
+
+    /// The parameter `name` of the call (#186), as a `T`: the first of the request's body, where those of an element's
+    /// attributes ([`AjaxAttributes::param`](crate::ajax::AjaxAttributes::param)) and of the page script's functions
+    /// ([`dynamic_params`](crate::ajax::AjaxAttributes::dynamic_params)) go, after the event's own fields. `None`
+    /// when the call brought none: without the JavaScript client, which sends none, the handler does without.
+    ///
+    /// It comes from the browser, which could send any: take it as the user's input, and look a record up among those
+    /// the user may act on, as any parameter.
+    ///
+    /// ```
+    /// use bails::EventContext;
+    ///
+    /// fn row(cx: &EventContext<'_>) -> bails::Result<Option<u32>> {
+    ///     cx.param::<u32>("row")
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// An error of kind [`BadRequest`](crate::ErrorKind::BadRequest) when its value is longer than
+    /// [`PARAM_VALUE_LIMIT`](crate::ajax::PARAM_VALUE_LIMIT) bytes or is no `T`, and of kind
+    /// [`Internal`](crate::ErrorKind::Internal) when `name` is [Bails' own](crate::ajax::is_reserved_param), which Bails
+    /// reads from its places alone: the child's id is [`child`](Self::child).
+    pub fn param<T: std::str::FromStr>(&self, name: &str) -> Result<Option<T>> {
+        own_param(name)?;
+        self.event
+            .form()
+            .get(name)
+            .map(|value| parsed_param(name, value))
+            .transpose()
+    }
+
+    /// The event fails with `error` once the handler is done (#186), as when the request itself was wrong: the answer
+    /// is the error's, a 400 for one of kind [`BadRequest`](crate::ErrorKind::BadRequest), the state stays as it was
+    /// before the event, nothing it asked for is done, and the page shows the error as after any failed request. As
+    /// every failure's, the answer tells the error's details only in [`Mode::Development`](crate::Mode::Development);
+    /// in production, the status's reason alone, `Bad Request`, and the log has them. The first failure counts. As for
+    /// a parameter that is no number:
+    ///
+    /// ```
+    /// use bails::EventContext;
+    ///
+    /// fn picked(rows: &mut Vec<u32>, cx: &mut EventContext<'_>) {
+    ///     match cx.param::<u32>("row") {
+    ///         Ok(Some(row)) => rows.push(row),
+    ///         Ok(None) => {}
+    ///         Err(error) => cx.fail(error),
+    ///     }
+    /// }
+    /// ```
+    pub fn fail(&mut self, error: crate::Error) {
+        self.failure.get_or_insert(error);
+    }
+
+    /// Every value of the parameter `name` of the call (#186), in order, each as a `T`, as [`param`](Self::param) reads
+    /// the first: a function of the page's script that gives a list sends each of its values under the name. None when
+    /// the call brought none.
+    ///
+    /// # Errors
+    ///
+    /// As [`param`](Self::param), when one of them is too long or no `T`.
+    pub fn param_values<T: std::str::FromStr>(&self, name: &str) -> Result<Vec<T>> {
+        own_param(name)?;
+        self.event
+            .form()
+            .get_all(name)
+            .map(|value| parsed_param(name, value))
+            .collect()
     }
 
     /// The request's parameters, its query's and its form body's, as the event brought them: a `change` or `input`
@@ -693,6 +797,11 @@ impl<'r> EventContext<'r> {
     /// The messages added and the input kept, which the page shows next.
     pub(crate) fn take_feedback(&mut self) -> Feedback {
         std::mem::take(&mut self.feedback)
+    }
+
+    /// Why the event failed, when a handler said it did (#186).
+    pub(crate) fn take_failure(&mut self) -> Option<crate::Error> {
+        self.failure.take()
     }
 
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.

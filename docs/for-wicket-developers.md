@@ -535,7 +535,12 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 - A behavior's `updateAjaxAttributes(attributes)` is `.ajax_attributes("input", AjaxAttributes::new()…)` on the
   component, for its own events or a behavior's (#186): a channel (`Channel::drop("search")`), a throttle or a debounce
   (`.debounce(Duration::from_millis(300))`), `prevent_default()`, the event's propagation, a request timeout and a
-  child selector, whose child's id the handler reads with `cx.child()`. The application's
+  child selector, whose child's id the handler reads with `cx.child()`. Extra parameters are `.param("row", "7")`,
+  dynamic ones `.dynamic_params("zone")`, the name of a function the page's script registered with
+  `Bails.parameters("zone", fn)`, never script in the attribute; the handler reads them typed, `cx.param::<u32>("row")`,
+  and a value that is no `u32` is a bad request it passes to `cx.fail(error)`, as Wicket's
+  `AbortWithHttpErrorCodeException`. An `AjaxIndicatorAppender` is `.indicator("saving")`, the id of an element
+  rendered `hidden`, shown in place of the veil while the call is on its way. The application's
   `AjaxRequestTarget.IListener.updateAjaxAttributes` is `AjaxRequestListener::update_ajax_attributes`. Unlike Wicket's,
   a page's channels share one queue, so no two calls of a page go at once; there is no `GET` for events, nor
   synchronous calls, nor a data type: [the protocol's table](ajax-protocol.md#wicket--bails) says why.

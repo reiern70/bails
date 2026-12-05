@@ -1,0 +1,108 @@
+/* The page of the workshop, light or dark as the browser prefers. */
+:root {
+	color-scheme: light dark;
+	--ink: #1f2a37;
+	--paper: #ffffff;
+	--card: #f4f6fb;
+	--line: #d5dbe7;
+	--accent: #1f5fbf;
+	--accent-ink: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--ink: #e6e9ef;
+		--paper: #14181f;
+		--card: #1d232d;
+		--line: #333c4a;
+		--accent: #6ea1ff;
+		--accent-ink: #0b1220;
+	}
+}
+
+body {
+	max-width: 46em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+	color: var(--ink);
+	background: var(--paper);
+}
+
+.sessions {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16em, 1fr));
+	gap: 1em;
+}
+
+article {
+	padding: 0.4em 1.2em 1em;
+	border: 1px solid var(--line);
+	border-radius: 0.6em;
+	background: var(--card);
+}
+
+h2 {
+	font-size: 1.1em;
+}
+
+.reserve {
+	display: flex;
+	align-items: center;
+	gap: 0.8em;
+	min-height: 2.4em;
+}
+
+.button {
+	padding: 0.45em 0.9em;
+	border-radius: 0.4em;
+	background: var(--accent);
+	color: var(--accent-ink);
+	text-decoration: none;
+	font-weight: 600;
+}
+
+.button[aria-disabled='true'] {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+.button[aria-busy='true'] {
+	opacity: 0.7;
+	cursor: progress;
+}
+
+/* The indicator: a ring that turns, and its words. */
+.busy {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45em;
+	font-size: 0.95em;
+}
+
+.busy[hidden] {
+	display: none;
+}
+
+.busy::before {
+	content: '';
+	width: 0.9em;
+	height: 0.9em;
+	border: 2px solid var(--line);
+	border-top-color: var(--accent);
+	border-radius: 50%;
+	animation: turn 0.8s linear infinite;
+}
+
+@keyframes turn {
+	to {
+		transform: rotate(1turn);
+	}
+}
+
+.said {
+	margin-top: 1.5em;
+	padding: 0.7em 1em;
+	border-left: 4px solid var(--accent);
+	background: var(--card);
+}

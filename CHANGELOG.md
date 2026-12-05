@@ -59,7 +59,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   (#131). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
   drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
   prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
-  reads (`cx.child()`); set per component (`.ajax_attributes("input", …)`) and for the whole application
+  reads (`cx.child()`); extra parameters (`.param`) and dynamic ones, from functions the page's script registers
+  (`.dynamic_params`, `Bails.parameters`), read typed by the handler (`cx.param::<T>`), whose bad value fails the call
+  with a 400 (`cx.fail`); a busy indicator per component in place of the veil (`.indicator`), shown by the `workshop`
+  example; set per component (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
 - **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the

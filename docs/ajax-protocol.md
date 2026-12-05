@@ -49,6 +49,22 @@ the browser download without leaving the page (#179). The names are constants in
     closest one from the event's target up, and of no other: the client sends the event with the field `bails-child`,
     the child's `id`, empty for one without. An event of no child that matches goes on to the element around it with
     the event's attribute. A selector the browser does not take matches nothing, which the client logs.
+  - `ep` (array of `[name, value]` pairs of strings): parameters the call sends after the event's own fields, as a
+    row's id on a button all the rows share (`AjaxAttributes::param`). A name may repeat; none is the client's own (see
+    [Request](#request)), and a value has at most 4096 bytes: `param` panics at one that breaks either, a mistake of
+    the code.
+  - `dep` (array of strings): the names of the functions of the page's script, registered with
+    `Bails.parameters(name, fn)` (see [The page's scripts'](#the-pages-scripts)), whose parameters the call sends after
+    those: `fn(attrs)` runs when the call is queued, after its throttle and before its `init`, and returns an object of
+    names and values, each a string or a list of strings. The client sends at most 32 such values a call, each a string
+    of at most 4096 bytes, under a name not its own; it leaves out and logs any other, and those after the 32nd, and a
+    function that is not registered, throws or returns no object, and the call goes on. The attribute names functions,
+    never holds code: a strict Content Security Policy holds.
+  - `i` (string): the id of an element, rendered with `hidden`, that shows the call waits or is on its way, in place
+    of the veil: the client takes away its `hidden` from the moment the call joins the queue until it is done, and puts
+    it back once no call of it waits, and marks the call's element `aria-busy="true"` meanwhile. The call shows no
+    veil, and the page is not `bails-busy` for it. An indicator an answer renders again comes back with its `hidden`,
+    so it sits outside what the calls update.
 
   A component sets them with `ComponentExt::ajax_attributes(events, attributes)`, and the application's listeners
   change them for every event of every page (see [The application's](#the-applications)).
@@ -124,6 +140,8 @@ the browser download without leaving the page (#179). The names are constants in
   - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
     the status of the download's answer, `0` for none, and `text`, the failure's text.
   - an event an element took through its child selector (#186): `bails-child`, the child's `id`, after its own fields.
+  - an element's parameters (#186): those of its `ep`, then those of the functions of its `dep`, after the event's own
+    fields and before `bails-child`, in order.
   - other events: nothing more, as `downloaded`, which the client sends itself once a download came.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
@@ -141,6 +159,16 @@ the browser download without leaving the page (#179). The names are constants in
 - A throttle (#186), its `tr`, holds an event before it joins the queue, and before its `init`: an event held that a
   newer one replaces has no moment at all. The fields are read when an event happens, so the call sends what the last
   one read. A script's event, `Bails.fire`, is held by its element's throttle and goes through its channel too.
+- A call's parameters (#186), of its `ep` and its `dep`, never take the names of the client's and the server's own
+  fields and parameters: a name that starts with `bails-` (`bails-state`, `bails-token`, `bails-child`), the URL's
+  and the socket's `e`, `s`, `k`, `r`, `t` and `c`, and a name that holds the `~` of a file field's grant
+  (`bails::ajax::is_reserved_param`). The server reads its own from their places alone: the tokens, the first of the
+  body; the child, `EventContext::child()`. A handler reads a parameter with `EventContext::param::<T>(name)`, the
+  first of the body's, or `param_values::<T>(name)`, each, typed with `FromStr`: a value longer than 4096 bytes, or
+  no `T`, is an error of kind `BadRequest`, which the handler passes to `EventContext::fail(error)`, and the answer is
+  `400`, as for any other request the server refuses, whose text tells why only in development, and the state stays
+  as it was. A name of Bails' own is an error of kind `Internal`. A parameter is the user's input: the browser could
+  send any.
 
 ## Answer
 
@@ -278,6 +306,10 @@ The page's own scripts reach the client as `window.Bails`:
   disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
   throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).
 - `Bails.register(name, fn)`: the function an answer's `calls`, or the page's, name `name`; it gets the call's `args`.
+- `Bails.parameters(name, fn)`: the function whose parameters the calls of the elements that name `name` in their
+  `dep` send (#186, see [Markup](#markup)), in place of the one registered under the name before: `fn(attrs)` returns
+  an object of names and values, each a string or a list of strings. The name is of ASCII letters, digits, `-`, `_`
+  and `.`; another, or no function, throws a `TypeError`.
 - `Bails.Event`: the topics the client publishes, which the scripts subscribe to (see [Listeners](#listeners)).
 - `Bails.ajaxCallListener(name, listener)`: the handlers of the Ajax calls of the elements that name `name` (see
   [Listeners](#listeners)).
@@ -411,9 +443,10 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 - `element`: the element that sends the event.
 - `event`: the browser's event that made the call; absent for one a script fires, or a push.
 - `socket`: whether the call goes over the page's socket, known from `beforeSend` on.
-- `ch`, `tr`, `pd`, `sp`, `rt` and `sel`: the call's attributes (#186), from its element's `data-bails-ajax`, absent
-  at their defaults (see [Markup](#markup)). An `init` may change `ch`, which chooses what the channel drops after it,
-  and a listener `rt` up to `beforeSend`; the others it reads.
+- `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `dep` and `i`: the call's attributes (#186), from its element's
+  `data-bails-ajax`, absent at their defaults (see [Markup](#markup)). An `init` may change `ch`, which chooses what
+  the channel drops after it, and a listener `rt` up to `beforeSend`; the others it reads. The parameters of the
+  element's `ep` and of the functions of its `dep` are in `ep` by `init`.
 
 Every call that has its `init` has its `done`, once: the call that went, whether it succeeded or failed; the call
 cancelled by a precondition; and the calls the queue dropped: a call superseded by a later one of the same control (an
@@ -471,6 +504,10 @@ call whose element names a listener that no script registered logs it, and goes 
 | `setEventPropagation(BUBBLE)`, `STOP`, `STOP_IMMEDIATE`; `attrs.sp` | `EventPropagation::Bubble`, `Stop`, `StopImmediate`, and `Closest`, Bails' default: the client listens on the document, so the closest element's call alone goes, and the event goes on; `attrs.sp` |
 | `setRequestTimeout(duration)`; `attrs.rt` | `AjaxAttributes::timeout(duration)`; `attrs.rt` |
 | `setChildSelector(selector)`; `attrs.sel` | `AjaxAttributes::child_selector(selector)`; `attrs.sel`, and the child's id in `EventContext::child()` |
+| `getExtraParameters().put(name, value)`; `attrs.ep` | `AjaxAttributes::param(name, value)`, which refuses the client's own names and a value over 4 KiB; `attrs.ep`, written as `[name, value]` pairs, after which the call's own fields come in the client's `attrs.ep`. Read with `EventContext::param::<T>(name)`, typed |
+| `getDynamicExtraParameters().add("return {…}")`; `attrs.dep`, script that `eval` runs | `AjaxAttributes::dynamic_params(name)`; `attrs.dep`, the names of functions the page's script registered with `Bails.parameters(name, fn)`: no code in the attribute, so a strict CSP holds. At most 32 values a call, strings of up to 4 KiB, none of the client's names |
+| `AjaxIndicatorAppender`, `IAjaxIndicatorAware.getAjaxIndicatorMarkupId()`; `attrs.i` | `AjaxAttributes::indicator(id)`; `attrs.i`: the element of the id, rendered `hidden`, shows while the call waits or is on its way, in place of the veil, and the call's element is `aria-busy` |
+| `AbortWithHttpErrorCodeException(400)` from a handler | `EventContext::fail(error)`: the answer is the error's, a `400` for one of kind `BadRequest`, as `param` gives for a parameter that is no `T` |
 | `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
 | `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
 | `setAsynchronous(false)`; `attrs.async` | none: a synchronous request freezes the page until its answer, and browsers deprecate it. A call that must come before the next one already does: the queue sends one at a time |
@@ -810,7 +847,9 @@ These send events only through the client, and do nothing without it:
   sends over the socket.
 - Calls (`calls`, `bails-calls`), focus and the veil.
 - The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
-  the browser's default actions are its own, and an element's child selector takes nothing. A link's click or a
+  the browser's default actions are its own, an element's child selector takes nothing, no parameter of `ep` or `dep`
+  goes, so `EventContext::param` gives `None` and a handler does without, and no indicator shows: the browser shows
+  it loads a page as it does. A link's click or a
   form's submit goes as the browser sends it, once, whatever its channel or throttle says; the page's own `<a>` inside
   an element with a child selector is followed as any link.
 

@@ -13,9 +13,10 @@ use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
 /// The attributes of the Ajax calls of an element's event (#186): its [channel](Channel), its [throttle](Throttle),
-/// whether the client prevents the browser's default action, how far the event goes, the call's timeout and the
-/// children whose events it takes. Each is the client's default while it is not set, and an element whose calls have
-/// none set gets no [`AJAX_ATTRIBUTE`](super::AJAX_ATTRIBUTE).
+/// whether the client prevents the browser's default action, how far the event goes, the call's timeout, the children
+/// whose events it takes, the parameters it sends besides the event's own, and the element that shows it is on its
+/// way. Each is the client's default while it is not set, and an element whose calls have none set gets no
+/// [`AJAX_ATTRIBUTE`](super::AJAX_ATTRIBUTE).
 ///
 /// ```
 /// use std::time::Duration;
@@ -51,6 +52,15 @@ pub struct AjaxAttributes {
     /// sends the event only from a child that matches it, and the child's id with it
     /// ([`EventContext::child`](crate::EventContext::child)).
     pub child_selector: Option<String>,
+    /// The parameters the calls send after the event's own fields, each a name and a value: the handler reads them with
+    /// [`EventContext::param`](crate::EventContext::param). See [`param`](Self::param).
+    pub params: Vec<(String, String)>,
+    /// The names of the functions of the page's script whose parameters the calls send, read when the call is queued.
+    /// See [`dynamic_params`](Self::dynamic_params).
+    pub dynamic_params: Vec<String>,
+    /// The id of the element that shows the calls wait or are on their way, in place of the page's veil. See
+    /// [`indicator`](Self::indicator).
+    pub indicator: Option<String>,
 }
 
 impl AjaxAttributes {
@@ -130,7 +140,84 @@ impl AjaxAttributes {
         self
     }
 
-    /// `other`'s attributes over these: each that `other` sets wins.
+    /// The calls send the parameter `name` with `value` after the event's own fields, as a row's id on a button that
+    /// all rows share; several with the same name send each, in order. The handler reads it with
+    /// [`EventContext::param`](crate::EventContext::param), as the user's input: it comes back from the browser, which
+    /// could send any value.
+    ///
+    /// Without the JavaScript client, no parameter is sent.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty, longer than 64 bytes or [Bails' own](super::is_reserved_param), or `value` is longer than
+    /// [`PARAM_VALUE_LIMIT`](super::PARAM_VALUE_LIMIT) bytes: a mistake of the code.
+    pub fn param(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let (name, value) = (name.into(), value.into());
+        check_param_name(&name);
+        assert!(
+            value.len() <= super::PARAM_VALUE_LIMIT,
+            "the value of the parameter `{name}` has {} bytes, more than {}",
+            value.len(),
+            super::PARAM_VALUE_LIMIT
+        );
+        self.params.push((name, value));
+        self
+    }
+
+    /// The calls send the parameters the function `name` of the page's script gives, which it registered with
+    /// `Bails.parameters(name, fn)`: the client calls it with the call's `attrs` when the call is queued, after its
+    /// throttle, and sends what it returns, an object of names and values, each a string or a list of strings, after
+    /// the event's fields and [`params`](Self::param). As the scroll of a list, or what a widget holds that is no field.
+    /// The page's script runs it, never code the attribute holds.
+    ///
+    /// The client leaves out, and logs, a value that is no string or is longer than
+    /// [`PARAM_VALUE_LIMIT`](super::PARAM_VALUE_LIMIT) bytes, one under a name of [Bails' own](super::is_reserved_param),
+    /// and those after the [`DYNAMIC_PARAMS_LIMIT`](super::DYNAMIC_PARAMS_LIMIT)th of the call. The handler reads them
+    /// with [`EventContext::param`](crate::EventContext::param), as the user's input.
+    ///
+    /// Without the JavaScript client, no parameter is sent.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is no function's name: 1 to 64 ASCII letters, digits, `-`, `_` and `.`.
+    pub fn dynamic_params(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        assert!(
+            !name.is_empty()
+                && name.len() <= 64
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')),
+            "`{name}` is no function's name: 1 to 64 ASCII letters, digits, `-`, `_` and `.`"
+        );
+        if !self.dynamic_params.contains(&name) {
+            self.dynamic_params.push(name);
+        }
+        self
+    }
+
+    /// The element of the id `id`, rendered with `hidden`, shows the calls wait or are on their way, in place of the
+    /// page's veil: the client takes its `hidden` away from the moment a call is queued until it is done, and puts it
+    /// back, and marks the call's element `aria-busy="true"` meanwhile. As a spinner next to a button that saves, while
+    /// the rest of the page stays usable. An element the calls' answers render again keeps its `hidden`: put the
+    /// indicator outside what they update.
+    ///
+    /// Without the JavaScript client, the browser loads a page, and shows it is busy as it does.
+    ///
+    /// # Panics
+    ///
+    /// When `id` is empty or holds white space: a mistake of the code.
+    pub fn indicator(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        assert!(
+            !id.is_empty() && !id.contains(char::is_whitespace),
+            "`{id}` is no element's id: not empty, without white space"
+        );
+        self.indicator = Some(id);
+        self
+    }
+
+    /// `other`'s attributes over these: each that `other` sets wins; its parameters and functions come after these.
     pub(crate) fn merge(&mut self, other: &AjaxAttributes) {
         if other.channel.is_some() {
             self.channel.clone_from(&other.channel);
@@ -148,12 +235,21 @@ impl AjaxAttributes {
         if other.child_selector.is_some() {
             self.child_selector.clone_from(&other.child_selector);
         }
+        self.params.extend(other.params.iter().cloned());
+        for name in &other.dynamic_params {
+            if !self.dynamic_params.contains(name) {
+                self.dynamic_params.push(name.clone());
+            }
+        }
+        if other.indicator.is_some() {
+            self.indicator.clone_from(&other.indicator);
+        }
     }
 }
 
 impl Serialize for AjaxAttributes {
-    /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt` and `sel`; an attribute at
-    /// the client's default is left out.
+    /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
+    /// pairs of a name and a value), `dep` and `i`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -174,8 +270,29 @@ impl Serialize for AjaxAttributes {
         if let Some(selector) = &self.child_selector {
             map.serialize_entry("sel", selector)?;
         }
+        if !self.params.is_empty() {
+            map.serialize_entry("ep", &self.params)?;
+        }
+        if !self.dynamic_params.is_empty() {
+            map.serialize_entry("dep", &self.dynamic_params)?;
+        }
+        if let Some(indicator) = &self.indicator {
+            map.serialize_entry("i", indicator)?;
+        }
         map.end()
     }
+}
+
+/// Panics when `name` is no name for a call's parameter: empty, longer than 64 bytes, or Bails' own.
+fn check_param_name(name: &str) {
+    assert!(
+        !name.is_empty() && name.len() <= 64,
+        "`{name}` is no parameter's name: 1 to 64 bytes"
+    );
+    assert!(
+        !super::is_reserved_param(name),
+        "`{name}` is Bails' own, no parameter's name: one that starts with `bails-`, is `e`, `s`, `k`, `r`, `t` or `c`, or holds `~`"
+    );
 }
 
 /// The milliseconds of `duration`, at most `u64::MAX`.
@@ -432,6 +549,75 @@ mod tests {
         assert_eq!(attributes.channel, Some(Channel::active("b")));
         assert_eq!(attributes.timeout, Some(Duration::from_secs(1)));
         assert!(attributes.prevent_default);
+    }
+
+    #[test]
+    fn writes_the_parameters_the_functions_and_the_indicator() {
+        let attributes = AjaxAttributes::new()
+            .param("row", "7")
+            .param("row", "8")
+            .dynamic_params("scroll")
+            .dynamic_params("scroll")
+            .indicator("saving");
+        assert_eq!(
+            json(&attributes),
+            r#"{"ep":[["row","7"],["row","8"]],"dep":["scroll"],"i":"saving"}"#
+        );
+        let mut merged = AjaxAttributes::new()
+            .param("a", "1")
+            .dynamic_params("f")
+            .indicator("one");
+        merged.merge(
+            &AjaxAttributes::new()
+                .param("b", "2")
+                .dynamic_params("f")
+                .dynamic_params("g"),
+        );
+        assert_eq!(merged.params, [("a".into(), "1".into()), ("b".into(), "2".into())]);
+        assert_eq!(merged.dynamic_params, ["f", "g"]);
+        assert_eq!(merged.indicator.as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn bails_own_names_are_no_parameters() {
+        for name in [
+            "bails-state",
+            "bails-token",
+            "bails-child",
+            "bails-x",
+            "e",
+            "s",
+            "k",
+            "r",
+            "t",
+            "c",
+            "a~b",
+        ] {
+            assert!(super::super::is_reserved_param(name), "{name}");
+            let refused = std::panic::catch_unwind(|| AjaxAttributes::new().param(name, "1"));
+            assert!(refused.is_err(), "{name}");
+        }
+        for name in ["id", "row", "bails", "state", "topic", "ee"] {
+            assert!(!super::super::is_reserved_param(name), "{name}");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "more than 4096")]
+    fn a_parameter_has_at_most_4_kib() {
+        let _ = AjaxAttributes::new().param("long", "x".repeat(4097));
+    }
+
+    #[test]
+    #[should_panic(expected = "no function's name")]
+    fn a_function_needs_a_name() {
+        let _ = AjaxAttributes::new().dynamic_params("a b");
+    }
+
+    #[test]
+    #[should_panic(expected = "no element's id")]
+    fn an_indicator_needs_an_id() {
+        let _ = AjaxAttributes::new().indicator("a b");
     }
 
     #[test]

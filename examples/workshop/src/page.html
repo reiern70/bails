@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<bails:head><title>A workshop</title></bails:head>
+</head>
+<bails:extend layout="../../layout.html">
+<body bails:id="page">
+<h1>Rust on the web: a workshop</h1>
+<p>Two sessions, each of twelve seats. Reserve one: while the server takes it, the link's own indicator shows, and the
+rest of the page stays as it is, without the veil that covers it while other calls are on their way.</p>
+<div class="sessions">
+<article bails:id="morning">
+<h2>Morning, 9:00 to 12:00</h2>
+<p><strong bails:id="left">12</strong> seats left</p>
+<p class="reserve"><a href="#" class="button" bails:id="reserve">Reserve a seat</a>
+<span class="busy" id="reserving-morning" role="status" hidden>Reserving…</span></p>
+</article>
+<article bails:id="afternoon">
+<h2>Afternoon, 14:00 to 17:00</h2>
+<p><strong bails:id="left">12</strong> seats left</p>
+<p class="reserve"><a href="#" class="button" bails:id="reserve">Reserve a seat</a>
+<span class="busy" id="reserving-afternoon" role="status" hidden>Reserving…</span></p>
+</article>
+</div>
+<p class="said" role="status" bails:id="said">No seat reserved yet.</p>
+</body>
+</bails:extend>
+</html>

@@ -402,3 +402,151 @@ describe('child selectors', () => {
 		expect(error).toHaveBeenCalledWith('Bails: "li[[" is no CSS selector', expect.anything());
 	});
 });
+
+describe('the parameters of a call', () => {
+	test('those of the attributes go after the event’s fields, and before a child’s id', async () => {
+		page(
+			`<ul id="rows" data-bails-on-click="/p?e=rows.click" ${ajax({ click: { sel: 'li', ep: [['list', 'a'], ['list', 'b'], 7] } })}><li id="r1">One</li></ul>` +
+				`<input id="f" name="q" data-bails-on-input="/p?e=f.input" ${ajax({ input: { ep: [['page', '2']] } })}>`
+		);
+
+		click('#r1');
+		await server.answer();
+		type('#f', 'x');
+
+		expect(server.fields(0)).toEqual([
+			['list', 'a'],
+			['list', 'b'],
+			['bails-child', 'r1']
+		]);
+		expect(server.fields(1)).toEqual([
+			['q', 'x'],
+			['page', '2']
+		]);
+	});
+
+	test('a function gives them when the call is queued, after its throttle, and its listeners see them', async () => {
+		page(`<input id="f" name="q" data-bails-on-input="/p?e=f.input" ${ajax({ input: { tr: { d: 100, p: true }, dep: ['scroll', 'tags'] } })}>`);
+		let reads = 0;
+		const api = client.api();
+		api.parameters('scroll', () => {
+			reads++;
+			return { top: String(reads * 10) };
+		});
+		api.parameters('tags', (attrs) => ({ tag: ['red', 'blue'], event: attrs.e }));
+		const seen: unknown[] = [];
+		client.topics.subscribe(Topic.AJAX_CALL_INIT, (_, attrs) => seen.push((attrs as Attributes).ep.map((field) => field.name)));
+
+		type('#f', 'a');
+		type('#f', 'ab');
+		await vi.advanceTimersByTimeAsync(100);
+
+		expect(reads).toBe(1);
+		expect(server.fields(0)).toEqual([
+			['q', 'ab'],
+			['top', '10'],
+			['tag', 'red'],
+			['tag', 'blue'],
+			['event', 'input']
+		]);
+		expect(seen).toEqual([['q', 'top', 'tag', 'tag', 'event']]);
+		await server.answer();
+	});
+
+	test('the client leaves out and logs what is its own, no string, too long or too many, and goes on', async () => {
+		page(`<button id="b" data-bails-on-click="/p?e=b.click" ${ajax({ click: { dep: ['missing', 'throws', 'text', 'bad', 'many'] } })}>Go</button>`);
+		const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const api = client.api();
+		api.parameters('throws', () => {
+			throw new Error('no');
+		});
+		api.parameters('text', (() => 'scroll') as never);
+		api.parameters('bad', () => ({
+			'bails-state': 'x',
+			'bails-child': 'x',
+			s: 'x',
+			'a~b': 'x',
+			number: 7 as never,
+			long: 'é'.repeat(2049),
+			kept: 'yes'
+		}));
+		api.parameters('many', () => ({ n: Array.from({ length: 40 }, (_, at) => String(at)) }));
+
+		click('#b');
+
+		const fields = server.fields(0);
+		expect(fields[0]).toEqual(['kept', 'yes']);
+		expect(fields.length).toBe(32);
+		expect(fields[31]).toEqual(['n', '30']);
+		const told = errors.mock.calls.map((call) => String(call[0]));
+		expect(told).toEqual([
+			'Bails: no function of parameters is registered as "missing"',
+			'Bails: the function of parameters "throws" failed',
+			'Bails: the function of parameters "text" gave no object of parameters',
+			'Bails: "bails-state" is the client\'s own, no parameter of "bad"',
+			'Bails: "bails-child" is the client\'s own, no parameter of "bad"',
+			'Bails: "s" is the client\'s own, no parameter of "bad"',
+			'Bails: "a~b" is the client\'s own, no parameter of "bad"',
+			'Bails: the parameter "number" of "bad" is no string',
+			'Bails: the parameter "long" of "bad" is longer than 4096 bytes',
+			'Bails: a call sends at most 32 parameters of functions'
+		]);
+		await server.answer();
+	});
+
+	test('a function is registered under a name, a function', () => {
+		const api = client.api();
+		expect(() => api.parameters('a b', () => ({}))).toThrow(TypeError);
+		expect(() => api.parameters('a', 'x' as never)).toThrow(TypeError);
+	});
+});
+
+describe('an indicator', () => {
+	test('shows in place of the veil from when a call waits until it is done, and the element is busy', async () => {
+		page(
+			`<button id="save" data-bails-on-click="/p?e=save.click" ${ajax({ click: { i: 'saving', ch: 'save|queue' } })}>Save</button>` +
+				'<span id="saving" hidden>Saving…</span><button id="other" data-bails-on-click="/p?e=other.click">Other</button>'
+		);
+		const indicator = document.getElementById('saving')!;
+		const save = document.getElementById('save')!;
+
+		click('#save');
+		click('#save');
+		await vi.advanceTimersByTimeAsync(1000);
+
+		expect(indicator.hidden).toBe(false);
+		expect(save.getAttribute('aria-busy')).toBe('true');
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+
+		await server.answer();
+		expect(indicator.hidden).toBe(false);
+		await server.answer();
+		expect(indicator.hidden).toBe(true);
+		expect(save.hasAttribute('aria-busy')).toBe(false);
+
+		click('#other');
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(true);
+		await server.answer();
+	});
+
+	test('hides when its call fails or the client stops', async () => {
+		page(`<button id="save" data-bails-on-click="/p?e=save.click" ${ajax({ click: { i: 'saving' } })}>Save</button><span id="saving" hidden></span>`);
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const indicator = document.getElementById('saving')!;
+
+		click('#save');
+		expect(indicator.hidden).toBe(false);
+		server.requests[0].answer(new Response('no', { status: 500 }));
+		await settle();
+		expect(indicator.hidden).toBe(true);
+		document.querySelector<HTMLElement>('.bails-error')?.click();
+
+		click('#save');
+		expect(indicator.hidden).toBe(false);
+		stop();
+		expect(indicator.hidden).toBe(true);
+		expect(document.getElementById('save')!.hasAttribute('aria-busy')).toBe(false);
+		stop = () => undefined;
+	});
+});
