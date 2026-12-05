@@ -350,11 +350,7 @@ impl HeadItems {
             if mode == Mode::Development {
                 return Err(Error::new(ErrorKind::Internal, problem));
             }
-            if warned
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(item.key().into_owned())
-            {
+            if first_warning(warned, &item.key()) {
                 tracing::warn!("{problem}: the application's item, or else the first, is written");
             }
             if origin == Origin::Application && *other_origin != Origin::Application {
@@ -371,6 +367,24 @@ impl HeadItems {
         self.entries = kept;
         Ok(())
     }
+}
+
+/// How many conflicting keys are remembered to be warned about once: a component's URL can come from its state, so the
+/// set must not grow without end. Past it, conflicts are no longer logged.
+const MAX_WARNED: usize = 256;
+
+/// Whether a conflict of `key` is to be logged: the first time for each key, while fewer than [`MAX_WARNED`] are
+/// remembered. Filling the set is logged once.
+fn first_warning(warned: &Mutex<HashSet<String>>, key: &str) -> bool {
+    let mut warned = warned.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if warned.len() >= MAX_WARNED || warned.contains(key) {
+        return false;
+    }
+    warned.insert(key.to_owned());
+    if warned.len() == MAX_WARNED {
+        tracing::warn!("{MAX_WARNED} keys of head items have conflicted: further conflicts are no longer logged");
+    }
+    true
 }
 
 impl fmt::Debug for HeadItems {
@@ -709,6 +723,17 @@ mod tests {
         assert_eq!(app.warned.lock().unwrap().len(), 2, "a warning for each key");
         app.ajax(components(), &route(), Mode::Production).unwrap();
         assert_eq!(app.warned.lock().unwrap().len(), 2, "once");
+    }
+
+    #[test]
+    fn the_keys_warned_about_are_capped() {
+        let warned = Mutex::new(HashSet::new());
+        for n in 0..MAX_WARNED {
+            assert!(first_warning(&warned, &format!("/{n}.js")));
+        }
+        assert!(!first_warning(&warned, "/0.js"), "once");
+        assert!(!first_warning(&warned, "/more.js"), "full");
+        assert_eq!(warned.lock().unwrap().len(), MAX_WARNED);
     }
 
     #[test]

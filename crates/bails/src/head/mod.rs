@@ -30,7 +30,8 @@
 //!
 //! Two items with one key whose kind, integrity, `crossorigin`, or module against classic differ are never written
 //! both, nor the weaker in silence: the page fails in development, and production writes the application's item, or
-//! else the first, and logs a warning once for the key.
+//! else the first, and logs a warning once for the key (for the first 256 keys: a URL can come from a component's
+//! state, so the keys remembered are capped).
 //!
 //! A template adds to the head too, with `<bails:head>` (#36): its style sheets and modules are items as these, and the
 //! rest, such as the page's `<title>`, is markup the page writes among the items, in the order first asked, once per
