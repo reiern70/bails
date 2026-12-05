@@ -23,6 +23,12 @@ pub const STATE_FIELD: &str = "bails-state";
 /// The name of the `<meta>` element, and of the request's form field, that hold the session's request token.
 pub const TOKEN_FIELD: &str = "bails-token";
 
+/// What parts the event of a link's URL from its key (#131): `/counter?s=7f3a.4&e=more.click~<key>`, the URL a link
+/// follows without the client ([`RenderContext::link_url`](crate::RenderContext::link_url)). Neither a component's path
+/// nor an event's name holds it, nor does the URL-safe base64 of the key, and a URL keeps it as it is. The client keeps
+/// the `s` of such a link's URL at the page's version.
+pub const LINK_KEY_SEPARATOR: char = '~';
+
 /// The name of the `<meta>` element that holds the calls a page makes once it has loaded, as JSON: those kept for the
 /// next page the browser shows ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page), #63),
 /// `<meta name="bails-calls" content="[{&quot;name&quot;:...}]">`. A page without such calls has none.

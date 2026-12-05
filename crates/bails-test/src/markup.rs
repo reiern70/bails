@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use bails::ajax::STATE_FIELD;
+use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD};
 
 /// The elements that have no end tag.
 const VOID: &[&str] = &[
@@ -76,6 +76,40 @@ pub(crate) fn has_attribute(html: &str, name: &str, value: &str) -> bool {
     Tags::new(html).any(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))
 }
 
+/// An attribute that holds the page's version, which the client keeps at the version of each Ajax answer (#131).
+pub(crate) enum Versioned {
+    /// The `href` of a link with a key, `<a href="…?s=…&amp;e=…~…" data-bails-on-click>`.
+    Link,
+    /// The `value` of a form's hidden `<input type="hidden" name="bails-state">`.
+    Field,
+}
+
+/// Where the values of the attributes that hold the page's version are in `html`, as written, in order: those the
+/// client keeps at the version of each Ajax answer (#131).
+pub(crate) fn versioned(html: &str) -> Vec<(Range<usize>, Versioned)> {
+    let at = |value: &str| {
+        let start = value.as_ptr() as usize - html.as_ptr() as usize;
+        start..start + value.len()
+    };
+    Tags::new(html)
+        .filter(|tag| !tag.end)
+        .filter_map(|tag| match tag.name.as_str() {
+            "a" if tag.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click")).is_some() => {
+                tag.attribute("href").map(|href| (at(href), Versioned::Link))
+            }
+            "input"
+                if tag
+                    .attribute("type")
+                    .is_some_and(|kind| kind.eq_ignore_ascii_case("hidden"))
+                    && tag.attribute("name").is_some_and(|name| unescape(name) == STATE_FIELD) =>
+            {
+                tag.attribute("value").map(|value| (at(value), Versioned::Field))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Escapes `text` for an attribute value.
 pub(crate) fn escape(text: &str) -> String {
     let mut html = String::with_capacity(text.len());
@@ -93,7 +127,7 @@ pub(crate) fn escape(text: &str) -> String {
 }
 
 /// The text of an attribute value: the entities the application writes, read back.
-fn unescape(html: &str) -> String {
+pub(crate) fn unescape(html: &str) -> String {
     html.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")

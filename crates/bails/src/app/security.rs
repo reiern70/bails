@@ -85,6 +85,57 @@ pub(crate) fn push_token(
     format!("{topic}~{page}~{mac}")
 }
 
+/// The MAC of a link's key (#131): over the session's key, the page instance, as 16 hexadecimal digits, and the event's
+/// target, `<path>.<event>`, each framed with its length, so no two inputs read alike.
+fn link_mac(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails link key\0");
+    let page = push_page(instance, false);
+    for part in [session.as_str(), &page, target] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    mac
+}
+
+/// The key of a link's event (#131), which lets a `GET` without the client send `target`, `<path>.<event>`, to a
+/// version of the page `instance` of the session of key `session`: 16 bytes of an HMAC, as 22 characters of URL-safe
+/// base64. It names one event of one page, and is worth nothing to another session or page. It does not name the
+/// version, which the URL's `s` does, so the client keeps a link's URL at the page's version by changing `s` alone.
+pub(crate) fn link_key(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> String {
+    URL_SAFE_NO_PAD.encode(&link_mac(secret, session, instance, target).finalize().into_bytes()[..16])
+}
+
+/// Whether `key` is the [`link_key`] of `target` on the page `instance` of the session of key `session`, compared in
+/// constant time.
+pub(crate) fn is_link_key(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    instance: InstanceId,
+    target: &str,
+    key: &str,
+) -> bool {
+    URL_SAFE_NO_PAD.decode(key).is_ok_and(|tag| {
+        tag.len() == 16
+            && link_mac(secret, session, instance, target)
+                .verify_truncated_left(&tag)
+                .is_ok()
+    })
+}
+
+/// Whether the request is a browser's prefetch or prerender of a URL, not a user's visit (#131): `Sec-Purpose` (or the
+/// older `Purpose`, `X-Purpose` and `X-Moz`) names a prefetch or a preview. A link's event never runs for one.
+pub(crate) fn is_prefetch(parts: &Parts) -> bool {
+    ["sec-purpose", "purpose", "x-purpose", "x-moz"].iter().any(|name| {
+        parts.headers.get_all(*name).iter().any(|value| {
+            value.to_str().is_ok_and(|value| {
+                let value = value.to_ascii_lowercase();
+                value.contains("prefetch") || value.contains("prerender") || value.contains("preview")
+            })
+        })
+    })
+}
+
 /// A push token's topic, page instance and whether the store kept the session, when the token is one of the session of
 /// key `session`; `None` otherwise. The signatures are compared in constant time.
 pub(crate) fn read_push_token(

@@ -69,8 +69,14 @@
 //! new version's. An answer that sends the browser to a URL, or reloads the page, is followed.
 //! [`assert_updated`](Tester::assert_updated) asserts what the answer updated. The scripts and style sheets the
 //! answer brings (#60) join the page's `<head>` when it lacks them, as the client adds them; [`head`](Tester::head)
-//! lists the page's, and the answer's are in its [`head`](AjaxResponse::head). A browser without JavaScript posts the
-//! event plainly and loads the page the answer sends it to: [`set_javascript`](Tester::set_javascript) tests that.
+//! lists the page's, and the answer's are in its [`head`](AjaxResponse::head). The links and forms that work without
+//! the client keep the page's version, as the client keeps them (#131).
+//!
+//! A browser without JavaScript, or whose client's script did not load, follows a link's `href` and posts a form to its
+//! `action` with the fields it holds, its hidden tokens among them, and loads the page the answer sends it to:
+//! [`set_javascript`](Tester::set_javascript) tests that (#131). It sends only what the page carries, so a test passes
+//! without JavaScript only when a real browser would: a click on what is no `<a href>`, or an event only the client
+//! sends, fails the test.
 //!
 //! A form (#9) is filled and submitted through a [`FormTester`], which [`form`](Tester::form) gives: it collects the
 //! form's fields as the browser does, with the values the page shows, changes those the test fills, and submits the
@@ -153,7 +159,8 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 
 use bails::ajax::{
-    AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD,
+    AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
+    STATE_FIELD, TOKEN_FIELD,
 };
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use bytes::Bytes;
@@ -161,7 +168,7 @@ use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
 use http_body_util::BodyExt;
-use percent_encoding::percent_decode_str;
+use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use scraper::{ElementRef, Html};
 use serde::de::DeserializeOwned;
 use tower_service::Service;
@@ -280,8 +287,10 @@ impl Tester {
         self
     }
 
-    /// Sends the events by Ajax, as a browser with JavaScript does, or, with `false`, as a browser without it: by a
-    /// plain `POST`, whose answer sends the browser to the page's new version. By Ajax at first.
+    /// Sends the events by Ajax, as a browser with JavaScript does, or, with `false`, as a browser without it, or whose
+    /// client's script did not load (#131): a click follows the link's `href`, a form's submit posts the form to its
+    /// `action` with only the fields it holds, as its `enctype` says, and the answer sends the browser to the page's
+    /// new version. Other events, which only the client sends, fail the test. By Ajax at first.
     pub fn set_javascript(&mut self, on: bool) -> &mut Self {
         self.javascript = on;
         self
@@ -370,13 +379,14 @@ impl Tester {
     /// answer that is an error becomes the current page, so the test sees its status and, in [`Mode::Development`],
     /// its details, where a browser would keep the page and show a message.
     ///
-    /// Without JavaScript ([`set_javascript`](Self::set_javascript)) the event goes by a plain `POST`, and the page
-    /// its answer sends the browser to becomes the current one.
+    /// Without JavaScript ([`set_javascript`](Self::set_javascript)) only a click goes, as a browser follows a link:
+    /// a `GET` of the element's `href`, and the page its answer sends the browser to becomes the current one (#131).
     ///
     /// # Panics
     ///
     /// When the current page shows no such component, or the component's element has no attribute for `event`: it
-    /// takes no such events, or it is disabled.
+    /// takes no such events, or it is disabled. Without JavaScript, when the event is no click, or the element is no
+    /// `<a href>`: a browser without the client sends nothing.
     #[track_caller]
     pub fn fire(&mut self, path: &str, event: &str) -> impl Future<Output = &mut Self> {
         self.fire_with(path, event, &[])
@@ -395,18 +405,59 @@ impl Tester {
             Ok(tokens) => tokens,
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
         };
+        let link = (!self.javascript).then(|| match self.link_href(path, event, fields) {
+            Ok(href) => resolve(&self.current().url, &href),
+            Err(why) => self.fail(format_args!(
+                "cannot send `{event}` to `{path}` without JavaScript: {why}"
+            )),
+        });
         sent.extend(
             fields
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
         );
-        let url = match self.event_url(path, event) {
-            Ok(url) => url,
-            Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+        let url = match &link {
+            Some(_) => String::new(),
+            None => match self.event_url(path, event) {
+                Ok(url) => url,
+                Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+            },
         };
         async move {
-            self.post_event(url, Posted::form(&sent)).await;
+            match link {
+                Some(link) => {
+                    self.ajax = None;
+                    self.navigate(Method::GET, link, None).await;
+                }
+                None => self.post_event(url, Posted::form(&sent)).await,
+            }
             self
+        }
+    }
+
+    /// The `href` a browser without JavaScript follows for a click on the component at `path` (#131): its element is
+    /// a link, `<a href>`; why there is none, as for any other event, which only the client sends.
+    #[track_caller]
+    fn link_href(&self, path: &str, event: &str, fields: &[(&str, &str)]) -> Result<String, String> {
+        if event != "click" || !fields.is_empty() {
+            return Err(
+                "only the JavaScript client sends it; a browser without it follows links and submits forms".into(),
+            );
+        }
+        let element = match self.find(path) {
+            Found::Element(element) => element,
+            Found::Placeholder => return Err("it is hidden".into()),
+            Found::Missing => return Err("the page shows no such component".into()),
+        };
+        match element.attribute("href") {
+            Some(href) if element.name() == "a" => Ok(href.to_owned()),
+            _ if element.attribute("aria-disabled") == Some("true") || element.attribute("disabled").is_some() => {
+                Err("it is disabled".into())
+            }
+            _ => Err(format!(
+                "its element, <{}>, is no link with an href, so a click on it sends nothing",
+                element.name()
+            )),
         }
     }
 
@@ -465,6 +516,7 @@ impl Tester {
             .filter_map(ElementRef::wrap)
             .filter_map(Control::of)
             .collect();
+        let action = form.value().attr("action").map(str::to_owned);
         let multipart = form
             .value()
             .attr("enctype")
@@ -473,8 +525,9 @@ impl Tester {
             tester: self,
             path: path.to_owned(),
             url,
-            controls,
+            action,
             multipart,
+            controls,
         }
     }
 
@@ -1060,6 +1113,16 @@ impl Tester {
         {
             let meta = format!("<meta name=\"{STATE_FIELD}\" content=\"{}\">", markup::escape(state));
             page.body.replace_range(at, &meta);
+            // The links and forms that work without the client follow the page's version, as the client keeps them.
+            for (at, kind) in markup::versioned(&page.body).into_iter().rev() {
+                let value = match kind {
+                    markup::Versioned::Link => with_state(&markup::unescape(&page.body[at.clone()]), state),
+                    markup::Versioned::Field => Some(state.clone()),
+                };
+                if let Some(value) = value {
+                    page.body.replace_range(at, &markup::escape(&value));
+                }
+            }
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);
@@ -1230,17 +1293,22 @@ fn updated(answer: &AjaxResponse) -> Vec<&str> {
 /// A submit with a file goes as `multipart/form-data` (#66), as the client sends it (`docs/ajax-protocol.md`): the
 /// page's state and request tokens first, then the form's fields in their order, each file a part with its file name
 /// and type in its input's place, then the button. A submit without files goes as `application/x-www-form-urlencoded`.
-/// Without JavaScript ([`Tester::set_javascript`]) the form's `enctype` says how, as in a browser (#124):
-/// `multipart/form-data` sends the files so, and a file input that holds none as a part without a file name or bytes;
-/// any other sends the fields as `application/x-www-form-urlencoded`, each file input with its files' names only, or
-/// an empty name when it holds none, and so loses the files.
+///
+/// Without JavaScript ([`Tester::set_javascript`]) it posts the form as a browser does (#131): to its `action`, with
+/// only the fields it holds, its hidden tokens among them, and the button in its place among them. The form's
+/// `enctype` says how (#124): `multipart/form-data` sends the files so, and a file input that holds none as a part
+/// without a file name or bytes; any other sends the fields as `application/x-www-form-urlencoded`, each file input with
+/// its files' names only, or an empty name when it holds none, and so loses the files.
 ///
 /// It sends only what a browser could: a field it fills must be shown, enabled and of the right kind, and a choice
 /// one of the options. A test that needs to send what no page offers builds its request itself.
 pub struct FormTester<'t> {
     tester: &'t mut Tester,
     path: String,
+    /// The URL the client posts the submit to, the form's `data-bails-on-submit`.
     url: String,
+    /// The URL a browser without JavaScript posts the form to, its `action` (#131).
+    action: Option<String>,
     controls: Vec<Control>,
     /// Whether the form's `enctype` is `multipart/form-data`, how a browser without JavaScript sends it (#124).
     multipart: bool,
@@ -1281,6 +1349,17 @@ struct Attached {
     name: String,
     content_type: String,
     bytes: Bytes,
+}
+
+impl Attached {
+    /// What a file input that holds no file sends without JavaScript: a file without a name, type or bytes (#131).
+    fn none() -> Self {
+        Self {
+            name: String::new(),
+            content_type: "application/octet-stream".to_owned(),
+            bytes: Bytes::new(),
+        }
+    }
 }
 
 impl fmt::Debug for Attached {
@@ -1394,6 +1473,7 @@ impl fmt::Debug for FormTester<'_> {
         f.debug_struct("FormTester")
             .field("path", &self.path)
             .field("url", &self.url)
+            .field("action", &self.action)
             .field("controls", &self.controls)
             .field("multipart", &self.multipart)
             .finish_non_exhaustive()
@@ -1544,6 +1624,7 @@ impl<'t> FormTester<'t> {
 
     /// Submits the form without a button, as the browser does when the user presses Enter in a form without one:
     /// only the form's own handler runs.
+    #[track_caller]
     pub fn submit(self) -> impl Future<Output = &'t mut Tester> {
         let fields = self.fields(None);
         self.send(fields)
@@ -1557,35 +1638,49 @@ impl<'t> FormTester<'t> {
     #[track_caller]
     pub fn submit_with(mut self, button: &str) -> impl Future<Output = &'t mut Tester> {
         let control = self.control(button, "submit with");
-        let (name, value) = match &control.kind {
-            ControlKind::Button { value } => (control.name.clone(), value.clone()),
-            _ => self.fail(format_args!("cannot submit with `{button}`: it is no button")),
-        };
-        let fields = self.fields(Some((name, value)));
+        if !matches!(control.kind, ControlKind::Button { .. }) {
+            self.fail(format_args!("cannot submit with `{button}`: it is no button"));
+        }
+        let path = format!("{}:{button}", self.path);
+        let at = self
+            .controls
+            .iter()
+            .position(|control| control.path.as_deref() == Some(path.as_str()));
+        let fields = self.fields(at);
         self.send(fields)
     }
 
-    /// The fields the form sends, its files in their inputs' places, then the button's name and value. Without
-    /// JavaScript, a file input that holds no file sends an empty one, as a browser does (#124); the client sends
-    /// nothing of it.
-    fn fields(&self, button: Option<(String, String)>) -> Vec<Entry> {
+    /// The fields the form sends, its files in their inputs' places, and the name and value of the button at `button`,
+    /// among the controls: as the JavaScript client sends them, after the others, without the hidden inputs of the
+    /// page's tokens, which the client sends from the page's meta elements, and without the file inputs that hold no
+    /// file; as a browser without it sends them, all in the order of the form (#131).
+    fn fields(&self, button: Option<usize>) -> Vec<Entry> {
+        let javascript = self.tester.javascript;
         let mut fields: Vec<Entry> = Vec::new();
-        for control in self.controls.iter().filter(|control| !control.disabled) {
+        let mut pressed = None;
+        for (at, control) in self
+            .controls
+            .iter()
+            .enumerate()
+            .filter(|(_, control)| !control.disabled)
+        {
             match &control.kind {
+                ControlKind::Button { value } if Some(at) == button => {
+                    let entry = Entry::Text(control.name.clone(), value.clone());
+                    if javascript {
+                        pressed = Some(entry);
+                    } else {
+                        fields.push(entry);
+                    }
+                }
                 ControlKind::Button { .. } => {}
-                ControlKind::File { files, .. } if files.is_empty() && !self.tester.javascript => {
-                    fields.push(Entry::File(
-                        control.name.clone(),
-                        Attached {
-                            name: String::new(),
-                            content_type: "application/octet-stream".to_owned(),
-                            bytes: Bytes::new(),
-                        },
-                    ))
+                ControlKind::File { files, .. } if files.is_empty() && !javascript => {
+                    fields.push(Entry::File(control.name.clone(), Attached::none()));
                 }
                 ControlKind::File { files, .. } => {
                     fields.extend(files.iter().map(|file| Entry::File(control.name.clone(), file.clone())))
                 }
+                _ if javascript && [STATE_FIELD, TOKEN_FIELD].contains(&control.name.as_str()) => {}
                 _ => fields.extend(
                     control
                         .values
@@ -1594,23 +1689,41 @@ impl<'t> FormTester<'t> {
                 ),
             }
         }
-        fields.extend(button.map(|(name, value)| Entry::Text(name, value)));
+        fields.extend(pressed);
         fields
     }
 
-    /// Sends the form's `submit` with the page's tokens and `fields`: as `multipart/form-data` when they hold a file;
-    /// without JavaScript, when the form's `enctype` says so, and else with each file's name in its place (#124).
+    /// Sends the form's `submit` with `fields`: as the JavaScript client does, to the form's `data-bails-on-submit`
+    /// with the page's tokens first, as `multipart/form-data` when they hold a file; or as a browser without it does,
+    /// to the form's `action` with only its own fields, as its `enctype` says, where a file is only its name unless the
+    /// form says `multipart/form-data` (#131).
     #[track_caller]
     fn send(self, fields: Vec<Entry>) -> impl Future<Output = &'t mut Tester> {
-        let mut all: Vec<Entry> = match self.tester.tokens() {
-            Ok(tokens) => tokens
-                .into_iter()
-                .map(|(name, value)| Entry::Text(name, value))
-                .collect(),
-            Err(why) => self.fail(format_args!("cannot submit the form `{}`: {why}", self.path)),
+        let javascript = self.tester.javascript;
+        let mut all: Vec<Entry> = if javascript {
+            match self.tester.tokens() {
+                Ok(tokens) => tokens
+                    .into_iter()
+                    .map(|(name, value)| Entry::Text(name, value))
+                    .collect(),
+                Err(why) => self.fail(format_args!("cannot submit the form `{}`: {why}", self.path)),
+            }
+        } else {
+            Vec::new()
         };
         all.extend(fields);
-        let multipart = if self.tester.javascript {
+        let url = if javascript {
+            self.url.clone()
+        } else {
+            match &self.action {
+                Some(action) => resolve(&self.tester.current().url, action),
+                None => self.fail(format_args!(
+                    "cannot submit the form `{}` without JavaScript: it has no action",
+                    self.path
+                )),
+            }
+        };
+        let multipart = if javascript {
             all.iter().any(|entry| matches!(entry, Entry::File(..)))
         } else {
             self.multipart
@@ -1622,12 +1735,13 @@ impl<'t> FormTester<'t> {
                 .into_iter()
                 .map(|entry| match entry {
                     Entry::Text(name, value) => (name, value),
+                    // A form posted as a urlencoded one sends a file's name in its place, as browsers do.
                     Entry::File(name, file) => (name, file.name),
                 })
                 .collect();
             Posted::form(&pairs)
         };
-        let FormTester { tester, url, .. } = self;
+        let FormTester { tester, .. } = self;
         async move {
             tester.post_event(url, body).await;
             tester
@@ -1734,6 +1848,39 @@ impl Posted {
 /// A name in a part's `Content-Disposition`, as browsers write it: `"`, CR and LF as `%22`, `%0D` and `%0A`.
 fn part_name(name: &str) -> String {
     name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A")
+}
+
+/// What a value of Bails' own query parameters percent-encodes, as the application writes them.
+const QUERY_VALUE: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'%')
+    .add(b'&')
+    .add(b'+')
+    .add(b'<')
+    .add(b'=')
+    .add(b'>')
+    .add(b'`');
+
+/// The URL of a link with a key, `href`, at the page's version `state`, as the client keeps it (#131); `None` when it
+/// is no such URL: its event has no key, or it has no `s`.
+fn with_state(href: &str, state: &str) -> Option<String> {
+    let query_at = href.find('?')?;
+    let end = href.find('#').unwrap_or(href.len());
+    let query = &href[query_at + 1..end];
+    let pairs: Vec<&str> = query.split('&').collect();
+    let keyed = pairs.iter().any(|pair| {
+        pair.strip_prefix("e=")
+            .is_some_and(|event| event.contains(LINK_KEY_SEPARATOR))
+    });
+    let at = pairs.iter().position(|pair| pair.starts_with("s="))?;
+    if !keyed {
+        return None;
+    }
+    let mut pairs: Vec<String> = pairs.into_iter().map(str::to_owned).collect();
+    pairs[at] = format!("s={}", utf8_percent_encode(state, QUERY_VALUE));
+    Some(format!("{}?{}{}", &href[..query_at], pairs.join("&"), &href[end..]))
 }
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the

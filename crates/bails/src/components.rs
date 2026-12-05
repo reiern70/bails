@@ -137,12 +137,13 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
 /// Runs a handler when it is clicked.
 ///
 /// It sets the element's `data-bails-on-click` to the event's URL, for the JavaScript client (#18), and an `<a>`'s
-/// `href` too. Disabled, it has neither, and gets `aria-disabled="true"`. Its body may hold other components, with
-/// [`with_children`](Self::with_children).
+/// `href` to the [link URL](RenderContext::link_url), which a browser without the client follows (#131): a `GET` of the
+/// page's version with the event and a key that lets it go for this session alone. Disabled, it has neither, and gets
+/// `aria-disabled="true"`. Its body may hold other components, with [`with_children`](Self::with_children).
 ///
 /// The client sends the click by Ajax. A handler that [adds](EventContext::add) components updates just them; one that
-/// adds none sends the browser to the page's new version, which it loads whole, as the answer to a plain `POST` does
-/// (#10).
+/// adds none sends the browser to the page's new version, which it loads whole, as the answer to the link's `GET`
+/// without the client does (#10). Only an `<a>` works without the client: another element has no URL to follow.
 pub struct Link<F, C = ()> {
     handler: F,
     children: C,
@@ -181,7 +182,7 @@ where
         if cx.is_enabled() {
             let url = cx.event_url("click");
             if markup.element().is_some_and(|element| element.is("a")) {
-                cx.set_attribute("href", &url);
+                cx.set_attribute("href", &cx.link_url("click"));
             }
             cx.set_attribute("data-bails-on-click", &url);
         } else {

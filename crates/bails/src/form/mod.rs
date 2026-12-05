@@ -226,10 +226,12 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 /// A form: a `<form>` whose fields and buttons are its children, and which processes a submit as the
 /// [module](self) says.
 ///
-/// It sets its element's `data-bails-on-submit`, its `action` to the same URL, and `method="post"`; disabled, it has
-/// none of them, and its fields and buttons are disabled too. When it holds a control that takes files, an enabled
-/// `<input type="file">`, in a form inside it too, it gets `enctype="multipart/form-data"`, unless its element has an
-/// `enctype` of its own, as Wicket's `Form.isMultiPart` (#124); see [Files](self#files).
+/// It sets its element's `data-bails-on-submit`, its `action` to the same URL, and `method="post"`, and writes the
+/// page's tokens as its first, hidden fields, for a browser without the JavaScript client, whose post brings them
+/// (#131); a form inside another writes none, as the outer one is posted. Disabled, it has none of them, and its
+/// fields and buttons are disabled too. When it holds a control that takes files, an enabled `<input type="file">`, in
+/// a form inside it too, it gets `enctype="multipart/form-data"`, unless its element has an `enctype` of its own, as
+/// Wicket's `Form.isMultiPart` (#124); see [Files](self#files).
 pub struct Form<S, C = ()> {
     children: C,
     on_submit: Option<Handler<S>>,
@@ -306,13 +308,17 @@ impl<S, C> WithChildren for Form<S, C> {
 impl<S, C: Children<S>> Component<S> for Form<S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["form"], "a Form")?;
-        if cx.is_enabled() {
+        let enabled = cx.is_enabled();
+        if enabled {
             let url = cx.event_url("submit");
             cx.set_attribute("action", &url);
             cx.set_attribute("method", "post");
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
         }
         let outer = cx.open_form(markup);
+        if enabled && outer.is_none() {
+            write_tokens(cx);
+        }
         let result = cx.render_body(markup, &self.children, state);
         cx.close_form(markup, outer);
         result
@@ -468,3 +474,21 @@ where
 
 /// The names of the page's tokens in the request's body, which no field may take.
 const RESERVED_NAMES: [&str; 2] = [STATE_FIELD, TOKEN_FIELD];
+
+/// Writes the page's state token and the session's request token as the first fields of a form, hidden, so a browser
+/// without the JavaScript client posts them as the client does (#131): first, before any file of a
+/// `multipart/form-data` post, which the server takes only after the request token. Only the outermost form writes
+/// them, the one the browser submits, and only in a page, which has the tokens.
+fn write_tokens(cx: &mut RenderContext<'_>) {
+    let (Some(state), Some(token)) = (cx.state_token(), cx.request_token()) else {
+        return;
+    };
+    let (state, token) = (state.to_owned(), token.to_owned());
+    for (name, value) in [(STATE_FIELD, state), (TOKEN_FIELD, token)] {
+        let out = cx.out();
+        out.markup("<input type=\"hidden\"");
+        out.attribute("name", name);
+        out.attribute("value", &value);
+        out.markup(">");
+    }
+}

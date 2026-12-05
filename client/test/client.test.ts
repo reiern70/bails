@@ -159,6 +159,23 @@ describe('events', () => {
 		]);
 	});
 
+	test("a submit sends the page's tokens, not the form's hidden ones, which may be older (#131)", () => {
+		page(
+			'<form data-bails-on-submit="/p?e=form.submit">' +
+				'<input type="hidden" name="bails-state" value="7f3a.1"><input type="hidden" name="bails-token" value="old">' +
+				'<input name="title" value="Trip"><button name="go" value="save">Save</button></form>'
+		);
+
+		click('button[value="save"]');
+
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['title', 'Trip'],
+			['go', 'save']
+		]);
+	});
+
 	test('a submit whose file inputs hold no file stays a urlencoded form', () => {
 		page(
 			'<form data-bails-on-submit="/p?e=form.submit">' +
@@ -280,6 +297,26 @@ describe('events fired by scripts', () => {
 			['action', 'greet'],
 			['key', '42']
 		]);
+	});
+
+	test("an answer's state keeps the links and forms that work without the client at the page's version (#131)", async () => {
+		page(
+			'<a id="more" href="/c?q=a&amp;s=7f3a.3&amp;e=more.click~k3Y-_" data-bails-on-click="/c?q=a&amp;e=more.click">+</a>' +
+				'<a id="plain" href="/c?s=7f3a.3" data-bails-on-click="/c?e=plain.click">x</a>' +
+				'<a id="other" href="/other?s=7f3a.3&amp;e=x.click~k">y</a>' +
+				'<form data-bails-on-submit="/c?e=form.submit"><input type="hidden" name="bails-state" value="7f3a.3">' +
+				'<input name="s" value="7f3a.3"></form>'
+		);
+
+		click('#more');
+		server.requests[0].answer(json({ v: 1, state: '7f3a 4+5' }));
+		await settle();
+
+		expect(document.getElementById('more')!.getAttribute('href')).toBe('/c?q=a&s=7f3a%204%2B5&e=more.click~k3Y-_');
+		expect(document.getElementById('plain')!.getAttribute('href')).toBe('/c?s=7f3a.3');
+		expect(document.getElementById('other')!.getAttribute('href')).toBe('/other?s=7f3a.3&e=x.click~k');
+		expect(document.querySelector<HTMLInputElement>('input[name="bails-state"]')!.value).toBe('7f3a 4+5');
+		expect(document.querySelector<HTMLInputElement>('input[name="s"]')!.value).toBe('7f3a.3');
 	});
 
 	test('an event with no name of letters, digits and -, or a field of the client\'s own, is refused', () => {

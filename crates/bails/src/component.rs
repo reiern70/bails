@@ -296,6 +296,20 @@ pub trait EventUrls: Send + Sync {
     /// The URL that sends `event` (`click`, `submit`, `change`) to the component at `path`.
     fn event_url(&self, path: &ComponentPath, event: &str) -> String;
 
+    /// The URL a link follows to send `event` to the component at `path` without the JavaScript client (#131): in a
+    /// page, a `GET` of its URL with the version of its state and the event with the key that lets it go on that page
+    /// in this session, `/counter?s=7f3a.4&e=increment.click~<key>`. By default the [event URL](Self::event_url), which tests of
+    /// components can read.
+    fn link_url(&self, path: &ComponentPath, event: &str) -> String {
+        self.event_url(path, event)
+    }
+
+    /// The session's request token against cross-site requests, which a form writes into a hidden input for a post
+    /// without the JavaScript client (#131); `None` by default, outside a page, as in tests of components.
+    fn request_token(&self) -> Option<&str> {
+        None
+    }
+
     /// The URL of the resource `name` of the component at `path` (#27): in a page, its URL with the version of its
     /// state and `r=<path>.<name>`. By default `?r=<path>.<name>`, which tests of components can read.
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
@@ -623,6 +637,14 @@ impl<'r> RenderContext<'r> {
         self.urls.event_url(&self.path, event)
     }
 
+    /// The URL a link follows to send `event` to the component being rendered without the JavaScript client (#131),
+    /// for its `href`: a `GET` of the page's URL with the version of its state and the event with a key that lets it go
+    /// for this session alone. [`Link`](crate::Link) writes it; the client sends the event to the
+    /// [event URL](Self::event_url) instead.
+    pub fn link_url(&self, event: &str) -> String {
+        self.urls.link_url(&self.path, event)
+    }
+
     /// The URL of the resource `name` of the component being rendered (#27), which [`Component::on_resource`]
     /// answers, for the component to write into its markup: `data-rows-url`. It reads the version of the page's state
     /// that is being rendered.
@@ -644,6 +666,11 @@ impl<'r> RenderContext<'r> {
     /// in tests of components.
     pub fn state_token(&self) -> Option<&str> {
         self.urls.state_token()
+    }
+
+    /// The session's request token, which a form writes for a post without the client (#131); `None` outside a page.
+    pub(crate) fn request_token(&self) -> Option<&str> {
+        self.urls.request_token()
     }
 
     /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
