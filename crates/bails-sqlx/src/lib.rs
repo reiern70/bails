@@ -10,6 +10,9 @@
 //!   restart.
 //! - With PostgreSQL or MySQL it is shared: several servers behind one load balancer find the same states.
 //!
+//! On SQLite and PostgreSQL it also holds an application's own records, those of one table that a screen lists,
+//! searches, creates, edits and deletes, such as the CRUD panel of `bails-widgets` (#155): see the module `records`.
+//!
 //! ```
 //! # #[cfg(feature = "sqlite")]
 //! # async fn example() -> bails::Result<()> {
@@ -92,6 +95,8 @@
 //! when it is done. The times are the servers' clocks, so they are kept in step, as with NTP.
 
 mod dialect;
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub mod records;
 mod sql;
 
 use std::fmt;
@@ -672,7 +677,7 @@ impl Statements {
 }
 
 /// `name`, when it is a table's name the statements can hold as it is.
-fn checked(name: &str) -> &str {
+pub(crate) fn checked(name: &str) -> &str {
     let mut chars = name.chars();
     let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -695,7 +700,7 @@ fn check_length(session: &SessionId) -> bails::Result<()> {
 }
 
 /// `sql` with each `?` written as the dialect writes its parameters.
-fn numbered<D: Dialect>(sql: &str) -> String {
+pub(crate) fn numbered<D: Dialect>(sql: &str) -> String {
     let mut written = String::with_capacity(sql.len() + 8);
     let mut n = 0;
     for c in sql.chars() {

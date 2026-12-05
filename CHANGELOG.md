@@ -20,7 +20,8 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - `bails-macros`: `#[template]` and `lens!`.
 - `bails-axum`: mounts an application in Axum.
 - `bails-test`: the headless tester, and the test suite every state store passes.
-- `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB.
+- `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB, and an application's records in a
+  table of SQLite or PostgreSQL (#155).
 - `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
 - `bails-widgets`: the components of Advanced Widgets.
 

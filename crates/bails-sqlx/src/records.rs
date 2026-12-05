@@ -1,0 +1,685 @@
+//! Records in one table of a SQL database (#155): [`SqlRecords`], the [`Records`] of a screen that lists, searches,
+//! creates, edits and deletes them, such as the CRUD panel of `bails-widgets`, on SQLite or PostgreSQL.
+//!
+//! The application describes its table once, in a [`Table`]: its name, its key and version columns, the columns an
+//! insert and an update write, those a search looks in, and the columns each sort key orders by. Every name is a
+//! `&'static str` of the application's code, checked to be letters, digits and underscores: no name ever comes from a
+//! request. Every value is bound as a parameter, the search's text, the key, the version, the page's limit and offset
+//! and the scope's value among them, so no statement is built from what a user typed.
+//!
+//! The record type reads itself from a row with `sqlx`'s [`FromRow`], and gives the values of the columns it writes
+//! with [`TableRecord::bind`], in the order the [`Table`] names them.
+//!
+//! ```
+//! # #[cfg(feature = "sqlite")]
+//! # mod example {
+//! use bails::Keyed;
+//! use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
+//! use bails_sqlx::sqlx::sqlite::SqlitePool;
+//! use bails_sqlx::sqlx::{FromRow, Row, Sqlite, sqlite::SqliteRow};
+//!
+//! /// A note: `CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL,
+//! /// text TEXT NOT NULL)`.
+//! #[derive(Clone, Default)]
+//! struct Note {
+//!     id: i64,
+//!     text: String,
+//! }
+//!
+//! impl Keyed for Note {
+//!     type Key = i64;
+//!
+//!     fn key(&self) -> i64 {
+//!         self.id
+//!     }
+//! }
+//!
+//! impl FromRow<'_, SqliteRow> for Note {
+//!     fn from_row(row: &SqliteRow) -> Result<Self, bails_sqlx::sqlx::Error> {
+//!         Ok(Self { id: row.try_get("id")?, text: row.try_get("text")? })
+//!     }
+//! }
+//!
+//! impl TableRecord<Sqlite> for Note {
+//!     fn bind<'q>(&'q self, values: &mut Values<'q, Sqlite>) {
+//!         values.add(self.text.as_str());
+//!     }
+//! }
+//!
+//! /// The user of a request, which the application puts into its extensions.
+//! #[derive(Clone, Copy)]
+//! struct User(i64);
+//!
+//! fn notes(pool: SqlitePool) -> SqlRecords<bails_sqlx::Sqlite, Note> {
+//!     let table = Table::new("note").columns(["text"]).searched(["text"]).sort("text", "text");
+//!     SqlRecords::new(pool, table).scope("owner", |cx| {
+//!         cx.extension::<User>()
+//!             .map(|user| user.0)
+//!             .ok_or_else(|| bails::Error::new(bails::ErrorKind::Forbidden, "nobody is logged in"))
+//!     })
+//! }
+//! # }
+//! ```
+//!
+//! # Statements
+//!
+//! On a table `note` whose key is `id`, version `version`, written column `text`, searched column `text`, and scope
+//! `owner`, as on SQLite (PostgreSQL numbers its parameters, `$1`, and searches with `ILIKE`):
+//!
+//! ```sql
+//! SELECT COUNT(*) FROM note WHERE owner = ? AND (CAST(text AS TEXT) LIKE ? ESCAPE '\')
+//! SELECT * FROM note WHERE owner = ? AND (CAST(text AS TEXT) LIKE ? ESCAPE '\') ORDER BY text DESC, id ASC LIMIT ? OFFSET ?
+//! SELECT * FROM note WHERE id = ? AND owner = ?
+//! INSERT INTO note (text, version, owner) VALUES (?, 1, ?) RETURNING id
+//! UPDATE note SET text = ?, version = version + 1 WHERE id = ? AND owner = ? AND version = ?
+//! DELETE FROM note WHERE id = ? AND owner = ? AND version = ?
+//! ```
+//!
+//! An update or a delete that changed no row reads the record's version again, in the scope: there is none, the record
+//! is [`Written::Gone`]; there is one, it is [`Written::Changed`]. The search keeps the records any of whose searched
+//! columns hold the text the user typed, trimmed, whatever its case (on SQLite, the case of ASCII letters), its `%`,
+//! `_` and `\` taken as they are; an empty text keeps them all. A sort by a key the [`Table`] does not name keeps
+//! the order of the keys; ties of a sort are in the order of the keys too, so the pages do not overlap.
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use bails::data::{DataProvider, Query, Records, SortOrder, Versioned, Written};
+use bails::{BoxFuture, Error, ErrorKind, Keyed, PageContext, Result};
+use sqlx::error::BoxDynError;
+use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
+
+use crate::{Dialect, checked, numbered};
+
+/// What sets one SQL database apart from another for [`SqlRecords`], beyond its [`Dialect`]: how a search finds a text.
+pub trait RecordsDialect: Dialect {
+    /// The condition that the text of `column` holds the pattern bound at `parameter`, whatever its case, with `\`
+    /// escaping `%`, `_` and itself.
+    fn holds(column: &str, parameter: &str) -> String;
+}
+
+#[cfg(feature = "sqlite")]
+impl RecordsDialect for crate::Sqlite {
+    /// SQLite's `LIKE` ignores the case of ASCII letters.
+    fn holds(column: &str, parameter: &str) -> String {
+        format!("CAST({column} AS TEXT) LIKE {parameter} ESCAPE '\\'")
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl RecordsDialect for crate::Postgres {
+    fn holds(column: &str, parameter: &str) -> String {
+        format!("CAST({column} AS TEXT) ILIKE {parameter} ESCAPE '\\'")
+    }
+}
+
+/// The table of [`SqlRecords`]: its name and its columns, each a name of the application's code, checked to be
+/// letters, digits and underscores, starting with a letter or an underscore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Table {
+    name: &'static str,
+    key: &'static str,
+    version: &'static str,
+    columns: Vec<&'static str>,
+    searched: Vec<&'static str>,
+    sorts: Vec<(&'static str, &'static str)>,
+}
+
+impl Table {
+    /// The table `name`, whose key is the column `id`, a number its database gives each new row, and whose version
+    /// is the column `version`, a `BIGINT`; no columns written, none searched, no sort.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the
+    /// code. So do the other methods, for the names they take.
+    pub fn new(name: &'static str) -> Self {
+        Self {
+            name: checked(name),
+            key: "id",
+            version: "version",
+            columns: Vec::new(),
+            searched: Vec::new(),
+            sorts: Vec::new(),
+        }
+    }
+
+    /// The same table, with its key in the column `column`, whose value its database gives each new row, as an
+    /// `INTEGER PRIMARY KEY` of SQLite or an identity column of PostgreSQL.
+    pub fn key(mut self, column: &'static str) -> Self {
+        self.key = checked(column);
+        self
+    }
+
+    /// The same table, with the version of its rows in the column `column`, a `BIGINT`.
+    pub fn version(mut self, column: &'static str) -> Self {
+        self.version = checked(column);
+        self
+    }
+
+    /// The same table, whose inserts and updates write `columns`, in this order, with the values
+    /// [`TableRecord::bind`] gives: neither the key, nor the version, nor the scope's column.
+    pub fn columns(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.columns = columns.into_iter().map(checked).collect();
+        self
+    }
+
+    /// The same table, whose search looks for the text in `columns`.
+    pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.searched = columns.into_iter().map(checked).collect();
+        self
+    }
+
+    /// The same table, sorted by `column` for the sort key `key`, as a sortable column of a table names it. In place
+    /// of a column the key had.
+    pub fn sort(mut self, key: &'static str, column: &'static str) -> Self {
+        let column = checked(column);
+        self.sorts.retain(|(other, _)| *other != key);
+        self.sorts.push((key, column));
+        self
+    }
+
+    /// The column the sort key `key` orders by, if the table names one.
+    fn sorted_by(&self, key: &str) -> Option<&'static str> {
+        self.sorts
+            .iter()
+            .find(|(other, _)| *other == key)
+            .map(|(_, column)| *column)
+    }
+}
+
+/// The values bound to a statement's parameters, in their order: [`TableRecord::bind`] adds those of the columns it
+/// writes.
+pub struct Values<'q, DB: Database> {
+    arguments: DB::Arguments<'q>,
+    error: Option<BoxDynError>,
+}
+
+impl<'q, DB: Database> Values<'q, DB> {
+    fn new() -> Self {
+        Self {
+            arguments: DB::Arguments::default(),
+            error: None,
+        }
+    }
+
+    /// Binds `value` to the next parameter.
+    pub fn add<T>(&mut self, value: T) -> &mut Self
+    where
+        T: Encode<'q, DB> + Type<DB> + 'q,
+    {
+        if self.error.is_none()
+            && let Err(error) = self.arguments.add(value)
+        {
+            self.error = Some(error);
+        }
+        self
+    }
+
+    /// The values, or the error of the first that could not be bound.
+    fn into_arguments(self) -> Result<DB::Arguments<'q>> {
+        match self.error {
+            None => Ok(self.arguments),
+            Some(error) => Err(Error::internal("a value could not be bound to a statement", error)),
+        }
+    }
+}
+
+impl<DB: Database> fmt::Debug for Values<'_, DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Values").finish_non_exhaustive()
+    }
+}
+
+/// A record of [`SqlRecords`] on the database `DB`: it reads itself from a row, all its table's columns, with
+/// [`FromRow`], and gives the values of the columns its [`Table`] writes.
+pub trait TableRecord<DB: Database>: Keyed + for<'r> FromRow<'r, DB::Row> + Send + Sync {
+    /// Adds the values of the columns the [`Table`] writes ([`Table::columns`]), in their order, to `values`.
+    fn bind<'q>(&'q self, values: &mut Values<'q, DB>);
+}
+
+/// What [`SqlRecords`] ask of a `sqlx` database: run a statement with its values, and read its rows' numbers and keys.
+/// SQLite and PostgreSQL are such databases.
+pub trait RecordsSql: Database {
+    #[doc(hidden)]
+    fn fetch_all<'a>(
+        pool: &'a Pool<Self>,
+        sql: String,
+        arguments: Self::Arguments<'a>,
+    ) -> BoxFuture<'a, sqlx::Result<Vec<Self::Row>>>;
+
+    #[doc(hidden)]
+    fn fetch_optional<'a>(
+        pool: &'a Pool<Self>,
+        sql: String,
+        arguments: Self::Arguments<'a>,
+    ) -> BoxFuture<'a, sqlx::Result<Option<Self::Row>>>;
+
+    #[doc(hidden)]
+    fn execute<'a>(
+        pool: &'a Pool<Self>,
+        sql: String,
+        arguments: Self::Arguments<'a>,
+    ) -> BoxFuture<'a, sqlx::Result<u64>>;
+
+    #[doc(hidden)]
+    fn number(row: &Self::Row, column: &str) -> sqlx::Result<i64>;
+
+    #[doc(hidden)]
+    fn first_number(row: &Self::Row) -> sqlx::Result<i64>;
+
+    #[doc(hidden)]
+    fn key<K>(row: &Self::Row, column: &str) -> sqlx::Result<K>
+    where
+        K: for<'r> Decode<'r, Self> + Type<Self>;
+}
+
+/// Implements [`RecordsSql`] for a database whose arguments shorten to the statement's borrow, as SQLite's and
+/// PostgreSQL's do, so a statement written for one call runs with values borrowed for longer.
+macro_rules! records_sql {
+    ($database:ty) => {
+        impl RecordsSql for $database {
+            fn fetch_all<'a>(
+                pool: &'a Pool<Self>,
+                sql: String,
+                arguments: Self::Arguments<'a>,
+            ) -> BoxFuture<'a, sqlx::Result<Vec<Self::Row>>> {
+                Box::pin(async move { sqlx::query_with(&sql, arguments).fetch_all(pool).await })
+            }
+
+            fn fetch_optional<'a>(
+                pool: &'a Pool<Self>,
+                sql: String,
+                arguments: Self::Arguments<'a>,
+            ) -> BoxFuture<'a, sqlx::Result<Option<Self::Row>>> {
+                Box::pin(async move { sqlx::query_with(&sql, arguments).fetch_optional(pool).await })
+            }
+
+            fn execute<'a>(
+                pool: &'a Pool<Self>,
+                sql: String,
+                arguments: Self::Arguments<'a>,
+            ) -> BoxFuture<'a, sqlx::Result<u64>> {
+                Box::pin(async move {
+                    let done = sqlx::query_with(&sql, arguments).execute(pool).await?;
+                    Ok(crate::sql::RowsAffected::rows_affected(&done))
+                })
+            }
+
+            fn number(row: &Self::Row, column: &str) -> sqlx::Result<i64> {
+                row.try_get(column)
+            }
+
+            fn first_number(row: &Self::Row) -> sqlx::Result<i64> {
+                row.try_get(0)
+            }
+
+            fn key<K>(row: &Self::Row, column: &str) -> sqlx::Result<K>
+            where
+                K: for<'r> Decode<'r, Self> + Type<Self>,
+            {
+                row.try_get(column)
+            }
+        }
+    };
+}
+
+#[cfg(feature = "sqlite")]
+records_sql!(sqlx::Sqlite);
+
+#[cfg(feature = "postgres")]
+records_sql!(sqlx::Postgres);
+
+/// Binds the scope's value for a request.
+type ScopeValue<DB> = dyn for<'q> Fn(&PageContext<'_>, &mut Values<'q, DB>) -> Result<()> + Send + Sync;
+
+/// The scope of [`SqlRecords`]: a column, and its value for a request.
+struct Scope<DB: Database> {
+    column: &'static str,
+    value: Box<ScopeValue<DB>>,
+}
+
+/// [`Records`] in one table of a SQL database, on SQLite or PostgreSQL: see the [module](self).
+///
+/// It is cheap to clone: the clones share the pool.
+pub struct SqlRecords<D: Dialect, R> {
+    pool: Pool<D::Database>,
+    table: Arc<Table>,
+    scope: Option<Arc<Scope<D::Database>>>,
+    record: PhantomData<fn() -> R>,
+}
+
+impl<D: Dialect, R> Clone for SqlRecords<D, R> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            table: self.table.clone(),
+            scope: self.scope.clone(),
+            record: PhantomData,
+        }
+    }
+}
+
+impl<D: Dialect, R> fmt::Debug for SqlRecords<D, R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SqlRecords")
+            .field("table", &self.table)
+            .field("scope", &self.scope.as_ref().map(|scope| scope.column))
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: Dialect, R> SqlRecords<D, R> {
+    /// The records of `table` in the database of `pool`, which every user sees, until a [`scope`](Self::scope).
+    pub fn new(pool: Pool<D::Database>, table: Table) -> Self {
+        Self {
+            pool,
+            table: Arc::new(table),
+            scope: None,
+            record: PhantomData,
+        }
+    }
+
+    /// The same records, kept to those whose column `column` holds the value `value` gives for the request, such as
+    /// the id of the tenant or of the user it is made for: every statement binds it, and an insert writes it. An error
+    /// of `value` is the method's, as `Forbidden` when nobody is logged in.
+    ///
+    /// # Panics
+    ///
+    /// When `column` is not letters, digits and underscores, starting with a letter or an underscore, or is the key,
+    /// the version or a column the records write: a mistake of the code.
+    pub fn scope<V>(
+        mut self,
+        column: &'static str,
+        value: impl Fn(&PageContext<'_>) -> Result<V> + Send + Sync + 'static,
+    ) -> Self
+    where
+        V: for<'q> Encode<'q, D::Database> + Type<D::Database> + Send + 'static,
+    {
+        let column = checked(column);
+        let table = &self.table;
+        assert!(
+            column != table.key && column != table.version && !table.columns.contains(&column),
+            "the scope's column `{column}` is the key, the version or a column the records write"
+        );
+        self.scope = Some(Arc::new(Scope {
+            column,
+            value: Box::new(move |cx, values| {
+                values.add(value(cx)?);
+                Ok(())
+            }),
+        }));
+        self
+    }
+}
+
+impl<D, R> SqlRecords<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: Keyed,
+{
+    /// The conditions of the scope, if there is one, and of `key`, with their values bound into `values`.
+    fn conditions<'q>(
+        &self,
+        key: Option<&'q R::Key>,
+        cx: &PageContext<'_>,
+        values: &mut Values<'q, D::Database>,
+    ) -> Result<Vec<String>>
+    where
+        R::Key: Encode<'q, D::Database> + Type<D::Database>,
+    {
+        let mut conditions = Vec::new();
+        if let Some(key) = key {
+            conditions.push(format!("{} = ?", self.table.key));
+            values.add(key);
+        }
+        if let Some(scope) = &self.scope {
+            conditions.push(format!("{} = ?", scope.column));
+            (scope.value)(cx, values)?;
+        }
+        Ok(conditions)
+    }
+
+    /// The condition of the search for `text`, if it searches, with its values bound into `values`.
+    fn search(&self, text: &str, values: &mut Values<'_, D::Database>) -> Option<String>
+    where
+        String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    {
+        let text = text.trim();
+        if text.is_empty() || self.table.searched.is_empty() {
+            return None;
+        }
+        let mut pattern = String::with_capacity(text.len() + 2);
+        pattern.push('%');
+        for c in text.chars() {
+            if matches!(c, '%' | '_' | '\\') {
+                pattern.push('\\');
+            }
+            pattern.push(c);
+        }
+        pattern.push('%');
+        let held: Vec<String> = self
+            .table
+            .searched
+            .iter()
+            .map(|column| {
+                values.add(pattern.clone());
+                D::holds(column, "?")
+            })
+            .collect();
+        Some(format!("({})", held.join(" OR ")))
+    }
+
+    /// The version of the record whose key is `key`, in the scope, if there is one.
+    async fn version_of(&self, key: &R::Key, cx: &PageContext<'_>) -> Result<Option<i64>>
+    where
+        R::Key: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    {
+        let mut values = Values::new();
+        let conditions = self.conditions(Some(key), cx, &mut values)?;
+        let sql = numbered::<D>(&format!(
+            "SELECT {} FROM {} WHERE {}",
+            self.table.version,
+            self.table.name,
+            conditions.join(" AND ")
+        ));
+        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        row.map(|row| D::Database::first_number(&row).map_err(failed))
+            .transpose()
+    }
+
+    /// What came of an update or a delete of the record whose key is `key` that changed `changed` rows.
+    async fn written(&self, changed: u64, key: &R::Key, cx: &PageContext<'_>) -> Result<Written>
+    where
+        R::Key: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    {
+        if changed > 0 {
+            return Ok(Written::Done);
+        }
+        Ok(match self.version_of(key, cx).await? {
+            Some(_) => Written::Changed,
+            None => Written::Gone,
+        })
+    }
+}
+
+fn failed(error: sqlx::Error) -> Error {
+    Error::internal("the database refused a statement of the records", error)
+}
+
+/// `conditions` as a `WHERE` clause, or nothing.
+fn where_clause(conditions: &[String]) -> String {
+    if conditions.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", conditions.join(" AND "))
+    }
+}
+
+/// A count, a limit or an offset as a `BIGINT`.
+fn bigint(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+impl<D, R> DataProvider for SqlRecords<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: TableRecord<D::Database> + 'static,
+    R::Key: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    type Row = R;
+    type Filter = String;
+
+    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+        let mut values = Values::new();
+        let mut conditions = self.conditions(None, cx, &mut values)?;
+        conditions.extend(self.search(filter, &mut values));
+        let sql = numbered::<D>(&format!(
+            "SELECT COUNT(*) FROM {}{}",
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        let count = match row {
+            Some(row) => D::Database::first_number(&row).map_err(failed)?,
+            None => 0,
+        };
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<R>> {
+        let mut values = Values::new();
+        let mut conditions = self.conditions(None, cx, &mut values)?;
+        conditions.extend(self.search(query.filter, &mut values));
+        let key = self.table.key;
+        let order = match query
+            .sort
+            .and_then(|sort| Some((self.table.sorted_by(&sort.key)?, sort.order)))
+        {
+            Some((column, SortOrder::Ascending)) => format!("{column} ASC, {key} ASC"),
+            Some((column, SortOrder::Descending)) => format!("{column} DESC, {key} ASC"),
+            None => format!("{key} ASC"),
+        };
+        values.add(bigint(query.count)).add(bigint(query.first));
+        let sql = numbered::<D>(&format!(
+            "SELECT * FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        rows.iter().map(|row| R::from_row(row).map_err(failed)).collect()
+    }
+
+    async fn row(&self, key: &R::Key, cx: &PageContext<'_>) -> Result<Option<R>> {
+        Ok(Records::get(self, key, cx).await?.map(|versioned| versioned.record))
+    }
+}
+
+impl<D, R> Records for SqlRecords<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: TableRecord<D::Database> + 'static,
+    R::Key: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    async fn get(&self, key: &R::Key, cx: &PageContext<'_>) -> Result<Option<Versioned<R>>> {
+        let mut values = Values::new();
+        let conditions = self.conditions(Some(key), cx, &mut values)?;
+        let sql = numbered::<D>(&format!(
+            "SELECT * FROM {}{}",
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let version = D::Database::number(&row, self.table.version).map_err(failed)?;
+        Ok(Some(Versioned {
+            record: R::from_row(&row).map_err(failed)?,
+            version: u64::try_from(version)
+                .map_err(|_| Error::new(ErrorKind::Internal, format!("a record's version is {version}")))?,
+        }))
+    }
+
+    async fn insert(&self, record: &R, cx: &PageContext<'_>) -> Result<R::Key> {
+        let table = &*self.table;
+        let mut values = Values::new();
+        record.bind(&mut values);
+        let mut columns = table.columns.clone();
+        let mut written: Vec<&str> = vec!["?"; columns.len()];
+        columns.push(table.version);
+        written.push("1");
+        if let Some(scope) = &self.scope {
+            columns.push(scope.column);
+            written.push("?");
+            (scope.value)(cx, &mut values)?;
+        }
+        let sql = numbered::<D>(&format!(
+            "INSERT INTO {} ({}) VALUES ({}) RETURNING {}",
+            table.name,
+            columns.join(", "),
+            written.join(", "),
+            table.key
+        ));
+        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
+        D::Database::key(&row, table.key).map_err(failed)
+    }
+
+    async fn update(&self, key: &R::Key, version: u64, record: &R, cx: &PageContext<'_>) -> Result<Written> {
+        let Ok(at) = i64::try_from(version) else {
+            return self.written(0, key, cx).await;
+        };
+        let table = &*self.table;
+        let mut values = Values::new();
+        record.bind(&mut values);
+        let mut set: Vec<String> = table.columns.iter().map(|column| format!("{column} = ?")).collect();
+        set.push(format!("{0} = {0} + 1", table.version));
+        let mut conditions = self.conditions(Some(key), cx, &mut values)?;
+        conditions.push(format!("{} = ?", table.version));
+        values.add(at);
+        let sql = numbered::<D>(&format!(
+            "UPDATE {} SET {}{}",
+            table.name,
+            set.join(", "),
+            where_clause(&conditions)
+        ));
+        let changed = D::Database::execute(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        self.written(changed, key, cx).await
+    }
+
+    async fn delete(&self, key: &R::Key, version: u64, cx: &PageContext<'_>) -> Result<Written> {
+        let Ok(at) = i64::try_from(version) else {
+            return self.written(0, key, cx).await;
+        };
+        let mut values = Values::new();
+        let mut conditions = self.conditions(Some(key), cx, &mut values)?;
+        conditions.push(format!("{} = ?", self.table.version));
+        values.add(at);
+        let sql = numbered::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
+        let changed = D::Database::execute(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        self.written(changed, key, cx).await
+    }
+}
