@@ -182,13 +182,15 @@ data: {"v":1,"fire":[{"topic":"people"}]}
 ```
 
 While nothing is pushed, the server sends a comment now and then, `:` and an empty line, a heartbeat that keeps
-proxies from closing the connection. Other answers: `400` without tokens, or with tokens that are malformed or name more
-than one page; `403` from another site, or with tokens of another session; `405` for another method; `503` when the
+proxies from closing the connection. Other answers: `400` without tokens or with more than 64, or with tokens that are
+malformed or name more than one page; `403` from another site, or with tokens of another session; `405` for another method; `503` when the
 server holds as many connections as it may, so the page tries later.
 
 The page connects again when its elements change its tokens, with `last`, and closes the connection when it goes
-(`pagehide`). When the connection breaks, or is refused, it connects again after a while that grows with each failure,
-up to half a minute, sending `last`.
+(`pagehide`), or its client stops; it connects again, with `last`, when the browser shows it again from its cache. When
+the connection breaks, or is refused, it connects again, with `last`, after a while that doubles with each failure, from
+a second up to half a minute, each time between half the while and all of it, so that pages that lost their server
+together do not come back together.
 
 A server keeps a session's connections to a limit: a new one past it ends the oldest with `end`. It ends them all with
 `end` when the session ends, at a logout, or when the store no longer keeps a session it kept when the page rendered
@@ -211,7 +213,7 @@ but `v` may be missing:
 
 The page applies a push in order with the answers to its requests, once the request on its way, and those that wait
 before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `updates`, `focus`
-and `calls`; then `messages`; then `fire`. A push shows no veil, and one that cannot be applied is logged and dropped.
+and `calls`; then `messages`; then `fire`. A push shows no veil, nor do the events of the topics it fires, and one that cannot be applied is logged and dropped.
 A push of another `v` ends the connection.
 
 A push to a topic goes to every page of every session subscribed to it, the same push to all: its updates and calls are

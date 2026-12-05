@@ -163,6 +163,7 @@ use tower_service::Service;
 pub use http::StatusCode;
 
 mod markup;
+mod push;
 pub mod stores;
 
 /// The host the tester's requests are sent to: their `Host` header.
@@ -189,6 +190,12 @@ pub struct Tester {
     current: Option<Answer>,
     /// The Ajax answer of the last step, when it sent an event by Ajax and the answer was one.
     ajax: Option<AjaxResponse>,
+    /// The current page's connection, through which the server pushes to it (#13).
+    push: Option<push::Connection>,
+    /// The id of the last push the current page got, which it tells the server when it connects again.
+    push_last: Option<String>,
+    /// The last push received.
+    pushed: Option<bails::push::Push>,
 }
 
 /// Puts a value into a request's extensions.
@@ -236,6 +243,9 @@ impl Tester {
             javascript: true,
             current: None,
             ajax: None,
+            push: None,
+            push_last: None,
+            pushed: None,
         }
     }
 
@@ -1025,6 +1035,9 @@ impl Tester {
 
     /// Sends a request and follows its redirects; where it arrives becomes the current page.
     async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<Posted>) {
+        // The page goes, and its connection with it (#13).
+        self.push = None;
+        self.push_last = None;
         for _ in 0..=MAX_REDIRECTS {
             let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
             let answer = Answer {

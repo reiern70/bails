@@ -52,10 +52,24 @@
 //! ```
 //!
 //! [`Router::nest`] and [`Router::nest_service`] strip the prefix from the path before the service sees it, so they
-//! do not suit a Bails application.
+//! do not suit a Bails application. Mounted with `route_service`, the application gets no [timer](bails::push::Timer)
+//! for the heartbeats of its pages' connections (#13): mount [`with_timer`]`(app)` rather than `app`.
+//!
+//! # Server push
+//!
+//! The connections through which pages get what the server pushes (#13) stay open: Axum serves them as it serves any
+//! streamed body. [`bails`](RouterExt::bails) gives the application Tokio's timer, which sends their heartbeats and
+//! checks their sessions now and then. Middleware that gathers a response's whole body before it sends it holds their
+//! events back; `tower_http`'s compression leaves `text/event-stream` alone.
+
+use std::convert::Infallible;
+use std::task::{Context, Poll};
 
 use axum::Router;
-use bails::App;
+use axum::extract::Request;
+use bails::push::Timer;
+use bails::{App, Body};
+use tower_service::Service;
 
 /// Mounts a Bails application in a router.
 pub trait RouterExt {
@@ -66,6 +80,37 @@ pub trait RouterExt {
 
 impl<S: Clone + Send + Sync + 'static> RouterExt for Router<S> {
     fn bails(self, app: App) -> Self {
-        self.fallback_service(app)
+        self.fallback_service(with_timer(app))
+    }
+}
+
+/// `app`, with Tokio's [timer](Timer) in the extensions of each request it gets, for the heartbeats of its pages'
+/// connections (#13): for mounting it with [`Router::route_service`]. [`bails`](RouterExt::bails) does this itself.
+pub fn with_timer(app: App) -> WithTimer {
+    WithTimer {
+        app,
+        timer: Timer::new(|duration| Box::pin(tokio::time::sleep(duration))),
+    }
+}
+
+/// A Bails application that gives Tokio's timer to each request it gets: made by [`with_timer`].
+#[derive(Clone, Debug)]
+pub struct WithTimer {
+    app: App,
+    timer: Timer,
+}
+
+impl Service<Request> for WithTimer {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = <App as Service<Request>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        <App as Service<Request>>::poll_ready(&mut self.app, cx)
+    }
+
+    fn call(&mut self, mut request: Request) -> Self::Future {
+        request.extensions_mut().insert(self.timer.clone());
+        self.app.call(request)
     }
 }

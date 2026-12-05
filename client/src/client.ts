@@ -8,16 +8,23 @@ import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
 	CALLS_META,
+	DATA_FIELD,
 	EVENT_ATTRIBUTE_PREFIX,
 	HEAD_ATTRIBUTE,
 	PROTOCOL_VERSION,
+	PUSH_ATTRIBUTE,
+	PUSH_EVENT,
 	STATE_FIELD,
 	TOKEN_FIELD,
+	TOPIC_FIELD,
 	type Answer,
 	type Call,
+	type Fire,
 	type HeadItem,
+	type Push,
 	type Update
 } from './protocol.ts';
+import { PushConnection, type OpenEvents } from './push.ts';
 import { Busy } from './veil.ts';
 
 /** The events the client listens for; an element names one with `data-bails-on-<event>`. */
@@ -41,6 +48,8 @@ export interface Environment {
 	assign(url: string): void;
 	/** Loads the page again. */
 	reload(): void;
+	/** Opens the connection for what the server pushes (#13), as `new EventSource(url)`; without it, the page gets none. */
+	events?: OpenEvents;
 }
 
 /**
@@ -71,6 +80,15 @@ interface Request {
 	control: Element | null;
 	/** The fields, read when the event happened: a submit's files too (#66). */
 	fields: Array<[string, string | File]>;
+	/** Whether it shows no veil: the event of a topic a push fired (#13). */
+	quiet?: boolean;
+}
+
+/** A push to apply, in order with the answers (#13). */
+interface Pushed {
+	push: Push;
+	/** The count of the user's changes when it came. */
+	since: number;
 }
 
 /** Where the focus was before an answer was applied. */
@@ -96,8 +114,8 @@ export class Client {
 	readonly #environment: Environment;
 	readonly #document: Document;
 	readonly #busy: Busy;
-	#queue: Request[] = [];
-	#current: Request | null = null;
+	#queue: Array<Request | Pushed> = [];
+	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
 	#controller: AbortController | null = null;
 	/** Whether the page is going away, after a redirect or a reload. */
@@ -107,11 +125,15 @@ export class Client {
 	/** When each form control was last changed by the user, by the count of changes. */
 	readonly #edits = new WeakMap<Element, number>();
 	#editCount = 0;
+	/** The connection for what the server pushes (#13). */
+	readonly #push: PushConnection | null;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
+		const events = environment.events;
+		this.#push = events ? new PushConnection(events, (push) => this.#pushed(push)) : null;
 	}
 
 	/**
@@ -131,20 +153,26 @@ export class Client {
 			if (event.persisted) {
 				this.#leaving = false;
 				this.#busy.stop();
+				this.#subscribe();
 			}
 		};
+		// The connection closes when the page goes, and opens again if the browser shows it again from its cache.
+		const hidden = (): void => this.#push?.close();
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
 		window.addEventListener('pageshow', shown);
-		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them.
+		window.addEventListener('pagehide', hidden);
+		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
+		// the page connects for its pushes.
 		let loaded = false;
 		const load = (): void => {
 			if (!loaded) {
 				loaded = true;
 				this.#pageCalls();
+				this.#subscribe();
 			}
 		};
 		if (this.#document.readyState === 'loading') {
@@ -161,6 +189,7 @@ export class Client {
 			}
 			this.#document.removeEventListener('DOMContentLoaded', load);
 			window.removeEventListener('pageshow', shown);
+			window.removeEventListener('pagehide', hidden);
 			this.#halt();
 		};
 	}
@@ -260,14 +289,15 @@ export class Client {
 
 	#enqueue(request: Request): void {
 		if (request.event === 'submit' && request.form) {
-			const same = (other: Request | null): boolean => other?.event === 'submit' && other.form === request.form;
+			const same = (other: Request | Pushed | null): boolean =>
+				isRequest(other) && other.event === 'submit' && other.form === request.form;
 			if (same(this.#current) || this.#queue.some(same)) {
 				return;
 			}
 		}
 		const last = this.#queue[this.#queue.length - 1];
 		if (
-			last &&
+			isRequest(last) &&
 			(request.event === 'input' || request.event === 'change') &&
 			last.event === request.event &&
 			last.source === request.source &&
@@ -276,8 +306,16 @@ export class Client {
 			this.#queue[this.#queue.length - 1] = request;
 			return;
 		}
+		if (request.quiet) {
+			// The event of a topic gives way to a newer one of the same element and topic, which goes last.
+			const topic = topicOf(request);
+			this.#queue = this.#queue.filter(
+				(other) => !(isRequest(other) && other.quiet && other.source === request.source && topicOf(other) === topic)
+			);
+		} else {
+			this.#busy.start();
+		}
 		this.#queue.push(request);
-		this.#busy.start();
 		this.#next();
 	}
 
@@ -286,13 +324,13 @@ export class Client {
 		if (this.#current || this.#leaving || this.#stopped) {
 			return;
 		}
-		const request = this.#queue.shift();
-		if (!request) {
+		const item = this.#queue.shift();
+		if (!item) {
 			this.#busy.stop();
 			return;
 		}
-		this.#current = request;
-		void this.#send(request);
+		this.#current = item;
+		void (isRequest(item) ? this.#send(item) : this.#applyPush(item));
 	}
 
 	async #send(request: Request): Promise<void> {
@@ -368,13 +406,88 @@ export class Client {
 		if (this.#current === request) {
 			this.#current = null;
 			this.#controller = null;
+			this.#subscribe();
 			this.#next();
 		}
+	}
+
+	/** A push came (#13): it waits for the answers before it, and shows no veil. */
+	#pushed(push: Push): void {
+		if (this.#leaving || this.#stopped) {
+			return;
+		}
+		this.#queue.push({ push, since: this.#editCount });
+		this.#next();
+	}
+
+	/**
+	 * Applies a push as an answer, then gives its messages to the page's scripts, then sends the event `push` of each
+	 * element subscribed with a handler to each topic it fires. One that cannot be applied is logged and dropped.
+	 */
+	async #applyPush(item: Pushed): Promise<void> {
+		const controller = new AbortController();
+		this.#controller = controller;
+		const push = item.push;
+		try {
+			await this.#apply({ ...push, state: undefined, url: undefined }, item.since, controller.signal);
+			if (this.#current === item && !this.#leaving) {
+				for (const message of list<unknown>(push.messages)) {
+					this.messages.notify(message);
+				}
+				for (const fire of list<Fire>(push.fire)) {
+					this.#fire(fire);
+				}
+			}
+		} catch (error) {
+			console.error('Bails: a push could not be applied', error);
+		}
+		if (this.#current === item) {
+			this.#current = null;
+			this.#controller = null;
+			this.#subscribe();
+			this.#next();
+		}
+	}
+
+	/** Sends the event `push` of each element subscribed to the topic `fire` names that has a handler. */
+	#fire(fire: Fire): void {
+		const topic = fire?.topic;
+		if (typeof topic !== 'string') {
+			return;
+		}
+		const fields: Array<[string, string]> = [[TOPIC_FIELD, topic]];
+		if (fire.data !== undefined && fire.data !== null) {
+			fields.push([DATA_FIELD, JSON.stringify(fire.data)]);
+		}
+		const attribute = EVENT_ATTRIBUTE_PREFIX + PUSH_EVENT;
+		for (const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)) {
+			const url = source.getAttribute(attribute);
+			if (url && tokensOf(source).some((token) => token.split('~')[0] === topic)) {
+				this.#enqueue({ url, source, event: PUSH_EVENT, form: null, control: null, fields: [...fields], quiet: true });
+			}
+		}
+	}
+
+	/** Opens the page's connection for its subscriptions, or opens it anew when they changed (#13). */
+	#subscribe(): void {
+		if (!this.#push || this.#stopped || this.#leaving) {
+			return;
+		}
+		const tokens: string[] = [];
+		for (const element of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}]`)) {
+			for (const token of tokensOf(element)) {
+				if (!tokens.includes(token)) {
+					tokens.push(token);
+				}
+			}
+		}
+		this.#push.update(tokens);
 	}
 
 	/** Stops the client: what waits is dropped, what is on its way aborted, and the page is no longer busy. */
 	#halt(): void {
 		this.#stopped = true;
+		this.#push?.close();
 		this.#queue = [];
 		this.#current = null;
 		const controller = this.#controller;
@@ -486,6 +599,7 @@ export class Client {
 
 	#leave(): void {
 		this.#leaving = true;
+		this.#push?.close();
 		this.#queue = [];
 		this.#busy.showVeil();
 	}
@@ -568,6 +682,20 @@ function fieldsOf(fields: Fields | undefined): Array<[string, string]> {
 		}
 	}
 	return sent;
+}
+
+function isRequest(item: Request | Pushed | null | undefined): item is Request {
+	return item !== null && item !== undefined && !('push' in item);
+}
+
+/** The topic of the event of a topic a push fired. */
+function topicOf(request: Request): string | undefined {
+	return request.fields.find(([name]) => name === TOPIC_FIELD)?.[1] as string | undefined;
+}
+
+/** The tokens of an element's subscriptions. */
+function tokensOf(element: Element): string[] {
+	return (element.getAttribute(PUSH_ATTRIBUTE) ?? '').split(/\s+/).filter((token) => token !== '');
 }
 
 function isElement(target: EventTarget | null): target is Element {

@@ -11,6 +11,9 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 bails.workspace = true
+http.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tower-service.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
@@ -19,6 +22,7 @@ http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 serde.workspace = true
+serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util", "time"] }
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["compression-gzip", "limit", "timeout", "trace"] }

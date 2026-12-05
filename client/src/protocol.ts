@@ -79,6 +79,9 @@ export const TOKEN_PARAM = 't';
 /** The query parameter of the push connection that holds the id of the last push the page got. */
 export const LAST_PARAM = 'last';
 
+/** The most tokens a push connection takes. */
+export const MAX_PUSH_TOKENS = 64;
+
 /** A topic a push fires, with its data. */
 export interface Fire {
 	topic: string;

@@ -80,8 +80,6 @@ pub(crate) fn push_token(
 
 /// A push token's topic, page instance and whether the store kept the session, when the token is one of the session of
 /// key `session`; `None` otherwise. The signatures are compared in constant time.
-// The connections of the pages' pushes read it (#13).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_push_token(
     secret: &[u8; 32],
     session: &SessionKey,

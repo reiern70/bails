@@ -95,6 +95,11 @@ impl Browser {
         }
     }
 
+    /// The `Cookie` header the browser sends: its session's.
+    pub fn cookie(&self) -> Option<&str> {
+        self.cookie.as_deref()
+    }
+
     pub async fn get(&mut self, url: &str) -> Answer {
         self.send(Request::get(url), Body::empty()).await
     }

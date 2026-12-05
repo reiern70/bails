@@ -307,8 +307,6 @@ impl Push {
     }
 
     /// A push that ends the page's connection, which the page does not open again.
-    // The connections of the pages' pushes end with it (#13).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn end() -> Self {
         Self {
             end: true,
