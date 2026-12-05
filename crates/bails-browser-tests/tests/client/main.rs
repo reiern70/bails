@@ -1,5 +1,6 @@
 //! The JavaScript client in a real browser (#16): the request queue, morphing that keeps the focus and what the user
-//! typed, the veil, the guard against double submits, expired state, the protocol's fixtures, and the examples.
+//! typed, the veil, the guard against double submits, expired state, the protocol's fixtures, the scripts and style
+//! sheets components bring (#60), and the examples.
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -8,6 +9,7 @@ mod board;
 mod examples;
 mod expired;
 mod fixtures;
+mod head;
 mod morph;
 mod queue;
 mod submit;

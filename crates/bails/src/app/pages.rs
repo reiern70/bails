@@ -19,8 +19,8 @@ use crate::form::{Feedback, FormPart};
 use crate::resource::STATE_HEADER;
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
-    HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result, StateKey,
-    StateToken, StoredState,
+    HeadItem, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
+    StateKey, StateToken, StoredState,
 };
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
@@ -424,16 +424,18 @@ fn render<P: DataPage>(
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
         .with_feedback(feedback);
-    root.render(Markup::empty(), page, &mut cx)?;
+    cx.render_root(root.as_ref(), page)?;
+    let head = cx.head().to_vec();
     let request_token = security::request_token(&app.secret, &exchange.session_id());
-    let html = with_meta(cx.finish(), token.as_str(), &request_token);
+    let html = with_meta(cx.finish(), token.as_str(), &request_token, &head);
     Ok(html_response(StatusCode::OK, html))
 }
 
-/// Puts the page's state token, the session's request token and the JavaScript client's `<script>` into the page's
-/// `<head>`: before `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The
-/// script is not deferred, so the page's scripts after it find `window.Bails`.
-fn with_meta(mut html: String, state: &str, request_token: &str) -> String {
+/// Puts the page's state token, the session's request token, the JavaScript client's `<script>` and the `head` items
+/// of its components (#60) into the page's `<head>`: before `</head>`; without one, after the doctype, where the
+/// browser puts them into the head it makes. The client's script is not deferred, so the page's scripts after it find
+/// `window.Bails`.
+fn with_meta(mut html: String, state: &str, request_token: &str, head: &[HeadItem]) -> String {
     let mut meta = HtmlWriter::new();
     for (name, content) in [(STATE_FIELD, state), (TOKEN_FIELD, request_token)] {
         meta.markup("<meta");
@@ -444,6 +446,9 @@ fn with_meta(mut html: String, state: &str, request_token: &str) -> String {
     meta.markup("<script");
     meta.attribute("src", client_url());
     meta.markup("></script>");
+    for item in head {
+        item.write(&mut meta);
+    }
     let lower = html.to_ascii_lowercase();
     let at = lower.find("</head>").unwrap_or_else(|| {
         let start = lower.len() - lower.trim_start().len();
@@ -521,7 +526,7 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k");
+        let html = with_meta(page.to_owned(), "1.2", "t&k", &[]);
 
         assert_eq!(
             html,
@@ -534,16 +539,33 @@ mod tests {
     }
 
     #[test]
+    fn the_head_items_follow_the_client() {
+        let head = [HeadItem::style("/a.css"), HeadItem::script("/a.js")];
+
+        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &head);
+
+        assert_eq!(
+            html,
+            format!(
+                "<html><head><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}\
+                 <link rel=\"stylesheet\" href=\"/a.css\" data-bails-head=\"/a.css\">\
+                 <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script></head></html>",
+                script()
+            )
+        );
+    }
+
+    #[test]
     fn without_a_head_the_tokens_and_the_client_go_after_the_doctype() {
         assert_eq!(
-            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t"),
+            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[]),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t"),
+            with_meta("<p>x</p>".to_owned(), "1", "t", &[]),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

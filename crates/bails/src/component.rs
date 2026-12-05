@@ -23,8 +23,8 @@ pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
 use crate::{
-    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Language, Mode,
-    Params, Resource, ResourceContext, Result, Texts,
+    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter,
+    Language, Mode, Params, Resource, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -303,8 +303,8 @@ pub trait EventUrls: Send + Sync {
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
-/// URLs of events and of mounted resources (#26), the texts in the request's language (#11), and the feedback of the
-/// event before: its messages and the input a form refused (#9).
+/// URLs of events and of mounted resources (#26), the texts in the request's language (#11), the feedback of the
+/// event before: its messages and the input a form refused (#9), and the [`Head`] its components ask for (#60).
 ///
 /// Later issues add what they need, each through a pull request of its own.
 pub struct RenderContext<'r> {
@@ -329,6 +329,8 @@ pub struct RenderContext<'r> {
     feedback: &'r Feedback,
     /// The depth of the form being rendered, whose fields are named after their paths from it (#9).
     form: Option<usize>,
+    /// The scripts and style sheets the components rendered asked for (#60).
+    head: Head<'r>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -369,12 +371,14 @@ impl<'r> RenderContext<'r> {
             first: None,
             feedback: Feedback::none(),
             form: None,
+            head: Head::new(),
         }
     }
 
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
     pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
         self.routes = Some(routes);
+        self.head.set_routes(routes);
         self
     }
 
@@ -397,19 +401,28 @@ impl<'r> RenderContext<'r> {
 
     /// Renders the child `id` alone, for an Ajax update (#10): as [`render_child`](Self::render_child) does, but a
     /// hidden child renders its placeholder even when it does not ask for one, since the page may show it. Gives the
-    /// HTML, and the `id` of the child's own element; `None` when the child writes no element of its own, as a
-    /// [`ListView`](crate::ListView), which writes only its rows.
+    /// HTML, the `id` of the child's own element, `None` when the child writes no element of its own, as a
+    /// [`ListView`](crate::ListView), which writes only its rows, and the head items the child and the components in
+    /// it asked for (#60).
     pub(crate) fn render_update<S>(
         mut self,
         id: &str,
         component: &dyn Component<S>,
         markup: &Markup,
         state: &S,
-    ) -> Result<(String, Option<String>)> {
+    ) -> Result<(String, Option<String>, Vec<HeadItem>)> {
         let depth = self.path.depth() + 1;
         self.render_child_with(id, component, markup, state, true)?;
         let own = self.first.take().filter(|(at, _)| *at == depth).map(|(_, id)| id);
-        Ok((self.finish(), own))
+        let head = std::mem::take(&mut self.head).into_items();
+        Ok((self.finish(), own, head))
+    }
+
+    /// Renders the page's `root` component: asks it for its head items (#60), as [`render_child`](Self::render_child)
+    /// asks each child, and renders it into the empty markup.
+    pub(crate) fn render_root<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
+        root.head(state, &mut self.head)?;
+        root.render(Markup::empty(), state, self)
     }
 
     /// Looks texts up in `texts`, in `language`, as the request layer (#6) does with the application's texts and the
@@ -483,6 +496,13 @@ impl<'r> RenderContext<'r> {
             .find(&self.language, &self.scope, &self.path, key, Some(args))
     }
 
+    /// The scripts and style sheets the components rendered so far asked for in their
+    /// [`head`](Component::head) (#60), each URL once, in the order first asked: what the page writes into its
+    /// `<head>`, or an Ajax answer brings.
+    pub fn head(&self) -> &[HeadItem] {
+        self.head.items()
+    }
+
     /// The path of the component being rendered.
     pub fn path(&self) -> &ComponentPath {
         &self.path
@@ -542,7 +562,8 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Renders the child `id` into its `markup`: goes down to its path, renders it if it is visible (or a placeholder,
-    /// when it asks for one), and comes back up.
+    /// when it asks for one), and comes back up. A visible child is asked for its [`head`](Component::head) items
+    /// first (#60).
     ///
     /// A child rendered into the markup of the component that renders it is an item of a repeater, such as a
     /// [`ListView`](crate::ListView)'s row: its id is left out of the keys of texts (#11).
@@ -576,7 +597,9 @@ impl<'r> RenderContext<'r> {
         let result = if component.is_visible(state) {
             let enabled = self.enabled;
             self.enabled = enabled && component.is_enabled(state);
-            let result = component.render(markup, state, self);
+            let result = component
+                .head(state, &mut self.head)
+                .and_then(|()| component.render(markup, state, self));
             self.enabled = enabled;
             result
         } else {

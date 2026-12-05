@@ -73,17 +73,23 @@ this.#current=request;void this.#send(request);}
 async#send(request){const body=new URLSearchParams();body.append(STATE_FIELD,meta(this.#document,STATE_FIELD));body.append(TOKEN_FIELD,meta(this.#document,TOKEN_FIELD));for(const[name,value]of request.fields){body.append(name,value);}
 const since=this.#editCount;const controller=new AbortController();const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
 answer=await response.json();}catch(error){this.#fail(status,error);return;}finally{clearTimeout(timer);}
-try{this.#apply(answer,since);}catch(error){this.#fail(status,error);return;}
+try{await this.#apply(answer,since);}catch(error){this.#fail(status,error);return;}
 this.#current=null;this.#next();}
 #fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
-#apply(answer,since){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
+async#apply(answer,since){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);}
 if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}
-const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
+await this.#head(list(answer.head));const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
 restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
 for(const call of list(answer.calls)){this.#call(call);}}
+async#head(items){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
+const loading=[];for(const item of items){const url=item?.url;if(typeof url!=='string'||url===''||has.has(url)){continue;}
+const element=headElement(this.#document,item.kind,url);if(!element){continue;}
+has.add(url);loading.push(loaded(element,url));(this.#document.head??this.#document.documentElement).append(element);}
+if(loading.length===0){return;}
+const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
 #leave(){this.#leaving=true;this.#queue=[];this.#busy.showVeil();}
 #update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
@@ -104,6 +110,9 @@ return fields;}
 function controlFields(control){const name=(control).name;if(control.localName==='select'){return Array.from((control).selectedOptions,(option)=>[name,option.value]);}
 const input=control;if(control.localName==='input'&&(input.type==='checkbox'||input.type==='radio')){return input.checked?[[name,input.value]]:[];}
 return[[name,input.value]];}
+function headElement(document,kind,url){let element;if(kind==='script'){const script=document.createElement('script');script.type='module';script.async=false;script.src=url;element=script;}else if(kind==='style'){const link=document.createElement('link');link.rel='stylesheet';link.href=url;element=link;}else{return null;}
+element.setAttribute(HEAD_ATTRIBUTE,url);return element;}
+function loaded(element,url){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true});});}
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
 function setMeta(document,name,content){let element=document.querySelector(`meta[name="${name}"]`);if(!element){element=document.createElement('meta');element.setAttribute('name',name);(document.head??document.documentElement).append(element);}
 element.setAttribute('content',content);}

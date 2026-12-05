@@ -271,6 +271,142 @@ describe('answers', () => {
 	});
 });
 
+describe('head items', () => {
+	const TABLE = '<div id="bails-orders"></div>';
+	const STYLE = '/assets/table-5d41402a.css';
+	const SCRIPT = '/assets/table-9e107d9d.js';
+
+	/** The head's elements of the items: their tags and keys. */
+	function items(): string[] {
+		return Array.from(document.head.querySelectorAll('[data-bails-head]'), (element) => {
+			return `${element.localName} ${element.getAttribute('data-bails-head')}`;
+		});
+	}
+
+	function element(url: string): HTMLElement {
+		return document.head.querySelector(`[data-bails-head="${url}"]`)!;
+	}
+
+	test('the fixture head.json: the items the page lacks are added and loaded before the updates and the calls', async () => {
+		page(TABLE + COUNTER);
+		const calls: unknown[][] = [];
+		client.register('highlight', (...args: never[]) => calls.push(args));
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('head')));
+		await settle();
+
+		expect(items()).toEqual([`link ${STYLE}`, `script ${SCRIPT}`]);
+		const link = element(STYLE) as HTMLLinkElement;
+		expect([link.rel, link.getAttribute('href')]).toEqual(['stylesheet', STYLE]);
+		const script = element(SCRIPT) as HTMLScriptElement;
+		expect([script.type, script.getAttribute('src'), script.async]).toEqual(['module', SCRIPT, false]);
+		expect(document.querySelector('meta[name="bails-state"]')!.getAttribute('content')).toBe('7f3a.5');
+		expect(document.getElementById('bails-orders')!.hasAttribute('data-bails-widget')).toBe(false);
+		expect(calls).toEqual([]);
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(true);
+
+		link.dispatchEvent(new Event('load'));
+		await settle();
+		expect(calls).toEqual([]);
+
+		script.dispatchEvent(new Event('load'));
+		await settle();
+		expect(document.getElementById('bails-orders')!.getAttribute('data-bails-widget')).toBe('1');
+		expect(calls).toEqual([['bails-orders', 300]]);
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('the items the page has are not added again, and the answer is applied at once', async () => {
+		page(TABLE + COUNTER);
+		document.head.insertAdjacentHTML(
+			'beforeend',
+			`<link rel="stylesheet" href="${STYLE}" data-bails-head="${STYLE}">` +
+				`<script type="module" data-bails-head="${SCRIPT}"></script>`
+		);
+		client.register('highlight', () => undefined);
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('head')));
+		await settle();
+
+		expect(items()).toEqual([`link ${STYLE}`, `script ${SCRIPT}`]);
+		expect(document.getElementById('bails-orders')!.getAttribute('data-bails-widget')).toBe('1');
+	});
+
+	test('an item that fails to load is logged, and the answer is applied', async () => {
+		page(TABLE + COUNTER);
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, head: [{ kind: 'script', url: SCRIPT }], updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }] })
+		);
+		await settle();
+		element(SCRIPT).dispatchEvent(new Event('error'));
+		await settle();
+
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
+		expect(error).toHaveBeenCalledWith(`Bails: ${SCRIPT} did not load`);
+	});
+
+	test('a URL is added once, and an item of a kind the client does not know, or without a URL, is skipped', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'font', url: '/a.woff2' },
+					{ kind: 'style' },
+					{ kind: 'style', url: STYLE },
+					{ kind: 'script', url: STYLE }
+				]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual([`link ${STYLE}`]);
+	});
+
+	test('the next request waits until the items have loaded', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4', head: [{ kind: 'style', url: STYLE }] }));
+		await settle();
+		expect(server.requests).toHaveLength(1);
+
+		element(STYLE).dispatchEvent(new Event('load'));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1)[0]).toEqual(['bails-state', '7f3a.4']);
+	});
+
+	test('items that do not load in time are given up on, and the answer is applied', async () => {
+		vi.useFakeTimers();
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+		client.configure({ timeout: 1000 });
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({ v: 1, head: [{ kind: 'script', url: SCRIPT }], updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }] })
+		);
+		await vi.advanceTimersByTimeAsync(999);
+		expect(document.getElementById('bails-count')!.textContent).toBe('4');
+
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
+		expect(error).toHaveBeenCalledWith('Bails: the scripts and style sheets of the answer did not load in time');
+		expect(document.querySelector('.bails-error')).toBeNull();
+	});
+});
+
 describe('the queue', () => {
 	test('a request waits for the answer to the one before it, and sends that answer\'s state', async () => {
 		page(COUNTER);

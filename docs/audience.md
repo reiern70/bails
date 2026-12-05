@@ -32,12 +32,13 @@ its issue. Bails is not released yet; the first version is being built in the mi
 - **Forms with conversion, validation and feedback** (#9): convert, validate, then update the model, with the errors
   kept per field. Being built for 0.1, not merged yet.
 - **No inline JavaScript.** The application serves the JavaScript client as a file of its own, and the server never
-  sends code to run: only HTML, and the names of functions the application's own scripts registered with the client.
-  So pages work under a strict Content Security Policy (#18, #10). Works today; the application sets the policy's
-  header itself.
+  sends code to run: only HTML, and the names of functions the application's own scripts registered with the client. The
+  scripts and style sheets components need are files too, named by their URLs (#60). So pages work under a strict
+  Content Security Policy (#18, #10). Works today; the application sets the policy's header itself.
 - **The look of Advanced Widgets** (#23): its data table, dialogs and notifications, reusing their browser side. Not
   started. What it needs from the core is there: the client leaves alone an element that a widget draws itself
-  (`data-bails-widget`), and a component answers at URLs of its own, such as a table's rows as JSON (#27).
+  (`data-bails-widget`), a component answers at URLs of its own, such as a table's rows as JSON (#27), and it brings the
+  scripts and style sheets it needs into the page's head, by Ajax too (#60).
 
 ## What works against it
 

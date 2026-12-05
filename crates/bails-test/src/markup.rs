@@ -45,6 +45,14 @@ pub(crate) fn meta(html: &str, name: &str) -> Option<Range<usize>> {
         .map(|tag| tag.range)
 }
 
+/// Where the end tag of the page's `<head>` is in `html`: where the client adds the scripts and style sheets of an Ajax
+/// answer (#60). `None` when the page has none.
+pub(crate) fn head_end(html: &str) -> Option<usize> {
+    Tags::new(html)
+        .find(|tag| tag.end && tag.name == "head")
+        .map(|tag| tag.range.start)
+}
+
 /// Whether `html` holds an element whose attribute `name` has `value`.
 pub(crate) fn has_attribute(html: &str, name: &str, value: &str) -> bool {
     Tags::new(html).any(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))

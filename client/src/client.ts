@@ -8,11 +8,13 @@ import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
 	EVENT_ATTRIBUTE_PREFIX,
+	HEAD_ATTRIBUTE,
 	PROTOCOL_VERSION,
 	STATE_FIELD,
 	TOKEN_FIELD,
 	type Answer,
 	type Call,
+	type HeadItem,
 	type Update
 } from './protocol.ts';
 import { Busy } from './veil.ts';
@@ -273,7 +275,7 @@ export class Client {
 			clearTimeout(timer);
 		}
 		try {
-			this.#apply(answer, since);
+			await this.#apply(answer, since);
 		} catch (error) {
 			this.#fail(status, error);
 			return;
@@ -294,7 +296,7 @@ export class Client {
 		}
 	}
 
-	#apply(answer: unknown, since: number): void {
+	async #apply(answer: unknown, since: number): Promise<void> {
 		if (!isAnswer(answer)) {
 			this.#leave();
 			this.#environment.reload();
@@ -317,6 +319,7 @@ export class Client {
 			const history = this.#environment.window.history;
 			history.replaceState(history.state, '', answer.url);
 		}
+		await this.#head(list<HeadItem>(answer.head));
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
@@ -328,6 +331,46 @@ export class Client {
 		for (const call of list<Call>(answer.calls)) {
 			this.#call(call);
 		}
+	}
+
+	/**
+	 * Adds the scripts and style sheets the page lacks to its head, as the page writes them, and waits until each has
+	 * loaded or failed to; at most the request's timeout.
+	 */
+	async #head(items: HeadItem[]): Promise<void> {
+		const has = new Set<string>();
+		for (const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)) {
+			has.add(element.getAttribute(HEAD_ATTRIBUTE) ?? '');
+		}
+		const loading: Array<Promise<void>> = [];
+		for (const item of items) {
+			const url = item?.url;
+			if (typeof url !== 'string' || url === '' || has.has(url)) {
+				continue;
+			}
+			const element = headElement(this.#document, item.kind, url);
+			if (!element) {
+				continue;
+			}
+			has.add(url);
+			loading.push(loaded(element, url));
+			(this.#document.head ?? this.#document.documentElement).append(element);
+		}
+		if (loading.length === 0) {
+			return;
+		}
+		const timeout = this.options.timeout;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<void>((resolve) => {
+			if (timeout > 0) {
+				timer = setTimeout(() => {
+					console.error('Bails: the scripts and style sheets of the answer did not load in time');
+					resolve();
+				}, timeout);
+			}
+		});
+		await Promise.race([Promise.all(loading), late]);
+		clearTimeout(timer);
 	}
 
 	#leave(): void {
@@ -438,6 +481,43 @@ function controlFields(control: Element): Array<[string, string]> {
 		return input.checked ? [[name, input.value]] : [];
 	}
 	return [[name, input.value]];
+}
+
+/** The head's element of a script or a style sheet, as the page writes it; `null` for a kind the client does not know. */
+function headElement(document: Document, kind: unknown, url: string): HTMLElement | null {
+	let element: HTMLElement;
+	if (kind === 'script') {
+		const script = document.createElement('script');
+		script.type = 'module';
+		// Added scripts run in the order they were added, as the page's own do.
+		script.async = false;
+		script.src = url;
+		element = script;
+	} else if (kind === 'style') {
+		const link = document.createElement('link');
+		link.rel = 'stylesheet';
+		link.href = url;
+		element = link;
+	} else {
+		return null;
+	}
+	element.setAttribute(HEAD_ATTRIBUTE, url);
+	return element;
+}
+
+/** Settles once `element` has loaded, or failed to, which is logged. */
+function loaded(element: HTMLElement, url: string): Promise<void> {
+	return new Promise((resolve) => {
+		element.addEventListener('load', () => resolve(), { once: true });
+		element.addEventListener(
+			'error',
+			() => {
+				console.error(`Bails: ${url} did not load`);
+				resolve();
+			},
+			{ once: true }
+		);
+	});
 }
 
 function meta(document: Document, name: string): string {
