@@ -146,13 +146,14 @@ cargo run -p bails-axum --example hello
 Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from the resource at
 <http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
-The [examples](examples/), a counter, a guestbook in English and Spanish with a form, and coupons with buttons that
-copy them, the first widget of Advanced Widgets, show more, each with its tests:
+The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
+them, the first widget of Advanced Widgets, and a thousand people in its data table, show more, each with its tests:
 
 ```sh
 cargo run --example counter
 cargo run --example guestbook
 cargo run --example coupons
+cargo run --example people
 ```
 
 The work toward the first version is tracked in the milestone

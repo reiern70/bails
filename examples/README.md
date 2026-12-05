@@ -11,6 +11,10 @@ rest of the workspace's.
 - [`coupons`](coupons/): discount codes, each with a button that copies it, the first widget of Advanced Widgets
   (`bails-widgets`): the buttons start when the page loads, a code added by Ajax comes with its button, one removed
   takes its button with it, and the page's look, light, dark or the browser's, is changed by Ajax.
+- [`people`](people/): a thousand people in the data table of Advanced Widgets: the browser loads their rows as JSON
+  a page at a time, its navigation turns the pages, its headers sort them by name or city, a form searches them, a
+  row's button greets its person, the rows' check boxes select them, kept in the page's state, and the footer tells
+  how many the search keeps.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from
@@ -20,12 +24,13 @@ the workspace's root:
 cargo run --example counter
 cargo run --example guestbook
 cargo run --example coupons
+cargo run --example people
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons
+cargo test -p counter -p guestbook -p coupons -p people
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

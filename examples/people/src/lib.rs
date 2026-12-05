@@ -1,0 +1,257 @@
+//! A thousand people in the data table of Advanced Widgets (#62): the server writes the table's element, its headers
+//! and the templates of its cells, from the page's HTML and the columns the code gives it, and the browser draws the
+//! rows, which it loads as JSON from the table's resource, a page at a time.
+//!
+//! The headers of the name and the city sort the rows, up and then down; the buttons of the navigation turn the pages;
+//! the form keeps the people whose name or city holds what the user typed; the rows' check boxes select them, kept in
+//! the page's state; a row's button greets its person. The footer tells how many people the search keeps.
+//!
+//! `main.rs` serves the application on Axum, and `tests/people.rs` drives it with the tester.
+
+use std::sync::LazyLock;
+
+use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::{
+    App, Button, Component, Form, Keyed, Label, Link, Mode, Page, PageContext, Result, TextField, Texts, lens, template,
+};
+use bails_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
+use bails_widgets::{WidgetTextsExt, WidgetsExt, fields};
+use serde::{Deserialize, Serialize};
+
+#[template("page.html")]
+struct PageView;
+
+/// How many people there are.
+pub const COUNT: u32 = 1000;
+
+const FIRST_NAMES: [&str; 20] = [
+    "Ada",
+    "Alan",
+    "Barbara",
+    "Claude",
+    "Donald",
+    "Edsger",
+    "Frances",
+    "Grace",
+    "Hedy",
+    "Ivan",
+    "John",
+    "Karen",
+    "Leslie",
+    "Margaret",
+    "Niklaus",
+    "Ole",
+    "Radia",
+    "Shafi",
+    "Tim",
+    "Whitfield",
+];
+
+const LAST_NAMES: [&str; 23] = [
+    "Allen",
+    "Backus",
+    "Cerf",
+    "Dijkstra",
+    "Engelbart",
+    "Floyd",
+    "Goldberg",
+    "Hamilton",
+    "Iverson",
+    "Jones",
+    "Kay",
+    "Liskov",
+    "McCarthy",
+    "Naur",
+    "Perlman",
+    "Quinlan",
+    "Ritchie",
+    "Stroustrup",
+    "Thompson",
+    "Ullman",
+    "Van Rossum",
+    "Wirth",
+    "Yao",
+];
+
+const CITIES: [&str; 11] = [
+    "Amsterdam",
+    "Berlin",
+    "Buenos Aires",
+    "Cairo",
+    "Lima",
+    "Lisbon",
+    "Madrid",
+    "Montreal",
+    "Panama",
+    "Paris",
+    "Tokyo",
+];
+
+/// A person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Person {
+    /// The person's number, from 1 to [`COUNT`].
+    pub id: u32,
+    /// The person's name.
+    pub name: String,
+    /// The city the person lives in.
+    pub city: String,
+}
+
+impl Keyed for Person {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+/// Person `id`, of the thousand: their first name, last name and city repeat in cycles of different lengths, so the
+/// order of their names and of their cities is not that of their numbers.
+pub fn person(id: u32) -> Person {
+    let at = |cycle: usize, step: u32| usize::try_from(id * step).expect("a thousand people fit") % cycle;
+    Person {
+        id,
+        name: format!(
+            "{} {}",
+            FIRST_NAMES[at(FIRST_NAMES.len(), 1)],
+            LAST_NAMES[at(LAST_NAMES.len(), 7)]
+        ),
+        city: CITIES[at(CITIES.len(), 3)].to_owned(),
+    }
+}
+
+/// The thousand people, as a database would hold them.
+static PEOPLE: LazyLock<Vec<Person>> = LazyLock::new(|| (1..=COUNT).map(person).collect());
+
+/// The people whose name or city holds `search`, whatever its case, by number.
+pub fn found(search: &str) -> Vec<Person> {
+    let search = search.trim().to_lowercase();
+    PEOPLE
+        .iter()
+        .filter(|person| person.name.to_lowercase().contains(&search) || person.city.to_lowercase().contains(&search))
+        .cloned()
+        .collect()
+}
+
+/// The people of the table: those the search keeps, by name, by city, or else by number.
+pub struct Everyone;
+
+impl DataProvider for Everyone {
+    type Row = Person;
+    type Filter = String;
+
+    async fn count(&self, search: &String, _cx: &PageContext<'_>) -> Result<u64> {
+        Ok(u64::try_from(found(search).len()).expect("a thousand fits"))
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<Person>> {
+        let mut rows = found(query.filter);
+        if let Some(Sort { key, order }) = query.sort {
+            match key.as_str() {
+                "name" => rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id))),
+                "city" => rows.sort_by(|a, b| a.city.cmp(&b.city).then(a.id.cmp(&b.id))),
+                _ => {}
+            }
+            if *order == SortOrder::Descending {
+                rows.reverse();
+            }
+        }
+        Ok(query.slice(&rows).to_vec())
+    }
+
+    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<Person>> {
+        Ok(PEOPLE.iter().find(|person| person.id == *id).cloned())
+    }
+}
+
+/// How many people the search keeps, for the table's footer.
+struct Counted;
+
+impl Footer<String> for Counted {
+    async fn footer(&self, _search: &String, count: u64, _cx: &PageContext<'_>) -> Result<serde_json::Value> {
+        Ok(serde_json::json!({ "count": count }))
+    }
+}
+
+/// What the page keeps between requests.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Directory {
+    /// What the table shows: its page, its order, its search and the selected people.
+    pub people: TableState<String>,
+    /// What the user typed into the search's field.
+    pub search: String,
+    /// The name of the last person greeted.
+    pub greeted: Option<String>,
+}
+
+/// The page, at `/`.
+pub struct PeoplePage;
+
+impl Page for PeoplePage {
+    type Params = ();
+    type State = Directory;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Directory> {
+        Ok(Directory::default())
+    }
+
+    fn build(_directory: &Directory) -> Box<dyn Component<Directory>> {
+        Box::new(PageView {
+            // The search keeps the people it finds, from the first page, whether the button sent it or the Enter
+            // key; the table loads its rows again.
+            search: Form::new(page_view::Search {
+                text: TextField::new(lens!(Directory => search)),
+                find: Button::new(|_directory: &mut Directory, _cx| {}),
+            })
+            .on_submit(|directory: &mut Directory, cx| {
+                directory.people.set_filter(directory.search.trim().to_owned());
+                table::reload(cx, "people");
+            }),
+            people: AntiliaTable::new(Everyone, lens!(Directory => people))
+                .columns(page_view::People {
+                    name: Column::new(fields!(Person: name)).sortable("name"),
+                    city: Column::new(fields!(Person: city)).sortable("city"),
+                    id: Column::new(fields!(Person: id)).header("number"),
+                    greet: Column::new(fields!(Person: name)).header("actions"),
+                })
+                .footer(Counted)
+                .selection(Selection::Many)
+                .action("greet", |directory: &mut Directory, person: &Person, cx| {
+                    directory.greeted = Some(person.name.clone());
+                    cx.add("greeted");
+                }),
+            greeted: Label::new(|directory: &Directory| match &directory.greeted {
+                Some(name) => format!("Hello, {name}!"),
+                None => "Nobody greeted yet.".to_owned(),
+            }),
+            count: Link::new(|_directory: &mut Directory, cx| cx.add("selected")),
+            selected: Label::new(|directory: &Directory| directory.people.selected().len()),
+        })
+    }
+}
+
+/// The texts of the page, those of its headers and buttons, in English.
+const TEXTS: &str = "
+name = Name
+city = City
+number = Number
+actions = Actions
+greet = Greet
+";
+
+/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
+/// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
+pub fn app(mode: Mode) -> App {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    App::builder()
+        .mount::<PeoplePage>("/")
+        .widgets()
+        .texts(texts)
+        .mode(mode)
+        .build()
+}

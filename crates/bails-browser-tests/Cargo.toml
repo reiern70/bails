@@ -25,6 +25,7 @@ bytes.workspace = true
 counter = { path = "../../examples/counter" }
 coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
+people = { path = "../../examples/people" }
 
 [lints]
 workspace = true

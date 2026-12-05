@@ -16,7 +16,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** The widgets: each its module, src/widgets/<widget>.ts, and the style sheets of @antilia/core it takes. */
-export const WIDGETS = [{ name: 'clipboard', styles: ['clipboard.css'] }];
+export const WIDGETS = [
+	{ name: 'clipboard', styles: ['clipboard.css'] },
+	{ name: 'data-table', styles: ['data-table.css'] }
+];
 
 /** Where the files go. */
 export const ASSETS = join(import.meta.dirname, '../../crates/bails-widgets/assets');

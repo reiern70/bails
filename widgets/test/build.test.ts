@@ -34,7 +34,15 @@ describe('the build', () => {
 		const files = await build();
 
 		const scripts = [...files.keys()].filter((file) => file.endsWith('.js'));
-		expect(scripts.filter((file) => file.startsWith('chunk-'))).toEqual([]);
-		expect(files.get('clipboard.js')).not.toContain('codemirror');
+		// The chunks are the code the widgets share, which their modules import: none is a dynamic import's.
+		const imported = new Set(
+			WIDGETS.flatMap(({ name }) =>
+				[...files.get(`${name}.js`)!.matchAll(/from"\.\/(chunk-[\w-]+\.js)"/g)].map((match) => match[1])
+			)
+		);
+		expect(scripts.filter((file) => file.startsWith('chunk-') && !imported.has(file))).toEqual([]);
+		for (const script of scripts) {
+			expect(files.get(script), script).not.toContain('codemirror');
+		}
 	}, 30_000);
 });

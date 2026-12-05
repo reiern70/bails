@@ -1,0 +1,31 @@
+[package]
+name = "people"
+description = "A Bails example: a thousand people in the data table of Advanced Widgets, paged, sorted, searched and selected"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `people`, run with `cargo run --example people`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "people"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bails-widgets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true
