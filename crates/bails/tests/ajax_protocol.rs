@@ -1,11 +1,12 @@
 //! The answers of the Ajax protocol, read from the fixtures in `docs/ajax/` that `docs/ajax-protocol.md` describes.
 
-use bails::ajax::{AjaxResponse, Call, PROTOCOL_VERSION, Update};
+use bails::ajax::{AjaxResponse, Call, HeadItem, PROTOCOL_VERSION, Update};
 use serde_json::{Value, json};
 
 const UPDATE: &str = include_str!("../../../docs/ajax/update.json");
 const REDIRECT: &str = include_str!("../../../docs/ajax/redirect.json");
 const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
+const HEAD: &str = include_str!("../../../docs/ajax/head.json");
 
 fn read(fixture: &str) -> AjaxResponse {
     serde_json::from_str(fixture).expect("the fixture is an answer of the protocol")
@@ -47,9 +48,27 @@ fn an_answer_with_updates_focus_and_calls() {
             },
         ]
     );
+    assert!(answer.head.is_empty());
     assert!(!answer.reload);
     assert_eq!(answer.redirect, None);
     assert_round_trip(UPDATE);
+}
+
+#[test]
+fn an_answer_with_the_scripts_and_style_sheets_of_what_it_updates() {
+    let answer = read(HEAD);
+
+    assert_eq!(
+        answer.head,
+        [
+            HeadItem::style("/assets/table-5d41402a.css"),
+            HeadItem::script("/assets/table-9e107d9d.js")
+        ]
+    );
+    assert_eq!(answer.updates.len(), 1);
+    assert_eq!(answer.updates[0].id, "bails-orders");
+    assert_eq!(answer.calls.len(), 1);
+    assert_round_trip(HEAD);
 }
 
 #[test]

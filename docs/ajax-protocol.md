@@ -17,6 +17,11 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
   `<script>` follows them (see [The client](#the-client)).
+- After the client come the scripts and style sheets the page's components asked for (#60), each once, in the order
+  first asked: `<link rel="stylesheet" href="<url>" data-bails-head="<url>">` and
+  `<script type="module" src="<url>" data-bails-head="<url>"></script>`. `data-bails-head` holds the item's key, its
+  URL, so the client knows what the page has. They are URLs, never inline code. Modules are deferred, so they run once
+  the page is read, and find the client.
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
 - An element whose content a component draws itself in the browser, such as a data table's rows or a drop-down's list
@@ -51,6 +56,10 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - `state` (string): the page's new state token, for the `bails-state` meta element and the next request.
 - `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
   reloading and bookmarks show this version.
+- `head` (array of `{ "kind": "script" | "style", "url" }`): the scripts (ES modules) and style sheets of the components
+  the answer updates (#60), each URL once, in the order first asked; the server sends them whether or not the page has
+  them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes
+  them, and waits until each has loaded, or failed to, before it goes on. It skips an item of a kind it does not know.
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
@@ -60,16 +69,16 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
   never sends JavaScript to run, which a strict Content Security Policy would block.
 
-The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `updates`, `focus` and
-`calls`.
+The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
+items to load; then `updates`, `focus` and `calls`, so the components find their scripts and style sheets.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
-behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, `focus` and `calls`: the rest of the page stays as
-it is. A component the handler hid is updated to its placeholder. An event whose handler asks for none of that, or adds
-the page itself, is answered with `redirect` to the page's new version, which the browser loads whole, as it does
-without JavaScript; so is one whose handler sends the browser to another page, and one whose handler logged the user in
-or out, which gives the session a new id and the page new tokens, or changed the language (#28). A state that is gone
-is answered with `reload`.
+behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
+`focus` and `calls`: the rest of the page stays as it is. A component the handler hid is updated to its placeholder. An
+event whose handler asks for none of that, or adds the page itself, is answered with `redirect` to the page's new
+version, which the browser loads whole, as it does without JavaScript; so is one whose handler sends the browser to
+another page, and one whose handler logged the user in or out, which gives the session a new id and the page new tokens,
+or changed the language (#28). A state that is gone is answered with `reload`.
 
 Any other status, or no answer at all, is an error: the client leaves the page as it is, drops the requests that wait,
 takes the veil away and shows a message.
@@ -146,6 +155,27 @@ The files in [`ajax/`](ajax/) are the protocol's fixtures. The server's tests re
   "calls": [
     { "name": "scrollToTop" },
     { "name": "highlight", "args": ["bails-count", 300] }
+  ]
+}
+```
+
+[`ajax/head.json`](ajax/head.json), the answer that shows a data table the page did not have, with its style sheet
+and its module:
+
+```json
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/orders?s=7f3a.5",
+  "head": [
+    { "kind": "style", "url": "/assets/table-5d41402a.css" },
+    { "kind": "script", "url": "/assets/table-9e107d9d.js" }
+  ],
+  "updates": [
+    { "id": "bails-orders", "html": "<div id=\"bails-orders\" class=\"table\" data-bails-widget=\"1\"></div>" }
+  ],
+  "calls": [
+    { "name": "highlight", "args": ["bails-orders", 300] }
   ]
 }
 ```

@@ -7,6 +7,8 @@
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
 //! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], [`RepeatingView`]
 //!   (#31), and [`ComponentExt`] for visibility, attribute behaviors (#3) and Ajax behaviors (#10).
+//! - [`head`]: the scripts and style sheets components need in the page's `<head>`, which they ask the [`Head`] for
+//!   (#60).
 //! - [`html`]: the [`HtmlWriter`], which escapes by default, and [`TrustedHtml`] (#3).
 //! - [`path`]: the [`ComponentPath`] that addresses a component, `form:name`, for callbacks, feedback and texts.
 //! - [`model`]: the [`Model`] and [`Lens`] traits, the [`lens!`] macro and [`Keyed`] list items (#4).
@@ -41,6 +43,7 @@ pub mod components;
 pub mod error;
 pub mod event;
 pub mod form;
+pub mod head;
 pub mod html;
 pub mod markup;
 pub mod model;
@@ -66,6 +69,7 @@ pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, 
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use form::{Button, CheckBox, DropDownChoice, FeedbackPanel, Form, TextArea, TextField};
+pub use head::{Head, HeadItem, HeadKind};
 pub use html::{HtmlWriter, TrustedHtml};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
