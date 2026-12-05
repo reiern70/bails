@@ -37,8 +37,8 @@ Dropped:
   database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis, with an optional cache in the server's memory in front
   that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
-  user chose, in a `SessionStore` of the same kinds: in memory, or sealed into a cookie. It gets a new id at login,
-  and ends at logout or after its idle and absolute timeouts.
+  user chose, in a `SessionStore` of the same kinds: in memory, sealed into a cookie, in a SQL database or in Redis.
+  It gets a new id at login, and ends at logout or after its idle and absolute timeouts.
 - The browser talks to the server over plain HTTP by default. Server-sent events for push and WebSockets come later,
   with the same update protocol.
 - A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
@@ -118,13 +118,13 @@ which sends the pages' events by Ajax and applies the answers, tested in a real 
 application's and each template's, one per language, looked up by component path in the language the user chose or the
 request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
 (`<bails:message key="title">`), with a check for the tests that every language has the same texts and the templates'
-texts are there (`Texts::check`), the session data (`cx.session::<Visit>()`): kept in memory or sealed into a cookie,
-written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout (`cx.end_session()`) and
-after its timeouts, and forms processed in Wicket's order: fields bound to the state through lenses (`TextField`,
-`TextArea`, `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several buttons, feedback messages
-by component path shown in `FeedbackPanel`s, the input a form refused shown again, and forms filled and submitted in the
-tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the interfaces are `todo!()` until
-their issues fill them in. The Ajax protocol between the browser and the server is in
+texts are there (`Texts::check`), the session data (`cx.session::<Visit>()`): kept in memory, sealed into a cookie, in a
+SQL database or in Redis, written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout
+(`cx.end_session()`) and after its timeouts, and forms processed in Wicket's order: fields bound to the state through
+lenses (`TextField`, `TextArea`, `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several
+buttons, feedback messages by component path shown in `FeedbackPanel`s, the input a form refused shown again, and forms
+filled and submitted in the tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the
+interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
 [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:

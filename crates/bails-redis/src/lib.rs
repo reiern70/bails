@@ -1,4 +1,5 @@
-//! Keeps Bails' page states in Redis (#15), on one node or a cluster, through the `redis` crate.
+//! Keeps Bails' page states, and the users' sessions, in Redis (#15), on one node or a cluster, through the `redis`
+//! crate.
 //!
 //! [`RedisStore`] keeps each version of a page's state under a key of its own, which Redis lets expire with the
 //! state's time to live: no cleanup job is needed. It is shared, so several servers behind one load balancer find the
@@ -11,7 +12,7 @@
 //! use bails_redis::RedisStore;
 //!
 //! let store = RedisStore::connect("redis://127.0.0.1:6379").await?.prefix("shop");
-//! let app = App::builder().store(store).build();
+//! let app = App::builder().session_store(store.sessions()).store(store).build();
 //! # let _ = app;
 //! # Ok(())
 //! # }
@@ -23,7 +24,9 @@
 //!
 //! - `bails:{<session>}:<instance>:<version>`: a version of a page's state, which expires with it;
 //! - `bails:{<session>}:<instance>:versions`: the versions of a page, a sorted set by when they were saved;
-//! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved.
+//! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved;
+//! - `bails:{<session>}:session`: the user's session, for the store's [`sessions`](RedisStore::sessions), which
+//!   expires with it.
 //!
 //! The sets live as long as the longest-lived state they name. A save keeps the last versions of its page and the
 //! last pages of its session ([`RedisStoreLimits`]), in a Lua script, so it is one round trip and happens at once;
@@ -34,6 +37,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bails::session::SessionStore;
 use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
@@ -315,6 +319,77 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> StateStore for RedisStor
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
         Box::pin(self.remove_session_now(session))
+    }
+}
+
+/// The users' sessions, kept in a [`RedisStore`]'s Redis, as a [`SessionStore`]: each under the key
+/// `<prefix>:{<session>}:session`, which expires with it. The store's [`sessions`](RedisStore::sessions) give it, and
+/// it shares the store's connection and prefix.
+#[derive(Clone, Debug)]
+pub struct RedisSessionStore<C = ConnectionManager> {
+    store: RedisStore<C>,
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
+    /// The users' sessions, in the same Redis, under the same prefix.
+    pub fn sessions(&self) -> RedisSessionStore<C> {
+        RedisSessionStore { store: self.clone() }
+    }
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSessionStore<C> {
+    fn save<'a>(
+        &'a self,
+        id: &'a SessionId,
+        session: Bytes,
+        ttl: Duration,
+    ) -> BoxFuture<'a, bails::Result<Option<String>>> {
+        Box::pin(async move {
+            let Some(keys) = self.store.session_keys(id) else {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    "the Redis store keeps no session whose id holds braces",
+                ));
+            };
+            let key = format!("{keys}session");
+            let ttl = u64::try_from(ttl.min(LONGEST_TTL).as_millis()).expect("a hundred years of milliseconds fit");
+            let mut connection = self.store.connection.clone();
+            let saved: redis::RedisResult<()> = if ttl == 0 {
+                connection.del(key).await
+            } else {
+                connection.pset_ex(key, session.as_ref(), ttl).await
+            };
+            saved.map_err(|error| Error::internal("the Redis store cannot save a session", error))?;
+            Ok(None)
+        })
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, _carried: Option<&'a str>) -> BoxFuture<'a, bails::Result<Option<Bytes>>> {
+        Box::pin(async move {
+            let Some(keys) = self.store.session_keys(id) else {
+                return Ok(None);
+            };
+            let mut connection = self.store.connection.clone();
+            let session: Option<Vec<u8>> = connection
+                .get(format!("{keys}session"))
+                .await
+                .map_err(|error| Error::internal("the Redis store cannot load a session", error))?;
+            Ok(session.map(Bytes::from))
+        })
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
+        Box::pin(async move {
+            let Some(keys) = self.store.session_keys(id) else {
+                return Ok(());
+            };
+            let mut connection = self.store.connection.clone();
+            let _: () = connection
+                .del(format!("{keys}session"))
+                .await
+                .map_err(|error| Error::internal("the Redis store cannot remove a session", error))?;
+            Ok(())
+        })
     }
 }
 

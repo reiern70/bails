@@ -9,6 +9,8 @@
 //! The suite is told what the store promises beyond the [`StateStore`] trait: how many versions of a page and how
 //! many pages of a session it keeps, if it bounds them, and whether it keeps the states on the server at all.
 //!
+//! A [`SessionStore`] that keeps the sessions on the server is checked the same way by [`SessionStoreSuite`].
+//!
 //! ```
 //! use bails::state::{MemoryStore, MemoryStoreLimits};
 //! use bails_test::stores::StoreSuite;
@@ -30,6 +32,7 @@ use std::future::poll_fn;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use bails::session::SessionStore;
 use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, ErrorKind};
 use bytes::Bytes;
@@ -450,6 +453,189 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             .into_iter()
             .map(|result| result.unwrap_or_else(|error| panic!("{check}: {doing} at once failed: {error}")))
             .collect()
+    }
+}
+
+/// The checks every [`SessionStore`] that keeps the sessions on the server passes (#15), as a database or Redis does:
+/// round trips, sessions kept apart, removal, concurrent saves and expiry. A store that keeps them in the browser, as
+/// [`SealedSessionStore`](bails::SealedSessionStore) does, needs the cookie it gives back, and is not one.
+///
+/// It runs as [`StoreSuite`] does: on Tokio, each check with sessions of its own, panicking with the check's name.
+#[derive(Debug)]
+pub struct SessionStoreSuite<'s, S: ?Sized> {
+    store: &'s S,
+}
+
+impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
+    /// The suite for `store`.
+    pub fn new(store: &'s S) -> Self {
+        Self { store }
+    }
+
+    /// Runs every check.
+    pub async fn run(&self) {
+        self.round_trips().await;
+        self.sessions_apart().await;
+        self.removal().await;
+        self.concurrent_saves().await;
+        self.expiry().await;
+    }
+
+    /// A saved session comes back whole: an empty one, a small one and one of 256 KiB of every byte value; and the
+    /// store gives back no cookie.
+    pub async fn round_trips(&self) {
+        const CHECK: &str = "session round trips";
+        for session in [Bytes::new(), state("visit"), noise(7, 256 * 1024)] {
+            let id = SessionId::generate();
+            self.save(CHECK, &id, session.clone(), HOUR).await;
+            let found = self.load(CHECK, &id).await;
+            let found = found.unwrap_or_else(|| panic!("{CHECK}: a session of {} bytes is gone", session.len()));
+            assert!(
+                found == session,
+                "{CHECK}: a session of {} bytes came back changed",
+                session.len()
+            );
+        }
+    }
+
+    /// Each session is kept under its id: another id finds nothing, and saving a session again replaces it.
+    pub async fn sessions_apart(&self) {
+        const CHECK: &str = "sessions apart";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        self.save(CHECK, &ana, state("ana"), HOUR).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+
+        assert_eq!(
+            self.load(CHECK, &ana).await.as_deref(),
+            Some(&b"ana"[..]),
+            "{CHECK}: sessions mixed up"
+        );
+        assert_eq!(
+            self.load(CHECK, &luis).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: sessions mixed up"
+        );
+        assert_eq!(
+            self.load(CHECK, &SessionId::generate()).await,
+            None,
+            "{CHECK}: a new id found a session"
+        );
+
+        self.save(CHECK, &ana, state("ana again"), HOUR).await;
+        assert_eq!(
+            self.load(CHECK, &ana).await.as_deref(),
+            Some(&b"ana again"[..]),
+            "{CHECK}: a session saved again does not hold its new data"
+        );
+    }
+
+    /// Removing a session forgets it, and no other; removing it again, or an id the store never saw, is no error.
+    pub async fn removal(&self) {
+        const CHECK: &str = "session removal";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        self.save(CHECK, &ana, state("ana"), HOUR).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+
+        for id in [&ana, &ana, &SessionId::generate()] {
+            if let Err(error) = self.store.remove(id).await {
+                panic!("{CHECK}: removing a session failed: {error}");
+            }
+        }
+
+        assert_eq!(
+            self.load(CHECK, &ana).await,
+            None,
+            "{CHECK}: a removed session is still there"
+        );
+        assert_eq!(
+            self.load(CHECK, &luis).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: removing a session removed another"
+        );
+    }
+
+    /// Saves at once of many sessions all hold; saves at once of the same session leave one of them whole.
+    pub async fn concurrent_saves(&self) {
+        const CHECK: &str = "concurrent session saves";
+        let ids: Vec<SessionId> = (0..16).map(|_| SessionId::generate()).collect();
+        let sessions: Vec<Bytes> = (200u64..).zip(&ids).map(|(seed, _)| noise(seed, 512)).collect();
+        let saves = ids
+            .iter()
+            .zip(&sessions)
+            .map(|(id, session)| self.store.save(id, session.clone(), HOUR))
+            .collect();
+        for saved in join_all(saves).await {
+            if let Err(error) = saved {
+                panic!("{CHECK}: saving at once failed: {error}");
+            }
+        }
+        for (id, session) in ids.iter().zip(&sessions) {
+            assert_eq!(
+                self.load(CHECK, id).await.as_ref(),
+                Some(session),
+                "{CHECK}: a session saved at once with others holds another's data"
+            );
+        }
+
+        let id = SessionId::generate();
+        let rivals: Vec<Bytes> = (300..316).map(|seed| noise(seed, 4096)).collect();
+        let saves = rivals
+            .iter()
+            .map(|session| self.store.save(&id, session.clone(), HOUR))
+            .collect();
+        for saved in join_all(saves).await {
+            if let Err(error) = saved {
+                panic!("{CHECK}: saving the same session at once failed: {error}");
+            }
+        }
+        let found = self.load(CHECK, &id).await;
+        assert!(
+            found.is_some_and(|found| rivals.contains(&found)),
+            "{CHECK}: a session saved at once by several holds none of their data whole"
+        );
+    }
+
+    /// A session saved with no time to live is gone at once, and one saved for a second is there at once and gone two
+    /// seconds later.
+    pub async fn expiry(&self) {
+        const CHECK: &str = "session expiry";
+        let at_once = SessionId::generate();
+        self.save(CHECK, &at_once, state("x"), Duration::ZERO).await;
+        assert_eq!(
+            self.load(CHECK, &at_once).await,
+            None,
+            "{CHECK}: a session saved with no time to live was found"
+        );
+
+        let short = SessionId::generate();
+        self.save(CHECK, &short, state("short"), Duration::from_secs(1)).await;
+        let saved = Instant::now();
+        assert_eq!(
+            self.load(CHECK, &short).await.as_deref(),
+            Some(&b"short"[..]),
+            "{CHECK}: a session saved for a second is gone at once"
+        );
+        tokio::time::sleep_until((saved + Duration::from_secs(2)).into()).await;
+        assert_eq!(
+            self.load(CHECK, &short).await,
+            None,
+            "{CHECK}: a session saved for a second is there two seconds later"
+        );
+    }
+
+    async fn save(&self, check: &str, id: &SessionId, session: Bytes, ttl: Duration) {
+        match self.store.save(id, session, ttl).await {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!("{check}: the store gave back a cookie, as a store in the browser does"),
+            Err(error) => panic!("{check}: saving a session failed: {error}"),
+        }
+    }
+
+    async fn load(&self, check: &str, id: &SessionId) -> Option<Bytes> {
+        match self.store.load(id, None).await {
+            Ok(found) => found,
+            Err(error) => panic!("{check}: loading a session failed: {error}"),
+        }
     }
 }
 

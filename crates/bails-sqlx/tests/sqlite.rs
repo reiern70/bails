@@ -5,10 +5,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use bails::session::SessionStore;
 use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
-use bails_test::stores::StoreSuite;
+use bails_test::stores::{SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -116,6 +117,35 @@ async fn the_sqlite_store_with_a_cache_in_front_passes_the_store_suite() {
 }
 
 #[tokio::test]
+async fn the_sqlite_store_passes_the_session_store_suite() {
+    let database = Database::new().await;
+    let store = database.store().await;
+
+    SessionStoreSuite::new(&store.sessions()).run().await;
+}
+
+#[tokio::test]
+async fn the_sessions_live_in_a_table_of_their_own() {
+    let database = Database::new().await;
+    let store = SqliteStore::new(database.pool.clone()).session_table("visits");
+    store.create_table().await.unwrap();
+    let sessions = store.sessions();
+    let id = SessionId::generate();
+
+    sessions.save(&id, Bytes::from_static(b"visit"), HOUR).await.unwrap();
+    store.remove_session(&id).await.unwrap();
+
+    assert_eq!(
+        database.rows("visits").await,
+        1,
+        "removing a session's page states keeps the session"
+    );
+    assert_eq!(sessions.load(&id, None).await.unwrap().unwrap(), "visit");
+    sessions.remove(&id).await.unwrap();
+    assert_eq!(database.rows("visits").await, 0);
+}
+
+#[tokio::test]
 async fn creating_the_table_again_changes_nothing() {
     let database = Database::new().await;
     let store = database.store().await;
@@ -151,10 +181,22 @@ async fn the_states_survive_a_restart() {
 }
 
 #[tokio::test]
-async fn the_cleanup_deletes_the_expired_states_in_batches() {
+async fn the_cleanup_deletes_the_expired_states_and_sessions_in_batches() {
     let database = Database::new().await;
     let store = database.store().await.cleanup_batch(3);
     let session = SessionId::generate();
+    for _ in 0..4 {
+        store
+            .sessions()
+            .save(&SessionId::generate(), Bytes::new(), Duration::ZERO)
+            .await
+            .unwrap();
+    }
+    store
+        .sessions()
+        .save(&session, Bytes::from_static(b"visit"), HOUR)
+        .await
+        .unwrap();
     for instance in 1..=7 {
         store
             .save(&key(&session, instance, 1), Bytes::from_static(b"old"), Duration::ZERO)
@@ -166,11 +208,12 @@ async fn the_cleanup_deletes_the_expired_states_in_batches() {
         .await
         .unwrap();
 
-    assert_eq!(store.clean_up().await.unwrap(), Some(7));
+    assert_eq!(store.clean_up().await.unwrap(), Some(7 + 4));
 
     assert_eq!(store.load(&session, &kept).await.unwrap().unwrap().state, "new");
     assert_eq!(store.clean_up().await.unwrap(), Some(0), "the lease went back");
     assert_eq!(database.rows("bails_state").await, 2, "the state kept, and the lease");
+    assert_eq!(database.rows("bails_session").await, 1, "the session kept");
 }
 
 #[tokio::test]
@@ -265,10 +308,11 @@ async fn the_statements_for_migrations_name_the_table() {
 
     let statements = store.create_table_statements();
 
-    assert_eq!(statements.len(), 2);
+    assert_eq!(statements.len(), 4);
     assert!(statements[0].starts_with("CREATE TABLE IF NOT EXISTS page_states ("));
     assert_eq!(
         statements[1],
         "CREATE INDEX IF NOT EXISTS page_states_expires_at ON page_states (expires_at)"
     );
+    assert!(statements[2].starts_with("CREATE TABLE IF NOT EXISTS bails_session ("));
 }
