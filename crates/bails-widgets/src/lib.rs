@@ -57,12 +57,18 @@
 //! # let _ = greeter;
 //! ```
 //!
+//! # The widgets
+//!
+//! - [`table`]: the data table, whose rows come as JSON from a data provider (#62).
+//!
 //! # The assets
 //!
 //! The application serves the scripts and style sheets of this crate's widgets under `/_bails/widgets/`, with a hash
 //! of their content in their URLs and a year of caching ([`bails::asset`]), once its builder is told so:
 //! `App::builder().widgets()` ([`WidgetsExt`]). A widget of another crate adds its own with
 //! [`AppBuilder::assets`].
+
+pub mod table;
 
 use std::fmt;
 use std::marker::PhantomData;

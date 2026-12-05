@@ -344,16 +344,33 @@ impl Tester {
     /// takes no such events, or it is disabled.
     #[track_caller]
     pub fn fire(&mut self, path: &str, event: &str) -> impl Future<Output = &mut Self> {
-        let fields = match self.tokens() {
-            Ok(fields) => fields,
+        self.fire_with(path, event, &[])
+    }
+
+    /// Sends `event` to the component at `path` with `fields` in the body after the page's tokens, as
+    /// [`fire`](Self::fire) does: what a widget's script sends, such as a data table's row action with its `action`
+    /// and `key` (#62). The handler reads them in [`Event::form`](bails::Event::form).
+    ///
+    /// # Panics
+    ///
+    /// As [`fire`](Self::fire).
+    #[track_caller]
+    pub fn fire_with(&mut self, path: &str, event: &str, fields: &[(&str, &str)]) -> impl Future<Output = &mut Self> {
+        let mut sent = match self.tokens() {
+            Ok(tokens) => tokens,
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
         };
+        sent.extend(
+            fields
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
+        );
         let url = match self.event_url(path, event) {
             Ok(url) => url,
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
         };
         async move {
-            self.post_event(url, fields).await;
+            self.post_event(url, sent).await;
             self
         }
     }
