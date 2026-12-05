@@ -11,7 +11,9 @@ internal tools in Rust without a JavaScript front end, and for htmx users who wa
 on top of their server-rendered pages. What sets it apart: plain HTML templates checked at compile time, pages that keep
 their state without holding a socket open, forms with conversion and validation, Ajax that updates single components
 over plain HTTP, a headless tester, and no inline JavaScript, so pages work under a strict Content Security Policy.
-[Who Bails is for](docs/audience.md) says more, and what of it works today.
+[Who Bails is for](docs/audience.md) says more, and what of it works today. [Bails for Wicket
+developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails compared](docs/comparison.md)
+sets it beside Leptos, Dioxus, htmx, LiveView and Wicket, with where it is worse.
 
 It is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
 
