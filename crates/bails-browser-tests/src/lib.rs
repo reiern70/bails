@@ -25,6 +25,55 @@ use std::future::Future;
 use std::time::Duration;
 
 pub use browser::{Browser, Tab, by_id};
+
+/// The bytes of the file `name` the browser saved into `folder` (#179), once it has saved it whole: its partial file
+/// is gone.
+///
+/// # Panics
+///
+/// When it is not saved within [`PATIENCE`].
+pub async fn saved(folder: &std::path::Path, name: &str) -> Vec<u8> {
+    let path = folder.join(name);
+    eventually(
+        &format!("the file {name}"),
+        || async {
+            let partial = std::fs::read_dir(folder).ok()?.flatten().any(|entry| {
+                let file = entry.file_name();
+                file.to_string_lossy().ends_with(".crdownload")
+            });
+            if partial {
+                return None;
+            }
+            std::fs::read(&path).ok()
+        },
+        || {
+            let files: Vec<String> = std::fs::read_dir(folder)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            format!("the folder holds {files:?}")
+        },
+    )
+    .await
+}
+
+/// The names of the files in `folder`, sorted.
+pub fn files(folder: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
 pub use server::{Exchange, Server};
 
 /// How long a test waits for something to happen before it fails.

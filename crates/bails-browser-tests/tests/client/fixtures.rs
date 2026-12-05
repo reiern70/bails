@@ -39,6 +39,7 @@ fn page() -> String {
 <a href="/nowhere" id="reload" data-bails-on-click="/events/reload">Reload</a>
 <a href="/nowhere" id="unknown" data-bails-on-click="/events/unknown">Unknown version</a>
 <a href="/nowhere" id="html" data-bails-on-click="/events/html">Not JSON</a></p>
+<p><button type="button" id="bails-export" data-bails-on-click="/events/download">Export</button></p>
 </body>
 </html>
 "#,
@@ -62,6 +63,7 @@ async fn answer(Path(name): Path<String>) -> Response {
         "update" => include_str!("../../../../docs/ajax/update.json"),
         "redirect" => include_str!("../../../../docs/ajax/redirect.json"),
         "reload" => include_str!("../../../../docs/ajax/reload.json"),
+        "download" => include_str!("../../../../docs/ajax/download.json"),
         "unknown" => r#"{ "v": 2, "updates": [{ "id": "bails-count", "html": "<span id=\"bails-count\">9</span>" }] }"#,
         "none" => r#"{ "v": 1 }"#,
         "html" => return Html("<p>Not JSON</p>").into_response(),
@@ -87,6 +89,10 @@ fn router() -> Router {
             get(|| async { Html("<!DOCTYPE html><title>Customer 42</title><p>Customer 42</p>") }),
         )
         .route("/events/{name}", post(answer))
+        .route(
+            "/orders",
+            post(|| async { ([(CONTENT_TYPE, "application/json")], r#"{ "v": 1 }"#) }),
+        )
         .route_service("/_bails/{*rest}", client)
 }
 
@@ -238,5 +244,37 @@ async fn an_answer_that_is_not_json_is_an_error() {
     assert_eq!(tab.text(".bails-error").await, "Try again.");
     moment().await;
     assert_eq!(tab.eval::<String>("location.pathname").await, "/counter");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_download_fixture_loads_its_url_in_a_frame_and_tells_how_it_went() {
+    let (server, browser, tab) = open().await;
+
+    tab.click("#bails-export").await;
+
+    // The update first, then the frame, whose URL this server, which made no ticket for the page's session, refuses: it
+    // tells so with the cookie of the URL's key, and the component hears it.
+    tab.wait_for("document.getElementById('bails-export').textContent === 'Exporting…'")
+        .await;
+    let failed = server.wait_for_ajax(2).await;
+    let told = &failed[1];
+    assert_eq!(told.uri, "/orders?e=export.download-failed");
+    assert_eq!(told.field("status"), Some("403"));
+    assert_eq!(told.field("text"), Some("Forbidden"));
+    assert_eq!(told.field("bails-state"), Some("7f3a.5"), "the answer's version");
+
+    let fetched: Vec<_> = server
+        .exchanges()
+        .into_iter()
+        .filter(|exchange| exchange.uri.starts_with("/_bails/download?"))
+        .collect();
+    assert_eq!(fetched.len(), 1);
+    assert!(fetched[0].uri.ends_with("&k=3f1a9c0d5e7b2468"));
+    assert!(!tab.has("iframe").await, "the frame went");
+    assert!(!tab.eval::<bool>("document.cookie.includes('bails-download-')").await);
+    assert_eq!(tab.eval::<usize>("history.length").await, 1);
+    assert_eq!(tab.eval::<Vec<String>>("window.violations").await, Vec::<String>::new());
     browser.close().await;
 }

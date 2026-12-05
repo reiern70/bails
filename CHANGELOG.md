@@ -69,7 +69,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   ended at logout and after its timeouts.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
-- **Resources** (#26, #27): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
+- **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
+  Downloads by Ajax: a handler hands the browser a file without leaving the page, at a URL sealed to the session and
+  the page and good for one use, in a blob, a hidden frame, a new window or the same window, and the component hears
+  how it went; without the client, the event's answer is the file.
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
@@ -77,7 +80,7 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
-  answers, resources and pushes.
+  answers, resources, pushes and the downloads a handler orders (#179).
 - **Widgets** (#23, #155): the dialogs, notifications, tabs, wizard, data table, drop-downs, date pickers, chips,
   auto-completes, uploader, buttons that copy and menu (#113) of Advanced Widgets; their browser side is built by
   Advanced Widgets from its own source and vendored from a release of it (#119). A CRUD panel built on them: records

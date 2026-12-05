@@ -3,6 +3,7 @@
  */
 
 import { Client, type Api } from './client.ts';
+import { openWindow, saveBlob } from './download.ts';
 import { xhrUpload } from './upload.ts';
 
 declare global {
@@ -19,7 +20,9 @@ if (!window.Bails) {
 		assign: (url) => window.location.assign(url),
 		reload: () => window.location.reload(),
 		events: (url) => new EventSource(url),
-		socket: (url) => new WebSocket(url)
+		socket: (url) => new WebSocket(url),
+		save: (blob, name) => saveBlob(window, blob, name),
+		open: (url) => openWindow(window, url)
 	});
 	client.listen();
 	window.Bails = client.api();

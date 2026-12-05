@@ -53,6 +53,12 @@
 //! whose event ordered it; a mounted resource is answered as at its own path. The answer at the URL is never kept in a
 //! cache.
 //!
+//! The client saves a blob whatever the answer, but in the other modes the resource's answer keeps its own
+//! `Content-Disposition`: one without `attachment` shows in the new window, or in the page's own, at the application's
+//! origin, as a PDF does. So a resource that serves files the users uploaded answers them as attachments itself, with
+//! [`Answer::download`](crate::Answer::download), or with a `Content-Security-Policy` that sandboxes them, as it would
+//! at its own URL.
+//!
 //! A failed resource is never saved as the file: its answer carries no `Content-Disposition`, and the client hears its
 //! status and text, the generic text of its status in [`Mode::Production`](crate::Mode::Production). The
 //! `docs/ajax-protocol.md` of the repository says the rest, how each mode fetches the file, and where the URL goes.

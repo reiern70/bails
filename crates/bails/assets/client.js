@@ -87,6 +87,37 @@ if((push).end===true){this.#end();}
 this.#receive(push,socket);}
 #end(){this.close();this.#ended=true;}
 #retry(){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);this.#failures++;const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
+const COOKIE_POLL=100;const COOKIE_WAIT=65_000;const DEFAULT_FILE_NAME='download';function isDownloadUrl(url){return typeof url==='string'&&url.startsWith(`${DOWNLOAD_PATH}?`);}
+async function fetchDownload(environment,download,signal){const url=download.url;if(!isDownloadUrl(url)){throw new Error(`the download's URL, ${JSON.stringify(url)}, is not under ${DOWNLOAD_PATH}`);}
+const mode=download.mode??'blob';if(mode==='blob'){return fetchBlob(environment,url,signal);}
+const key=download.key;if(typeof key!=='string'||!/^[0-9a-f]{16}$/.test(key)){throw new Error(`the download in mode ${String(mode)} has no key for its cookie`);}
+const document=environment.window.document;switch(mode){case'frame':{const frame=document.createElement('iframe');frame.hidden=true;frame.style.display='none';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');frame.src=url;document.body.append(frame);try{return await cookieOutcome(document,key,signal);}finally{frame.remove();}}
+case'new-window':{const opened=environment.open?environment.open(url):openWindow(environment.window,url);if(!opened){return{ok:false,status:0,text:'the browser opened no window'};}
+const outcome=await cookieOutcome(document,key,signal);if(!outcome.ok){opened.close();}
+return outcome;}
+case'same-window':environment.assign(url);return cookieOutcome(document,key,signal);default:throw new Error(`no download goes in mode ${String(mode)}`);}}
+async function fetchBlob(environment,url,signal){const response=await environment.fetch(url,{credentials:'same-origin',redirect:'error',signal});if(response.status<200||response.status>299){return{ok:false,status:response.status,text:failureText(await response.text())};}
+const blob=await response.blob();signal.throwIfAborted();const name=fileNameOf(response.headers.get('Content-Disposition'));if(environment.save){environment.save(blob,name);}else{saveBlob(environment.window,blob,name);}
+return{ok:true,status:response.status,text:''};}
+function saveBlob(window,blob,name){const url=window.URL.createObjectURL(blob);const link=window.document.createElement('a');link.href=url;link.download=name;link.rel='noopener';link.hidden=true;window.document.body.append(link);try{link.click();}finally{link.remove();window.setTimeout(()=>window.URL.revokeObjectURL(url),0);}}
+function openWindow(window,url){const opened=window.open('about:blank','_blank');if(!opened){return null;}
+opened.opener=null;opened.location.href=url;return opened;}
+async function cookieOutcome(document,key,signal){signal.throwIfAborted();const waiting=new AbortController();const giveUp=()=>waiting.abort();signal.addEventListener('abort',giveUp,{once:true});const timer=setTimeout(giveUp,COOKIE_WAIT);try{return outcomeOf(await cookieOf(document,key,waiting.signal));}catch(error){if(signal.aborted){throw error;}
+return{ok:false,status:0,text:'no answer came in time'};}finally{clearTimeout(timer);signal.removeEventListener('abort',giveUp);}}
+function cookieOf(document,key,signal){return new Promise((resolve,reject)=>{const stop=()=>{clearInterval(timer);signal.removeEventListener('abort',aborted);};const aborted=()=>{stop();reject(signal.reason??new DOMException('aborted','AbortError'));};const timer=setInterval(()=>{const value=takeCookie(document,DOWNLOAD_COOKIE_PREFIX+key);if(value!==null){stop();resolve(value);}},COOKIE_POLL);if(signal.aborted){aborted();}else{signal.addEventListener('abort',aborted,{once:true});}});}
+function takeCookie(document,name){for(const pair of document.cookie.split(';')){const at=pair.indexOf('=');if(at>0&&pair.slice(0,at).trim()===name){const secure=document.location?.protocol==='https:'?'; Secure':'';document.cookie=`${name}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;return pair.slice(at+1).trim();}}
+return null;}
+function outcomeOf(value){const at=value.indexOf(':');const code=at<0?value:value.slice(0,at);const status=/^[0-9]{1,3}$/.test(code)?Number(code):0;if(at<0&&status>=200&&status<=299){return{ok:true,status,text:''};}
+let text=at<0?'':value.slice(at+1);try{text=decodeURIComponent(text);}catch{}
+return{ok:false,status,text:failureText(text)};}
+function failureText(text){let kept='';let bytes=0;for(const c of text){const point=c.codePointAt(0)??0;if(point<0x20||(point>=0x7f&&point<=0x9f)){continue;}
+const size=point<0x80?1:point<0x800?2:point<0x10000?3:4;if(bytes+size>FAILURE_TEXT_LIMIT){break;}
+bytes+=size;kept+=c;}
+return kept.trim();}
+function fileNameOf(disposition){const params=new Map();for(const param of(disposition??'').split(';').slice(1)){const at=param.indexOf('=');if(at>0){params.set(param.slice(0,at).trim().toLowerCase(),param.slice(at+1).trim());}}
+let name='';const encoded=params.get('filename*');if(encoded&&encoded.toLowerCase().startsWith("utf-8''")){try{name=decodeURIComponent(encoded.slice("utf-8''".length));}catch{name='';}}
+if(name===''){name=(params.get('filename')??'').replace(/^"|"$/g,'');}
+name=name.replace(/[\u0000-\u001f\u007f]/g,'').replace(/[/\\]/g,'_').replace(/^[.\s]+|[.\s]+$/g,'');return name===''?DEFAULT_FILE_NAME:name;}
 const REFUSED_KEY='bails-push-refused';const REFUSED_WAIT=60_000;const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const MOMENTS=Object.freeze({init:Topic.AJAX_CALL_INIT,before:Topic.AJAX_CALL_BEFORE,precondition:Topic.AJAX_CALL_PRECONDITION,beforeSend:Topic.AJAX_CALL_BEFORE_SEND,after:Topic.AJAX_CALL_AFTER,progress:Topic.AJAX_CALL_PROGRESS,success:Topic.AJAX_CALL_SUCCESS,failure:Topic.AJAX_CALL_FAILURE,complete:Topic.AJAX_CALL_COMPLETE,done:Topic.AJAX_CALL_DONE});const CALL_LISTENER_NAME=/^[A-Za-z0-9._-]+$/;const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.',websocket:true};topics=new Topics();#functions=new Map();#callListeners=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;#probe=null;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events
 ?new PushConnection(events,(push,socket)=>this.#pushed(push,socket),environment.socket,(url)=>void this.#refused(url),(topic)=>this.#publish(topic))
 :null;}
@@ -120,12 +151,13 @@ const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const i
 event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
 #request(event,source,url){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}}
 return requestOf(url,source,event.type,[],{cause:event});}
-#enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
+#enqueue(request,first=false){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
 for(const name of request.listeners){if(!this.#callListeners.has(name)){console.error(`Bails: no Ajax call listener is registered as "${name}"`);}}
 this.#moment('init',request);if(this.#leaving||this.#stopped){return;}
 const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;this.#drop([last]);return;}
 if(request.quiet){const topic=topicOf(request);const older=(other)=>isRequest(other)&&other.quiet===true&&other.source===request.source&&topicOf(other)===topic;const dropped=this.#queue.filter(older);this.#queue=this.#queue.filter((other)=>!older(other));this.#drop(dropped);}else{this.#busy.start();}
-this.#queue.push(request);this.#next();}
+if(first){this.#queue.unshift(request);}else{this.#queue.push(request);}
+this.#next();}
 #drop(items){for(const item of items){if(isRequest(item)){this.#moment('done',item);}}}
 #moment(moment,request,...args){if(this.#stopped){return moment!=='precondition';}
 const attrs=request.attrs;for(const name of request.listeners){const listener=this.#callListeners.get(name);const handler=listener?.[moment];if(typeof handler!=='function'){continue;}
@@ -158,8 +190,19 @@ hideBars(bars);this.#busy.release();await this.#answered(request,answer,since,co
 async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
 try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}
+const download=isAnswer(answer)&&!this.#leaving?answer.download:undefined;let outcome=null;if(this.#current===request&&download&&typeof download==='object'){outcome=await this.#download(request,download,controller.signal);}
 if(this.#current===request){this.#moment('success',request,answer,status);this.#moment('complete',request,status);this.#moment('done',request);}
-if(this.#current===request){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
+if(this.#current===request){this.#current=null;this.#controller=null;if(download&&outcome){this.#downloaded(download,outcome);}
+this.#subscribe();this.#next();}}
+async#download(request,download,signal){this.#publish(Topic.DOWNLOAD_BEFORE,request.attrs,download);const stop=new AbortController();const abort=()=>stop.abort();signal.addEventListener('abort',abort,{once:true});const timeout=this.options.timeout;const timer=timeout>0?setTimeout(abort,timeout):undefined;let outcome;try{outcome=await fetchDownload(this.#environment,download,stop.signal);}catch(error){if(!signal.aborted){console.error('Bails: the download failed',error);}
+outcome={ok:false,status:0,text:''};}finally{clearTimeout(timer);signal.removeEventListener('abort',abort);}
+if(signal.aborted||this.#current!==request){return null;}
+if(outcome.ok){this.#publish(Topic.DOWNLOAD_SUCCESS,request.attrs,download);}else{this.#publish(Topic.DOWNLOAD_FAILURE,request.attrs,download,outcome.status,outcome.text);}
+return outcome;}
+#downloaded(download,outcome){const event=outcome.ok?DOWNLOADED_EVENT:DOWNLOAD_FAILED_EVENT;const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=typeof download.id==='string'?this.#document.getElementById(download.id):null;const url=source?.getAttribute(attribute);if(source&&url){const fields=outcome.ok
+?[]
+:[[STATUS_FIELD,String(outcome.status)],[TEXT_FIELD,outcome.text]];this.#enqueue(requestOf(url,source,event,fields),true);return;}
+if(!outcome.ok){const window=this.#environment.window;const error=new window.CustomEvent('bails:error',{detail:{status:outcome.status,download:true},cancelable:true});if(this.#document.dispatchEvent(error)){this.#busy.showMessage(this.options.errorText);}}}
 async#setCookies(sealed,token,signal){const body=new URLSearchParams();body.append(COOKIE_FIELD,sealed);body.append(TOKEN_FIELD,token);const response=await this.#environment.fetch(COOKIE_PATH,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString(),credentials:'same-origin',signal});if(response.status!==204){throw new Error(`the cookies of the answer were not set (${response.status})`);}}
 #pushed(push,socket){if(this.#leaving||this.#stopped){return;}
 this.#queue.push({push,since:this.#editCount,socket});this.#next();}
@@ -276,5 +319,5 @@ return headers;}
 const EMPTY=new Set([101,103,204,205,304]);function xhrUpload(window){return(url,init,progress)=>new Promise((resolve,reject)=>{const signal=init.signal;const aborted=()=>new window.DOMException('The upload was aborted','AbortError');if(signal?.aborted){reject(aborted());return;}
 const xhr=new window.XMLHttpRequest();xhr.open(init.method??'POST',url);xhr.withCredentials=init.credentials==='include';for(const[name,value]of new Headers(init.headers)){xhr.setRequestHeader(name,value);}
 let total=0;let told=-1;const tell=(loaded)=>{if(loaded!==told){told=loaded;progress(loaded,total);}};xhr.upload.addEventListener('progress',(event)=>{total=event.lengthComputable?event.total:0;tell(event.loaded);});xhr.upload.addEventListener('load',()=>{if(total>0){tell(total);}});const abort=()=>xhr.abort();signal?.addEventListener('abort',abort,{once:true});const settle=()=>signal?.removeEventListener('abort',abort);xhr.addEventListener('load',()=>{settle();const status=xhr.status;const body=EMPTY.has(status)?null:xhr.responseText;try{resolve(new window.Response(body,{status,statusText:xhr.statusText,headers:headersOf(xhr.getAllResponseHeaders())}));}catch(error){reject(error);}});xhr.addEventListener('error',()=>{settle();reject(new TypeError('the upload failed'));});xhr.addEventListener('timeout',()=>{settle();reject(new TypeError('the upload timed out'));});xhr.addEventListener('abort',()=>{settle();reject(aborted());});xhr.send(init.body);});}
-if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),upload:xhrUpload(window),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload(),events:(url)=>new EventSource(url),socket:(url)=>new WebSocket(url)});client.listen();window.Bails=client.api();}
+if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),upload:xhrUpload(window),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload(),events:(url)=>new EventSource(url),socket:(url)=>new WebSocket(url),save:(blob,name)=>saveBlob(window,blob,name),open:(url)=>openWindow(window,url)});client.listen();window.Bails=client.api();}
 })();

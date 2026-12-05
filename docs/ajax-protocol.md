@@ -789,18 +789,21 @@ the outcome from the element of `id` when it has its attribute: `downloaded`, or
 - `blob`, the default: a `fetch` of the URL, with the session's cookies. A success (`2xx`) is read whole into memory
   and saved, with a link's `download`, under the name of its `Content-Disposition` (its `filename*` first, then its
   `filename`), or `download`. Any other status is a failure, with the answer's text. The client knows how it went, and
-  saves only a success. The veil lifts once the file is saved.
+  saves only a success. The fetch follows no redirect: one is a failure. The veil lifts once the file is saved, and
+  the blob's object URL goes right after.
 - `frame`: a hidden `<iframe>` whose `src` is set before it joins the page, so it adds nothing to the history. The
   browser saves the file as it comes, never whole in memory: for large files.
-- `new-window`: a new window opens at the URL, as for a file the browser shows, such as a PDF. On a failure the client
-  closes it.
+- `new-window`: a new window opens at the URL, as for a file the browser shows, such as a PDF. It opens blank, the
+  client takes away its `opener`, so it cannot reach the page, then sends it to the URL. On a failure the client
+  closes it. A window the browser refuses to open, as a pop-up blocker does, is a failure with status `0`.
 - `same-window`: the page's own window goes to the URL. A file the browser saves leaves the page where it is.
 
 For the last three, the client looks for the cookie `bails-download-<key>` every 100 ms, takes it away once read, and
-gives up after its `timeout`, as a failure with status `0`. The cookie comes with the answer's headers, so the veil
-lifts when the browser takes the file, not when its last byte came. A file that the resource answers to be shown, not
-saved (no `Content-Disposition: attachment`), shows in the new window, or in place of the page, at the download's URL,
-spent by then.
+gives up after its `timeout`, as a failure with status `0`, and after 65 seconds whatever the timeout, even none: the
+ticket's life and a little more, since a download the browser blocked, or a frame that failed before any answer, sets no
+cookie. The cookie comes with the answer's headers, so the veil lifts when the browser takes the file, not when its last
+byte came. A file that the resource answers to be shown, not saved (no `Content-Disposition: attachment`), shows in the
+new window, or in place of the page, at the download's URL, spent by then.
 
 ### Without the client
 

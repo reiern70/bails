@@ -3,6 +3,7 @@
  * time, and applies the answers.
  */
 
+import { fetchDownload, type Outcome } from './download.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
@@ -11,6 +12,8 @@ import {
 	COOKIE_FIELD,
 	COOKIE_PATH,
 	DATA_FIELD,
+	DOWNLOAD_FAILED_EVENT,
+	DOWNLOADED_EVENT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
 	HEAD_ATTRIBUTE,
@@ -22,11 +25,14 @@ import {
 	SOCKET_META,
 	STATE_FIELD,
 	STATE_PARAM,
+	STATUS_FIELD,
+	TEXT_FIELD,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
 	type Answer,
 	type Call,
+	type Download,
 	type Fire,
 	type HeadItem,
 	type Push,
@@ -75,6 +81,13 @@ export interface Environment {
 	events?: OpenEvents;
 	/** Opens a WebSocket (#14), as `new WebSocket(url)`; without it, the page keeps to server-sent events and Ajax. */
 	socket?: OpenSocket;
+	/** Saves a download's blob as a file named `name` (#179); without it, a link with `download` saves it. */
+	save?(blob: Blob, name: string): void;
+	/**
+	 * Opens a new window at a download's URL (#179) that cannot reach this page, and gives it, or `null` when the browser
+	 * refused; without it, `window.open`.
+	 */
+	open?(url: string): Window | null;
 }
 
 /** Sends a request with files, telling `progress` how much of its body went (#177). */
@@ -513,7 +526,7 @@ export class Client {
 	 * way. It takes the place of the `input` or `change` of the same control that waits last, and the event of a topic
 	 * that of the same element and topic: the call that gives way is done.
 	 */
-	#enqueue(request: Request): void {
+	#enqueue(request: Request, first = false): void {
 		if (request.event === 'submit' && request.form) {
 			const same = (other: Request | Pushed | null): boolean =>
 				isRequest(other) && other.event === 'submit' && other.form === request.form && other.source === request.source;
@@ -553,7 +566,11 @@ export class Client {
 		} else {
 			this.#busy.start();
 		}
-		this.#queue.push(request);
+		if (first) {
+			this.#queue.unshift(request);
+		} else {
+			this.#queue.push(request);
+		}
 		this.#next();
 	}
 
@@ -765,8 +782,8 @@ export class Client {
 	}
 
 	/**
-	 * Applies the answer to `request`, then its call's `success`, `complete` and `done` (#152), then sends the next
-	 * request.
+	 * Applies the answer to `request`, then fetches the download it orders (#179), then runs its call's `success`,
+	 * `complete` and `done` (#152), then sends the event that tells how the download went, before the next request.
 	 */
 	async #answered(request: Request, answer: unknown, since: number, controller: AbortController, status: number): Promise<void> {
 		// A client stopped while the request was on its way applies nothing of its answer.
@@ -781,6 +798,12 @@ export class Client {
 			}
 			return;
 		}
+		// An answer that sends the browser away orders no download.
+		const download = isAnswer(answer) && !this.#leaving ? answer.download : undefined;
+		let outcome: Outcome | null = null;
+		if (this.#current === request && download && typeof download === 'object') {
+			outcome = await this.#download(request, download, controller.signal);
+		}
 		if (this.#current === request) {
 			this.#moment('success', request, answer, status);
 			this.#moment('complete', request, status);
@@ -789,8 +812,81 @@ export class Client {
 		if (this.#current === request) {
 			this.#current = null;
 			this.#controller = null;
+			if (download && outcome) {
+				this.#downloaded(download, outcome);
+			}
 			this.#subscribe();
 			this.#next();
+		}
+	}
+
+	/**
+	 * Fetches the file of `download`, ordered by the answer to `request` (#179), between the topics `/download/before`
+	 * and `/download/success` or `/download/failure`. The request stays the current one, so the veil stays and the
+	 * requests after it wait; it gives up after the options' `timeout`, as a failure with status `0`, and a frame or a
+	 * window after `COOKIE_WAIT` whatever the timeout.
+	 *
+	 * @returns how it went; `null` when the client stopped meanwhile
+	 */
+	async #download(request: Request, download: Download, signal: AbortSignal): Promise<Outcome | null> {
+		this.#publish(Topic.DOWNLOAD_BEFORE, request.attrs, download);
+		const stop = new AbortController();
+		const abort = (): void => stop.abort();
+		signal.addEventListener('abort', abort, { once: true });
+		const timeout = this.options.timeout;
+		const timer = timeout > 0 ? setTimeout(abort, timeout) : undefined;
+		let outcome: Outcome;
+		try {
+			outcome = await fetchDownload(this.#environment, download, stop.signal);
+		} catch (error) {
+			if (!signal.aborted) {
+				console.error('Bails: the download failed', error);
+			}
+			outcome = { ok: false, status: 0, text: '' };
+		} finally {
+			clearTimeout(timer);
+			signal.removeEventListener('abort', abort);
+		}
+		if (signal.aborted || this.#current !== request) {
+			return null;
+		}
+		if (outcome.ok) {
+			this.#publish(Topic.DOWNLOAD_SUCCESS, request.attrs, download);
+		} else {
+			this.#publish(Topic.DOWNLOAD_FAILURE, request.attrs, download, outcome.status, outcome.text);
+		}
+		return outcome;
+	}
+
+	/**
+	 * Tells the component that ordered `download` how it went (#179): the event `downloaded`, or `download-failed` with
+	 * its `status` and `text`, from the element of the download's `id`, before the requests that wait. A failure that no
+	 * element hears sends `bails:error`, whose default shows the message.
+	 */
+	#downloaded(download: Download, outcome: Outcome): void {
+		const event = outcome.ok ? DOWNLOADED_EVENT : DOWNLOAD_FAILED_EVENT;
+		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
+		const source = typeof download.id === 'string' ? this.#document.getElementById(download.id) : null;
+		const url = source?.getAttribute(attribute);
+		if (source && url) {
+			const fields: Array<[string, string]> = outcome.ok
+				? []
+				: [
+						[STATUS_FIELD, String(outcome.status)],
+						[TEXT_FIELD, outcome.text]
+					];
+			this.#enqueue(requestOf(url, source, event, fields), true);
+			return;
+		}
+		if (!outcome.ok) {
+			const window = this.#environment.window;
+			const error = new window.CustomEvent('bails:error', {
+				detail: { status: outcome.status, download: true },
+				cancelable: true
+			});
+			if (this.#document.dispatchEvent(error)) {
+				this.#busy.showMessage(this.options.errorText);
+			}
 		}
 	}
 

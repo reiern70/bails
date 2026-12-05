@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use chromiumoxide::BrowserConfig;
+use chromiumoxide::cdp::browser_protocol::browser::{SetDownloadBehaviorBehavior, SetDownloadBehaviorParams};
 use chromiumoxide::cdp::browser_protocol::input::{DispatchKeyEventParams, DispatchKeyEventType};
 use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
@@ -93,6 +94,27 @@ impl Browser {
         let tab = Tab { page };
         tab.wait_for("document.readyState === 'complete'").await;
         tab
+    }
+
+    /// Lets the browser save the files it downloads (#179), into a folder of its profile, which it gives: a headless
+    /// browser saves none otherwise.
+    ///
+    /// # Panics
+    ///
+    /// When the folder cannot be made, or the browser refuses.
+    pub async fn allow_downloads(&self) -> PathBuf {
+        let folder = self.profile.join("downloads");
+        std::fs::create_dir_all(&folder).unwrap_or_else(|error| panic!("cannot make {}: {error}", folder.display()));
+        let params = SetDownloadBehaviorParams::builder()
+            .behavior(SetDownloadBehaviorBehavior::Allow)
+            .download_path(folder.to_string_lossy())
+            .build()
+            .expect("the parameters are complete");
+        self.browser
+            .execute(params)
+            .await
+            .unwrap_or_else(|error| panic!("the browser does not save downloads: {error}"));
+        folder
     }
 
     /// Closes the browser and waits for it to end.

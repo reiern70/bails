@@ -8,7 +8,8 @@
 //! table, rendered on the server (#32), the pages without the client, whose links and forms the browser sends
 //! itself (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and
 //! answers: the application's, the page's scripts' and its elements' (#152), a handler that panics (#156), and the
-//! CRUD panel (#155), with the client, with the widgets' scripts blocked, and without JavaScript.
+//! CRUD panel (#155), with the client, with the widgets' scripts blocked, and without JavaScript, and the downloads a
+//! handler orders, in each of their modes and without the client (#179).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -18,6 +19,7 @@ mod calls;
 mod crud_panel;
 mod data_table;
 mod dialog;
+mod downloads;
 mod examples;
 mod expired;
 mod file_fields;
