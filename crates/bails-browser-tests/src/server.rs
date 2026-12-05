@@ -1,5 +1,6 @@
 //! A server on a free port of `127.0.0.1` that logs every request with its answer, and holds the Ajax requests while
-//! a test asks it to.
+//! a test asks it to. A request whose body the browser broke off is logged and refused with 400, as the application
+//! refuses it, without reaching it.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -249,13 +250,16 @@ impl Drop for Server {
 
 async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
-    let body = to_bytes(body, usize::MAX).await.unwrap_or_default();
+    let read = to_bytes(body, usize::MAX).await;
     let exchange = Exchange {
         method: parts.method.clone(),
         uri: parts.uri.to_string(),
         headers: parts.headers.clone(),
-        fields: form_urlencoded::parse(&body).into_owned().collect(),
-        status: None,
+        fields: read
+            .as_deref()
+            .map(|body| form_urlencoded::parse(body).into_owned().collect())
+            .unwrap_or_default(),
+        status: read.is_err().then_some(StatusCode::BAD_REQUEST),
         answered_headers: HeaderMap::new(),
         answer: None,
     };
@@ -264,6 +268,13 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
         let mut log = shared.log();
         log.push(exchange);
         log.len() - 1
+    };
+    // A body the browser broke off, as a pause does to an upload's piece, is refused as the application refuses it,
+    // not handed on whole and empty.
+    let Ok(body) = read else {
+        let mut refused = Response::new(Body::empty());
+        *refused.status_mut() = StatusCode::BAD_REQUEST;
+        return refused;
     };
     if ajax && shared.holding.load(Ordering::SeqCst) {
         shared.gate.acquire().await.expect("the gate is never closed").forget();

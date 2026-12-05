@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id, eventually};
 #[allow(deprecated)]
 use chromiumoxide::cdp::browser_protocol::network::EmulateNetworkConditionsParams;
 use chromiumoxide::cdp::browser_protocol::network::{
@@ -59,6 +59,23 @@ async fn throttle(tab: &Tab, bytes: Option<f64>) {
     }
 }
 
+/// The offset `headers` tell, in `Upload-Offset`.
+fn offset(headers: &http::HeaderMap) -> Option<u64> {
+    headers.get("upload-offset")?.to_str().ok()?.parse().ok()
+}
+
+/// The requests about uploads among `exchanges`: each one's method, the offset it sent, and the one its answer told.
+fn uploads(exchanges: &[Exchange]) -> Vec<(Method, Option<u64>, Option<u64>)> {
+    exchanges
+        .iter()
+        .filter(|exchange| exchange.uri.starts_with("/uploads"))
+        .map(|exchange| {
+            let (sent, told) = (offset(&exchange.headers), offset(&exchange.answered_headers));
+            (exchange.method.clone(), sent, told)
+        })
+        .collect()
+}
+
 /// The JavaScript expression of the text of the album's upload field `of`.
 fn text_of(of: &str) -> String {
     format!(
@@ -84,15 +101,39 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     tab.wait_for("document.querySelectorAll('.antilia-resumable-upload').length === 2")
         .await;
 
-    // A photo of six pieces, sent slowly enough to pause it in the middle.
+    // A photo of six pieces, sent slowly enough to pause it in the middle of one, once the server holds the first: the
+    // server keeps no piece the pause breaks off, so before then there is nothing to resume from.
     let size = 6 * album::PIECE as usize - 100;
     throttle(&tab, Some(400_000.0)).await;
     choose(&tab, "photos", "harbour.png", &PNG, size).await;
-    tab.wait_for(&format!("/[1-9]\\d*%/.test({})", text_of("photos"))).await;
+    eventually(
+        "the server holding the first piece",
+        || async {
+            let held = uploads(&server.exchanges())
+                .iter()
+                .any(|(method, _, told)| method == Method::PATCH && told.is_some_and(|told| told >= album::PIECE));
+            held.then_some(())
+        },
+        || format!("the uploads were {:?}", uploads(&server.exchanges())),
+    )
+    .await;
+    let before = server.exchanges().len();
     tab.click(&format!("{} button[aria-label=\"Pause harbour.png\"]", field("photos")))
         .await;
     tab.wait_for(&format!("{}.includes('Paused at')", text_of("photos")))
         .await;
+    // The pause asks how far the upload got too, to show it: what comes after its answer is the resume's.
+    eventually(
+        "the pause asking how far the upload got",
+        || async {
+            let asked = uploads(&server.exchanges()[before..])
+                .iter()
+                .any(|(method, _, told)| method == Method::HEAD && told.is_some());
+            asked.then_some(())
+        },
+        || format!("the uploads were {:?}", uploads(&server.exchanges())),
+    )
+    .await;
     let paused = server.exchanges().len();
 
     // It resumes where the server says it got.
@@ -109,22 +150,9 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     tab.wait_for(&format!("{kept}.length === 1")).await;
     let id: String = tab.eval(&format!("{kept}[0].value")).await;
     assert_eq!(id.len(), 32, "{id}");
-    // On resuming, the uploader asks how far the upload got, and sends its next piece from there. A piece the pause
-    // broke off may be logged as it fails, after the pause.
-    let offset =
-        |headers: &http::HeaderMap| -> Option<u64> { headers.get("upload-offset")?.to_str().ok()?.parse().ok() };
-    let resumed: Vec<Exchange> = server.exchanges()[paused..]
-        .iter()
-        .filter(|exchange| exchange.uri.starts_with("/uploads"))
-        .cloned()
-        .collect();
-    let log: Vec<(Method, Option<u64>, Option<u64>)> = resumed
-        .iter()
-        .map(|exchange| {
-            let (sent, told) = (offset(&exchange.headers), offset(&exchange.answered_headers));
-            (exchange.method.clone(), sent, told)
-        })
-        .collect();
+    // On resuming, the uploader asks how far the upload got, and sends its next piece from there, past the start. A
+    // piece the pause broke off may be logged as it fails, after the pause.
+    let log = uploads(&server.exchanges()[paused..]);
     let asked = log
         .iter()
         .position(|(method, ..)| method == Method::HEAD)
@@ -132,6 +160,7 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     let (_, _, Some(got)) = log[asked] else {
         panic!("the server tells how far the upload got: {log:?}")
     };
+    assert!(got >= album::PIECE, "the server holds the first piece: {log:?}");
     assert_eq!(
         log.get(asked + 1).map(|(method, sent, _)| (method.clone(), *sent)),
         Some((Method::PATCH, Some(got))),
