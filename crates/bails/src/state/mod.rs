@@ -10,8 +10,12 @@
 //! optionally encrypted. So both kinds of store fit the same trait.
 //!
 //! Two stores come with Bails: [`MemoryStore`], bounded and least recently used out first, and [`SealedStore`], which
-//! keeps the state in the page and needs no storage on the server at all.
+//! keeps the state in the page and needs no storage on the server at all. Two more come in crates of their own, so the
+//! core needs no database driver (#15): `bails-sqlx`, in a SQL database, and `bails-redis`, in Redis. A
+//! [`CachedStore`] in front of either keeps what the server saved and loaded in its memory for a while, so the next
+//! request it answers finds it without a round trip.
 
+mod cached;
 mod memory;
 mod sealed;
 
@@ -24,6 +28,7 @@ use http::header::COOKIE;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use cached::CachedStore;
 pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use sealed::{SealedStore, SealingKey};
 
@@ -131,7 +136,7 @@ pub struct StoredState {
 /// Keeps the versions of pages' states between requests.
 ///
 /// Bails' stores: in memory and in the page itself (#5), in a SQL database (the crate `bails-sqlx`) and in Redis
-/// (`bails-redis`, #15). Each passes the suite in `bails_test::stores`.
+/// (`bails-redis`, #15), and a [`CachedStore`] in front of another. Each passes the suite in `bails_test::stores`.
 pub trait StateStore: Send + Sync {
     /// Keeps `state` under `key` for at least `ttl`, and gives back the token that finds it again.
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>>;

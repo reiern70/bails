@@ -102,7 +102,7 @@ impl MemoryStore {
         self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
+    pub(super) fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
         let mut inner = self.lock();
         let page_key = (key.session.clone(), key.instance);
         let expires = Instant::now() + ttl;
@@ -153,7 +153,7 @@ impl MemoryStore {
         StateToken::new(format!("{}.{}", key.instance.0, key.version))
     }
 
-    fn load_now(&self, session: &SessionId, token: &StateToken) -> Option<StoredState> {
+    pub(super) fn load_now(&self, session: &SessionId, token: &StateToken) -> Option<StoredState> {
         let (instance, version) = token.as_str().split_once('.')?;
         let instance = InstanceId(instance.parse().ok()?);
         let version: u32 = version.parse().ok()?;
@@ -186,6 +186,21 @@ impl MemoryStore {
             },
             state,
         })
+    }
+}
+
+impl MemoryStore {
+    /// Forgets the version `key` names, and its page when it was the last.
+    pub(super) fn forget(&self, key: &StateKey) {
+        let page_key = (key.session.clone(), key.instance);
+        let mut inner = self.lock();
+        let Some(page) = inner.pages.get_mut(&page_key) else {
+            return;
+        };
+        page.versions.retain(|version| version.number != key.version);
+        if page.versions.is_empty() {
+            inner.remove(&page_key);
+        }
     }
 }
 
