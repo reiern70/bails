@@ -132,7 +132,7 @@ Across all of the above:
   per render than needed ([#141](https://github.com/reiern70/bails/issues/141)).
 - **Templates are compiled.** A change to a template is a rebuild, with Rust's compile times.
 - **Few components.** Labels, links, lists, panels, forms and their fields, a data table, and the widgets of Advanced
-  Widgets in `bails-widgets`; no large library yet.
+  Widgets in `antilia-widgets`; no large library yet.
 - **The web only.** No desktop or mobile renderer, no offline mode.
 
 ---

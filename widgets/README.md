@@ -8,15 +8,15 @@ Bails client, `window.Bails`; the mounter, which starts each widget on the eleme
 and a module per widget), its own style sheets and the looks in `frontend/core/styles/bails/`, and its build,
 `frontend/core/scripts/build-bails.mjs`, writes `dist/bails/` into the packed `@antilia/core`. The Rust side, which
 writes each widget's element and brings its script and style sheets into the page, is
-[`crates/bails-widgets`](../crates/bails-widgets/).
+[`crates/antilia-widgets`](../crates/antilia-widgets/).
 
 This folder holds no code of the widgets:
 
 - `vendor/`: `@antilia/core`, packed from a tag of Advanced Widgets, `antilia-core-<tag>.tgz`, the only tarball here.
 - `scripts/assets.mjs`: copies the tarball's `dist/bails` into the crate, as it is: the scripts of the widgets, the
-  chunks they share and the style sheets, with the looks, into `crates/bails-widgets/assets/`; their table, from the
-  build's `manifest.json`, into `crates/bails-widgets/src/assets.rs`; and the fixtures of the widgets' options into
-  `crates/bails-widgets/tests/fixtures/`. All are committed, so building Bails needs no Node. With `--check`, which CI
+  chunks they share and the style sheets, with the looks, into `crates/antilia-widgets/assets/`; their table, from the
+  build's `manifest.json`, into `crates/antilia-widgets/src/assets.rs`; and the fixtures of the widgets' options into
+  `crates/antilia-widgets/tests/fixtures/`. All are committed, so building Bails needs no Node. With `--check`, which CI
   runs, it fails unless they are those of the tarball and the tarball is a tag's.
 - `scripts/vendor.mjs <advanced-widgets checkout>`: installs, builds and packs the checkout's `@antilia/core` into
   `vendor/`, in place of the tarball there, and copies it as `scripts/assets.mjs` does: to try a change made in
@@ -57,7 +57,7 @@ fixture in Advanced Widgets; its Rust side here, whose `Widget::script` is the m
 
 ## License
 
-The widgets' browser side, in `vendor/` and in `crates/bails-widgets/assets/`, is part of
+The widgets' browser side, in `vendor/` and in `crates/antilia-widgets/assets/`, is part of
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets) and is licensed under the
 [Apache License, Version 2.0](../LICENSE-APACHE); every built script and style sheet says so in its first line. The
 scripts of this folder are Bails', under MIT or Apache-2.0.

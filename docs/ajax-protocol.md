@@ -705,7 +705,7 @@ the topic `people`:
 {
   "v": 1,
   "calls": [
-    { "name": "antilia.notify", "args": [{ "level": "info", "text": "Ana added Bob." }] }
+    { "name": "widgets.notify", "args": [{ "level": "info", "text": "Ana added Bob." }] }
   ],
   "messages": [
     { "tableId": "bails-people", "typeId": "reload" }

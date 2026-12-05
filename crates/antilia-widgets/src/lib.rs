@@ -1,0 +1,474 @@
+//! Antilia Widgets for Rust: the components of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) on
+//! Bails pages (#23, #225): their browser side, `@antilia/core`, draws them, and this crate brings it into the page
+//! and gives each its Rust side. It is a layer on top of Bails, which knows nothing of it.
+//!
+//! # A widget
+//!
+//! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62) or the
+//! copy-to-clipboard button: its [name](Widget::NAME), its typed [options](Widget::Options), and the
+//! [script](Widget::script) and [style sheets](Widget::styles) that draw it. The server writes the widget's element
+//! with three attributes, and the browser side does the rest:
+//!
+//! - `data-antilia="<name>"` ([`NAME_ATTRIBUTE`]), which tells the browser side which widget to start on the element;
+//! - `data-antilia-options="<options>"` ([`OPTIONS_ATTRIBUTE`]), its options as JSON, written by `serde`: data, never
+//!   code, so pages keep a strict Content Security Policy;
+//! - `data-bails-widget="<version>"` ([`WIDGET_ATTRIBUTE`]), which keeps the client's morphing out of what the widget
+//!   draws (#18): an Ajax update leaves the element alone while the version stays the same, and replaces it whole when
+//!   it changes. The version is a hash of the widget's name and options, so it changes when they do.
+//!
+//! The widget's script and style sheets come through the component's head items (#60): the page loads each once,
+//! however many widgets ask for it, and an Ajax answer that adds a widget to a page without them brings them.
+//!
+//! [`WidgetComponent`] is a component whose element a widget draws, with its options read from the page state. A
+//! component of its own, such as the data table, writes the attributes with [`mark`] before it opens its element, and
+//! asks for the assets with [`head`] in its [`Component::head`].
+//!
+//! The browser side registers the functions an Ajax answer's `calls` may name (#10) under `antilia.<widget>.<what>`
+//! ([`function_name`]), as `antilia.data-table.reload`; a handler asks for one with [`call`].
+//!
+//! ```
+//! use bails::asset::Asset;
+//! use antilia_widgets::{Widget, WidgetComponent};
+//! use serde::Serialize;
+//!
+//! /// A widget that greets in the browser.
+//! struct Greeter;
+//!
+//! #[derive(Serialize)]
+//! struct GreeterOptions {
+//!     name: String,
+//! }
+//!
+//! static GREETER_JS: Asset = Asset::new("shop/greeter.js", "text/javascript; charset=utf-8", b"");
+//!
+//! impl Widget for Greeter {
+//!     const NAME: &'static str = "greeter";
+//!     type Options = GreeterOptions;
+//!
+//!     fn script() -> &'static Asset {
+//!         &GREETER_JS
+//!     }
+//! }
+//!
+//! struct Visit {
+//!     name: String,
+//! }
+//!
+//! let greeter = WidgetComponent::<Greeter, _>::new(|visit: &Visit| GreeterOptions { name: visit.name.clone() });
+//! # let _ = greeter;
+//! ```
+//!
+//! # The widgets
+//!
+//! - [`table`]: the data table, [`AntiliaTable`](table::AntiliaTable), whose rows come as JSON from a data provider, a
+//!   page at a time or as an infinite list, sorted by its headers, with its actions, its selection and its footer
+//!   (#62); its columns are written in the page's HTML and checked against the fields of the row when the code is
+//!   built ([`fields!`]).
+//! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
+//!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
+//! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, "edit")`, kept
+//!   open in the page state; dialogs stack (#63).
+//! - [`notifications`]: messages in a corner of the window, which a handler sends, `cx.notify(Level::Success,
+//!   "Saved.")`, to the next page the browser shows, and the page's feedback messages shown so (#63).
+//! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
+//!   tus server and can resume after a break, and whose value is the finished uploads (#66).
+//! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
+//!   of lazy tabs rendered when they are first chosen (#65): `Tabs::new("tab", lens!(Settings => tab))`.
+//! - [`menu`]: the menu, [`Menu`], a bar along the top of the page or down its side, its drop-downs and their
+//!   submenus, each item a link to a page or an event of the menu, with its icon, shown and enabled by the page state
+//!   (#113): `Menu::new().item(MenuItem::link("home", "/"))`.
+//! - [`wizard`]: the wizard, a form whose steps, each a panel of the template, show one at a time: Next checks the
+//!   step shown alone, Previous keeps what the user typed without checking it, Finish checks every step and runs its
+//!   handler, the step and the input kept in the page state (#65): `Wizard::new(lens!(Signup => wizard))`.
+//! - [`crud`]: the CRUD panel, [`Crud`](crud::Crud), the records of one type listed in the data table, searched,
+//!   sorted and paged, created and edited in a dialog with the application's own form, and deleted after a question,
+//!   each at the version it was read at; Bails' own table shows them without JavaScript (#155).
+//!
+//! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
+//! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
+//! sends:
+//!
+//! - [`dropdown`]: [`Dropdown`] and [`MultiDropdown`], a drop-down of one or several choices over a `<select>`, its
+//!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many.
+//! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
+//!   `type="datetime-local"`, with a calendar in the page's language.
+//! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]
+//!   finds on the server as the user types, answered at the component's resource `choices` (#27).
+//! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list.
+//!
+//! # The look
+//!
+//! The widgets take their colors from the look of the element they are in, or of one above it: [`Look::Light`],
+//! [`Look::Dark`], or [`Look::Browser`], which follows the browser's light or dark scheme. A page puts its look's
+//! [classes](Look::classes) on its `<body>`, or any element, and asks for its [style sheet](Look::style), which every
+//! widget asks for too.
+//!
+//! The element under the look takes its colors as well, the background around the content and the text, so a page
+//! whose `<body>` is under a look is light or dark all over with no colors of its own, as the examples' pages are:
+//!
+//! ```html
+//! <body class="antilia-theme antilia-theme-browser">
+//! ```
+//!
+//! or, for a look the page's state keeps, `append_attribute("class", |page: &Page| page.look, " ")` on the `<body>`
+//! (see [`Look`]). The page's own style sheet may still give its background and its text other colors: its rules win
+//! over the look's.
+//!
+//! A page changes its look by Ajax as it changes any attribute, an answer that updates the element with the look's
+//! classes: the widgets already started go on in the new look, without starting again (#104), and so do they when
+//! the browser comes to prefer dark colors or light ones under [`Look::Browser`].
+//!
+//! # The browser side
+//!
+//! The browser side is TypeScript of Advanced Widgets, which builds it for Bails (#119): the host of `@antilia/core`
+//! backed by the Bails client, which starts each widget when the page loads or an Ajax update adds its element and
+//! destroys it when one takes the element out, and the widgets' modules. Its build, an ES module for each widget, the
+//! chunks they share and the style sheets, comes in the packed `@antilia/core` in `widgets/vendor/`, and is copied
+//! into `assets/` and committed, so building this crate needs no Node. The options each widget writes are the JSON
+//! Advanced Widgets' fixtures give, which the test `contract` checks (`widgets/README.md`).
+//!
+//! # The assets
+//!
+//! The application serves the scripts and style sheets of this crate's widgets under `/_bails/widgets/`, with a hash
+//! of their content in their URLs and a year of caching ([`bails::asset`]), once its builder is told so:
+//! `App::builder().widgets()` ([`WidgetsExt`]). A widget of another crate adds its own with
+//! [`AppBuilder::assets`].
+//!
+//! # The texts
+//!
+//! The widgets' texts, such as a table's «Next page», are Fluent messages (#11) whose keys start with `antilia-` and
+//! the widget's name: `antilia-table-next`. This crate has them in English, German, Spanish and French, worded as
+//! Advanced Widgets words them, and the application adds those of its languages to its own texts with
+//! [`WidgetTextsExt::widget_texts`]. In another language it writes them itself, with the same keys. A page or a panel words one of them its own way in its template's bundle, as it does
+//! any text (#11): `orders-antilia-table-next` for the table `orders`.
+//!
+//! ```
+//! use antilia_widgets::WidgetTextsExt;
+//!
+//! let texts = bails::Texts::builder()
+//!     .add("en", "title = Orders")
+//!     .add("es", "title = Pedidos")
+//!     .widget_texts(&["en", "es"])
+//!     .default_language("en")
+//!     .build()
+//!     .unwrap();
+//! texts.check().unwrap();
+//! ```
+
+pub mod crud;
+pub mod menu;
+pub mod table;
+pub mod tabs;
+pub mod upload;
+pub mod wizard;
+
+/// Reads the table of the files that `widgets/scripts/assets.mjs` copies into `assets/`: each its kind, its static and
+/// its file. The scripts of the widgets and their style sheets are served with a hash of their content in their URLs;
+/// the chunks the scripts share, named with such a hash by esbuild, under their own names, so the scripts that import
+/// them find them.
+macro_rules! assets {
+    ($($kind:ident $name:ident $file:literal;)*) => {
+        $(
+            #[doc = concat!("`assets/", $file, "`.")]
+            pub(crate) static $name: ::bails::asset::Asset = assets!(@$kind $file);
+        )*
+
+        /// All of them.
+        pub(crate) static ALL: &[&::bails::asset::Asset] = &[$(&$name),*];
+    };
+    (@script $file:literal) => {
+        ::bails::asset::Asset::new(
+            concat!("widgets/", $file),
+            "text/javascript; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+    (@chunk $file:literal) => {
+        ::bails::asset::Asset::hashed(
+            concat!("widgets/", $file),
+            "text/javascript; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+    (@style $file:literal) => {
+        ::bails::asset::Asset::new(
+            concat!("widgets/", $file),
+            "text/css; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+}
+
+mod assets;
+pub mod autocomplete;
+pub mod chips;
+mod clipboard;
+pub mod date_picker;
+pub mod dialog;
+pub mod dropdown;
+mod input;
+mod look;
+pub mod notifications;
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::LazyLock;
+
+use bails::ajax::WIDGET_ATTRIBUTE;
+use bails::asset::Asset;
+use bails::component::{child_of, for_each_child_of};
+use bails::{
+    AppBuilder, Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, RenderContext, Result,
+    TextsBuilder, WithChildren,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, MultiAutocomplete};
+pub use chips::{Chips, ChipsOptions, NoSuggestions};
+pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
+pub use date_picker::{DatePicker, DatePickerOptions};
+pub use dialog::{Dialog, DialogSize, DialogState};
+pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
+pub use look::Look;
+pub use menu::{Menu, MenuIcon, MenuItem};
+pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use tabs::Tabs;
+pub use wizard::Wizard;
+
+/// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
+pub const NAME_ATTRIBUTE: &str = "data-antilia";
+
+/// The attribute that holds a widget's options as JSON: `data-antilia-options="<options>"`.
+pub const OPTIONS_ATTRIBUTE: &str = "data-antilia-options";
+
+/// A kind of component that `@antilia/core` draws in the browser; the [crate] says what the page holds of it.
+pub trait Widget: Send + Sync + 'static {
+    /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `clipboard`,
+    /// `data-table`. Lower-case ASCII letters, digits and `-`.
+    const NAME: &'static str;
+
+    /// The widget's options, written as JSON into `data-antilia-options`: a `serde` struct, which the browser side
+    /// reads as its options.
+    type Options: Serialize;
+
+    /// The widget's script: the ES module that starts it on the elements with its name, when the page loads and when
+    /// an update adds them, and destroys it when an update takes them out.
+    fn script() -> &'static Asset;
+
+    /// The widget's style sheets, in the order the page loads them; none by default.
+    fn styles() -> Vec<&'static Asset> {
+        Vec::new()
+    }
+}
+
+/// Sets the attributes of a widget `W` with `options` on the next element the component opens
+/// ([`RenderContext::open_tag`]): `data-antilia`, `data-antilia-options` and `data-bails-widget`, whose version is a
+/// hash of the widget's name and options.
+///
+/// An error of kind [`Internal`](ErrorKind::Internal) when `serde` cannot write the options as JSON, as a map whose
+/// keys are not text, or when the widget's name is malformed.
+pub fn mark<W: Widget>(cx: &mut RenderContext<'_>, options: &W::Options) -> Result<()> {
+    mark_versioned::<W>(cx, options, "")
+}
+
+/// [`mark`], with `version` in the hash the version of `data-bails-widget` is made of: for a widget whose element
+/// holds markup the server writes besides its options, such as a table's templates of cells, so the version changes
+/// when that markup does.
+pub fn mark_versioned<W: Widget>(cx: &mut RenderContext<'_>, options: &W::Options, version: &str) -> Result<()> {
+    let valid = !W::NAME.is_empty()
+        && W::NAME
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !valid {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the name of a widget, `{}`, has other characters than lower-case ASCII letters, digits and `-`",
+                W::NAME
+            ),
+        ));
+    }
+    let json = serde_json::to_string(options)
+        .map_err(|error| Error::internal(format!("cannot write the options of the widget `{}`", W::NAME), error))?;
+    cx.set_attribute(NAME_ATTRIBUTE, W::NAME);
+    cx.set_attribute(OPTIONS_ATTRIBUTE, &json);
+    cx.set_attribute(WIDGET_ATTRIBUTE, &self::version(W::NAME, &json, version));
+    Ok(())
+}
+
+/// The name the browser side registers the function `what` of widget `W` under with the client
+/// (`Bails.register`): `antilia.<widget>.<what>`, as `antilia.data-table.reload`.
+pub fn function_name<W: Widget>(what: &str) -> String {
+    format!("antilia.{}.{what}", W::NAME)
+}
+
+/// Calls the function `what` of widget `W` in the browser with `args`, once the Ajax answer of the event is applied:
+/// [`EventContext::call`] with the name [`function_name`] gives. A function about one of the page's widgets takes the
+/// `id` of its element first.
+pub fn call<W: Widget>(cx: &mut EventContext<'_>, what: &str, args: Vec<serde_json::Value>) {
+    cx.call(function_name::<W>(what), args);
+}
+
+/// Asks `head` for the script and the style sheets of widget `W` (#60).
+pub fn head<W: Widget>(head: &mut Head<'_>) {
+    head.script(W::script().url());
+    for style in W::styles() {
+        head.style(style.url());
+    }
+}
+
+/// The version of a widget's element: a hash of its name, its options' JSON and what else its component names.
+fn version(name: &str, json: &str, extra: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in [name, json, extra] {
+        hash.update(part.as_bytes());
+        hash.update([0]);
+    }
+    hash.finalize()[..4].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A component whose element widget `W` draws in the browser: its element, as the template wrote it, gets the
+/// widget's attributes, with its options read from the page state by a [`Model`], and holds the components of its
+/// children, as a [`Container`](bails::Container)'s does. It asks for the widget's script and style sheets.
+pub struct WidgetComponent<W, M, C = ()> {
+    options: M,
+    children: C,
+    widget: PhantomData<fn() -> W>,
+}
+
+impl<W: Widget, M> WidgetComponent<W, M> {
+    /// The widget, with the options `options` reads from the page state: a closure `|state: &S| W::Options`, or a
+    /// [`Constant`](bails::Constant).
+    pub fn new(options: M) -> Self {
+        Self {
+            options,
+            children: (),
+            widget: PhantomData,
+        }
+    }
+}
+
+impl<W: Widget, M, C> WidgetComponent<W, M, C> {
+    /// The same widget, whose element holds the components of `children`, as the `#[template]` macro writes them.
+    pub fn with_children<D>(self, children: D) -> WidgetComponent<W, M, D> {
+        WidgetComponent {
+            options: self.options,
+            children,
+            widget: PhantomData,
+        }
+    }
+}
+
+impl<W, M, C> WithChildren for WidgetComponent<W, M, C> {
+    type Children = C;
+}
+
+impl<S, W, M, C> Component<S> for WidgetComponent<W, M, C>
+where
+    W: Widget,
+    M: Model<S, Value = W::Options>,
+    C: Children<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        mark::<W>(cx, &self.options.get(state))?;
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        self::head::<W>(head);
+        Ok(())
+    }
+}
+
+impl<W: Widget, M, C> fmt::Debug for WidgetComponent<W, M, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WidgetComponent")
+            .field("widget", &W::NAME)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks';
+/// and the style sheets of this crate's own, the CRUD panel's (#155).
+pub fn assets() -> &'static [&'static Asset] {
+    static ALL: LazyLock<Vec<&'static Asset>> =
+        LazyLock::new(|| assets::ALL.iter().copied().chain([&crud::CRUD_CSS]).collect());
+    &ALL
+}
+
+/// Adds the assets of this crate's widgets to an application.
+pub trait WidgetsExt {
+    /// Serves the scripts and style sheets of this crate's widgets under `/_bails/widgets/`, with a hash of their
+    /// content in their URLs and a year of caching.
+    fn widgets(self) -> Self;
+}
+
+impl WidgetsExt for AppBuilder {
+    fn widgets(self) -> Self {
+        self.assets(assets().iter().copied())
+    }
+}
+
+/// The texts of this crate's widgets, as Fluent sources, by language.
+const TEXTS: &[(&str, &str)] = &[
+    ("en", include_str!("../texts/en.ftl")),
+    ("de", include_str!("../texts/de.ftl")),
+    ("es", include_str!("../texts/es.ftl")),
+    ("fr", include_str!("../texts/fr.ftl")),
+];
+
+/// The languages this crate's widgets have their texts in: `en`, `de`, `es` and `fr`.
+pub fn text_languages() -> impl Iterator<Item = &'static str> {
+    TEXTS.iter().map(|(language, _)| *language)
+}
+
+/// Adds the texts of this crate's widgets to an application's: see [the texts](crate#the-texts).
+pub trait WidgetTextsExt {
+    /// Adds the texts of this crate's widgets in each of `languages` that they have ([`text_languages`]), as
+    /// `["en", "es"]`, to the application's texts in that language. The application writes them itself in its other
+    /// languages, which [`Texts::check`](bails::Texts::check) finds lacking.
+    fn widget_texts(self, languages: &[&str]) -> Self;
+}
+
+impl WidgetTextsExt for TextsBuilder {
+    fn widget_texts(mut self, languages: &[&str]) -> Self {
+        for (language, ftl) in TEXTS {
+            if languages.contains(language) {
+                self = self.add(language, *ftl);
+            }
+        }
+        self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_changes_with_the_name_the_options_and_the_extra() {
+        let one = version("clipboard", r#"{"text":"a"}"#, "");
+
+        assert_eq!(one.len(), 8);
+        assert!(one.bytes().all(|byte| byte.is_ascii_hexdigit()), "{one}");
+        assert_eq!(one, version("clipboard", r#"{"text":"a"}"#, ""));
+        assert_ne!(one, version("clipboard", r#"{"text":"b"}"#, ""));
+        assert_ne!(one, version("popover", r#"{"text":"a"}"#, ""));
+        assert_ne!(one, version("clipboard", r#"{"text":"a"}"#, "cells"));
+        assert_ne!(version("ab", "c", ""), version("a", "bc", ""));
+    }
+}

@@ -9,14 +9,14 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/notes.rs` drives it with the tester.
 
+use antilia_widgets::menu::{Design, Orientation};
+use antilia_widgets::{Look, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Child, Children, Component, EventContext, Head, Label, Markup, Mode, Page, PageContext,
     RenderContext, Result, Texts, WithChildren, template,
 };
-use bails_widgets::menu::{Design, Orientation};
-use bails_widgets::{Look, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]

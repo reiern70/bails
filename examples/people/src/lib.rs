@@ -14,14 +14,14 @@
 
 use std::sync::LazyLock;
 
+use antilia_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
+use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
     Answer, App, AppBuilder, Button, Component, ComponentExt, Download, Form, Keyed, Label, Link, Mode, Page,
     PageContext, Result, TextField, Texts, lens, template,
 };
-use bails_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
-use bails_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use serde::{Deserialize, Serialize};
 
 pub mod server;

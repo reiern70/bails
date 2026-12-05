@@ -82,7 +82,7 @@
 //!
 //! # Records
 //!
-//! A screen that creates, edits and deletes the rows it lists, as the CRUD panel of `bails-widgets` (#155), reads and
+//! A screen that creates, edits and deletes the rows it lists, as the CRUD panel of a widgets crate (#155), reads and
 //! writes [`Records`]: a provider that also gives one record with its version, inserts, and updates and deletes a
 //! record at the version it was read at, refusing to overwrite what was written since. Every one of its methods keeps
 //! to the records the user may see. [`MemoryRecords`] are held in memory, for tests and examples; `bails-sqlx` has
@@ -129,7 +129,7 @@ pub trait DataProvider: Send + Sync {
     /// code: a table's header sorts by its column's key, and neither table takes another from the browser (#151). So
     /// it is a key of a sortable column of a table that keeps its state in the same `TableState`, or one the
     /// application's code set. That table may be another than the one whose rows are read: Bails' own
-    /// [`DataTable`](crate::table::DataTable) and the data table of Advanced Widgets (`bails-widgets`) share one state
+    /// [`DataTable`](crate::table::DataTable) and the data table of a widgets crate share one state
     /// (#135), and [`TableRows::load`](crate::table::TableRows::load) reads the rows in its sort as it is, where the
     /// widgets' table reads them in it only when one of its own columns sorts by its key. A state can also outlive the
     /// code that wrote it, whose column is gone since. So a provider checks the key against those it knows before it
@@ -141,8 +141,8 @@ pub trait DataProvider: Send + Sync {
     ) -> impl Future<Output = Result<Vec<Self::Row>>> + Send;
 
     /// The row whose key is `key`, whatever the filter; `None` when there is none, or the user may not see it. An
-    /// event about a row that the browser names by its key finds the row with it, as Advanced Widgets'
-    /// `findByKey` does, so the key the browser sends is checked here.
+    /// event about a row that the browser names by its key finds the row with it, as a widgets
+    /// crate's data table does, so the key the browser sends is checked here.
     fn row(
         &self,
         key: &<Self::Row as Keyed>::Key,

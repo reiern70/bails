@@ -3,9 +3,9 @@
 //! followed as links without JavaScript. The menus' drop-downs in a browser are the tests of
 //! `crates/bails-browser-tests`.
 
+use antilia_widgets::menu::{Design, MenuOptions, Orientation};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
-use bails_widgets::menu::{Design, MenuOptions, Orientation};
 use notes::{NotesPage, app};
 
 async fn notes() -> Tester {

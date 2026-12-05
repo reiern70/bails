@@ -1,5 +1,5 @@
 //! Records in one table of a SQL database (#155): [`SqlRecords`], the [`Records`] of a screen that lists, searches,
-//! creates, edits and deletes them, such as the CRUD panel of `bails-widgets`, on SQLite or PostgreSQL.
+//! creates, edits and deletes them, such as the CRUD panel of a widgets crate, on SQLite or PostgreSQL.
 //!
 //! The application describes its table once, in a [`Table`]: its name, its key and version columns, the columns an
 //! insert and an update write, those a search looks in, and the columns each sort key orders by. Every name is a

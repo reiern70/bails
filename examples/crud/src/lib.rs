@@ -1,4 +1,4 @@
-//! A shop's products in the CRUD panel of `bails-widgets` (#155): listed a page at a time in the data table of
+//! A shop's products in the CRUD panel of `antilia-widgets` (#155): listed a page at a time in the data table of
 //! Advanced Widgets, searched by name or category, sorted by name, category, price or the day they were added; a new
 //! one created and one edited in a dialog with the application's form, and one deleted after a question.
 //!
@@ -26,6 +26,9 @@
 
 pub mod product;
 
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
+use antilia_widgets::table::Column;
+use antilia_widgets::{DatePicker, Dropdown, Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::asset::Asset;
 use bails::data::InRequest;
 use bails::form::{Range, ValidationError};
@@ -34,9 +37,6 @@ use bails::{
     App, AppBuilder, Args, Component, ComponentExt, Container, DataPage, Head, InState, Language, Link, Loaded, Markup,
     Mode, PageContext, RenderContext, Result, TextField, Texts, lens, template,
 };
-use bails_widgets::crud::{Changed, Columns, Crud, CrudState};
-use bails_widgets::table::Column;
-use bails_widgets::{DatePicker, Dropdown, Notifications, WidgetTextsExt, WidgetsExt, fields};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 

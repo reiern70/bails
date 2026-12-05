@@ -6,11 +6,11 @@
 //! by Ajax; without it, they work by `POST`, and the browser loads the page's new version. Only the page shown is
 //! read, for each request, by the same provider as the browser's table at `/`, [`Everyone`].
 
+use antilia_widgets::Widget;
 use bails::table::{DataTable, LinkColumn, PropertyColumn, TableRows, TableState, TextFilter, Toolbar};
 use bails::{
     Component, DataPage, Head, InState, Label, Loaded, Markup, PageContext, RenderContext, Result, lens, template,
 };
-use bails_widgets::Widget;
 use serde::{Deserialize, Serialize};
 
 use crate::{Everyone, Person};
@@ -97,7 +97,7 @@ impl<S> Component<S> for Look {
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        for style in <bails_widgets::table::DataTable as Widget>::styles() {
+        for style in <antilia_widgets::table::DataTable as Widget>::styles() {
             head.style(style.url());
         }
         Ok(())

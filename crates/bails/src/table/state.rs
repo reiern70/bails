@@ -13,7 +13,7 @@ use crate::{Keyed, PageContext, Result};
 /// application's, and the fields of a filter row write into it through lenses, `lens!(Orders => table.filter.name)`;
 /// a new filter starts from the first page, which [`set_filter`](Self::set_filter) and the filter row's buttons see to.
 ///
-/// The data table of Advanced Widgets (`bails-widgets`) keeps its page, sort and filter in one too, with its selected
+/// The data table of a widgets crate keeps its page, sort and filter in one too, with its selected
 /// rows, so a page shows the same state in either table. Each sorts by its own columns' keys, so the state may keep a
 /// key that only the other's columns have: the provider gets it as it is ([`DataProvider::rows`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -11,7 +11,7 @@
 //! - With PostgreSQL or MySQL it is shared: several servers behind one load balancer find the same states.
 //!
 //! On SQLite and PostgreSQL it also holds an application's own records, those of one table that a screen lists,
-//! searches, creates, edits and deletes, such as the CRUD panel of `bails-widgets` (#155): see the module `records`.
+//! searches, creates, edits and deletes, such as the CRUD panel of a widgets crate (#155): see the module `records`.
 //!
 //! ```
 //! # #[cfg(feature = "sqlite")]

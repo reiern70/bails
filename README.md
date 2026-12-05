@@ -82,13 +82,17 @@ Dropped:
   each; and an application's records in a table of SQLite or PostgreSQL, which a screen lists and edits (#155).
 - `bails-redis`: the state and session store in Redis, on one node or a cluster, and the bus that carries what the
   servers push to the pages between them.
-- `bails-widgets`: the components of Advanced Widgets, drawn in the browser by their `@antilia/core` (#23), with their
-  texts in English, German, Spanish and French.
 - `bails-browser-tests`: the JavaScript client's tests in a real Chrome or Chromium, not published.
+
+On top of the core, and apart from it:
+
+- `antilia-widgets`, Antilia Widgets for Rust (#225): the components of Advanced Widgets on Bails pages, drawn in the
+  browser by their `@antilia/core` (#23), with their texts in English, German, Spanish and French. The core crates
+  never depend on it nor name it; CI checks that they do not (`scripts/check-layers.sh`).
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
-in [`widgets/`](widgets/), whose build is committed in `crates/bails-widgets/assets/`.
+in [`widgets/`](widgets/), whose build is committed in `crates/antilia-widgets/assets/`.
 
 The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
 
@@ -125,8 +129,8 @@ npm run build   # after a change to its sources
 ```
 
 The browser side of the widgets is built by Advanced Widgets (#119): `widgets/` holds its packed `@antilia/core` and
-the script that copies its build into `crates/bails-widgets/` (see [`widgets/README.md`](widgets/README.md)), with Node
-24 and nothing to install:
+the script that copies its build into `crates/antilia-widgets/` (see [`widgets/README.md`](widgets/README.md)), with
+Node 24 and nothing to install:
 
 ```sh
 node widgets/scripts/assets.mjs --check   # the widgets' assets are those of the vendored tarball
@@ -214,11 +218,11 @@ What works:
   JavaScript, and asserts what the page shows by component path and what an Ajax answer updated; it fills and submits
   forms (`tester.form("form").fill("name", "Ana").submit_with("save")`) and opens a page's pushes
   (`tester.connect()`, `tester.receive()`).
-- **The widgets of Advanced Widgets** (`bails-widgets`): dialogs, notifications, tabs, a wizard, its data table, and
-  its inputs as form fields: drop-downs, date pickers, chips, auto-completes whose choices the server finds as the user
-  types, and a resumable uploader; and a CRUD panel built on them, which lists, searches, sorts and pages records,
-  creates and edits one in a dialog with the application's form and deletes one after a question
-  ([docs/crud.md](docs/crud.md)).
+- **Antilia Widgets for Rust** (`antilia-widgets`), the widgets of Advanced Widgets on top of Bails: dialogs,
+  notifications, tabs, a wizard, its data table, and its inputs as form fields: drop-downs, date pickers, chips,
+  auto-completes whose choices the server finds as the user types, and a resumable uploader; and a CRUD panel built on
+  them, which lists, searches, sorts and pages records, creates and edits one in a dialog with the application's form
+  and deletes one after a question ([docs/crud.md](docs/crud.md)).
 
 What Wicket has and Bails does not yet is listed, with its issues, in
 [Bails for Wicket developers](docs/for-wicket-developers.md#what-is-still-missing). The Ajax protocol between the
@@ -283,6 +287,6 @@ reaches Bails.
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
 
-The widgets' browser side (`crates/bails-widgets/assets/`) is built by
+The widgets' browser side (`crates/antilia-widgets/assets/`) is built by
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets), from its `@antilia/core` and its glue for Bails,
 under the Apache License, Version 2.0; the packed `@antilia/core` it comes from is in `widgets/vendor/`.

@@ -10,13 +10,13 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/coupons.rs` drives it with the tester.
 
+use antilia_widgets::{Clipboard, Look, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode,
     Page, PageContext, RenderContext, Result, WithChildren, template,
 };
-use bails_widgets::{Clipboard, Look, WidgetsExt};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]

@@ -18,6 +18,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use antilia_widgets::{Notifications, NotifyExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::Level;
@@ -27,7 +28,6 @@ use bails::{
     Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, TextField,
     WithChildren, lens, template,
 };
-use bails_widgets::{Notifications, NotifyExt, WidgetsExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

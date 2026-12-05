@@ -139,8 +139,8 @@
 //!   request ends, however it ends: answered, refused, panicked, or dropped as its body came.
 //! - Any other file goes to the application's [`FileParts`] ([`AppBuilder::file_parts`](crate::AppBuilder::file_parts)),
 //!   which keeps its bytes as they come and gives the text the field reads as its input in place of the file, such as
-//!   the id it keeps the file under, as `bails-widgets`' resumable upload field does. A field tells the values made
-//!   for it by its path ([`PageContext::field_path`](crate::PageContext::field_path)).
+//!   the id it keeps the file under, as the resumable upload field of a widgets crate does. A field tells the values
+//!   made for it by its path ([`PageContext::field_path`](crate::PageContext::field_path)).
 //!
 //! A file refused, by its field's limits or by the application, is its field's error (step 3). A file is kept only
 //! when the whole body came, within the application's limits: the [fields'](crate::AppBuilder::body_limit), the
@@ -151,8 +151,8 @@
 //! scripts hear the same as the topic `/ajax/call/progress` and the `progress` of their Ajax call listeners.
 //!
 //! These fields send their files whole, with the form. For large files over a slow or broken connection, the resumable
-//! upload field of `bails-widgets` (`UploadField`) sends them in pieces before the form is submitted, which pause,
-//! resume and go on where they stopped; it needs the widgets' scripts and a store of its pieces. A photo or a few
+//! upload field of a widgets crate sends them in pieces before the form is submitted, which pause, resume and go on
+//! where they stopped; it needs the widgets' scripts and a store of its pieces. A photo or a few
 //! documents of a few megabytes are this module's fields' to take; a video, or files that must survive a train
 //! going into a tunnel, the uploader's.
 //!
@@ -186,7 +186,7 @@
 //! the forms inside, the innermost first, then the submitted form's. A refused submit runs the
 //! [`on_error`](Form::on_error) handlers of the forms that hold a failure, in them or in a form inside them, the
 //! innermost first, then the submitted form's. Each runs with the context acting for its form, so a form inside
-//! another adds its own parts to the Ajax answer, as the wizard of `bails-widgets` does, which renders them with their
+//! another adds its own parts to the Ajax answer, as the wizard of a widgets crate does, which renders them with their
 //! names from the outermost form and the input they were sent. A form inside that is hidden or disabled is left out,
 //! with its fields, as a hidden or disabled field is; and so is an [independent](Form::independent) one, with the
 //! forms inside it: only its own buttons submit it.

@@ -50,7 +50,7 @@
 //!
 //! The table's element in the page's template is a `<table>`, and the table writes its content, its `<thead>`,
 //! `<tbody>` and `<tfoot>`, from a template of its own, with the classes of Wicket's data table that the style sheets
-//! of Advanced Widgets dress (`ant-data-table` on the `<table>`, the page's): `navigation`, `navigatorLabel`,
+//! of a widgets crate dress (`ant-data-table` on the `<table>`, the page's): `navigation`, `navigatorLabel`,
 //! `navigator`, `goto` and `first`, `prev`, `next`, `last` for the navigator; `headers`, `wicket_orderUp`,
 //! `wicket_orderDown` and `wicket_orderNone` for the headers, with `aria-sort`; `even` and `odd` for the rows;
 //! `filters` and `norecords`.

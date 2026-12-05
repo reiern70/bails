@@ -1,6 +1,6 @@
 //! The album, driven by the tester: its two uploaders, a form refused without photos, and photos and notes sent whole
 //! with the submit, as when the uploader does not start, which the album keeps; the uploads in pieces are tested with
-//! the tus server in `bails-widgets`, and in a browser in `bails-browser-tests`.
+//! the tus server in `antilia-widgets`, and in a browser in `bails-browser-tests`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};

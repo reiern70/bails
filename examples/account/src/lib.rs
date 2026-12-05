@@ -11,13 +11,13 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/account.rs` drives it with the tester.
 
+use antilia_widgets::wizard::WizardState;
+use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::{Length, ValidationError};
 use bails::{
     App, AppBuilder, CheckBox, Component, ComponentExt, Container, Label, Link, ListView, Mode, Page, PageContext,
     Result, TextArea, TextField, Texts, lens, template,
 };
-use bails_widgets::wizard::WizardState;
-use bails_widgets::{Tabs, WidgetTextsExt, WidgetsExt, Wizard};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]

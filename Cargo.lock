@@ -6,11 +6,11 @@ version = 4
 name = "account"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "tokio",
@@ -45,11 +45,11 @@ dependencies = [
 name = "album"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "serde_json",
@@ -69,6 +69,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "antilia-widgets"
+version = "0.1.0"
+dependencies = [
+ "bails",
+ "bails-test",
+ "base64 0.23.1",
+ "chrono",
+ "getrandom 0.4.3",
+ "hmac 0.13.0",
+ "http",
+ "http-body-util",
+ "httpdate",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+ "tower-service",
+ "tracing",
 ]
 
 [[package]]
@@ -339,10 +360,10 @@ version = "0.1.0"
 dependencies = [
  "account",
  "album",
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
- "bails-widgets",
  "booking",
  "bytes",
  "chromiumoxide",
@@ -445,27 +466,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tower-service",
-]
-
-[[package]]
-name = "bails-widgets"
-version = "0.1.0"
-dependencies = [
- "bails",
- "bails-test",
- "base64 0.23.1",
- "chrono",
- "getrandom 0.4.3",
- "hmac 0.13.0",
- "http",
- "http-body-util",
- "httpdate",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tokio",
- "tower-service",
- "tracing",
 ]
 
 [[package]]
@@ -591,11 +591,11 @@ dependencies = [
 name = "booking"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "chrono",
  "favicon",
  "serde",
@@ -862,11 +862,11 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 name = "contacts"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "serde_json",
@@ -912,11 +912,11 @@ dependencies = [
 name = "coupons"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "tokio",
@@ -989,12 +989,12 @@ checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 name = "crud"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-sqlx",
  "bails-test",
- "bails-widgets",
  "chrono",
  "favicon",
  "rust_decimal",
@@ -2365,11 +2365,11 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 name = "notes"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "serde_json",
@@ -2550,11 +2550,11 @@ dependencies = [
 name = "people"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "serde_json",
@@ -3842,11 +3842,11 @@ checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
 name = "tasks"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
  "bails-test",
- "bails-widgets",
  "favicon",
  "serde",
  "serde_json",
