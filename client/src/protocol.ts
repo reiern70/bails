@@ -18,6 +18,15 @@ export const STATE_FIELD = 'bails-state';
 /** The meta element, and the request's field, of the session's request token. */
 export const TOKEN_FIELD = 'bails-token';
 
+/** The query parameter of the page's state token: `/counter?s=7f3a.4`. */
+export const STATE_PARAM = 's';
+
+/** The query parameter of an event: `?e=form:save.submit`, and in a link's URL with its key, `?e=more.click~<key>`. */
+export const EVENT_PARAM = 'e';
+
+/** What parts the event of a link's URL from its key (#131). */
+export const LINK_KEY_SEPARATOR = '~';
+
 /** The meta element of the calls a page makes once it has loaded, as JSON: those kept for the next page shown. */
 export const CALLS_META = 'bails-calls';
 

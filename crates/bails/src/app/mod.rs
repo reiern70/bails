@@ -12,10 +12,14 @@
 //!
 //! - `s` holds the token of a stored version of the page's state: `/customers/42?s=7f3a.4`. Such a URL shows that
 //!   version again, so reloading and the back button show what the user saw.
-//! - `e` names a component and an event: `/customers/42?e=form:save.submit`. Events come only by `POST`, from the
+//! - `e` names a component and an event: `/customers/42?e=form:save.submit`. Events come by `POST`, from the
 //!   page's own site (`Origin`), with the session's request token (`bails-token`) and the token of the page's state
-//!   (`bails-state`) in the form body. The handler changes the state, which is stored as the page's next version,
-//!   and the answer sends the browser there with a `303` (post/redirect/get), or to the page the handler chose.
+//!   (`bails-state`) in the form body: the client's requests, and a form's post without it, whose hidden fields hold
+//!   the tokens. The handler changes the state, which is stored as the page's next version, and the answer sends the
+//!   browser there with a `303` (post/redirect/get), or to the page the handler chose. A link's click comes by `GET`
+//!   too, without the client (#131): `/customers/42?s=7f3a.4&e=next.click~<key>`, the URL of its `href`, whose key, made
+//!   for the session, the page and the event, stands for the request token, from the page's own site and never from a
+//!   prefetch. `docs/ajax-protocol.md` says how pages work without the client.
 //! - `r` names a component and one of its resources (#27): `/customers/42?s=7f3a.4&r=orders.rows`, the URL that
 //!   [`RenderContext::resource_url`](crate::RenderContext::resource_url) writes, which
 //!   [`Component::on_resource`](crate::Component::on_resource) answers, as a mounted resource answers. The request
@@ -80,7 +84,7 @@ use pages::PageType;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
-use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{AJAX_HEADER, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::FileParts;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -748,9 +752,56 @@ impl Inner {
                 }
             },
             None => Err(Failure::method_not_allowed("GET, HEAD")),
-            Some(event) if method == Method::POST => self.event(page, route, exchange, body, &query, event).await,
+            Some(event) if method == Method::POST => {
+                // A link's URL posted by the client, or by hand: the request token guards it, not the link's key.
+                let event = event.split_once(LINK_KEY_SEPARATOR).map_or(event, |(event, _)| event);
+                self.event(page, route, exchange, body, &query, event).await
+            }
+            Some(event) if method == Method::GET && event.contains(LINK_KEY_SEPARATOR) => {
+                self.link(page, route, exchange, &query, event).await
+            }
+            Some(event) if event.contains(LINK_KEY_SEPARATOR) => Err(Failure::method_not_allowed("GET, POST")),
             Some(_) => Err(Failure::method_not_allowed("POST")),
         }
+    }
+
+    /// A link's event, followed by a browser without the client (#131): a `GET` of the page's URL with the version of
+    /// its state in `s` and the event with its key in `e`, `?s=7f3a.4&e=more.click~<key>`. The key, made for the
+    /// session, the page instance and the event, stands for the request token, which never goes into a URL. The request must
+    /// not come from another site, and no prefetch runs an event. The answer is the event's: a `303` to the page's new
+    /// version, or to where the handler sends the browser.
+    async fn link(
+        &self,
+        page: &dyn pages::PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        query: &[(String, String)],
+        event: &str,
+    ) -> Result<Response<Body>, Failure> {
+        if !security::is_same_origin(&exchange.parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        if security::is_prefetch(&exchange.parts) {
+            return Err(Error::new(ErrorKind::Forbidden, "a prefetch sends no event").into());
+        }
+        let (target, key) = event
+            .split_once(LINK_KEY_SEPARATOR)
+            .expect("a link's event holds its key");
+        let (path, name) = parse_target(target, "event")?;
+        if exchange.new_session() {
+            return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
+        }
+        let token = query
+            .iter()
+            .find(|(n, _)| n == STATE_PARAM)
+            .map(|(_, value)| value.as_str())
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        let stored = self.load(exchange, &StateToken::new(token)).await?;
+        if !exchange.session.is_link_key(stored.key.instance, target, key) {
+            return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
+        }
+        let event = Event::new(name, query.iter().cloned().collect());
+        Ok(page.event(self, route, exchange, stored, path, event).await?)
     }
 
     async fn event<B>(

@@ -109,19 +109,42 @@ async fn orders(mode: Mode) -> Tester {
     tester
 }
 
+/// `html` with the version and the key of each link's URL as `…`: `/orders?s=…&amp;e=more.click~…`.
+fn links_without_keys(html: &str) -> String {
+    let mut out = String::new();
+    for (at, part) in html.split("href=\"").enumerate() {
+        if at > 0 {
+            out.push_str("href=\"");
+        }
+        let (url, rest) = part.split_at(part.find('"').unwrap_or(0));
+        match (url.find("?s="), url.find("&amp;e="), url.find('~')) {
+            (Some(s), Some(e), Some(key)) if at > 0 => {
+                out.push_str(&url[..s]);
+                out.push_str("?s=…");
+                out.push_str(&url[e..=key]);
+                out.push('…');
+            }
+            _ => out.push_str(url),
+        }
+        out.push_str(rest);
+    }
+    out
+}
+
 #[tokio::test]
 async fn a_page_renders_through_two_levels_of_layout() {
     let tester = orders(Mode::Production).await;
 
     let html = tester.html();
-    let body = &html[html.find("<body>").unwrap()..];
+    // A link's URL without the client holds the version and a key of the session's (#131): left out here.
+    let body = links_without_keys(&html[html.find("<body>").unwrap()..]);
     assert_eq!(
         body,
         "<body>\n<header>Signed in as <span id=\"bails-user\">Ana</span></header>\n\n\
-         <nav><a href=\"/orders?e=back.click\" data-bails-on-click=\"/orders?e=back.click\" id=\"bails-back\">Back to the shop</a></nav>\n\
+         <nav><a href=\"/orders?s=…&amp;e=back.click~…\" data-bails-on-click=\"/orders?e=back.click\" id=\"bails-back\">Back to the shop</a></nav>\n\
          <main>\n<h1 id=\"bails-heading\">2 orders</h1>\n<div id=\"bails-first\"><b id=\"bails-first:count\">2</b></div>\n\
          <div id=\"bails-second\"><b id=\"bails-second:count\">2</b></div>\n\
-         <a href=\"/orders?e=more.click\" data-bails-on-click=\"/orders?e=more.click\" id=\"bails-more\">One more</a>\n</main>\n\n\
+         <a href=\"/orders?s=…&amp;e=more.click~…\" data-bails-on-click=\"/orders?e=more.click\" id=\"bails-more\">One more</a>\n</main>\n\n\
          <footer>Thanks for shopping</footer>\n</body>\n</html>\n",
         "the layouts' ids, the page's and the panels' at the page's level, the texts of each"
     );

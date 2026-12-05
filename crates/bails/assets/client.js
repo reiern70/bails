@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
 add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
 const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
 notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
@@ -143,7 +143,7 @@ const url=new URL(path,this.#environment.window.location.href);url.protocol=url.
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
-if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);}
+if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);keepVersion(this.#document,answer.state);}
 if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}
 await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
@@ -178,7 +178,8 @@ return tag==='input'&&['submit','button','image','reset'].includes((element).typ
 function isNamedControl(target){if(!isElement(target)||!['input','select','textarea'].includes(target.localName)){return false;}
 return(target).name!=='';}
 function isTyped(control){return(control.localName==='textarea'||(control.localName==='input'&&!NOT_TYPED.has((control).type)));}
-function formFields(form,submitter){const fields=[];const window=form.ownerDocument.defaultView;const data=window?new window.FormData(form):new FormData(form);for(const[name,value]of data){if(typeof value==='string'){fields.push([name,value]);}else if(value.name!==''||value.size>0){fields.push([name,value]);}}
+function formFields(form,submitter){const fields=[];const window=form.ownerDocument.defaultView;const data=window?new window.FormData(form):new FormData(form);for(const[name,value]of data){if(name===STATE_FIELD||name===TOKEN_FIELD){continue;}
+if(typeof value==='string'){fields.push([name,value]);}else if(value.name!==''||value.size>0){fields.push([name,value]);}}
 const button=submitter;if(button?.name&&!button.disabled){fields.push([button.name,button.value]);}
 return fields;}
 function controlFields(control){const name=(control).name;if(control.localName==='select'){return Array.from((control).selectedOptions,(option)=>[name,option.value]);}
@@ -188,6 +189,12 @@ function headElement(document,kind,url){let element;if(kind==='script'){const sc
 element.setAttribute(HEAD_ATTRIBUTE,url);return element;}
 function loaded(element,url,signal){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true,signal});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true,signal});});}
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
+function keepVersion(document,state){for(const input of document.querySelectorAll(`input[type="hidden"][name="${STATE_FIELD}"]`)){input.value=state;}
+const link=new RegExp(`[?&]${EVENT_PARAM}=[^&#]*${LINK_KEY_SEPARATOR}`);const version=new RegExp(`([?&]${STATE_PARAM}=)[^&#]*`);for(const element of document.querySelectorAll(`a[href][${EVENT_ATTRIBUTE_PREFIX}click]`)){const href=element.getAttribute('href');if(link.test(href)&&version.test(href)){element.setAttribute('href',href.replace(version,(_,start)=>start+queryValue(state)));}}}
+function queryValue(text){let value='';for(const byte of new TextEncoder().encode(text)){const char=String.fromCharCode(byte);value+=byte<0x20||byte>=0x7f||' "#%&+<=>`'.includes(char)
+?`%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+:char;}
+return value;}
 function setMeta(document,name,content){let element=document.querySelector(`meta[name="${name}"]`);if(!element){element=document.createElement('meta');element.setAttribute('name',name);(document.head??document.documentElement).append(element);}
 element.setAttribute('content',content);}
 function isJson(response){const type=response.headers.get('Content-Type')??'';return type.split(';')[0].trim().toLowerCase()==='application/json';}

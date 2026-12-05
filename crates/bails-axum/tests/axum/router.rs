@@ -52,7 +52,9 @@ async fn serves_below_admin(router: Router) {
 
     let page = browser.get("/admin/counter").await;
     assert!(
-        page.text().contains("href=\"/admin/counter?e=increment.click\""),
+        page.text()
+            .contains("data-bails-on-click=\"/admin/counter?e=increment.click\"")
+            && page.text().contains("href=\"/admin/counter?s="),
         "{}",
         page.text()
     );

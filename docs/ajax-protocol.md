@@ -11,6 +11,8 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
 - An element that sends an event has one attribute per event, `data-bails-on-<event>="<url>"`:
   `data-bails-on-click`, `data-bails-on-change`, `data-bails-on-submit`. The URL is the server's business; the client
   only posts to it.
+- A link's `href` and a form's `action` and hidden token fields are for a browser without the client (see
+  [Pages without the client](#pages-without-the-client)); the client keeps them at the page's version.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
   Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `keydown`, `keyup`, `focusin` and
   `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute. It
@@ -76,7 +78,8 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
 - `redirect` (string): go to this URL, and apply nothing else.
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
   expired.
-- `state` (string): the page's new state token, for the `bails-state` meta element and the next request.
+- `state` (string): the page's new state token, for the `bails-state` meta element and the next request, and for the
+  links and forms that work without the client (see [Pages without the client](#pages-without-the-client)).
 - `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
@@ -349,6 +352,76 @@ file, and its pushes come over it. When the socket breaks, it opens it again, wi
 server-sent events, and sends its events by Ajax meanwhile; an event on its way when the socket broke is an error, as
 an Ajax request that got no answer. When the socket does not open, refused or blocked on its way, or the first frame is
 of another version, the page keeps to server-sent events and Ajax until it is loaded again.
+
+## Pages without the client
+
+A page works without the client, when its script is blocked or JavaScript is off, as Wicket's do (#131): its links
+and forms send their events as a browser sends any link and form, and the answer is a `303` to the page's new version
+(post/redirect/get), or to the page the handler sent the browser to, which the browser loads whole. A refused input
+shows on that version, with its messages, as after an Ajax submit that adds nothing.
+
+### Forms
+
+A form's `<form>` has `action` set to the URL of its `submit` event and `method="post"`, and its first children are
+the page's tokens, hidden: `<input type="hidden" name="bails-state" value="<state token>">` and
+`<input type="hidden" name="bails-token" value="<request token>">`. The browser posts them first, before any file of a
+`multipart/form-data` post, which the server takes only after the request token. Only the outermost form writes them,
+and only when it is enabled. The request token goes in the body, never in a URL: it is the session's, and URLs end up
+in logs, histories and `Referer`.
+
+The client leaves those hidden fields out of what it sends, and sends its own tokens, from the meta elements, as for
+every event. On each answer's `state` it sets the forms' hidden `bails-state` to it too, so the page stays the one the
+server renders for the version.
+
+A form whose control takes files has `enctype="multipart/form-data"` (#124), so the browser sends the files; the
+server reads such a body as it reads the client's.
+
+### Links
+
+A `Link` on an `<a>` has two URLs. `data-bails-on-click` is the event's URL, which the client posts to. `href` is the
+URL the browser follows without the client, a `GET` of the page's URL with the version and the event with a key:
+
+```
+/counter?s=7f3a.4&e=increment.click~Xq3v9mJb2LkPq0aZ1yB7cQ
+```
+
+- `s`: the version the event goes to, as in the page's own URL.
+- `e`: the component's path and the event, then `~` and the link's key: 16 bytes of an HMAC, made with the
+  application's secret, of the session's key (a keyed hash of the session id, never the id), the page instance and
+  `<path>.<event>`, each with its length. It stands for the request token, which a `GET` cannot carry in a body and
+  which never goes into a URL: it lets that one event of that one page go, in that session alone. In another session,
+  for another page or another event it is refused, `403`.
+
+The server runs such a `GET` as the event's `POST`, and answers it the same way, with `Cache-Control: no-store`, so the
+history holds the version the browser lands on, not the link's URL, and the back button never sends it again. It
+refuses it (`403`) when it comes from another site: an `Origin` that is not the page's, or `Sec-Fetch-Site` that is
+`cross-site` or `same-site`; `same-origin` and `none` (the address bar, a bookmark) pass, and so does a request
+without the header, as from an older browser, because the key guards it. It refuses a prefetch or a prerender
+(`Sec-Purpose`, or the older `Purpose`, `X-Purpose` and `X-Moz`, naming one), so a browser that guesses the next
+page sends no event. A `HEAD` sends none either (`405`). A `GET` of an event URL without a key is `405`, as before.
+
+The key does not name the version, which `s` does: on each answer's `state` the client sets the `s` of every link
+with a key (`<a href>` with `data-bails-on-click` and an `e` holding `~`) to it, so a link opened in a new tab, or
+copied, goes to the version the page shows. A link followed twice, or from an old version, as after the back button,
+sends its event to the version in its URL each time: each makes a version from it, as two posts of that version do.
+Pages and answers carry the tokens and keys, so they are all `Cache-Control: no-store`.
+
+Only an `<a>` works so: a `Link` on another element has no URL to follow.
+
+### What needs the client
+
+These send events only through the client, and do nothing without it:
+
+- Ajax behaviors (`ComponentExt::on`) on events other than a link's click and a form's submit: `change`, `input`,
+  `dblclick`, keys and focus; and a field's change (`ComponentExt::on_update`).
+- Events a script fires with `Bails.fire`, such as a data table's row actions (#62), and the widgets that draw
+  themselves in the browser (`data-bails-widget`, #23).
+- Pushes (#13) and the WebSocket (#14): their connections, the `push` events they fire, and the events the client
+  sends over the socket.
+- Calls (`calls`, `bails-calls`), focus and the veil.
+
+A page meant to work without the client offers each of those actions as a link or a form as well, as the server-side
+data table does (#32).
 
 ## Component resources
 

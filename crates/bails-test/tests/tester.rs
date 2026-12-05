@@ -184,15 +184,19 @@ async fn an_ajax_answer_updates_the_current_page_in_place() {
     assert_eq!(tester.url(), answer.url.as_deref().unwrap());
     assert_ne!(tester.url(), first);
 
-    // The rest of the page is as the application wrote it, with the new state and the two updates in their places;
-    // the placeholder of `gone`, which the page did not have, is skipped.
+    // The rest of the page is as the application wrote it, with the new state, in the links too, and the two updates
+    // in their places; the placeholder of `gone`, which the page did not have, is skipped.
     let old_state = before.split("<meta name=\"bails-state\" content=\"").nth(1).unwrap();
     let old_state = old_state.split('"').next().unwrap();
     let old_warning = r#"<template id="bails-warning" data-bails-placeholder bails:path="warning"></template>"#;
     let expected = before
         .replace(
             &format!("<meta name=\"bails-state\" content=\"{old_state}\">"),
-            &format!("<meta name=\"bails-state\" content=\"{}\">", answer.state.unwrap()),
+            &format!("<meta name=\"bails-state\" content=\"{}\">", answer.state.as_deref().unwrap()),
+        )
+        .replace(
+            &format!("s={old_state}&amp;e="),
+            &format!("s={}&amp;e=", answer.state.as_deref().unwrap()),
         )
         .replace(
             r#"<span class="count" bails:id="count" data-bails-on-dblclick="/shops/7?e=count.dblclick" id="bails-count" bails:path="count">0</span>"#,
@@ -207,11 +211,35 @@ async fn an_ajax_answer_updates_the_current_page_in_place() {
 async fn without_javascript_an_event_loads_the_page_its_answer_sends_the_browser_to() {
     let mut tester = shop(7).await;
 
-    tester.set_javascript(false).fire("count", "dblclick").await;
+    tester.set_javascript(false).click("increment").await;
+    tester.click("increment").await;
 
-    tester.assert_text("count", "5").assert_visible("warning");
+    tester.assert_text("count", "2").assert_visible("warning");
     assert!(tester.ajax_answer().is_none());
     assert!(tester.url().starts_with("/shops/7?s="), "{}", tester.url());
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "cannot send `dblclick` to `count` without JavaScript: only the JavaScript client sends it; a browser \
+                without it follows links and submits forms"
+)]
+async fn without_javascript_only_links_and_forms_send_events() {
+    shop(7).await.set_javascript(false).fire("count", "dblclick").await;
+}
+
+#[tokio::test]
+#[should_panic(
+    expected = "cannot send `click` to `title` without JavaScript: its element, <h1>, is no link with an href, so a \
+                click on it sends nothing"
+)]
+async fn without_javascript_a_click_on_what_is_no_link_sends_nothing() {
+    let mut tester = Tester::new(app());
+    tester
+        .set_javascript(false)
+        .start::<ShopPage>(ShopParams { id: 7 })
+        .await;
+    tester.click("title").await;
 }
 
 #[tokio::test]
@@ -250,7 +278,7 @@ async fn a_wrong_focus_fails() {
 #[should_panic(expected = "the last step got no Ajax answer")]
 async fn without_javascript_nothing_is_updated() {
     let mut tester = shop(7).await;
-    tester.set_javascript(false).fire("count", "dblclick").await;
+    tester.set_javascript(false).click("increment").await;
 
     tester.assert_updated("count");
 }

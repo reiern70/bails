@@ -13,8 +13,8 @@ use http::{HeaderValue, Method, Response, StatusCode};
 
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param};
 use super::updates::{Rendering, Wanted};
-use super::{Exchange, Inner, html_response, json_response, security};
-use crate::ajax::{AjaxResponse, CALLS_META, Call, STATE_FIELD, TOKEN_FIELD, client_url};
+use super::{Exchange, Inner, html_response, json_response};
+use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::form::{Feedback, FormPart};
 use crate::push::Topic;
 use crate::resource::STATE_HEADER;
@@ -206,12 +206,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
-            let urls = PageUrls {
-                base: &base,
-                state: token.as_str(),
-                session: &exchange.session,
-                instance: key.instance,
-            };
+            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -431,11 +426,36 @@ struct PageUrls<'a> {
     session: &'a SessionCell,
     /// The page instance, which its push tokens name (#13).
     instance: InstanceId,
+    /// The session's request token, which the forms write for a post without the client (#131).
+    request: String,
+}
+
+impl<'a> PageUrls<'a> {
+    fn new(base: &'a str, state: &'a str, session: &'a SessionCell, instance: InstanceId) -> Self {
+        Self {
+            base,
+            state,
+            session,
+            instance,
+            request: session.request_token(),
+        }
+    }
 }
 
 impl EventUrls for PageUrls<'_> {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {
         with_param(self.base, EVENT_PARAM, &format!("{path}.{event}"))
+    }
+
+    fn link_url(&self, path: &ComponentPath, event: &str) -> String {
+        let target = format!("{path}.{event}");
+        let key = self.session.link_key(self.instance, &target);
+        let url = with_param(self.base, STATE_PARAM, self.state);
+        with_param(&url, EVENT_PARAM, &format!("{target}{LINK_KEY_SEPARATOR}{key}"))
+    }
+
+    fn request_token(&self) -> Option<&str> {
+        Some(&self.request)
     }
 
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
@@ -467,12 +487,7 @@ fn render<P: DataPage>(
 ) -> Result<Response<Body>> {
     let root = P::build(page);
     let base = base_url::<P>(route, exchange, &page.state)?;
-    let urls = PageUrls {
-        base: &base,
-        state: token.as_str(),
-        session: &exchange.session,
-        instance,
-    };
+    let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
@@ -480,11 +495,10 @@ fn render<P: DataPage>(
         .with_page(PageContext::new(exchange));
     cx.render_root(root.as_ref(), page)?;
     let head = cx.take_head();
-    let request_token = security::request_token(&app.secret, &exchange.session_id());
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
-    let html = with_meta(cx.finish(), token.as_str(), &request_token, socket, &calls, &head);
+    let html = with_meta(cx.finish(), token.as_str(), &urls.request, socket, &calls, &head);
     Ok(html_response(StatusCode::OK, html))
 }
 

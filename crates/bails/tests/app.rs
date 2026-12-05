@@ -174,6 +174,17 @@ impl Answer {
             + start.len();
         self.body[from..].split('"').next().unwrap().replace("&amp;", "&")
     }
+
+    /// The `href` of the link that sends `event`, `increment.click`, without the client (#131).
+    fn link(&self, event: &str) -> String {
+        let key = format!("e={event}~");
+        self.body
+            .split("href=\"")
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().replace("&amp;", "&"))
+            .find(|href| href.contains(&key))
+            .unwrap_or_else(|| panic!("no link sends {event} in {}", self.body))
+    }
 }
 
 impl Browser {
@@ -255,8 +266,10 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
         page.body
     );
     assert!(
-        page.body.contains("href=\"/counter?e=increment.click\"")
-            && page.body.contains("data-bails-on-click=\"/counter?e=increment.click\""),
+        page.body.contains(&format!(
+            "href=\"/counter?s={}&amp;e=increment.click~",
+            page.meta("bails-state")
+        )) && page.body.contains("data-bails-on-click=\"/counter?e=increment.click\""),
         "{}",
         page.body
     );
@@ -287,7 +300,7 @@ async fn a_click_changes_the_state_and_shows_its_new_version() {
     tester
         .assert_page::<CounterPage>()
         .assert_text("count", "1")
-        .assert_attribute("increment", "href", "/counter?e=increment.click");
+        .assert_attribute("increment", "data-bails-on-click", "/counter?e=increment.click");
     let once = tester.url().to_owned();
     assert!(once.starts_with("/counter?s="), "the URL names the new version: {once}");
     tester.assert_contains(&format!(
@@ -326,8 +339,13 @@ async fn pages_take_typed_parameters_from_the_path_and_the_query() {
         .assert_page::<CustomerPage>()
         .assert_text("name", "Customer 42")
         .assert_text("tab", "orders")
-        .assert_attribute("next", "href", "/customers/42?tab=orders&utm_source=mail&e=next.click")
-        .assert_contains("href=\"/customers/42?tab=orders&amp;utm_source=mail&amp;e=next.click\"");
+        .assert_attribute(
+            "next",
+            "data-bails-on-click",
+            "/customers/42?tab=orders&utm_source=mail&e=next.click",
+        )
+        .assert_contains("data-bails-on-click=\"/customers/42?tab=orders&amp;utm_source=mail&amp;e=next.click\"")
+        .assert_contains("href=\"/customers/42?tab=orders&amp;utm_source=mail&amp;s=");
     tester.get("/customers/7").await.assert_text("tab", "summary");
 
     tester.get("/customers/x").await.assert_status(StatusCode::BAD_REQUEST);
@@ -544,6 +562,179 @@ async fn an_event_from_another_site_is_refused() {
         )
         .await;
     assert_eq!(answer.status, StatusCode::SEE_OTHER, "an allowed origin");
+}
+
+#[tokio::test]
+async fn without_the_client_a_link_sends_its_event_by_get_with_its_key() {
+    let mut browser = Browser::new(app());
+    let page = browser.get("/counter").await;
+    let state = page.meta("bails-state");
+    let link = page.link("increment.click");
+    assert!(
+        link.starts_with(&format!("/counter?s={state}&e=increment.click~")),
+        "{link}"
+    );
+    assert!(
+        !link.contains(&page.meta("bails-token")),
+        "the request token stays out of URLs"
+    );
+
+    let answer = browser
+        .send(
+            Request::get(&link).header("sec-fetch-site", "same-origin"),
+            String::new(),
+        )
+        .await;
+
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    assert_eq!(answer.headers[CACHE_CONTROL], "no-store");
+    let next = browser.get(answer.location()).await;
+    assert!(next.body.contains(">1</span>"), "{}", next.body);
+    assert_eq!(
+        next.headers[CACHE_CONTROL], "no-store",
+        "a page with its keys is never kept"
+    );
+    let link = next.link("increment.click");
+    assert!(
+        link.starts_with(&format!("/counter?s={}&e=", next.meta("bails-state"))),
+        "{link}"
+    );
+
+    // Without `Sec-Fetch-Site`, as from an older browser, and from the address bar.
+    let answer = browser.get(&link).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    assert!(browser.get(answer.location()).await.body.contains(">2</span>"));
+    let answer = browser
+        .send(
+            Request::get(next.link("increment.click")).header("sec-fetch-site", "none"),
+            String::new(),
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_links_key_is_its_sessions_pages_and_events_alone() {
+    let mut browser = Browser::new(app());
+    let page = browser.get("/customers/7?tab=orders").await;
+    let state = page.meta("bails-state");
+    let next = page.link("next.click");
+    let key = next.rsplit('~').next().unwrap().to_owned();
+    let other_page = browser.get("/customers/7?tab=orders").await;
+    let mut stranger = Browser::new(browser.app.clone());
+    let strangers = stranger.get("/customers/7?tab=orders").await.link("next.click");
+    let strangers_key = strangers.rsplit('~').next().unwrap();
+
+    for (url, why) in [
+        (
+            format!("/customers/7?tab=orders&s={state}&e=next.click~forged"),
+            "a forged key",
+        ),
+        (format!("/customers/7?tab=orders&s={state}&e=next.click~"), "no key"),
+        (
+            format!("/customers/7?tab=orders&s={state}&e=secret.click~{key}"),
+            "another event's key",
+        ),
+        (
+            format!(
+                "/customers/7?tab=orders&s={}&e=next.click~{key}",
+                other_page.meta("bails-state")
+            ),
+            "another page's key",
+        ),
+        (
+            format!("/customers/7?tab=orders&s={state}&e=next.click~{strangers_key}"),
+            "another session's key",
+        ),
+    ] {
+        let answer = browser.get(&url).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{why}");
+    }
+    assert_eq!(
+        browser.get(&strangers).await.status,
+        StatusCode::GONE,
+        "another session's state"
+    );
+    assert_eq!(
+        browser
+            .get(&format!("/customers/7?tab=orders&e=next.click~{key}"))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST,
+        "no state"
+    );
+    let answer = Browser::new(browser.app.clone()).get(&next).await;
+    assert_eq!(answer.status, StatusCode::GONE, "no session");
+    assert!(answer.headers.get(SET_COOKIE).is_none(), "and gets none from an error");
+
+    // The client posts to the event's URL, with the request token: a key there is of no use, and no harm.
+    let token = page.meta("bails-token");
+    let answer = browser
+        .post(
+            &format!("/customers/7?tab=orders&e=next.click~{key}"),
+            &[("bails-state", &state), ("bails-token", &token)],
+        )
+        .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    let answer = browser
+        .post(
+            &format!("/customers/7?tab=orders&e=next.click~{key}"),
+            &[("bails-state", &state)],
+        )
+        .await;
+    assert_eq!(
+        answer.status,
+        StatusCode::FORBIDDEN,
+        "the key does not stand for the request token in a post"
+    );
+}
+
+#[tokio::test]
+async fn a_link_from_another_site_or_a_prefetch_sends_no_event() {
+    let mut browser = Browser::new(app());
+    let page = browser.get("/counter").await;
+    let link = page.link("increment.click");
+
+    for headers in [
+        vec![("sec-fetch-site", "cross-site")],
+        vec![("sec-fetch-site", "same-site")],
+        vec![(ORIGIN.as_str(), "https://evil.test")],
+        vec![("sec-purpose", "prefetch")],
+        vec![("sec-purpose", "prefetch;prerender")],
+        vec![("purpose", "prefetch")],
+        vec![("x-moz", "prefetch")],
+    ] {
+        let mut request = Request::get(&link);
+        for (name, value) in &headers {
+            request = request.header(*name, *value);
+        }
+        let answer = browser.send(request, String::new()).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{headers:?}");
+    }
+    let answer = browser.send(Request::head(&link), String::new()).await;
+    assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED, "a HEAD sends no event");
+    assert_eq!(answer.headers[ALLOW], "GET, POST");
+
+    let page = browser.get(&format!("/counter?s={}", page.meta("bails-state"))).await;
+    assert!(page.body.contains(">0</span>"), "nothing was sent: {}", page.body);
+}
+
+#[tokio::test]
+async fn a_link_followed_twice_sends_its_event_to_its_version_each_time() {
+    let mut browser = Browser::new(app());
+    let page = browser.get("/counter").await;
+    let link = page.link("increment.click");
+
+    let first = browser.get(&link).await;
+    let second = browser.get(&link).await;
+    // As twice the post of the same version, by the client or a form: each time from the version the link was on.
+    let posted = browser.fire(&page, "/counter", "increment.click").await;
+
+    for answer in [&first, &second, &posted] {
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        let shown = browser.get(answer.location()).await;
+        assert!(shown.body.contains(">1</span>"), "{}", shown.body);
+    }
 }
 
 #[tokio::test]

@@ -652,6 +652,24 @@ impl SessionCell {
         crate::app::security::push_token(&self.secret, &key, instance, kept, topic)
     }
 
+    /// The session's request token, which a form writes for a post without the client (#131).
+    pub(crate) fn request_token(&self) -> String {
+        crate::app::security::request_token(&self.secret, self.lock().id())
+    }
+
+    /// The key that lets a link send `target`, `<path>.<event>`, to the page `instance` of the session without the
+    /// client (#131).
+    pub(crate) fn link_key(&self, instance: InstanceId, target: &str) -> String {
+        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
+        crate::app::security::link_key(&self.secret, &session, instance, target)
+    }
+
+    /// Whether `key` is the [`link_key`](Self::link_key) of `target` on the page `instance` (#131).
+    pub(crate) fn is_link_key(&self, instance: InstanceId, target: &str, key: &str) -> bool {
+        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
+        crate::app::security::is_link_key(&self.secret, &session, instance, target, key)
+    }
+
     /// The session, for the application, which never asks while a guard lives.
     pub(crate) fn lock(&self) -> MutexGuard<'_, RequestSession> {
         self.session.lock().unwrap_or_else(PoisonError::into_inner)

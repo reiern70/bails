@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use bails::form::{FeedbackPanel, Field, FormPart, Length, Range, ValidationError};
 use bails::{
-    App, BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, Form, InState,
-    Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, Texts,
-    keys, lens, template,
+    App, BoxFuture, Button, CheckBox, Component, ComponentExt, Constant, Container, DataPage, DropDownChoice, Form,
+    InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
+    TextField, Texts, keys, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -1376,4 +1376,99 @@ async fn a_fields_change_it_refuses_without_an_error_handler_loads_the_page_whol
         .assert_value("form:note", "far too long")
         .assert_text("total", "3");
     assert!(tester.ajax_answer().is_none_or(|answer| answer.updates.is_empty()));
+}
+
+// Without the client (#131): a form carries the page's tokens for a post of its own.
+
+#[tokio::test]
+async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
+    let mut tester = notes().await;
+    let meta = |tester: &Tester, name: &str| {
+        let start = format!("<meta name=\"{name}\" content=\"");
+        let html = tester.html();
+        let at = html.find(&start).unwrap() + start.len();
+        html[at..].split('"').next().unwrap().to_owned()
+    };
+    let tokens = |tester: &Tester| {
+        format!(
+            " bails:path=\"form\"><input type=\"hidden\" name=\"bails-state\" value=\"{}\">\
+             <input type=\"hidden\" name=\"bails-token\" value=\"{}\">\n  <input",
+            meta(tester, "bails-state"),
+            meta(tester, "bails-token")
+        )
+    };
+    tester.assert_contains(&tokens(&tester));
+
+    // The client keeps them at the page's version, as an update of the form writes them.
+    tester.click("clear").await.assert_not_updated("form");
+    tester.assert_contains(&tokens(&tester));
+    tester.form("form").fill("text", "Bread").submit_with("add").await;
+    tester.assert_updated("form").assert_contains(&tokens(&tester));
+    let applied = tester.html().to_owned();
+    tester.reload().await;
+    assert_eq!(tester.html(), applied);
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Nested {
+    name: String,
+    note: String,
+    saved: String,
+}
+
+#[template("templates/nested_forms.html")]
+struct NestedView;
+
+struct NestedPage;
+
+impl Page for NestedPage {
+    type Params = ();
+    type State = Nested;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Nested> {
+        Ok(Nested::default())
+    }
+
+    fn build(_state: &Nested) -> Box<dyn Component<Nested>> {
+        Box::new(NestedView {
+            saved: Label::new(|nested: &Nested| nested.saved.clone()),
+            outer: Form::new(nested_view::Outer {
+                name: TextField::new(lens!(Nested => name)),
+                save: Button::new(|nested: &mut Nested, _| nested.saved = nested.name.clone()),
+                inner: Form::new(nested_view::outer::Inner {
+                    note: TextField::new(lens!(Nested => note)),
+                }),
+            }),
+            off: Form::new(nested_view::Off {
+                text: TextField::new(lens!(Nested => saved)),
+            })
+            .enabled_when(Constant(false)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn only_the_outermost_enabled_form_writes_the_tokens() {
+    let app = App::builder()
+        .mount::<NestedPage>("/nested")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<NestedPage>(()).await;
+
+    let html = tester.html();
+    assert_eq!(
+        html.matches("name=\"bails-state\"").count(),
+        2,
+        "the meta and the outer form's: {html}"
+    );
+    assert_eq!(html.matches("name=\"bails-token\"").count(), 2, "{html}");
+    assert!(
+        html.contains("bails:path=\"outer\"><input type=\"hidden\" name=\"bails-state\""),
+        "{html}"
+    );
+
+    tester.set_javascript(false);
+    tester.form("outer").fill("name", "Ana").submit_with("save").await;
+    tester.assert_text("saved", "Ana");
 }

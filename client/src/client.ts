@@ -12,12 +12,15 @@ import {
 	COOKIE_PATH,
 	DATA_FIELD,
 	EVENT_ATTRIBUTE_PREFIX,
+	EVENT_PARAM,
 	HEAD_ATTRIBUTE,
+	LINK_KEY_SEPARATOR,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
 	SOCKET_META,
 	STATE_FIELD,
+	STATE_PARAM,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	type Answer,
@@ -601,6 +604,7 @@ export class Client {
 		}
 		if (typeof answer.state === 'string') {
 			setMeta(this.#document, STATE_FIELD, answer.state);
+			keepVersion(this.#document, answer.state);
 		}
 		if (typeof answer.url === 'string') {
 			const history = this.#environment.window.history;
@@ -805,13 +809,18 @@ function isTyped(control: Element): boolean {
 
 /**
  * A form's fields as the browser would send them, the files its file inputs hold among them (#66), and the button that
- * submitted it. A file input that holds no file sends nothing.
+ * submitted it. A file input that holds no file sends nothing. The hidden inputs of the page's tokens, which the form
+ * holds for a post without the client (#131), are left out: the client sends its own, from the page's meta elements,
+ * which an answer keeps up to date.
  */
 function formFields(form: HTMLFormElement, submitter: HTMLElement | null): Array<[string, string | File]> {
 	const fields: Array<[string, string | File]> = [];
 	const window = form.ownerDocument.defaultView;
 	const data = window ? new window.FormData(form) : new FormData(form);
 	for (const [name, value] of data) {
+		if (name === STATE_FIELD || name === TOKEN_FIELD) {
+			continue;
+		}
 		if (typeof value === 'string') {
 			fields.push([name, value]);
 		} else if (value.name !== '' || value.size > 0) {
@@ -877,6 +886,41 @@ function loaded(element: HTMLElement, url: string, signal: AbortSignal): Promise
 
 function meta(document: Document, name: string): string {
 	return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') ?? '';
+}
+
+/**
+ * Keeps the links and forms that work without the client at the page's version `state` (#131), so the page is the one
+ * the server renders for it: the `s` of the URL of each link with a key, which a new tab or a copied link opens, and
+ * the forms' hidden `bails-state`.
+ */
+function keepVersion(document: Document, state: string): void {
+	for (const input of document.querySelectorAll<HTMLInputElement>(`input[type="hidden"][name="${STATE_FIELD}"]`)) {
+		input.value = state;
+	}
+	const link = new RegExp(`[?&]${EVENT_PARAM}=[^&#]*${LINK_KEY_SEPARATOR}`);
+	const version = new RegExp(`([?&]${STATE_PARAM}=)[^&#]*`);
+	for (const element of document.querySelectorAll(`a[href][${EVENT_ATTRIBUTE_PREFIX}click]`)) {
+		const href = element.getAttribute('href')!;
+		if (link.test(href) && version.test(href)) {
+			element.setAttribute('href', href.replace(version, (_, start: string) => start + queryValue(state)));
+		}
+	}
+}
+
+/**
+ * `text` as the server writes a value of its own query parameters: little percent-encoded, the bytes of controls, of
+ * what is not ASCII, and of space, `"`, `#`, `%`, `&`, `+`, `<`, `=`, `>` and `` ` ``.
+ */
+function queryValue(text: string): string {
+	let value = '';
+	for (const byte of new TextEncoder().encode(text)) {
+		const char = String.fromCharCode(byte);
+		value +=
+			byte < 0x20 || byte >= 0x7f || ' "#%&+<=>`'.includes(char)
+				? `%${byte.toString(16).toUpperCase().padStart(2, '0')}`
+				: char;
+	}
+	return value;
 }
 
 function setMeta(document: Document, name: string, content: string): void {
