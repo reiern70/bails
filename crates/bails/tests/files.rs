@@ -87,7 +87,7 @@ impl Page for AttachPage {
 /// What the files did, in order.
 type Log = Arc<Mutex<Vec<String>>>;
 
-/// Keeps files of up to 8 bytes in memory, and refuses those named `refused.png` at once.
+/// Keeps files of 2 to 8 bytes in memory, and refuses those named `refused.png` at once.
 struct Files {
     log: Log,
 }
@@ -132,6 +132,13 @@ impl FileSink for Sink {
         Ok(())
     }
 
+    fn end(&mut self) -> std::result::Result<(), ValidationError> {
+        if self.bytes.len() < 2 {
+            return Err(ValidationError::new("too-small").with("least", 2));
+        }
+        Ok(())
+    }
+
     fn finish(mut self: Box<Self>) -> std::io::Result<String> {
         self.finished = true;
         self.log.lock().unwrap().push(format!("finish {}", self.name));
@@ -151,7 +158,8 @@ fn app(log: Option<&Log>, file_limit: u64) -> App {
     let texts = Texts::builder()
         .add(
             "en",
-            "not-this-one = Not this one.\ntoo-big = { $label } is larger than { $most } bytes.",
+            "not-this-one = Not this one.\ntoo-big = { $label } is larger than { $most } bytes.\ntoo-small = { $label } is \
+             smaller than { $least } bytes.",
         )
         .build()
         .unwrap();
@@ -286,6 +294,7 @@ async fn a_file_the_application_refuses_gives_its_field_an_error_and_is_dropped(
     for (file, bytes, message) in [
         ("refused.png", &b"PNG!"[..], "Not this one."),
         ("big.png", &b"0123456789"[..], "photo is larger than 8 bytes."),
+        ("tiny.png", &b"P"[..], "photo is smaller than 2 bytes."),
     ] {
         let (state, token) = tokens(&tester);
         let status = post(
@@ -312,6 +321,8 @@ async fn a_file_the_application_refuses_gives_its_field_an_error_and_is_dropped(
             "start photo refused.png image/png after bails-state,bails-token,title",
             "start photo big.png image/png after bails-state,bails-token,title",
             "dropped big.png",
+            "start photo tiny.png image/png after bails-state,bails-token,title",
+            "dropped tiny.png",
         ]
     );
 }

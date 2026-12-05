@@ -139,9 +139,14 @@ impl Inner {
                 }
                 chunk = part.chunk().await.map_err(malformed)?;
             }
-            if let Some(sink) = sink {
-                fields.push((name, String::new()));
-                pending.push((fields.len() - 1, sink));
+            if let Some(mut sink) = sink {
+                match sink.end() {
+                    Ok(()) => {
+                        fields.push((name, String::new()));
+                        pending.push((fields.len() - 1, sink));
+                    }
+                    Err(error) => refused.push((name, error)),
+                }
             }
         }
 
