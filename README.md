@@ -17,3 +17,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `13-push/`: server push (#13), the tasks example: a shared to-do list in two browsers, a change in one shown in the other by a push.
 - `14-websocket/`: the tasks example over WebSockets (#14): pushes and events over the socket, the login's cookies set through the sealed handoff, and the fallback when the socket is refused.
 - `113-menu/`: the menu bar of Advanced Widgets on Bails (#113), light and dark: the File menu with its Export submenu open, the admin entries shown once signed in, and the View menu marking the current look.
+- `155-crud/`: the reusable CRUD panel (#155) in examples/crud, light and dark: the list, search and sort, a new product, an edit refused by validation, saved, the delete question, in Spanish, and without JavaScript (the server-rendered table and its edit dialog).
