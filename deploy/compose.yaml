@@ -1,0 +1,52 @@
+# The examples' site (#175): one container, in the compose project bails in /opt/bails, which Caddy, in Advanced
+# Widgets' project in /opt/antilia-widgets, reaches through the network caddy-sites by the name bails. It publishes no
+# port, and the network is internal: the container takes requests from Caddy alone and reaches nothing outside. Its
+# settings come from .env, see .env.example; none is a secret.
+
+name: bails
+
+# the container's log: at most 3 files of 10 MB
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  site:
+    # built and loaded by deploy.sh; start.sh keeps the one before as bails-site:previous
+    image: bails-site:latest
+    restart: unless-stopped
+    # a small init as process 1, which passes on docker stop's signal to the site and reaps what ends
+    init: true
+    # a read-only file system, no capabilities of Linux, no privileges gained (no setuid), a user without rights
+    # (the image's 65534)
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # 128 MB and no swap: the site keeps everything in memory, bounded (deploy/README.md, Memory); past the limit the
+    # kernel ends it, and Docker starts it again
+    mem_limit: 128m
+    memswap_limit: 128m
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=1m,mode=1777
+    environment:
+      BAILS_SITE_BURST: ${BAILS_SITE_BURST:-}
+      BAILS_SITE_PER_SECOND: ${BAILS_SITE_PER_SECOND:-}
+      BAILS_SITE_NEW_VISITORS: ${BAILS_SITE_NEW_VISITORS:-}
+      BAILS_SITE_VISITORS: ${BAILS_SITE_VISITORS:-}
+      BAILS_SITE_PAGES: ${BAILS_SITE_PAGES:-}
+      BAILS_SITE_SESSIONS: ${BAILS_SITE_SESSIONS:-}
+    expose:
+      - "3000"
+    networks:
+      sites:
+        aliases: [bails]
+    logging: *logging
+
+networks:
+  # made by Advanced Widgets' start.sh, or by ours, whichever runs first: internal, shared with Caddy
+  sites:
+    name: caddy-sites
+    external: true

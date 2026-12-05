@@ -1,0 +1,13 @@
+# The files of the build of deploy/Dockerfile, whose context is the repository (BuildKit reads this file, named after
+# the Dockerfile, rather than a .dockerignore at the root).
+# Only what the binary is built from goes to the build: the workspace's crates and examples, the site, and the docs
+# some of them include, such as the logo. Never .env, the targets or the worktrees.
+*
+!Cargo.toml
+!Cargo.lock
+!crates/
+!examples/
+!deploy/site/
+!docs/
+**/target/
+**/node_modules/
