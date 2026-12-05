@@ -202,6 +202,11 @@ What works:
   `RequestCycle.get()` and `Session.get()`: what the request reached, its language, its session data, the
   application's texts and values, carried by the request's future across threads, and into a spawned task only on
   purpose (`current::scope`).
+- **Request listeners** (`AppBuilder::request_listener`), as Wicket's `IRequestCycleListener` and `IExceptionMapper`:
+  code around every request, which gives it values and spans as it begins, hears what Bails resolved it to, commits its
+  work before anything of it is written, maps its failures to answers of the application's own, and logs how it ended;
+  and URL listeners (`AppBuilder::url_listener`), which add to the query of every page's URL before anything is signed
+  onto it.
 - **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
   `CheckBox`, `DropDownChoice`, `RadioChoice`, `CheckBoxMultipleChoice`), conversion, validation, form validators, several buttons, feedback messages by
   component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler

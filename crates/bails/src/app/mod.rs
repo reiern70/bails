@@ -123,6 +123,7 @@ mod csp_reports;
 mod detach;
 mod downloads;
 mod errors;
+mod hooks;
 mod multipart;
 mod pages;
 mod panics;
@@ -138,9 +139,9 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
@@ -162,6 +163,7 @@ use crate::asset::{Asset, Assets};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
+use crate::lifecycle::{Begun, OverSocket, RequestListener, Resolved, Tracked, UrlListener};
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
@@ -273,6 +275,7 @@ pub struct AppBuilder {
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     hears: Vec<AppListener>,
+    request_listeners: Vec<Box<dyn RequestListener>>,
     forward_panics: bool,
     security_headers: SecurityHeaders,
 }
@@ -333,6 +336,7 @@ impl Default for AppBuilder {
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
             hears: Vec::new(),
+            request_listeners: Vec::new(),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
         }
@@ -639,6 +643,23 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the application's requests (#181), after those added before: it runs as each
+    /// request begins, once Bails resolved it, as its work completes, when it fails, mapping the failure to an answer of
+    /// its own, and as it ends, as Wicket's `IRequestCycleListener` and `IExceptionMapper`
+    /// ([`lifecycle`](crate::lifecycle)). An application without one pays nothing for them.
+    pub fn request_listener(mut self, listener: impl RequestListener) -> Self {
+        self.request_listeners.push(Box::new(listener));
+        self
+    }
+
+    /// Adds `listener` to the listeners of the URLs Bails writes for the pages and the mounted resources (#181), after
+    /// those added before: it may change their query, before anything is signed onto them, as Wicket's request mappers
+    /// encode a page's URL ([URLs](crate::lifecycle#urls)).
+    pub fn url_listener(mut self, listener: impl UrlListener) -> Self {
+        self.routes.listen(Box::new(listener));
+        self
+    }
+
     /// Runs `handler` when a component of any page announces a payload of type `T` to the whole page, or to the
     /// components around it, as Wicket's `Application.onEvent` (#185, [`announce`](crate::announce)): after those
     /// added before, and, for an announcement to the whole page, before its components hear it. The context acts for
@@ -736,6 +757,7 @@ impl AppBuilder {
                 ),
                 ajax_listeners: self.ajax_listeners,
                 hears: self.hears,
+                request_listeners: self.request_listeners,
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
                 csp_reports: CspReports::default(),
@@ -823,6 +845,8 @@ pub(crate) struct Inner {
     pub(crate) ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     /// The application's listeners of the announcements of the pages' components (#185), in order.
     pub(crate) hears: Vec<AppListener>,
+    /// The listeners of the application's requests (#181), in order.
+    request_listeners: Vec<Box<dyn RequestListener>>,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
     /// The security headers of every answer (#188).
@@ -852,6 +876,8 @@ pub(crate) struct Exchange {
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
     /// The place for detached events the request holds, once its event was detached (#176).
     detached: std::sync::Mutex<Option<detach::Place>>,
+    /// What the request listeners follow of the request (#181); none without listeners.
+    pub(crate) tracked: Option<Tracked>,
 }
 
 impl Exchange {
@@ -868,6 +894,7 @@ impl Exchange {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tracked: None,
         }
     }
 
@@ -895,6 +922,8 @@ struct Failure {
     allow: Option<Cow<'static, str>>,
     /// Whether it was logged already: a panic is, where it was caught (#156).
     logged: bool,
+    /// Whether the request panicked (#156).
+    panic: bool,
 }
 
 impl From<Error> for Failure {
@@ -911,6 +940,7 @@ impl From<Error> for Failure {
             status,
             allow: None,
             logged: false,
+            panic: false,
         }
     }
 }
@@ -923,18 +953,20 @@ impl Failure {
             status: StatusCode::METHOD_NOT_ALLOWED,
             allow: Some(allow),
             logged: false,
+            panic: false,
         }
     }
 
     /// A panic while answering at `at` (#156), logged once here: an internal error, whose details, in
-    /// [`Mode::Development`], are the panic's message and location.
-    fn panicked(at: &Answering, panic: &Panic) -> Self {
+    /// [`Mode::Development`], are the panic's message and location. Nothing is reached when a request listener panics
+    /// for a request at a path where nothing is mounted (#181).
+    fn panicked(at: Option<&Answering>, panic: &Panic) -> Self {
         tracing::error!(
-            page = at.page,
-            route = &*at.route,
-            component = at.component.as_ref().map(tracing::field::display),
-            event = at.event.as_deref(),
-            resource = at.resource.as_deref(),
+            page = at.and_then(|at| at.page),
+            route = at.map(|at| &*at.route),
+            component = at.and_then(|at| at.component.as_ref()).map(tracing::field::display),
+            event = at.and_then(|at| at.event.as_deref()),
+            resource = at.and_then(|at| at.resource.as_deref()),
             location = panic.location.as_deref(),
             backtrace = panic.backtrace.as_deref(),
             "a panic was answered with 500: {}",
@@ -945,6 +977,7 @@ impl Failure {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             allow: None,
             logged: true,
+            panic: true,
         }
     }
 }
@@ -992,11 +1025,18 @@ struct Asks {
 
 impl Asks {
     fn of<B>(request: &Request<B>) -> Self {
-        let headers = request.headers();
+        Self::read(request.headers(), request.extensions())
+    }
+
+    fn of_parts(parts: &Parts) -> Self {
+        Self::read(&parts.headers, &parts.extensions)
+    }
+
+    fn read(headers: &http::HeaderMap, extensions: &http::Extensions) -> Self {
         Self {
             ajax: headers.get(AJAX_HEADER).is_some_and(|value| value == "1"),
             html: accepts_html(headers),
-            nonce: request.extensions().get::<CspNonce>().cloned(),
+            nonce: extensions.get::<CspNonce>().cloned(),
         }
     }
 }
@@ -1019,8 +1059,50 @@ impl Inner {
         for extend in &self.extensions {
             extend(&mut parts.extensions);
         }
+        if !self.listens() {
+            return self.respond_own(parts, body, &asks, None).await;
+        }
+        // The request listeners (#181) follow a copy of the request: what their `begun` adds stays out of the requests
+        // of a socket's messages, which take the upgrade's extensions.
+        let started = Instant::now();
+        let mut seen = parts.clone();
+        let (spans, begun) = self.begun(&mut seen, false).await;
+        let resolved = match parts.uri.path() {
+            PUSH_PATH => Resolved::Push,
+            SOCKET_PATH => Resolved::Socket,
+            _ => Resolved::SocketCookies,
+        };
+        let (tracked, begun) = Begun::new(started, false, begun).tracked(resolved);
+        let answered = async {
+            let response = match begun {
+                Ok(()) => self.respond_own(parts, body, &asks, Some((&seen, &tracked))).await,
+                Err(error) => self.refused(&asks, &seen, error),
+            };
+            tracked.ended_with(response.status());
+            self.ended(&seen, &tracked, response.status()).await;
+            response
+        };
+        hooks::in_spans(spans, answered).await
+    }
+
+    /// Answers a request at Bails' own paths of the pushes, the sockets and their cookies; with a `500` when it panics
+    /// (#156). The request listeners, when `tracked`, hear that Bails resolved it, in the request as they saw it.
+    async fn respond_own<B>(
+        self: &Arc<Self>,
+        parts: Parts,
+        body: B,
+        asks: &Asks,
+        tracked: Option<(&Parts, &Tracked)>,
+    ) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
         let answered = panics::catch(
             async {
+                if let Some((seen, tracked)) = tracked {
+                    self.resolved(seen, tracked);
+                }
                 match parts.uri.path() {
                     PUSH_PATH => self.push(&parts).await,
                     SOCKET_PATH => self.socket(parts).await,
@@ -1031,7 +1113,12 @@ impl Inner {
         );
         match answered.await {
             Ok(response) => response,
-            Err(panic) => self.panicked(asks, &panic),
+            Err(panic) => {
+                if let Some((_, tracked)) = tracked {
+                    tracked.panicked.store(true, Ordering::Relaxed);
+                }
+                self.panicked(asks, &panic)
+            }
         }
     }
 
@@ -1045,7 +1132,7 @@ impl Inner {
         let asks = Asks::of(&request);
         match panics::catch(self.answer_caught(request), self.forward_panics).await {
             Ok(response) => response,
-            Err(panic) => self.panicked(asks, &panic),
+            Err(panic) => self.panicked(&asks, &panic),
         }
     }
 
@@ -1059,14 +1146,50 @@ impl Inner {
             extend(&mut parts.extensions);
         }
         parts.extensions.insert(self.pusher.clone());
+        if !self.listens() {
+            return self.dispatch(parts, body, None).await;
+        }
+        // The request listeners (#181): their `begun` runs before Bails reads the request, and the rest in their spans.
+        let started = Instant::now();
+        let socket = parts.extensions.get::<OverSocket>().is_some();
+        let (spans, begun) = self.begun(&mut parts, socket).await;
+        let begun = Begun::new(started, socket, begun);
+        hooks::in_spans(spans, self.dispatch(parts, body, Some(begun))).await
+    }
+
+    /// Answers the request of `parts`, which `begun` when the request listeners follow it (#181): a download's URL, a
+    /// report of the Content Security Policy, an asset, or a page or resource mounted at its path.
+    async fn dispatch<B>(self: &Arc<Self>, parts: Parts, body: B, begun: Option<Begun>) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
         if parts.uri.path() == DOWNLOAD_PATH {
-            return self.download(parts, body).await;
+            return self.download(parts, body, begun).await;
         }
-        if parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports) {
-            return self.csp_reports.answer(&parts, body).await;
-        }
-        if routes::is_bails_path(parts.uri.path()) {
-            return self.assets.answer(&parts);
+        let report = parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports);
+        if report || routes::is_bails_path(parts.uri.path()) {
+            let Some(begun) = begun else {
+                return match report {
+                    true => self.csp_reports.answer(&parts, body).await,
+                    false => self.assets.answer(&parts),
+                };
+            };
+            let resolved = if report { Resolved::CspReport } else { Resolved::Asset };
+            let (tracked, begun) = begun.tracked(resolved);
+            let response = match begun {
+                Ok(()) => {
+                    self.resolved(&parts, &tracked);
+                    match report {
+                        true => self.csp_reports.answer(&parts, body).await,
+                        false => self.assets.answer(&parts),
+                    }
+                }
+                Err(error) => self.refused(&Asks::of_parts(&parts), &parts, error),
+            };
+            tracked.ended_with(response.status());
+            self.ended(&parts, &tracked, response.status()).await;
+            return response;
         }
         let mounted = self.routes.find(parts.uri.path());
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
@@ -1076,9 +1199,25 @@ impl Inner {
         });
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
-        let base = routes::base_url(&parts.uri);
+        let mut base = routes::base_url(&parts.uri);
         let language = self.texts.choose(session.language(), accept_language(&parts));
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
+        let (tracked, opened) = match begun {
+            Some(begun) => {
+                let resolved = hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref());
+                let (tracked, begun) = begun.tracked(resolved);
+                // A request a listener's `begun` refused is answered as its error, whatever its session.
+                (Some(tracked), begun.and(opened))
+            }
+            None => (None, opened),
+        };
+        // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
+        let opened = match &mounted {
+            Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
+                opened.and_then(|()| self.routes.mapped(route, base.clone()).map(|mapped| base = mapped))
+            }
+            _ => opened,
+        };
         let exchange = Exchange {
             parts,
             session: Arc::new(SessionCell::new(session).keyed(self.secret, !resource)),
@@ -1089,14 +1228,18 @@ impl Inner {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tracked,
         };
         // The request is the current one while it is answered, for the code it runs (#187).
         let scope = Scope::new(Arc::clone(self), exchange, answering);
-        current::scoped(
-            Some(Arc::clone(&scope)),
-            self.answer_exchange(&scope, mounted, opened, body),
-        )
-        .await
+        let answered = async {
+            let response = self.answer_exchange(&scope, mounted, opened, body).await;
+            if let Some(tracked) = &scope.exchange.tracked {
+                self.ended(&scope.exchange.parts, tracked, response.status()).await;
+            }
+            response
+        };
+        current::scoped(Some(Arc::clone(&scope)), answered).await
     }
 
     /// Answers the request of `scope`, whose session `opened` or failed to, with the page or resource `mounted` at its
@@ -1115,26 +1258,21 @@ impl Inner {
         let exchange = &scope.exchange;
         let answered = match opened {
             Ok(()) => {
+                let routed = async {
+                    if let Some(tracked) = &exchange.tracked {
+                        self.resolved(&exchange.parts, tracked);
+                    }
+                    self.route(exchange, mounted, body).await
+                };
                 // A panic ends the request: the state it changed is not stored, the session it changed is not kept,
                 // and what its handler pushed is not sent, as after an error.
-                match panics::catch(self.route(exchange, mounted, body), self.forward_panics).await {
+                match panics::catch(routed, self.forward_panics).await {
                     Ok(answered) => answered,
-                    Err(panic) => Err(Failure::panicked(
-                        scope
-                            .answering
-                            .as_ref()
-                            .expect("only a mounted page or resource panics"),
-                        &panic,
-                    )),
+                    Err(panic) => Err(Failure::panicked(scope.answering.as_ref(), &panic)),
                 }
             }
             Err(error) => Err(error.into()),
         };
-        // An event that spent its render and failed before it saved its version leaves the page as it was there, marked
-        // as failed, so the render's next event, a double submit or the next click after the error, runs again (#176).
-        if answered.is_err() {
-            self.save_unsaved(exchange).await;
-        }
         // An event that orders a download without the client is answered with the file (#179).
         let answered = match answered {
             Ok(mut response) => match response.extensions_mut().remove::<downloads::ScriptlessDownload>() {
@@ -1143,11 +1281,41 @@ impl Inner {
             },
             Err(failure) => Err(failure),
         };
-        let response = match answered {
-            Ok(response) => response,
-            Err(failure) => self.failure(exchange, failure),
+        // The request listeners commit what a request answered with a success or a redirect did, when no state of it
+        // was written to call them before (#181); should they fail, it failed.
+        let answered = match answered {
+            Ok(response) if exchange.tracked.is_some() && is_kept(response.status()) => {
+                match panics::catch(self.completing(exchange), self.forward_panics).await {
+                    Ok(Ok(())) => Ok(response),
+                    Ok(Err(error)) => Err(error.into()),
+                    Err(panic) => Err(Failure::panicked(scope.answering.as_ref(), &panic)),
+                }
+            }
+            answered => answered,
         };
-        let kept = response.status().is_success() || response.status().is_redirection();
+        // An event that spent its render and failed before it saved its version leaves the page as it was there, marked
+        // as failed, so the render's next event, a double submit or the next click after the error, runs again (#176).
+        if answered.is_err() {
+            self.save_unsaved(exchange).await;
+        }
+        let (response, kept) = match answered {
+            Ok(response) => {
+                let kept = is_kept(response.status());
+                if let Some(tracked) = &exchange.tracked {
+                    tracked.kept.store(kept, Ordering::Relaxed);
+                }
+                (response, kept)
+            }
+            // A failure a request listener mapped to an answer of its own keeps nothing either (#181).
+            Err(failure) => match self.failure_mapped(exchange, failure, true) {
+                (response, true) => (response, false),
+                // The answer to an Ajax request for a page whose state is gone, `reload`, keeps the session it made.
+                (response, false) => {
+                    let kept = is_kept(response.status());
+                    (response, kept)
+                }
+            },
+        };
         self.finish(exchange, response, kept).await
     }
 
@@ -1174,7 +1342,12 @@ impl Inner {
                     response.headers_mut().append(SET_COOKIE, cookie);
                 }
             }
-            Err(error) => response = self.failure(exchange, error.into()),
+            Err(error) => {
+                if let Some(tracked) = &exchange.tracked {
+                    tracked.kept.store(false, Ordering::Relaxed);
+                }
+                response = self.failure(exchange, error.into());
+            }
         }
         response
     }
@@ -1374,6 +1547,7 @@ impl Inner {
                     status: StatusCode::PAYLOAD_TOO_LARGE,
                     allow: None,
                     logged: false,
+                    panic: false,
                 }
             } else {
                 Error::new(ErrorKind::BadRequest, "cannot read the request's body")
@@ -1447,6 +1621,19 @@ impl Inner {
         Ok(response)
     }
 
+    /// The answer to the request of `exchange` that failed with `failure`, which the request listeners hear (#181):
+    /// when `map`, the first answer their `map_failure` gives, and whether it was theirs; else the error's answer.
+    fn failure_mapped(&self, exchange: &Exchange, mut failure: Failure, map: bool) -> (Response<Body>, bool) {
+        if exchange.tracked.is_some() {
+            let details = self.logged(exchange, &failure);
+            failure.logged = true;
+            if let Some(response) = self.failed(exchange, &failure, &details, map) {
+                return (response, true);
+            }
+        }
+        (self.failure(exchange, failure), false)
+    }
+
     fn failure(&self, exchange: &Exchange, failure: Failure) -> Response<Body> {
         let details = self.logged(exchange, &failure);
         let Failure {
@@ -1454,6 +1641,7 @@ impl Inner {
             status,
             allow,
             logged: _,
+            panic: _,
         } = failure;
 
         let plain = if exchange.resource {
@@ -1516,15 +1704,39 @@ impl Inner {
     /// The answer to a panic outside a page or a resource (#156): in the store of the sessions, or in Bails. Logged
     /// here, it is answered with a `500`: with plain text to an Ajax request, and to one that does not take HTML, and
     /// with the error page to the others.
-    fn panicked(&self, asks: Asks, panic: &Panic) -> Response<Body> {
+    fn panicked(&self, asks: &Asks, panic: &Panic) -> Response<Body> {
         tracing::error!(
             location = panic.location.as_deref(),
             backtrace = panic.backtrace.as_deref(),
             "a panic was answered with 500: {}",
             panic.message
         );
-        let status = StatusCode::INTERNAL_SERVER_ERROR;
-        let details = panic.to_string();
+        self.plain_failure(
+            asks,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorKind::Internal,
+            &panic.to_string(),
+        )
+    }
+
+    /// The answer to a request at one of Bails' own paths that a request listener's `begun` refused with `error`
+    /// (#181), logged as a page's errors are.
+    fn refused(&self, asks: &Asks, parts: &Parts, error: Error) -> Response<Body> {
+        let failure = Failure::from(error);
+        let details = describe(&failure.error);
+        let (status, path) = (failure.status, parts.uri.path());
+        if failure.error.kind() == ErrorKind::Internal {
+            tracing::error!(%status, path, "{details}");
+        } else {
+            tracing::debug!(%status, path, "{details}");
+        }
+        self.plain_failure(asks, status, failure.error.kind(), &details)
+    }
+
+    /// The answer of `status` for an error of `kind` with `details` outside a page or a resource: with plain text to an
+    /// Ajax request, and to one that does not take HTML, and with the error page to the others; the details only in
+    /// [`Mode::Development`].
+    fn plain_failure(&self, asks: &Asks, status: StatusCode, kind: ErrorKind, details: &str) -> Response<Body> {
         let development = self.mode == Mode::Development;
         if asks.ajax || !asks.html {
             let reason = status.canonical_reason().unwrap_or("Error");
@@ -1542,8 +1754,8 @@ impl Inner {
         }
         let page = ErrorPage {
             status,
-            kind: ErrorKind::Internal,
-            details: development.then_some(details.as_str()),
+            kind,
+            details: development.then_some(details),
             restart: None,
             nonce: asks.nonce.as_ref().map(CspNonce::value),
         };
@@ -1565,6 +1777,11 @@ impl Inner {
             }
         }
     }
+}
+
+/// Whether an answer of `status`, a success or a redirect, keeps what its request did.
+fn is_kept(status: StatusCode) -> bool {
+    status.is_success() || status.is_redirection()
 }
 
 /// Whether the request's body is a form, `application/x-www-form-urlencoded`.

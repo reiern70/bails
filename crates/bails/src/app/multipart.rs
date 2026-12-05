@@ -389,6 +389,7 @@ fn too_large(why: String) -> Failure {
         status: StatusCode::PAYLOAD_TOO_LARGE,
         allow: None,
         logged: false,
+        panic: false,
     }
 }
 

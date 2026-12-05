@@ -205,7 +205,7 @@ pub struct CurrentRequest(Arc<Scope>);
 
 /// Whether `name` is one of the headers that carry credentials, which [`CurrentRequest::header`] never gives, as a log
 /// must never hold them.
-fn is_credential(name: &HeaderName) -> bool {
+pub(crate) fn is_credential(name: &HeaderName) -> bool {
     name == COOKIE
         || name == AUTHORIZATION
         || name == PROXY_AUTHORIZATION

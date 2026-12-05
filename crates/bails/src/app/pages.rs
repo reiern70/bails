@@ -167,6 +167,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 instance: InstanceId::generate(),
                 version: 0,
             };
+            // The request's work is done: the request listeners commit it before its state is written (#181).
+            app.completing(exchange).await?;
             let token = app
                 .save(
                     &key,
@@ -310,6 +312,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 };
                 let went = Outcome::Went(url.clone());
                 let sealed = seal::<P>(route, &page.state, &feedback, Some(&went), app.state_limit)?;
+                // The request listeners commit the event's work before anything of it is written (#181): should they
+                // fail, it fails as its handler would, and its render's next event runs again (#176).
+                app.completing(exchange).await?;
                 app.save_made(exchange, &key, sealed, Some(&url)).await?;
                 app.push_all(pushes);
                 return app.redirect(exchange, &url);
@@ -328,10 +333,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 version,
             };
             let sealed = seal::<P>(route, &page.state, &feedback, None, app.state_limit)?;
+            app.completing(exchange).await?;
             let token = app.save_made(exchange, &key, sealed, None).await?;
             // The event is handled: what its handler pushed goes (#13).
             app.push_all(pushes);
-            let base = base_url::<P>(route, exchange, &page.state)?;
+            let base = base_url::<P>(app, route, exchange, &page.state)?;
             let url = with_param(&base, STATE_PARAM, token.as_str());
             // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
             let download = download.filter(|_| !anew);
@@ -443,6 +449,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             let mut response = answer.into_response(&exchange.parts)?;
             if exchange.parts.method == Method::POST {
+                app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
                     session: exchange.session_id(),
@@ -463,10 +470,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
 }
 
 /// The page's URL for `state` without Bails' own parameters: the URL of the parameters the page gives for it
-/// ([`DataPage::params`]), or else the request's.
-fn base_url<P: DataPage>(route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
+/// ([`DataPage::params`]), or else the request's, as the URL listeners map them (#181).
+fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
     match P::params(state) {
-        Some(params) => route.url(&params),
+        Some(params) => app.routes.url(route, &params),
         None => Ok(exchange.base.clone()),
     }
 }
@@ -608,7 +615,7 @@ async fn stale<P: DataPage>(
             (state, token)
         }
     };
-    let base = base_url::<P>(route, exchange, &state)?;
+    let base = base_url::<P>(app, route, exchange, &state)?;
     let url = with_param(&base, STATE_PARAM, token.as_str());
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
 }
@@ -816,7 +823,7 @@ fn render<P: DataPage>(
     mark: &Mark,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
-    let base = base_url::<P>(route, exchange, &page.state)?;
+    let base = base_url::<P>(app, route, exchange, &page.state)?;
     let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_size_hint(route.size_hint())
