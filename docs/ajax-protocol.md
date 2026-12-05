@@ -2,9 +2,9 @@
 
 How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
 sends, and the answers it applies; the pushes the server sends over server-sent events (#13), in the same format; and
-the client itself, where the application serves it and what it offers the page's own scripts. WebSockets (#14) will
-carry the same answers. The names are constants
-in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
+the client itself, where the application serves it and what it offers the page's own scripts; and WebSockets (#14),
+over which a page gets the same pushes and sends its events, answered with the same answers. The names are constants
+in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::ajax::AjaxResponse`.
 
 ## Markup
 
@@ -21,6 +21,8 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
   `<script>` follows them (see [The client](#the-client)).
+- The page of an application that takes WebSockets (#14) holds after them `<meta name="bails-socket"
+  content="/_bails/socket">`, the path of its socket (see [WebSocket](#websocket)).
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
   them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
   `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
@@ -238,6 +240,113 @@ the topic `people`:
   ]
 }
 ```
+
+## WebSocket
+
+An application may take WebSockets (#14, `AppBuilder::websockets`), for pages that talk with the server often and want
+their answers soon, such as a chat. Its pages hold `<meta name="bails-socket" content="/_bails/socket">`, and a page
+that would open a connection for its pushes opens a socket there instead: over it, it gets the same
+[pushes](#push), and sends its events, which the server answers with the same [answers](#answer). Without the meta
+element, and wherever the socket cannot open, the page gets its pushes over server-sent events and sends its events by
+Ajax, as above.
+
+### The handshake
+
+```
+GET /_bails/socket?t=<token>&t=<token>[&last=<id>]
+Upgrade: websocket
+Connection: Upgrade
+Origin: https://shop.example
+```
+
+The query is that of the [connection](#the-connection) of server-sent events, and the server checks the request as it
+checks that one, before it upgrades anything: the tokens, of one page, signed for the session the request's cookie
+brings, `400` or `403` otherwise; `405` for another method; `503` when the server holds as many connections as it may.
+It must also bring `Origin`, the page's own site, or one the application allows: `403` without one. A page of another
+site may open a socket to this one, and the browser sends this site's cookies with it, so that, unlike server-sent
+events, whose answers another site cannot read, a socket it opened would carry the user's pushes to it and send its
+events as the user (cross-site WebSocket hijacking); browsers send `Origin` with every handshake. A request that asks
+no upgrade gets `426`; an application that does not take sockets, `404`; and one whose server cannot upgrade, `501`
+(the core of Bails runs on any server: `bails-axum` upgrades).
+
+Socket and server-sent events share the server's connections: the same limits per session and per server, the same
+pushes kept for those that connect again, the same heartbeats, which a socket sends as pings, and the same end, when
+the session ends.
+
+### Frames
+
+Every frame is a text frame of one JSON object. The server sends first:
+
+```json
+{ "v": 1, "events": true }
+```
+
+`v`, the protocol's version: a page that does not know it closes the socket and keeps to server-sent events and Ajax.
+`events`, whether the page sends its events over the socket; `false` for a session the browser carries in a cookie
+(`SealedSessionStore`), which other requests change. Then, as they come:
+
+- A push, `{ "id": "3f1a9c0d5e7b2468", "push": { ... } }`: a [`Push`](#what-is-pushed) and its id, which the page
+  sends as `last` when it connects again. The push that ends the connection may have no id; after it, the server
+  closes the socket.
+- The answer to an event, `{ "re": 7, "answer": { ... } }`: `re`, the number the page gave the event, and the
+  [answer](#answer) the server would have given it by Ajax.
+- An event that failed, `{ "re": 7, "error": 403, "text": "Forbidden" }`: the status the Ajax request would have had,
+  and its text, at most 1 KiB, which names the cause in development; the page takes it as it takes an Ajax error.
+- `{ "events": false }`: the page sends its events by Ajax from now on, as when an answer made the session one the
+  browser carries in a cookie.
+
+The page sends its events, one at a time, as it would post them by Ajax:
+
+```json
+{ "event": 7, "url": "/people?e=people.action", "body": "bails-state=7f3a.4&bails-token=yED4Hs0n&action=greet&key=42" }
+```
+
+`event`, a number of the page's, which the answer brings back; `url`, the URL of the event's attribute; `body`, the
+request's body, `application/x-www-form-urlencoded`, with the tokens first. The server answers it as it answers the
+`POST` with `Bails-Ajax: 1`: the same checks of the request token and the state, the same handler, the same answer,
+with the headers of the handshake and the cookies the socket knows. A submit whose form holds a file goes by Ajax, as
+multipart. While the server handles an event, the pushes keep coming; the page applies them in order with the answer,
+as it applies those of server-sent events with the answers of Ajax. A push that ends the connection while an event is
+handled comes after its answer.
+
+The server closes the socket, with these codes, on a frame that is no event: one that is not JSON or not of this form,
+or comes while eight wait, `1008`; one larger than the body limit and 8 KiB for the URL, `1009`; a binary one, `1003`.
+An event to a URL that is not one of a page's events is answered with `400`, and one to a path no page is mounted at,
+with `404`.
+
+### Cookies
+
+A frame cannot set cookies. When the answer to an event sets some, as a login or a logout does, its frame brings them
+sealed, in `cookie`:
+
+```json
+{ "re": 7, "answer": { "v": 1, "redirect": "/board?s=91c2.1" }, "cookie": "w7bS…" }
+```
+
+Before it applies the answer, the page sends them to the server, which sets them:
+
+```
+POST /_bails/cookie
+Content-Type: application/x-www-form-urlencoded
+
+c=w7bS…&bails-token=yED4Hs0n
+```
+
+The answer is `204` with `Cache-Control: no-store` and the answer's `Set-Cookie` headers as they were, with their
+attributes. The cookies are encrypted, so the page's scripts cannot read the session's id, which `HttpOnly` keeps
+from them, and good for 30 seconds, for the browser whose session cookies, its id's and its data's, the socket knew
+when the event went: another browser's request, or this one's once its cookies changed, sets nothing. The request
+must come from the page's own site, with the session's request token, as an event; otherwise it is answered `403`, or
+`405` for another method, and sets nothing.
+
+### The page
+
+A page connects by socket when the page has the meta element, the browser has `WebSocket`, and its scripts did not say
+otherwise (`Bails.configure({ websocket: false })`). Once open, its events go over the socket, but a submit with a
+file, and its pushes come over it. When the socket breaks, it opens it again, with `last`, after the waits of
+server-sent events, and sends its events by Ajax meanwhile; an event on its way when the socket broke is an error, as
+an Ajax request that got no answer. When the socket does not open, refused or blocked on its way, or the first frame is
+of another version, the page keeps to server-sent events and Ajax until it is loaded again.
 
 ## Component resources
 

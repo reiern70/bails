@@ -1,13 +1,20 @@
 //! Guards against cross-site requests: the session's request token and the `Origin` check.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hmac::{Hmac, KeyInit, Mac};
+use http::HeaderMap;
 use http::header::{HOST, ORIGIN};
 use http::request::Parts;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use crate::push::{PageKey, Topic};
+use crate::session::SESSION_DATA_COOKIE;
+use crate::state::{SESSION_COOKIE, cookie, random_bytes};
 use crate::{InstanceId, SessionId, SessionKey};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -112,6 +119,106 @@ pub(crate) fn read_push_token(
     }
     mac.verify_truncated_left(&tag).ok()?;
     (tag.len() == 16).then_some((topic, instance, kept))
+}
+
+/// How long the cookies an event's answer set over a socket (#14) stay good to set: the page sets them at once.
+const COOKIES_TTL: Duration = Duration::from_secs(30);
+
+/// What the cookies the answer to an event over a socket set (#14) are sealed for: the browser's cookies of the session
+/// when the event went, its id's and its data's, hashed, so the sealed cookies set nothing in another browser, nor in
+/// this one once its cookies changed.
+pub(crate) fn cookie_binding(headers: &HeaderMap) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"bails cookie binding");
+    for name in [SESSION_COOKIE, SESSION_DATA_COOKIE] {
+        hash.update(b"\0");
+        hash.update(cookie(headers, name).unwrap_or_default().as_bytes());
+    }
+    hash.finalize().into()
+}
+
+/// The key the cookies are sealed with: the application's secret's, for this purpose alone.
+fn cookie_key(secret: &[u8; 32]) -> ChaCha20Poly1305 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails cookie key");
+    ChaCha20Poly1305::new_from_slice(&mac.finalize().into_bytes()).expect("the key has 32 bytes")
+}
+
+/// The `Set-Cookie` headers `cookies`, sealed for the browser whose cookies make `binding`, for [`COOKIES_TTL`]:
+/// encrypted, so the page's scripts cannot read the session's id in them.
+pub(crate) fn seal_cookies(secret: &[u8; 32], binding: &[u8; 32], cookies: &[String]) -> String {
+    seal_cookies_at(secret, binding, cookies, now_millis())
+}
+
+fn seal_cookies_at(secret: &[u8; 32], binding: &[u8; 32], cookies: &[String], now: u64) -> String {
+    let expires = now.saturating_add(u64::try_from(COOKIES_TTL.as_millis()).unwrap_or(u64::MAX));
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&expires.to_le_bytes());
+    payload.extend_from_slice(binding);
+    payload.extend_from_slice(cookies.join("\n").as_bytes());
+    let nonce: [u8; 12] = random_bytes();
+    let sealed = cookie_key(secret)
+        .encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: &payload,
+                aad: COOKIES_AAD,
+            },
+        )
+        .expect("encryption in memory does not fail");
+    let mut blob = nonce.to_vec();
+    blob.extend_from_slice(&sealed);
+    URL_SAFE_NO_PAD.encode(blob)
+}
+
+const COOKIES_AAD: &[u8] = b"bails cookies 1";
+
+/// The `Set-Cookie` headers `sealed` holds, when it was sealed with `secret` for the browser whose cookies make
+/// `binding`, and has not expired; `None` otherwise.
+pub(crate) fn open_cookies(secret: &[u8; 32], binding: &[u8; 32], sealed: &str) -> Option<Vec<String>> {
+    open_cookies_at(secret, binding, sealed, now_millis())
+}
+
+fn open_cookies_at(secret: &[u8; 32], binding: &[u8; 32], sealed: &str, now: u64) -> Option<Vec<String>> {
+    let blob = URL_SAFE_NO_PAD.decode(sealed).ok()?;
+    if blob.len() < 12 {
+        return None;
+    }
+    let (nonce, sealed) = blob.split_at(12);
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    let payload = cookie_key(secret)
+        .decrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: sealed,
+                aad: COOKIES_AAD,
+            },
+        )
+        .ok()?;
+    if payload.len() < 40 {
+        return None;
+    }
+    let (expires, rest) = payload.split_at(8);
+    let (bound, cookies) = rest.split_at(32);
+    let expires = u64::from_le_bytes(expires.try_into().ok()?);
+    // Compared in constant time, as every comparison of what is made from the secret.
+    let differs = bound.iter().zip(binding).fold(0, |differs, (a, b)| differs | (a ^ b));
+    if now >= expires || differs != 0 {
+        return None;
+    }
+    let cookies = std::str::from_utf8(cookies).ok()?;
+    Some(
+        cookies
+            .split('\n')
+            .filter(|cookie| !cookie.is_empty())
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+fn now_millis() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Whether a request that changes state may come from where it says it comes from.
@@ -224,6 +331,53 @@ mod tests {
         assert_eq!(page, page_key(&secret, &session, instance));
         assert_ne!(page, page_key(&secret, &other, instance));
         assert_ne!(page, page_key(&secret, &session, InstanceId(1)));
+    }
+
+    #[test]
+    fn sealed_cookies_open_for_the_cookies_they_were_sealed_for_and_their_lifetime_alone() {
+        let secret = [1; 32];
+        let headers = |cookies: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(http::header::COOKIE, cookies.parse().unwrap());
+            headers
+        };
+        let ana = cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa; other=1")));
+        let cookies = vec![
+            format!("{SESSION_COOKIE}=bbbb; Path=/; Secure; HttpOnly; SameSite=Lax"),
+            format!("{SESSION_DATA_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"),
+        ];
+        let now = 1_000_000;
+        let sealed = seal_cookies_at(&secret, &ana, &cookies, now);
+
+        assert!(!sealed.contains("bbbb"), "the session's id is not to be read");
+        assert_eq!(
+            open_cookies_at(&secret, &ana, &sealed, now + 29_999),
+            Some(cookies.clone())
+        );
+        assert_eq!(
+            ana,
+            cookie_binding(&headers(&format!("other=2; {SESSION_COOKIE}=aaaa"))),
+            "the session's cookies alone bind"
+        );
+
+        let bea = cookie_binding(&headers(&format!("{SESSION_COOKIE}=cccc")));
+        let carried = cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa; {SESSION_DATA_COOKIE}=x")));
+        assert_eq!(open_cookies_at(&secret, &bea, &sealed, now), None, "another browser's");
+        assert_eq!(
+            open_cookies_at(&secret, &carried, &sealed, now),
+            None,
+            "cookies that changed since"
+        );
+        assert_eq!(open_cookies_at(&secret, &ana, &sealed, now + 30_000), None, "expired");
+        assert_eq!(open_cookies_at(&[2; 32], &ana, &sealed, now), None, "another secret's");
+        let mut forged = URL_SAFE_NO_PAD.decode(&sealed).unwrap();
+        let last = forged.len() - 1;
+        forged[last] ^= 1;
+        let forged = URL_SAFE_NO_PAD.encode(forged);
+        assert_eq!(open_cookies_at(&secret, &ana, &forged, now), None, "changed");
+        for bad in ["", "AAAA", "not base64!"] {
+            assert_eq!(open_cookies_at(&secret, &ana, bad, now), None, "{bad}");
+        }
     }
 
     #[test]
