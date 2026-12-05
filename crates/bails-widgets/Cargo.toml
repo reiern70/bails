@@ -1,0 +1,12 @@
+[package]
+name = "bails-widgets"
+description = "The components of Advanced Widgets in Bails pages, drawn in the browser by @antilia/core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
