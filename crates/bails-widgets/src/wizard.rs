@@ -447,11 +447,17 @@ impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
         if let Some((step, last)) = self.wizard.shown(self.steps, state) {
             // The form's first button, which Enter presses: Next, or Finish on the last step.
             let default = if last { Kind::Finish } else { Kind::Next };
+            // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
+            let name = sibling_name(&cx.field_name(), default.id());
+            let action = cx.inner_form_action();
             let out = cx.out();
             out.markup(
                 "<button type=\"submit\" class=\"antilia-wizard-title-hidden\" tabindex=\"-1\" aria-hidden=\"true\"",
             );
-            out.attribute("name", default.id());
+            out.attribute("name", &name);
+            if let Some(action) = action {
+                out.attribute("formaction", &action);
+            }
             out.markup("></button>");
             // The input the user typed in the step before going back, shown again.
             if let Some(wizard) = self.wizard.state.get(state) {
@@ -574,10 +580,12 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 let step = &steps[current];
                 let mut at = vec![BODY.to_owned(), key.to_owned()];
                 fields(step.component, step.markup, state, &mut at, &mut kept)?;
+                // The fields are named after their paths from the outermost form, the button's too (#142).
+                let named = |name: &str| sibling_name(&cx.field_name(), name);
                 let input: Vec<(String, Vec<String>)> = kept
                     .into_iter()
                     .map(|name| {
-                        let values = cx.params().get_all(&name).map(str::to_owned).collect();
+                        let values = cx.params().get_all(&named(&name)).map(str::to_owned).collect();
                         (name, values)
                     })
                     .collect();
@@ -621,6 +629,16 @@ impl<S, C: Children<S>> Button<'_, S, C> {
             cx.focus(&title);
         }
         Ok(())
+    }
+}
+
+/// The name of the control at `path` from the form, a sibling of the control named `name`: `next` beside `body`, and
+/// `wizard:form:next` beside `wizard:form:body` in a form inside another, which names its controls from the outermost
+/// one (#142).
+fn sibling_name(name: &str, path: &str) -> String {
+    match name.rfind(ComponentPath::SEPARATOR) {
+        Some(at) => format!("{}{path}", &name[..=at]),
+        None => path.to_owned(),
     }
 }
 

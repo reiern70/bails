@@ -504,7 +504,7 @@ impl Tester {
             Err(why) => self.fail(format_args!("cannot fill the form `{path}`: {why}")),
         };
         let document = Html::parse_document(self.html());
-        let Some(form) = document
+        let Some(element) = document
             .tree
             .nodes()
             .filter_map(ElementRef::wrap)
@@ -512,6 +512,11 @@ impl Tester {
         else {
             self.fail(format_args!("the page shows no form at `{path}`"))
         };
+        // A form inside another is a `<div>`, whose fields the browser posts with the `<form>` around it (#142).
+        let form = std::iter::once(element)
+            .chain(element.ancestors().filter_map(ElementRef::wrap))
+            .find(|element| element.value().name() == "form")
+            .unwrap_or(element);
         let controls = form
             .descendants()
             .filter_map(ElementRef::wrap)
@@ -1295,7 +1300,9 @@ fn updated(answer: &AjaxResponse) -> Vec<&str> {
 /// It starts with the form's controls as the browser would send them: each named `<input>`, `<textarea>` and
 /// `<select>` in the `<form>` that is not disabled, with the value the page shows, a check box only when it is
 /// checked, a file input only with the files the test [attaches](Self::attach) to it. The fields are named by their
-/// paths from the form, `name` for `form:name`, as the [`Form`](bails::Form) names them. Submitting sends the form's
+/// paths from the form, `name` for `form:name`, as the [`Form`](bails::Form) names them. A form inside another is a
+/// `<div>` in the `<form>` around it (#142): it starts with that `<form>`'s controls, which the browser sends with its
+/// own, and its own are named from the outermost form, `inner:note` for `form:inner:note`. Submitting sends the form's
 /// `submit` event with those fields, and the chosen button's name and value, as the JavaScript client does; then the
 /// tester follows the answer, and its page becomes the current one.
 ///
@@ -1303,8 +1310,9 @@ fn updated(answer: &AjaxResponse) -> Vec<&str> {
 /// page's state and request tokens first, then the form's fields in their order, each file a part with its file name
 /// and type in its input's place, then the button. A submit without files goes as `application/x-www-form-urlencoded`.
 ///
-/// Without JavaScript ([`Tester::set_javascript`]) it posts the form as a browser does (#131): to its `action`, with
-/// only the fields it holds, its hidden tokens among them, and the button in its place among them. The form's
+/// Without JavaScript ([`Tester::set_javascript`]) it posts the form as a browser does (#131): to its `action`, or the
+/// button's `formaction`, which a button of a form inside another has (#142), with only the fields it holds, its
+/// hidden tokens among them, and the button in its place among them. The form's
 /// `enctype` says how (#124): `multipart/form-data` sends the files so, and a file input that holds none as a part
 /// without a file name or bytes; any other sends the fields as `application/x-www-form-urlencoded`, each file input with
 /// its files' names only, or an empty name when it holds none, and so loses the files.
@@ -1316,7 +1324,8 @@ pub struct FormTester<'t> {
     path: String,
     /// The URL the client posts the submit to, the form's `data-bails-on-submit`.
     url: String,
-    /// The URL a browser without JavaScript posts the form to, its `action` (#131).
+    /// The URL a browser without JavaScript posts the form to, its `action` (#131): the `<form>`'s around it, for a form
+    /// inside another (#142).
     action: Option<String>,
     controls: Vec<Control>,
     /// Whether the form's `enctype` is `multipart/form-data`, how a browser without JavaScript sends it (#124).
@@ -1348,8 +1357,9 @@ enum ControlKind {
     Select { options: Vec<String>, multiple: bool },
     /// A file input, with the files attached to it, and whether it holds several.
     File { files: Vec<Attached>, multiple: bool },
-    /// A button that submits the form, which sends `value` when it does.
-    Button { value: String },
+    /// A button that submits the form, which sends `value` when it does, to its `formaction` without JavaScript, when
+    /// it has one, as a button of a form inside another does (#142).
+    Button { value: String, action: Option<String> },
 }
 
 /// A file attached to a file input.
@@ -1402,6 +1412,7 @@ impl Control {
                 "submit" | "image" => (
                     ControlKind::Button {
                         value: attr("value").unwrap_or_default().to_owned(),
+                        action: attr("formaction").map(str::to_owned),
                     },
                     Vec::new(),
                 ),
@@ -1455,6 +1466,7 @@ impl Control {
                 "submit" => (
                     ControlKind::Button {
                         value: attr("value").unwrap_or_default().to_owned(),
+                        action: attr("formaction").map(str::to_owned),
                     },
                     Vec::new(),
                 ),
@@ -1632,11 +1644,12 @@ impl<'t> FormTester<'t> {
     }
 
     /// Submits the form without a button, as the browser does when the user presses Enter in a form without one:
-    /// only the form's own handler runs.
+    /// only the form's own handler runs. Without JavaScript, a form inside another is no `<form>` (#142): the browser
+    /// posts the `<form>` around it, to that form's `action`, which processes it.
     #[track_caller]
     pub fn submit(self) -> impl Future<Output = &'t mut Tester> {
         let fields = self.fields(None);
-        self.send(fields)
+        self.send(fields, None)
     }
 
     /// Submits the form with the button at `button`, a path from the form, as a click on it does.
@@ -1655,8 +1668,12 @@ impl<'t> FormTester<'t> {
             .controls
             .iter()
             .position(|control| control.path.as_deref() == Some(path.as_str()));
+        let action = at.and_then(|at| match &self.controls[at].kind {
+            ControlKind::Button { action, .. } => action.clone(),
+            _ => None,
+        });
         let fields = self.fields(at);
-        self.send(fields)
+        self.send(fields, action)
     }
 
     /// The fields the form sends, its files in their inputs' places, and the name and value of the button at `button`,
@@ -1674,7 +1691,7 @@ impl<'t> FormTester<'t> {
             .filter(|(_, control)| !control.disabled)
         {
             match &control.kind {
-                ControlKind::Button { value } if Some(at) == button => {
+                ControlKind::Button { value, .. } if Some(at) == button => {
                     let entry = Entry::Text(control.name.clone(), value.clone());
                     if javascript {
                         pressed = Some(entry);
@@ -1704,10 +1721,10 @@ impl<'t> FormTester<'t> {
 
     /// Sends the form's `submit` with `fields`: as the JavaScript client does, to the form's `data-bails-on-submit`
     /// with the page's tokens first, as `multipart/form-data` when they hold a file; or as a browser without it does,
-    /// to the form's `action` with only its own fields, as its `enctype` says, where a file is only its name unless the
-    /// form says `multipart/form-data` (#131).
+    /// to the button's `formaction`, else the form's `action`, with only its own fields, as its `enctype` says, where a
+    /// file is only its name unless the form says `multipart/form-data` (#131).
     #[track_caller]
-    fn send(self, fields: Vec<Entry>) -> impl Future<Output = &'t mut Tester> {
+    fn send(self, fields: Vec<Entry>, formaction: Option<String>) -> impl Future<Output = &'t mut Tester> {
         let javascript = self.tester.javascript;
         let mut all: Vec<Entry> = if javascript {
             match self.tester.tokens() {
@@ -1724,7 +1741,7 @@ impl<'t> FormTester<'t> {
         let url = if javascript {
             self.url.clone()
         } else {
-            match &self.action {
+            match formaction.as_ref().or(self.action.as_ref()) {
                 Some(action) => resolve(&self.tester.current().url, action),
                 None => self.fail(format_args!(
                     "cannot submit the form `{}` without JavaScript: it has no action",

@@ -1413,6 +1413,8 @@ async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
 struct Nested {
     name: String,
     note: String,
+    text: String,
+    after: String,
     saved: String,
 }
 
@@ -1432,12 +1434,27 @@ impl Page for NestedPage {
     fn build(_state: &Nested) -> Box<dyn Component<Nested>> {
         Box::new(NestedView {
             saved: Label::new(|nested: &Nested| nested.saved.clone()),
+            feedback: FeedbackPanel::new(),
             outer: Form::new(nested_view::Outer {
-                name: TextField::new(lens!(Nested => name)),
-                save: Button::new(|nested: &mut Nested, _| nested.saved = nested.name.clone()),
-                inner: Form::new(nested_view::outer::Inner {
-                    note: TextField::new(lens!(Nested => note)),
+                name: TextField::new(lens!(Nested => name)).required(),
+                save: Button::new(|nested: &mut Nested, _| {
+                    nested.saved = format!("{}|{}", nested.name, nested.after);
                 }),
+                // The inner form's field has the id of one of the outer form's.
+                inner: Form::new(nested_view::outer::Inner {
+                    name: TextField::new(lens!(Nested => note)).required(),
+                    add: Button::new(|nested: &mut Nested, _| nested.saved = format!("note {}", nested.note)),
+                })
+                .on_error(|_: &mut Nested, cx| {
+                    cx.add("feedback");
+                    cx.add("outer:inner:name");
+                    cx.add("outer:inner:add");
+                }),
+                plain: Form::new(nested_view::outer::Plain {
+                    text: TextField::new(lens!(Nested => text)),
+                })
+                .on_submit(|nested: &mut Nested, _| nested.saved = format!("text {}", nested.text)),
+                after: TextField::new(lens!(Nested => after)),
             }),
             off: Form::new(nested_view::Off {
                 text: TextField::new(lens!(Nested => saved)),
@@ -1447,14 +1464,19 @@ impl Page for NestedPage {
     }
 }
 
-#[tokio::test]
-async fn only_the_outermost_enabled_form_writes_the_tokens() {
+async fn nested_tester() -> Tester {
     let app = App::builder()
         .mount::<NestedPage>("/nested")
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app);
     tester.start::<NestedPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn only_the_outermost_enabled_form_writes_the_tokens() {
+    let mut tester = nested_tester().await;
 
     let html = tester.html();
     assert_eq!(
@@ -1470,5 +1492,111 @@ async fn only_the_outermost_enabled_form_writes_the_tokens() {
 
     tester.set_javascript(false);
     tester.form("outer").fill("name", "Ana").submit_with("save").await;
-    tester.assert_text("saved", "Ana");
+    tester.assert_text("saved", "Ana|");
+}
+
+#[tokio::test]
+async fn a_form_inside_a_form_renders_as_a_div_in_the_outer_form() {
+    let tester = nested_tester().await;
+    let html = tester.html();
+
+    // No <form> inside the outer one, which the browser would cut short at the inner one's end tag.
+    let outer = html.find("bails:path=\"outer\"").expect("the outer form");
+    let body = &html[outer..outer + html[outer..].find("</form>").expect("its end tag")];
+    assert!(!body.contains("<form"), "{body}");
+    assert!(body.contains("bails:path=\"outer:after\""), "{body}");
+    assert_eq!(
+        html.matches("<form").count(),
+        2,
+        "the outer form and the one beside it: {html}"
+    );
+
+    // The inner form is a <div> with its id, its class and its event, without what only the posted form has.
+    let inner = tester.element("outer:inner").expect("the inner form");
+    assert_eq!(inner.name(), "div");
+    assert_eq!(inner.attribute("id"), Some("bails-outer:inner"));
+    assert_eq!(inner.attribute("class"), Some("inner"));
+    assert!(inner.attribute("data-bails-on-submit").is_some());
+    for attribute in ["action", "method", "enctype"] {
+        tester.assert_no_attribute("outer:inner", attribute);
+    }
+    tester
+        .assert_attribute("outer", "method", "post")
+        .assert_no_attribute("outer:inner:name", "formaction");
+
+    // Its controls are named from the outer form, apart from the outer form's own; its button posts the outer form
+    // to the inner one's submit.
+    tester
+        .assert_attribute("outer:name", "name", "name")
+        .assert_attribute("outer:inner:name", "name", "inner:name")
+        .assert_attribute("outer:inner:add", "name", "inner:add")
+        .assert_attribute("outer:plain:text", "name", "plain:text")
+        .assert_attribute("outer:after", "name", "after")
+        .assert_no_attribute("outer:save", "formaction");
+    let action = tester
+        .element("outer:inner:add")
+        .unwrap()
+        .attribute("formaction")
+        .map(str::to_owned);
+    assert_eq!(action.as_deref(), inner.attribute("data-bails-on-submit"));
+}
+
+#[tokio::test]
+async fn a_form_inside_a_form_processes_only_its_own_fields_with_javascript_and_without() {
+    for javascript in [true, false] {
+        let mut tester = nested_tester().await;
+        tester.set_javascript(javascript);
+
+        // The inner form takes its field, though the outer one's required field is empty, and leaves the outer
+        // form's alone.
+        tester.form("outer:inner").fill("name", "Hi").submit_with("add").await;
+        tester
+            .assert_text("saved", "note Hi")
+            .assert_feedback("feedback", &[])
+            .assert_value("outer:name", "")
+            .assert_value("outer:inner:name", "Hi");
+
+        // The outer form takes the field after the inner one, and leaves the inner one's alone.
+        tester
+            .form("outer")
+            .fill("name", "Ana")
+            .fill("after", "Lee")
+            .submit_with("save")
+            .await;
+        tester
+            .assert_text("saved", "Ana|Lee")
+            .assert_value("outer:inner:name", "Hi");
+
+        // The inner form refuses its input alone.
+        tester.form("outer:inner").fill("name", "").submit_with("add").await;
+        tester
+            .assert_text("saved", "Ana|Lee")
+            .assert_feedback("feedback", &["name is required."]);
+        if javascript {
+            // Its Ajax answer renders its field and its button alone, as in the page.
+            tester
+                .assert_updated("outer:inner:name")
+                .assert_attribute("outer:inner:name", "name", "inner:name")
+                .assert_attribute("outer:inner:add", "name", "inner:add");
+            let add = tester.element("outer:inner:add").unwrap();
+            let inner = tester.element("outer:inner").unwrap();
+            assert_eq!(add.attribute("formaction"), inner.attribute("data-bails-on-submit"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_form_inside_a_form_without_buttons_is_submitted_by_the_client_and_without_it_by_the_outer_form() {
+    let mut tester = nested_tester().await;
+    tester.form("outer:plain").fill("text", "t").submit().await;
+    tester.assert_text("saved", "text t");
+
+    // Without the client, Enter posts the outer <form> without a button: the outer form processes it.
+    let mut tester = nested_tester().await;
+    tester.set_javascript(false);
+    tester.form("outer:plain").fill("text", "t").submit().await;
+    tester
+        .assert_text("saved", "")
+        .assert_value("outer:plain:text", "")
+        .assert_feedback("feedback", &["name is required."]);
 }

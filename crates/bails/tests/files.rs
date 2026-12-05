@@ -520,14 +520,17 @@ async fn a_form_that_holds_a_control_that_takes_files_is_multipart_unless_its_el
             .assert_attribute(form, "enctype", "multipart/form-data")
             .assert_attribute(form, "method", "post");
     }
-    // A browser drops the tag of a form inside a form, as the tester does, and posts the outer one; the inner one is
-    // multipart too.
+    // A form inside a form is a <div> (#142): the outer <form>, which the browser posts, is multipart, and holds the
+    // page's tokens, before the file.
+    let inner = start_tag(tester.html(), "outer:inner");
     assert!(
-        start_tag(tester.html(), "outer:inner").contains(" method=\"post\"")
-            && start_tag(tester.html(), "outer:inner").contains(" enctype=\"multipart/form-data\""),
-        "{}",
-        start_tag(tester.html(), "outer:inner")
+        inner.starts_with("<div ") && !inner.contains("method=") && !inner.contains("enctype="),
+        "{inner}"
     );
+    let outer = tester.html().find(start_tag(tester.html(), "outer")).unwrap();
+    let tokens = tester.html()[outer..].find("name=\"bails-token\"").unwrap();
+    let file = tester.html()[outer..].find("type=\"file\"").unwrap();
+    assert!(tokens < file, "{}", &tester.html()[outer..]);
     // A form without files, or whose files the browser does not send, has none.
     for form in ["plain", "locked", "hidden", "off"] {
         tester.assert_no_attribute(form, "enctype");

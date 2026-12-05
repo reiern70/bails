@@ -130,7 +130,7 @@ fn update<S>(
             .with_feedback(rendering.feedback)
             .with_page(rendering.page)
             .at_parent(leaf.scope, leaf.parent, leaf.enabled)
-            .in_form(leaf.form);
+            .in_form(leaf.form, leaf.inner_form);
         let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
         let id = id.ok_or_else(|| {
             Error::new(
@@ -177,8 +177,10 @@ struct Leaf<'a, S> {
     enabled: bool,
     /// The templates it sits in.
     scope: Scope,
-    /// The depth of the innermost form around it.
+    /// The depth of the outermost form around it, which names its fields (#142).
     form: Option<usize>,
+    /// The depth of the innermost form around it.
+    inner_form: Option<usize>,
 }
 
 /// Walks from the page's `root` down to the component at `path`, which is not the root, and calls `found` with it, or
@@ -204,18 +206,20 @@ fn walk<S>(
         scope: Scope::default(),
         enabled: true,
         form: None,
+        inner_form: None,
     };
     way.down(root, Markup::empty(), &segments, found)
 }
 
-/// Where a walk is: the templates it went through, whether every component on the way is enabled, and the depth of
-/// the innermost form on the way.
+/// Where a walk is: the templates it went through, whether every component on the way is enabled, and the depths of
+/// the outermost and the innermost form on the way.
 struct Way<'p, S> {
     path: &'p ComponentPath,
     state: &'p S,
     scope: Scope,
     enabled: bool,
     form: Option<usize>,
+    inner_form: Option<usize>,
 }
 
 impl<S> Way<'_, S> {
@@ -232,7 +236,9 @@ impl<S> Way<'_, S> {
         }
         self.enabled = self.enabled && component.is_enabled(self.state);
         if let Some(FormPart::Form(_)) = component.form_part() {
-            self.form = Some(self.path.depth() - rest.len());
+            let depth = self.path.depth() - rest.len();
+            self.form.get_or_insert(depth);
+            self.inner_form = Some(depth);
         }
         let Some((id, rest)) = rest.split_first() else {
             return found(None);
@@ -255,6 +261,7 @@ impl<S> Way<'_, S> {
                 enabled: self.enabled,
                 scope: self.scope,
                 form: self.form,
+                inner_form: self.inner_form,
             }));
         }
         self.down(child.component(), child.markup(), rest, found)

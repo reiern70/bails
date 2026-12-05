@@ -22,7 +22,7 @@ use http::{HeaderValue, Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 /// `router`, whose client's script is answered `404`, as when it does not load.
-fn without_client(router: Router) -> Router {
+pub(crate) fn without_client(router: Router) -> Router {
     router.layer(from_fn(|request: Request, next: Next| async move {
         if request.uri().path() == client_url() {
             return StatusCode::NOT_FOUND.into_response();
@@ -33,12 +33,12 @@ fn without_client(router: Router) -> Router {
 }
 
 /// The JavaScript expression of the text of the element with the markup id `id`.
-fn text_of(id: &str) -> String {
+pub(crate) fn text_of(id: &str) -> String {
     format!("document.getElementById('{id}')?.textContent")
 }
 
 /// Opens `path` of `server` in a new browser, once its page has loaded without the client.
-async fn open(server: &Server, path: &str) -> (Browser, Tab) {
+pub(crate) async fn open(server: &Server, path: &str) -> (Browser, Tab) {
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url(path)).await;
     assert!(
@@ -49,7 +49,7 @@ async fn open(server: &Server, path: &str) -> (Browser, Tab) {
 }
 
 /// The requests that sent events, in order: a link's `GET` or a form's `POST`, with `e` in the query.
-fn events(server: &Server) -> Vec<Exchange> {
+pub(crate) fn events(server: &Server) -> Vec<Exchange> {
     server
         .exchanges()
         .into_iter()
@@ -58,7 +58,7 @@ fn events(server: &Server) -> Vec<Exchange> {
 }
 
 /// Waits until the tab shows a version of its page, `?s=` in its address, other than `before`, and gives it.
-async fn next_version(tab: &Tab, before: &str) -> String {
+pub(crate) async fn next_version(tab: &Tab, before: &str) -> String {
     tab.wait_for(&format!(
         "document.readyState === 'complete' && location.search.startsWith('?s=') && location.href !== '{before}'"
     ))

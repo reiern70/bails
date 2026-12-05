@@ -218,6 +218,63 @@ describe('events', () => {
 		]);
 	});
 
+	/** A form with a form inside it, which renders as a `<div>` (#142); the outer form's button comes first. */
+	const NESTED =
+		'<form data-bails-on-submit="/p?e=outer.submit">' +
+		'<input name="name" value="Ana"><button name="save" value="1">Save</button>' +
+		'<div data-bails-on-submit="/p?e=outer:inner.submit">' +
+		'<input id="note" name="inner:note" value="Hi"><button name="inner:add" value="2">Add</button></div>' +
+		'<div data-bails-on-submit="/p?e=outer:plain.submit"><input id="plain" name="plain:text" value="x"></div>' +
+		'<input id="after" name="after" value="Lee"></form>';
+
+	function enter(selector: string): boolean {
+		const field = document.querySelector(selector)!;
+		return !field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+	}
+
+	test('a button of a form inside the form submits that form, with every field of the <form> (#142)', () => {
+		page(NESTED);
+
+		click('button[name="inner:add"]');
+
+		expect(server.requests[0].url).toBe('/p?e=outer:inner.submit');
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['name', 'Ana'],
+			['inner:note', 'Hi'],
+			['plain:text', 'x'],
+			['after', 'Lee'],
+			['inner:add', '2']
+		]);
+	});
+
+	test('Enter in a field of a form inside the form submits that form, with its first button (#142)', () => {
+		page(NESTED);
+
+		expect(enter('#note')).toBe(true);
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/p?e=outer:inner.submit']);
+		expect(server.body(0).at(-1)).toEqual(['inner:add', '2']);
+	});
+
+	test('Enter in a field of a form inside the form without buttons submits that form without one (#142)', () => {
+		page(NESTED);
+
+		expect(enter('#plain')).toBe(true);
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/p?e=outer:plain.submit']);
+		expect(server.body(0).map(([name]) => name)).not.toContain('save');
+	});
+
+	test("Enter in a field of the outer form is the browser's (#142)", () => {
+		page(NESTED);
+
+		expect(enter('#after')).toBe(false);
+
+		expect(server.requests).toEqual([]);
+	});
+
 	test('a change sends the control\'s name and value', () => {
 		page(
 			'<select name="size" data-bails-on-change="/p?e=size.change"><option>S</option><option>M</option></select>' +

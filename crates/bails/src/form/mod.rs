@@ -106,11 +106,25 @@
 //! field gets its error message and keeps the input, and the handler of
 //! [`on_update_error`](crate::ComponentExt::on_update_error) runs instead.
 //!
+//! # Forms inside forms
+//!
+//! A form inside another renders as a `<div>` (#142), as in Wicket, and its fields go with the outer form's when the
+//! browser posts it: they are named after their paths from the outermost form ([Names](#names)), so the two forms'
+//! fields keep apart. A submit still processes one form: the one around the button that submitted it, with only its
+//! own fields, those of the forms inside it left out (step 1 above). With the JavaScript client, the submit goes to
+//! the form around that button, and Enter in a field of the inner form submits the inner form, with its first button,
+//! as a browser does a form of its own. Without the client, the inner form's buttons post the outer `<form>` to the
+//! inner form's `submit`, with their `formaction`; Enter in a field is the browser's: it submits the outer `<form>`
+//! with its first button, so the form that button belongs to processes it, or the outer form when it has none.
+//!
+//! The outer form's submit ignores the inner forms' fields for now (#163).
+//!
 //! # Names
 //!
 //! A field's form control, and a button, get the name of their path from the form: `name` for `form:name`,
-//! `address:street` for `form:address:street`, `rows:7:quantity` for a row's field. So a field must not be the form's
-//! child `bails-state` or `bails-token`, the names of the page's tokens.
+//! `address:street` for `form:address:street`, `rows:7:quantity` for a row's field; from the outermost form in a form
+//! inside another, `inner:note` for `form:inner:note`, as in Wicket. So a field must not be the form's child
+//! `bails-state` or `bails-token`, the names of the page's tokens.
 //!
 //! # Messages
 //!
@@ -228,10 +242,14 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 ///
 /// It sets its element's `data-bails-on-submit`, its `action` to the same URL, and `method="post"`, and writes the
 /// page's tokens as its first, hidden fields, for a browser without the JavaScript client, whose post brings them
-/// (#131); a form inside another writes none, as the outer one is posted. Disabled, it has none of them, and its
-/// fields and buttons are disabled too. When it holds a control that takes files, an enabled `<input type="file">`, in
-/// a form inside it too, it gets `enctype="multipart/form-data"`, unless its element has an `enctype` of its own, as
-/// Wicket's `Form.isMultiPart` (#124); see [Files](self#files).
+/// (#131). Disabled, it has none of them, and its fields and buttons are disabled too. When it holds a control that
+/// takes files, an enabled `<input type="file">`, in a form inside it too, it gets `enctype="multipart/form-data"`,
+/// unless its element has an `enctype` of its own, as Wicket's `Form.isMultiPart` (#124); see [Files](self#files).
+///
+/// A form inside another one renders as a `<div>`, as in Wicket, with its `id`, its `data-bails-on-submit` and its
+/// other attributes, but without `action`, `method`, `enctype` and the tokens, which only the outer `<form>`, the one
+/// the browser posts, has (#142): HTML has no form inside a form. Its template still writes it as a `<form>`, so a
+/// panel can hold a form, whether it is used in a form or alone. See [Forms inside forms](self#forms-inside-forms).
 pub struct Form<S, C = ()> {
     children: C,
     on_submit: Option<Handler<S>>,
@@ -315,12 +333,12 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
             cx.set_attribute("method", "post");
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
         }
-        let outer = cx.open_form(markup);
-        if enabled && outer.is_none() {
+        let around = cx.open_form(markup);
+        if enabled && !around.is_some() {
             write_tokens(cx);
         }
         let result = cx.render_body(markup, &self.children, state);
-        cx.close_form(markup, outer);
+        cx.close_form(markup, around);
         result
     }
 

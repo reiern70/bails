@@ -98,13 +98,17 @@ configure(options){const{veilDelay,timeout,errorText,websocket}=options??{};if(t
 if(typeof timeout==='number'&&timeout>=0){this.options.timeout=timeout;}
 if(typeof errorText==='string'){this.options.errorText=errorText;}
 if(typeof websocket==='boolean'){this.options.websocket=websocket;}}
-#handle(event){const target=event.target;const attribute=EVENT_ATTRIBUTE_PREFIX+event.type;const source=isElement(target)?target.closest(`[${attribute}]`):null;const url=source?.getAttribute(attribute);if(!source||!url||event.defaultPrevented){return;}
+#handle(event){if(event.type==='keydown'){this.#enter(event);}
+const target=event.target;const attribute=EVENT_ATTRIBUTE_PREFIX+event.type;const source=isElement(target)?sourceOf(event,target,attribute):null;const url=source?.getAttribute(attribute);if(!source||!url||event.defaultPrevented){return;}
 if(event.type==='submit'||(event.type==='click'&&isLinkOrButton(source))){event.preventDefault();}
 if(this.#leaving){return;}
 this.#enqueue(this.#request(event,source,url));}
+#enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
+const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner?.getAttribute(attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
+event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue({url,source:inner,event:'submit',form,control:null,fields:formFields(form,null)});}}
 #request(event,source,url){const request={url,source,event:event.type,form:null,control:null,fields:[]};if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){request.form=form;request.fields=formFields(form,(event).submitter??null);}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){request.control=control;request.fields=controlFields(control);}}
 return request;}
-#enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form;if(same(this.#current)||this.#queue.some(same)){return;}}
+#enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
 const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;return;}
 if(request.quiet){const topic=topicOf(request);this.#queue=this.#queue.filter((other)=>!(isRequest(other)&&other.quiet&&other.source===request.source&&topicOf(other)===topic));}else{this.#busy.start();}
 this.#queue.push(request);this.#next();}
@@ -181,6 +185,10 @@ function topicOf(request){return request.fields.find(([name])=>name===TOPIC_FIEL
 function tokensOf(element){return(element.getAttribute(PUSH_ATTRIBUTE)??'').split(/\s+/).filter((token)=>token!=='');}
 function isElement(target){return(target)?.nodeType===1;}
 function isForm(target){return isElement(target)&&target.localName==='form';}
+function sourceOf(event,target,attribute){const submitter=event.type==='submit'?(event).submitter:null;const inner=submitter?.closest(`[${attribute}]`);if(inner&&target.contains(inner)){return inner;}
+return target.closest(`[${attribute}]`);}
+function isSubmitButton(element){const tag=element.localName;if(tag==='button'){return(element).type==='submit';}
+return tag==='input'&&['submit','image'].includes((element).type);}
 function isLinkOrButton(element){const tag=element.localName;if(tag==='a'||tag==='area'||tag==='button'){return true;}
 return tag==='input'&&['submit','button','image','reset'].includes((element).type);}
 function isNamedControl(target){if(!isElement(target)||!['input','select','textarea'].includes(target.localName)){return false;}

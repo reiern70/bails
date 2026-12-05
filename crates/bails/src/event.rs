@@ -249,7 +249,8 @@ impl<'r> EventContext<'r> {
     }
 
     /// The name the form control of the component the event was sent to has, which the browser sends its value
-    /// under: its path from the form it sits in, `name` of `form:name`; its whole path outside a form (#9). A `change`
+    /// under: its path from the form it sits in, `name` of `form:name`, from the outermost one in a form inside another
+    /// (#142); its whole path outside a form (#9). A `change`
     /// of a field brings its value under it in [`params`](Self::params), as
     /// [`RenderContext::field_name`](crate::RenderContext::field_name) named it.
     pub fn field_name(&self) -> String {
@@ -257,9 +258,10 @@ impl<'r> EventContext<'r> {
         segments.join(":")
     }
 
-    /// The component the event is sent to sits in a form at `depth`, as the dispatch finds on its way down.
-    pub(crate) fn in_form(&mut self, depth: usize) {
-        self.form = Some(depth);
+    /// The component the event is sent to sits in a form at `depth`, as the dispatch finds on its way down; gives
+    /// the depth of the outermost one, which names the fields (#142).
+    pub(crate) fn in_form(&mut self, depth: usize) -> usize {
+        *self.form.get_or_insert(depth)
     }
 
     /// The request's parameters, its query's and its form body's, as the event brought them: a `change` or `input`
