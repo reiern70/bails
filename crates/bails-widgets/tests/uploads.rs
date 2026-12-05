@@ -720,7 +720,7 @@ async fn a_forged_id_an_upload_of_another_field_or_a_made_up_refusal_is_only_the
 
 // Files sent whole, when the uploader did not start.
 
-/// A part of a submit's body: a field, or a file with its name, type and bytes.
+/// A part of a submit's body that no page offers, as a forged grant: a field, or a file with its name, type and bytes.
 enum Part<'a> {
     Text(&'a str, &'a str),
     File(&'a str, &'a str, &'a str, &'a [u8]),
@@ -800,23 +800,19 @@ fn kept(setup: &Setup) -> Vec<Vec<u8>> {
 async fn a_file_sent_whole_with_the_form_goes_into_the_store_and_the_handler_takes_it() {
     let setup = setup("whole", |store| Uploads::builder(store).chunk_size(8).build());
     let mut tester = visit(&setup).await;
-    let (photos, notes) = (grant_of(&tester, "form:photos"), grant_of(&tester, "form:notes"));
     let csv = "day,sun\n1,yes\n".as_bytes();
 
-    let body = body(
-        &tester,
-        &[
-            Part::Text("title", "Summer"),
-            Part::Text("photos.grant", &photos),
-            Part::File("photos", "C:\\holiday\\beach.png", "image/png", PNG),
-            Part::Text("notes.grant", &notes),
-            Part::File("notes", "days.csv", "text/csv", csv),
-            Part::Text("save", ""),
-        ],
-    );
-    assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+    // Each field's grant goes before its file, as the field writes it before its file input.
+    tester
+        .form("form")
+        .fill("title", "Summer")
+        .attach("photos", "C:\\holiday\\beach.png", "image/png", PNG)
+        .attach("notes", "days.csv", "text/csv", csv)
+        .submit_with("save")
+        .await;
 
     tester
+        .assert_status(StatusCode::OK)
         .assert_feedback("messages", &[])
         .assert_text("saved", "beach.png (image/png), days.csv (text/csv)");
     assert_eq!(kept(&setup), [csv.to_vec(), PNG.to_vec()]);
@@ -839,18 +835,14 @@ async fn a_file_sent_whole_too_large_of_another_type_or_one_too_many_is_its_fiel
         // Too short for its type to be anything but text, which the field tells once it ended.
         ("short.png", b"PNG", "The file is not of a type this field takes."),
     ] {
-        let grant = grant_of(&tester, "form:photos");
-        let body = body(
-            &tester,
-            &[
-                Part::Text("title", "Summer"),
-                Part::Text("photos.grant", &grant),
-                Part::File("photos", file, "image/png", bytes),
-                Part::Text("save", ""),
-            ],
-        );
-        assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
         tester
+            .form("form")
+            .fill("title", "Summer")
+            .attach("photos", file, "image/png", bytes)
+            .submit_with("save")
+            .await;
+        tester
+            .assert_status(StatusCode::OK)
             .assert_feedback("messages", &[message])
             .assert_attribute("form:photos", "aria-invalid", "true")
             .assert_value("form:title", "Summer");
@@ -858,19 +850,13 @@ async fn a_file_sent_whole_too_large_of_another_type_or_one_too_many_is_its_fiel
     }
 
     // One file more than the field takes: the two before it are kept, and listed, for the form to send again.
-    let grant = grant_of(&tester, "form:photos");
-    let body = body(
-        &tester,
-        &[
-            Part::Text("title", "Summer"),
-            Part::Text("photos.grant", &grant),
-            Part::File("photos", "1.png", "image/png", PNG),
-            Part::File("photos", "2.png", "image/png", PNG),
-            Part::File("photos", "3.png", "image/png", PNG),
-            Part::Text("save", ""),
-        ],
-    );
-    assert_eq!(post(&mut tester, body).await, StatusCode::SEE_OTHER);
+    tester
+        .form("form")
+        .attach("photos", "1.png", "image/png", PNG)
+        .attach("photos", "2.png", "image/png", PNG)
+        .attach("photos", "3.png", "image/png", PNG)
+        .submit_with("save")
+        .await;
     tester.assert_feedback("messages", &["2 files at most: take one out first."]);
     assert_eq!(setup.uploads.store().records().unwrap().len(), 2);
     assert_eq!(

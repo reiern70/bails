@@ -176,11 +176,136 @@ fn app(log: Option<&Log>, file_limit: u64) -> App {
     .build()
 }
 
+/// The attach page, in a browser without the client's Ajax: a submit loads the page's new version whole.
 async fn attach(app: App) -> Tester {
     let mut tester = Tester::new(app);
+    tester.set_javascript(false);
     tester.start::<AttachPage>(()).await;
     tester
 }
+
+fn logged(log: &Log) -> Vec<String> {
+    log.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn a_file_goes_to_the_applications_file_parts_and_its_field_gets_the_text_given_in_its_place() {
+    let log = Log::default();
+    let mut tester = attach(app(Some(&log), 1024)).await;
+
+    tester
+        .form("form")
+        .fill("title", "Trip")
+        .attach("photo", "../holiday/beach.png", "image/png", b"PNG!")
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_feedback("messages", &[])
+        .assert_text("got", "Trip | kept ../holiday/beach.png (4 bytes) | form:where");
+    assert_eq!(
+        logged(&log),
+        [
+            "start photo ../holiday/beach.png image/png after bails-state,bails-token,title",
+            "finish ../holiday/beach.png",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_file_the_application_refuses_gives_its_field_an_error_and_is_dropped() {
+    let log = Log::default();
+    let mut tester = attach(app(Some(&log), 1024)).await;
+
+    for (file, bytes, message) in [
+        ("refused.png", &b"PNG!"[..], "Not this one."),
+        ("big.png", &b"0123456789"[..], "photo is larger than 8 bytes."),
+        ("tiny.png", &b"P"[..], "photo is smaller than 2 bytes."),
+    ] {
+        tester
+            .form("form")
+            .fill("title", "Trip")
+            .attach("photo", file, "image/png", bytes)
+            .submit_with("save")
+            .await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_feedback("messages", &[message])
+            .assert_attribute("form:photo", "aria-invalid", "true")
+            .assert_value("form:title", "Trip")
+            .assert_text("got", "");
+    }
+    assert_eq!(
+        logged(&log),
+        [
+            "start photo refused.png image/png after bails-state,bails-token,title",
+            "start photo big.png image/png after bails-state,bails-token,title",
+            "dropped big.png",
+            "start photo tiny.png image/png after bails-state,bails-token,title",
+            "dropped tiny.png",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_files_are_kept_only_once_the_whole_body_came_within_the_limits() {
+    let log = Log::default();
+    let mut tester = attach(app(Some(&log), 10)).await;
+
+    // Two files larger together than the file limit.
+    tester
+        .form("form")
+        .fill("title", "Trip")
+        .attach("photo", "a.png", "image/png", b"123456")
+        .attach("photo", "b.png", "image/png", b"123456")
+        .submit_with("save")
+        .await;
+    tester.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        logged(&log),
+        [
+            "start photo a.png image/png after bails-state,bails-token,title",
+            "start photo b.png image/png after bails-state,bails-token,title,photo",
+            "dropped b.png",
+            "dropped a.png",
+        ]
+    );
+
+    // A field after the file that makes the fields larger together than the body limit.
+    tester.start::<AttachPage>(()).await;
+    tester
+        .form("form")
+        .fill("title", "Trip")
+        .attach("photo", "c.png", "image/png", b"12")
+        .fill("where", &"x".repeat(257))
+        .submit_with("save")
+        .await;
+    tester.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        logged(&log)[4..],
+        [
+            "start photo c.png image/png after bails-state,bails-token,title",
+            "dropped c.png",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn without_file_parts_a_file_is_a_bad_request() {
+    let mut tester = attach(app(None, 1024)).await;
+
+    tester
+        .form("form")
+        .fill("title", "Trip")
+        .attach("photo", "a.png", "image/png", b"PNG!")
+        .submit_with("save")
+        .await;
+
+    tester.assert_status(StatusCode::BAD_REQUEST);
+}
+
+// What the client never sends: a file before the request token, a forged token, a file input with no file chosen.
 
 /// A part of a body: a field, or a file with its name, type and bytes.
 enum Part<'a> {
@@ -190,7 +315,7 @@ enum Part<'a> {
 
 const BOUNDARY: &str = "----bails-test-boundary";
 
-/// The current page's state and request tokens, as the client sends them first.
+/// The current page's state and request tokens.
 fn tokens(tester: &Tester) -> (String, String) {
     let meta = |name: &str| {
         let start = format!("<meta name=\"{name}\" content=\"");
@@ -201,9 +326,9 @@ fn tokens(tester: &Tester) -> (String, String) {
     (meta("bails-state"), meta("bails-token"))
 }
 
-/// Posts `parts` as a `multipart/form-data` submit of the form on the current page, as the client does with a form
-/// whose file input holds a file; the answer's status, and when it sends the browser to the page's new version, that
-/// page becomes the current one.
+/// Posts `parts`, in their order, as a `multipart/form-data` submit of the form on the current page, which no page
+/// offers; the answer's status, and when it sends the browser to the page's new version, that page becomes the current
+/// one.
 async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
     let url = tester
         .element("form")
@@ -250,83 +375,6 @@ async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
     status
 }
 
-fn logged(log: &Log) -> Vec<String> {
-    log.lock().unwrap().clone()
-}
-
-#[tokio::test]
-async fn a_file_goes_to_the_applications_file_parts_and_its_field_gets_the_text_given_in_its_place() {
-    let log = Log::default();
-    let mut tester = attach(app(Some(&log), 1024)).await;
-    let (state, token) = tokens(&tester);
-
-    let status = post(
-        &mut tester,
-        &[
-            Part::Text("bails-state", &state),
-            Part::Text("bails-token", &token),
-            Part::Text("title", "Trip"),
-            Part::File("photo", "../holiday/beach.png", "image/png", b"PNG!"),
-            Part::Text("where", ""),
-            Part::Text("save", ""),
-        ],
-    )
-    .await;
-
-    assert_eq!(status, StatusCode::SEE_OTHER);
-    tester
-        .assert_feedback("messages", &[])
-        .assert_text("got", "Trip | kept ../holiday/beach.png (4 bytes) | form:where");
-    assert_eq!(
-        logged(&log),
-        [
-            "start photo ../holiday/beach.png image/png after bails-state,bails-token,title",
-            "finish ../holiday/beach.png",
-        ]
-    );
-}
-
-#[tokio::test]
-async fn a_file_the_application_refuses_gives_its_field_an_error_and_is_dropped() {
-    let log = Log::default();
-    let mut tester = attach(app(Some(&log), 1024)).await;
-
-    for (file, bytes, message) in [
-        ("refused.png", &b"PNG!"[..], "Not this one."),
-        ("big.png", &b"0123456789"[..], "photo is larger than 8 bytes."),
-        ("tiny.png", &b"P"[..], "photo is smaller than 2 bytes."),
-    ] {
-        let (state, token) = tokens(&tester);
-        let status = post(
-            &mut tester,
-            &[
-                Part::Text("bails-state", &state),
-                Part::Text("bails-token", &token),
-                Part::Text("title", "Trip"),
-                Part::File("photo", file, "image/png", bytes),
-                Part::Text("save", ""),
-            ],
-        )
-        .await;
-        assert_eq!(status, StatusCode::SEE_OTHER);
-        tester
-            .assert_feedback("messages", &[message])
-            .assert_attribute("form:photo", "aria-invalid", "true")
-            .assert_value("form:title", "Trip")
-            .assert_text("got", "");
-    }
-    assert_eq!(
-        logged(&log),
-        [
-            "start photo refused.png image/png after bails-state,bails-token,title",
-            "start photo big.png image/png after bails-state,bails-token,title",
-            "dropped big.png",
-            "start photo tiny.png image/png after bails-state,bails-token,title",
-            "dropped tiny.png",
-        ]
-    );
-}
-
 #[tokio::test]
 async fn a_file_goes_nowhere_before_the_request_token_proved_the_request() {
     let log = Log::default();
@@ -360,62 +408,11 @@ async fn a_file_goes_nowhere_before_the_request_token_proved_the_request() {
 }
 
 #[tokio::test]
-async fn the_files_are_kept_only_once_the_whole_body_came_within_the_limits() {
-    let log = Log::default();
-    let mut tester = attach(app(Some(&log), 10)).await;
-    let (state, token) = tokens(&tester);
-    let fields = [
-        Part::Text("bails-state", &state),
-        Part::Text("bails-token", &token),
-        Part::Text("title", "Trip"),
-    ];
-
-    let files = post(
-        &mut tester,
-        &[
-            Part::Text("bails-state", &state),
-            Part::Text("bails-token", &token),
-            Part::Text("title", "Trip"),
-            Part::File("photo", "a.png", "image/png", b"123456"),
-            Part::File("photo", "b.png", "image/png", b"123456"),
-            Part::Text("save", ""),
-        ],
-    )
-    .await;
-    assert_eq!(files, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(
-        logged(&log),
-        [
-            "start photo a.png image/png after bails-state,bails-token,title",
-            "start photo b.png image/png after bails-state,bails-token,title,photo",
-            "dropped b.png",
-            "dropped a.png",
-        ]
-    );
-
-    let long = "x".repeat(257);
-    let mut parts: Vec<Part<'_>> = fields.into_iter().collect();
-    parts.push(Part::Text("where", &long));
-    assert_eq!(post(&mut tester, &parts).await, StatusCode::PAYLOAD_TOO_LARGE);
-}
-
-#[tokio::test]
-async fn without_file_parts_a_file_is_a_bad_request_and_an_empty_file_input_is_nothing() {
+async fn a_file_input_with_no_file_chosen_is_nothing() {
     let mut tester = attach(app(None, 1024)).await;
     let (state, token) = tokens(&tester);
 
-    let file = post(
-        &mut tester,
-        &[
-            Part::Text("bails-state", &state),
-            Part::Text("bails-token", &token),
-            Part::Text("title", "Trip"),
-            Part::File("photo", "a.png", "image/png", b"PNG!"),
-        ],
-    )
-    .await;
-    assert_eq!(file, StatusCode::BAD_REQUEST);
-
+    // As a browser sends a form whose enctype is multipart/form-data without the client.
     let nothing = post(
         &mut tester,
         &[
@@ -427,6 +424,7 @@ async fn without_file_parts_a_file_is_a_bad_request_and_an_empty_file_input_is_n
         ],
     )
     .await;
+
     assert_eq!(nothing, StatusCode::SEE_OTHER);
     tester.assert_text("got", "Trip | | form:where");
 }
