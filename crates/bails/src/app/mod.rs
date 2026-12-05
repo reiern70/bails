@@ -49,6 +49,33 @@
 //! token to the browser, and what the session keeps is read from its store before the request is handled, and
 //! written after a successful answer, when it changed.
 //!
+//! # Panics
+//!
+//! A panic while a request is answered (#156), in a page's `init`, `load` or `build`, in rendering, in a handler, an
+//! [`on_push`](crate::ComponentExt::on_push) handler included, in an [Ajax request listener](crate::listener), or in a
+//! resource, mounted or a component's, is answered as an internal error: a `500` with the
+//! [error page](AppBuilder::error_pages), with plain text to an Ajax request, which the client turns into
+//! `bails:error`, and as a resource's errors to a resource's request. Over a page's socket (#14), the event gets the
+//! frame of a failed call, and the socket stays open for the next. In [`Mode::Development`] the error page and the Ajax
+//! text show the panic's message and location, escaped as any text; in production, never.
+//!
+//! Nothing of a request that panicked leaves the server but that answer: the page's state it changed is not stored,
+//! so the page goes on from the version it had, as after a refused event; the session it changed is not kept; and
+//! what its handler [pushed](crate::EventContext::push) is not sent. Only a panic while the Ajax answer of a page that
+//! stays is made, after its handler, comes after the new version was stored and its pushes were sent: in its data
+//! loaded again, in an Ajax request listener or in the components it renders. The page, which never gets that
+//! version's token, goes on from the one before.
+//!
+//! The panic is logged once, with `tracing::error!`: the page's type, the path it is mounted at, the component and
+//! the event or the resource, the panic's message and location, and its backtrace when `RUST_BACKTRACE` asks for one;
+//! never the request's URL, its session, its state, its cookies or its form's values. For the location, the first
+//! application built installs a panic hook, once per process, before the one it finds: for a panic Bails catches, it
+//! calls the hook before it only when the application asks with [`AppBuilder::forward_panics`], as an error
+//! reporter's hook needs; for any other, it calls the hook before it alone. A panic in a task the request spawned is
+//! not the request's: Bails does not catch it.
+//!
+//! A program built with `panic = "abort"` catches no panic: it ends at the first.
+//!
 //! The paths under `/_bails/` are Bails' own, for its [assets](crate::asset), each at a URL with a hash of its content,
 //! kept by browsers for a year: the JavaScript client, at [`client_url`](crate::ajax::client_url),
 //! `/_bails/client-<hash>.js`, which every page's `<head>` loads after the meta elements of its tokens, and those that
@@ -58,6 +85,7 @@ pub(crate) mod client;
 mod errors;
 mod multipart;
 mod pages;
+mod panics;
 pub(crate) mod push;
 pub(crate) mod resources;
 pub(crate) mod routes;
@@ -81,6 +109,7 @@ use tower_service::Service;
 
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 use pages::PageType;
+use panics::Panic;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
@@ -185,6 +214,7 @@ pub struct AppBuilder {
     file_limit: u64,
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
+    forward_panics: bool,
 }
 
 /// How the application pushes to pages (#13).
@@ -237,6 +267,7 @@ impl Default for AppBuilder {
             file_limit: 100 * 1024 * 1024,
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
+            forward_panics: false,
         }
     }
 }
@@ -485,8 +516,18 @@ impl AppBuilder {
         self
     }
 
+    /// Hands the panics the application answers with a `500` (#156) to the panic hook it found too, when `forward`:
+    /// the hook of an error reporter, or Rust's own, which prints them. By default Bails logs each once, with
+    /// `tracing::error!`, and the hook before it does not see it, so it is not printed twice. See
+    /// [Panics](crate::app#panics).
+    pub fn forward_panics(mut self, forward: bool) -> Self {
+        self.forward_panics = forward;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
+        panics::install();
         let secret = self.secret.unwrap_or_else(|| {
             let mut secret = [0; 32];
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
@@ -520,6 +561,7 @@ impl AppBuilder {
                 file_parts: self.file_parts,
                 file_limit: self.file_limit,
                 ajax_listeners: self.ajax_listeners,
+                forward_panics: self.forward_panics,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -551,14 +593,24 @@ where
         Box::pin(async move {
             let path = request.uri().path();
             if path == PUSH_PATH || path == SOCKET_PATH || path == COOKIE_PATH {
+                let asks = Asks::of(request.headers());
                 let (mut parts, body) = request.into_parts();
                 for extend in &inner.extensions {
                     extend(&mut parts.extensions);
                 }
-                return Ok(match parts.uri.path() {
-                    PUSH_PATH => inner.push(&parts).await,
-                    SOCKET_PATH => inner.socket(parts).await,
-                    _ => inner.cookies(&parts, body).await,
+                let answered = panics::catch(
+                    async {
+                        match parts.uri.path() {
+                            PUSH_PATH => inner.push(&parts).await,
+                            SOCKET_PATH => inner.socket(parts).await,
+                            _ => inner.cookies(&parts, body).await,
+                        }
+                    },
+                    inner.forward_panics,
+                );
+                return Ok(match answered.await {
+                    Ok(response) => response,
+                    Err(panic) => inner.panicked(asks, &panic),
                 });
             }
             Ok(inner.answer(request).await)
@@ -593,6 +645,8 @@ pub(crate) struct Inner {
     push: PushOptions,
     /// The listeners of the Ajax answers (#152), in order.
     pub(crate) ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
+    /// Whether the panics answered go to the panic hook before Bails' too (#156).
+    pub(crate) forward_panics: bool,
 }
 
 /// A request being answered.
@@ -627,6 +681,8 @@ struct Failure {
     error: Error,
     status: StatusCode,
     allow: Option<Cow<'static, str>>,
+    /// Whether it was logged already: a panic is, where it was caught (#156).
+    logged: bool,
 }
 
 impl From<Error> for Failure {
@@ -642,6 +698,7 @@ impl From<Error> for Failure {
             error,
             status,
             allow: None,
+            logged: false,
         }
     }
 }
@@ -653,12 +710,111 @@ impl Failure {
             error: Error::new(ErrorKind::BadRequest, format!("this URL takes only {allow}")),
             status: StatusCode::METHOD_NOT_ALLOWED,
             allow: Some(allow),
+            logged: false,
+        }
+    }
+
+    /// A panic while answering at `at` (#156), logged once here: an internal error, whose details, in
+    /// [`Mode::Development`], are the panic's message and location.
+    fn panicked(at: &Answering<'_>, panic: &Panic) -> Self {
+        tracing::error!(
+            page = at.page,
+            route = at.route,
+            component = at.component.as_deref(),
+            event = at.event.as_deref(),
+            resource = at.resource.as_deref(),
+            location = panic.location.as_deref(),
+            backtrace = panic.backtrace.as_deref(),
+            "a panic was answered with 500: {}",
+            panic.message
+        );
+        Self {
+            error: Error::new(ErrorKind::Internal, panic.to_string()),
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            allow: None,
+            logged: true,
+        }
+    }
+}
+
+/// What a request was answering, for the log of a panic (#156): never its session, its state, its cookies or the
+/// values of its query and form, only the names of what it reached.
+struct Answering<'a> {
+    /// The type of the page, for a page's request.
+    page: Option<&'static str>,
+    /// The path the page or the resource is mounted at, as written: `/customers/{id}`.
+    route: &'a str,
+    /// The component an event or a resource of a component is for: `form:save`.
+    component: Option<String>,
+    /// The event: `submit`.
+    event: Option<String>,
+    /// The resource: the name of a component's, or the type of a mounted one.
+    resource: Option<String>,
+}
+
+impl<'a> Answering<'a> {
+    fn of(route: &'a Route, parts: &Parts) -> Self {
+        let mut answering = Self {
+            page: (!route.is_resource()).then(|| route.name()),
+            route: route.pattern(),
+            component: None,
+            event: None,
+            resource: route.is_resource().then(|| route.name().to_owned()),
+        };
+        for (name, value) in form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes()) {
+            if name == EVENT_PARAM {
+                // A link's key stands for the request token: it stays out of the log.
+                let target = value
+                    .split_once(LINK_KEY_SEPARATOR)
+                    .map_or(&*value, |(target, _)| target);
+                if let Ok((path, event)) = parse_target(target, "event") {
+                    answering.component = Some(path.to_string());
+                    answering.event = Some(event.to_owned());
+                }
+            } else if name == RESOURCE_PARAM
+                && let Ok((path, resource)) = parse_target(&value, "resource")
+            {
+                answering.component = Some(path.to_string());
+                answering.resource = Some(resource.to_owned());
+            }
+        }
+        answering
+    }
+}
+
+/// What a request asks of its answer, read before it is answered, for the answer to a panic outside a page or a
+/// resource (#156).
+#[derive(Clone, Copy)]
+struct Asks {
+    ajax: bool,
+    html: bool,
+}
+
+impl Asks {
+    fn of(headers: &http::HeaderMap) -> Self {
+        Self {
+            ajax: headers.get(AJAX_HEADER).is_some_and(|value| value == "1"),
+            html: accepts_html(headers),
         }
     }
 }
 
 impl Inner {
-    async fn answer<B>(&self, request: Request<B>) -> Response<Body>
+    /// Answers `request`: with a `500` when it panics (#156), as when the store of the sessions panics, where the
+    /// panic of a page or a resource is answered as its errors are.
+    pub(crate) async fn answer<B>(&self, request: Request<B>) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let asks = Asks::of(request.headers());
+        match panics::catch(self.answer_caught(request), self.forward_panics).await {
+            Ok(response) => response,
+            Err(panic) => self.panicked(asks, &panic),
+        }
+    }
+
+    async fn answer_caught<B>(&self, request: Request<B>) -> Response<Body>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
@@ -691,7 +847,18 @@ impl Inner {
         };
 
         let answered = match opened {
-            Ok(()) => self.route(&exchange, mounted, body).await,
+            Ok(()) => {
+                let answering = mounted.as_ref().map(|(route, _)| Answering::of(route, &exchange.parts));
+                // A panic ends the request: the state it changed is not stored, the session it changed is not kept,
+                // and what its handler pushed is not sent, as after an error.
+                match panics::catch(self.route(&exchange, mounted, body), self.forward_panics).await {
+                    Ok(answered) => answered,
+                    Err(panic) => Err(Failure::panicked(
+                        &answering.expect("only a mounted page or resource panics"),
+                        &panic,
+                    )),
+                }
+            }
             Err(error) => Err(error.into()),
         };
         let mut response = match answered {
@@ -899,6 +1066,7 @@ impl Inner {
                     ),
                     status: StatusCode::PAYLOAD_TOO_LARGE,
                     allow: None,
+                    logged: false,
                 }
             } else {
                 Error::new(ErrorKind::BadRequest, "cannot read the request's body")
@@ -950,13 +1118,21 @@ impl Inner {
     }
 
     fn failure(&self, exchange: &Exchange, failure: Failure) -> Response<Body> {
-        let Failure { error, status, allow } = failure;
+        let Failure {
+            error,
+            status,
+            allow,
+            logged,
+        } = failure;
         let details = describe(&error);
         let path = exchange.parts.uri.path();
-        if error.kind() == ErrorKind::Internal {
-            tracing::error!(%status, path, "{details}");
-        } else {
-            tracing::debug!(%status, path, "{details}");
+        // A panic was logged where it was caught (#156).
+        if !logged {
+            if error.kind() == ErrorKind::Internal {
+                tracing::error!(%status, path, "{details}");
+            } else {
+                tracing::debug!(%status, path, "{details}");
+            }
         }
 
         let plain = if exchange.resource {
@@ -989,13 +1165,67 @@ impl Inner {
                 details: (self.mode == Mode::Development).then_some(details.as_str()),
                 restart: (error.kind() == ErrorKind::Expired && !exchange.resource).then_some(exchange.base.as_str()),
             };
-            html_response(status, self.error_pages.render(&page))
+            html_response(status, self.error_page(&page))
         };
         if let Some(allow) = allow {
             let allow = HeaderValue::from_str(&allow).expect("the allowed methods are ASCII");
             response.headers_mut().insert(ALLOW, allow);
         }
         response
+    }
+}
+
+impl Inner {
+    /// The answer to a panic outside a page or a resource (#156): in the store of the sessions, or in Bails. Logged
+    /// here, it is answered with a `500`: with plain text to an Ajax request, and to one that does not take HTML, and
+    /// with the error page to the others.
+    fn panicked(&self, asks: Asks, panic: &Panic) -> Response<Body> {
+        tracing::error!(
+            location = panic.location.as_deref(),
+            backtrace = panic.backtrace.as_deref(),
+            "a panic was answered with 500: {}",
+            panic.message
+        );
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        let details = panic.to_string();
+        let development = self.mode == Mode::Development;
+        if asks.ajax || !asks.html {
+            let reason = status.canonical_reason().unwrap_or("Error");
+            let text = if asks.ajax && development {
+                format!("{reason}: {details}")
+            } else {
+                reason.to_owned()
+            };
+            let mut response = Response::new(Body::from(text));
+            *response.status_mut() = status;
+            let headers = response.headers_mut();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+            headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return response;
+        }
+        let page = ErrorPage {
+            status,
+            kind: ErrorKind::Internal,
+            details: development.then_some(details.as_str()),
+            restart: None,
+        };
+        html_response(status, self.error_page(&page))
+    }
+
+    /// The application's error page for `page`; the default one when the application's panics (#156).
+    fn error_page(&self, page: &ErrorPage<'_>) -> String {
+        match panics::catch_now(|| self.error_pages.render(page), self.forward_panics) {
+            Ok(html) => html,
+            Err(panic) => {
+                tracing::error!(
+                    location = panic.location.as_deref(),
+                    backtrace = panic.backtrace.as_deref(),
+                    "the application's error page panicked, so the default one was answered: {}",
+                    panic.message
+                );
+                DefaultErrorPages.render(page)
+            }
+        }
     }
 }
 

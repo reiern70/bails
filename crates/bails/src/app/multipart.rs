@@ -191,6 +191,7 @@ fn too_large(why: String) -> Failure {
         error: Error::new(ErrorKind::BadRequest, why),
         status: StatusCode::PAYLOAD_TOO_LARGE,
         allow: None,
+        logged: false,
     }
 }
 

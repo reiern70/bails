@@ -73,6 +73,10 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
 gets its path, and error pages show details. `Mode::Production`, the default, strips them.
 
+A panic in a page, a handler or a resource is Wicket's runtime exception: it is answered with the internal error page,
+and an Ajax call with an error, which the client reports as Wicket's Ajax client reports a failed call (#156). The
+state the request changed is not stored. A program built with `panic = "abort"` cannot catch it.
+
 ## Pages and `PageParameters`
 
 In Wicket a page is an object: its constructor reads the `PageParameters` and adds its components, and the object
