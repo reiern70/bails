@@ -54,6 +54,7 @@ pub(crate) mod client;
 mod errors;
 mod multipart;
 mod pages;
+pub(crate) mod push;
 pub(crate) mod resources;
 pub(crate) mod routes;
 pub(crate) mod security;
@@ -81,13 +82,14 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::FileParts;
-use crate::push::{Audience, MemoryPushBus, Push, PushBus, Pusher};
+use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
-    MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionStore, StateKey,
-    StateStore, StateToken, StoredState, Texts,
+    MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionKey, SessionStore,
+    StateKey, StateStore, StateToken, StoredState, Texts,
 };
+use push::Hub;
 
 /// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
 ///
@@ -459,9 +461,18 @@ impl AppBuilder {
             secret
         });
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
+        let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
+        let delivered = Arc::downgrade(&hub);
+        bus.listen(Arc::new(move |pushed| {
+            if let Some(hub) = delivered.upgrade() {
+                hub.deliver(pushed);
+            }
+        }));
         App {
             inner: Arc::new(Inner {
                 pusher: Pusher::new(bus),
+                hub,
+                push: self.push,
                 routes: self.routes,
                 store: self.store.unwrap_or_else(|| Box::new(MemoryStore::new())),
                 mode: self.mode,
@@ -504,7 +515,16 @@ where
 
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let inner = Arc::clone(&self.inner);
-        Box::pin(async move { Ok(inner.answer(request).await) })
+        Box::pin(async move {
+            if request.uri().path() == PUSH_PATH {
+                let (mut parts, _) = request.into_parts();
+                for extend in &inner.extensions {
+                    extend(&mut parts.extensions);
+                }
+                return Ok(inner.push(&parts).await);
+            }
+            Ok(inner.answer(request).await)
+        })
     }
 }
 
@@ -530,6 +550,9 @@ pub(crate) struct Inner {
     file_limit: u64,
     /// What sends pushes to the pages, through the application's bus (#13).
     pusher: Pusher,
+    /// This server's connections of the pages (#13).
+    hub: Arc<Hub>,
+    push: PushOptions,
 }
 
 /// A request being answered.
@@ -639,10 +662,16 @@ impl Inner {
         let kept = (response.status().is_success() || response.status().is_redirection())
             && !(exchange.resource && exchange.new_session());
         let closing = self.sessions.closing(&exchange.session.lock(), kept);
+        let ended = closing.as_ref().ok().and_then(|closing| closing.ended().cloned());
         let cookies = match closing {
             Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await,
             Err(error) => Err(error),
         };
+        if let (Some(ended), Ok(_)) = (ended, &cookies) {
+            // A login or a logout ends the connections of the pages of the session's old id, on every server (#13).
+            let key = SessionKey::new(security::session_key(&self.secret, &ended));
+            self.pusher.send(key, Push::end());
+        }
         match cookies {
             Ok(cookies) => {
                 for cookie in cookies {

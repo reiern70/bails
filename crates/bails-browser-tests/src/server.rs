@@ -13,6 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::ajax::AJAX_HEADER;
+use bails::push::PUSH_PATH;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -168,6 +169,35 @@ impl Server {
         .await
     }
 
+    /// The requests for the pages' connections for what the server pushes (#13), in the order they came.
+    pub fn connections(&self) -> Vec<Exchange> {
+        self.exchanges()
+            .into_iter()
+            .filter(|exchange| exchange.uri.starts_with(PUSH_PATH))
+            .collect()
+    }
+
+    /// Waits until the server opened `count` connections for what it pushes (#13), and gives every request for one.
+    ///
+    /// # Panics
+    ///
+    /// When it opens fewer within [`PATIENCE`](crate::PATIENCE).
+    pub async fn wait_for_connections(&self, count: usize) -> Vec<Exchange> {
+        eventually(
+            &format!("{count} connections"),
+            || async {
+                let connections = self.connections();
+                let open = connections
+                    .iter()
+                    .filter(|exchange| exchange.status == Some(StatusCode::OK))
+                    .count();
+                (open >= count).then_some(connections)
+            },
+            || format!("the connections were {:#?}", self.connections()),
+        )
+        .await
+    }
+
     async fn wait(&self, what: &str, done: impl Fn(&[Exchange]) -> bool) -> Vec<Exchange> {
         eventually(
             what,
@@ -212,6 +242,17 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
     let response = next.run(Request::from_parts(parts, Body::from(body))).await;
 
     let (parts, body) = response.into_parts();
+    let events = parts
+        .headers
+        .get(CONTENT_TYPE)
+        .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+    if events {
+        // A page's connection (#13) stays open: its events go on as they come.
+        let mut log = shared.log();
+        log[index].status = Some(parts.status);
+        log[index].answered_headers = parts.headers.clone();
+        return Response::from_parts(parts, body);
+    }
     let body = to_bytes(body, usize::MAX).await.unwrap_or_default();
     let json = parts
         .headers

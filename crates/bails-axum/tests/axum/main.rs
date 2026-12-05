@@ -4,5 +4,6 @@
 mod browser;
 mod middleware;
 mod pages;
+mod push;
 mod router;
 mod socket;

@@ -47,8 +47,8 @@ Dropped:
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
   user chose, in a `SessionStore` of the same kinds: in memory, sealed into a cookie, in a SQL database or in Redis.
   It gets a new id at login, and ends at logout or after its idle and absolute timeouts.
-- The browser talks to the server over plain HTTP by default. Server-sent events for push and WebSockets come later,
-  with the same update protocol.
+- The browser talks to the server over plain HTTP by default. The server pushes to pages over server-sent events, with
+  the same update protocol, through a bus the servers share; WebSockets come later.
 - A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
   that keeps focus and input, a veil, and a guard against double submits. It needs no inline JavaScript, so pages work
   under a strict Content Security Policy.
@@ -146,7 +146,11 @@ too when its error handler adds the form (`Form::on_error`), fields that convert
 finds its value in the database, a field's change by Ajax taken into the state before its handler runs
 (`.on_update("change", …)`), the inputs of Advanced Widgets as form fields (`bails-widgets`: drop-downs, date pickers,
 chips, and auto-completes whose choices the server finds as the user types), and forms filled and submitted in the
-tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the
+tester (`tester.form("form").fill("name", "Ana").submit_with("save")`), and server push: components subscribe their
+page to topics, signed for the page and its session (`.on_push("notes", …)`), and handlers, background tasks and other
+servers push updates, calls, messages for the page's scripts and topics to fire to the pages of a topic, a session or a
+page (`cx.push(…)`, `app.pusher()`), over server-sent events that the client opens again from the last push it got,
+and that the tester opens too (`tester.connect()`, `tester.receive()`). The rest of the
 interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
 [docs/ajax-protocol.md](docs/ajax-protocol.md).
 

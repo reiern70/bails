@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 
 #[template("counter.html")]
@@ -28,6 +28,27 @@ impl Page for CounterPage {
         Box::new(CounterView {
             count: Label::new(|counter: &Counter| counter.count),
             increment: Link::new(|counter: &mut Counter, _| counter.count += 1),
+        })
+    }
+}
+
+#[template("news.html")]
+struct NewsView;
+
+/// A page subscribed to the topic `news` (#13).
+pub struct NewsPage;
+
+impl Page for NewsPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter::default())
+    }
+
+    fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+        Box::new(NewsView {
+            news: Container::empty().subscribe("news"),
         })
     }
 }

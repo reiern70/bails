@@ -490,6 +490,11 @@ impl RequestSession {
         &self.id
     }
 
+    /// Whether the store keeps the session, as the request found it (#13).
+    pub(crate) fn kept(&self) -> bool {
+        self.stored.is_some()
+    }
+
     /// Whether the request brought a session: its id, in its cookie.
     pub(crate) fn brought(&self) -> bool {
         self.sent.is_some()
@@ -582,8 +587,6 @@ impl RequestSession {
 pub struct SessionKey(String);
 
 impl SessionKey {
-    // The connections of the pages' pushes make it (#13).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new(key: String) -> Self {
         Self(key)
     }
@@ -702,6 +705,13 @@ enum Write {
     Nothing,
     Save(Bytes, Duration),
     Remove,
+}
+
+impl Closing {
+    /// The id the browser sent, when a login or a logout gave the session a new one (#13).
+    pub(crate) fn ended(&self) -> Option<&SessionId> {
+        self.ended.as_ref()
+    }
 }
 
 impl Sessions {

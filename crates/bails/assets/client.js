@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MAX_PUSH_TOKENS=64;class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
 add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
 const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
 notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
@@ -50,11 +50,26 @@ showMessage(text){if(!this.#message){const message=this.#document.createElement(
 this.#message.textContent=text;if(!this.#message.isConnected){this.#parent().append(this.#message);}}
 #hideMessage(){this.#message?.remove();}
 #parent(){return this.#document.body??this.#document.documentElement;}}
-const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);}
-listen(){this.#stopped=false;const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();}};this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
-window.addEventListener('pageshow',shown);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
+const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#receive;#source=null;#tokens=[];#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive){this.#open=open;this.#receive=receive;}
+update(tokens){const same=tokens.length===this.#tokens.length&&tokens.every((token,i)=>token===this.#tokens[i]);if(same&&(this.#source!==null||this.#timer!==undefined||this.#ended)){return;}
+this.close();this.#tokens=tokens;this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
+close(){const source=this.#source;this.#source=null;source?.close();clearTimeout(this.#timer);this.#timer=undefined;}
+#connect(){const query=new URLSearchParams();for(const token of this.#tokens){query.append(TOKEN_PARAM,token);}
+if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
+let source;try{source=this.#open(`${PUSH_PATH}?${query}`);}catch(error){console.error('Bails: the connection for pushes could not be opened',error);this.#retry();return;}
+this.#source=source;source.addEventListener('open',()=>{if(this.#source===source){this.#failures=0;}});source.addEventListener('message',(event)=>{if(this.#source===source){this.#message(event);}});source.addEventListener('error',()=>{if(this.#source===source){this.close();this.#retry();}});}
+#message(event){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
+let push;try{push=JSON.parse(String(event.data));}catch(error){console.error('Bails: the server pushed what is not JSON',error);return;}
+if(typeof push!=='object'||push===null||(push).v!==PROTOCOL_VERSION){console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');this.#end();return;}
+if((push).end===true){this.#end();}
+this.#receive(push);}
+#end(){this.close();this.#ended=true;}
+#retry(){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);this.#failures++;const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
+const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events?new PushConnection(events,(push)=>this.#pushed(push)):null;}
+listen(){this.#stopped=false;const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();this.#subscribe();}};const hidden=()=>this.#push?.close();this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
+window.addEventListener('pageshow',shown);window.addEventListener('pagehide',hidden);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();this.#subscribe();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
 return()=>{loaded=true;this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
-this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);this.#halt();};}
+this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);window.removeEventListener('pagehide',hidden);this.#halt();};}
 api(){return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
 fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
 const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
@@ -70,12 +85,13 @@ if(this.#leaving){return;}
 this.#enqueue(this.#request(event,source,url));}
 #request(event,source,url){const request={url,source,event:event.type,form:null,control:null,fields:[]};if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){request.form=form;request.fields=formFields(form,(event).submitter??null);}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){request.control=control;request.fields=controlFields(control);}}
 return request;}
-#enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>other?.event==='submit'&&other.form===request.form;if(same(this.#current)||this.#queue.some(same)){return;}}
-const last=this.#queue[this.#queue.length-1];if(last&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;return;}
-this.#queue.push(request);this.#busy.start();this.#next();}
+#enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form;if(same(this.#current)||this.#queue.some(same)){return;}}
+const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;return;}
+if(request.quiet){const topic=topicOf(request);this.#queue=this.#queue.filter((other)=>!(isRequest(other)&&other.quiet&&other.source===request.source&&topicOf(other)===topic));}else{this.#busy.start();}
+this.#queue.push(request);this.#next();}
 #next(){if(this.#current||this.#leaving||this.#stopped){return;}
-const request=this.#queue.shift();if(!request){this.#busy.stop();return;}
-this.#current=request;void this.#send(request);}
+const item=this.#queue.shift();if(!item){this.#busy.stop();return;}
+this.#current=item;void(isRequest(item)?this.#send(item):this.#applyPush(item));}
 async#send(request){const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const files=request.fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}
 const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
@@ -85,8 +101,19 @@ return;}finally{clearTimeout(timer);}
 if(this.#current!==request){return;}
 try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(status,error);}
 return;}
-if(this.#current===request){this.#current=null;this.#controller=null;this.#next();}}
-#halt(){this.#stopped=true;this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();}
+if(this.#current===request){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
+#pushed(push){if(this.#leaving||this.#stopped){return;}
+this.#queue.push({push,since:this.#editCount});this.#next();}
+async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){for(const message of list(push.messages)){this.messages.notify(message);}
+for(const fire of list(push.fire)){this.#fire(fire);}}}catch(error){console.error('Bails: a push could not be applied',error);}
+if(this.#current===item){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
+#fire(fire){const topic=fire?.topic;if(typeof topic!=='string'){return;}
+const fields=[[TOPIC_FIELD,topic]];if(fire.data!==undefined&&fire.data!==null){fields.push([DATA_FIELD,JSON.stringify(fire.data)]);}
+const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=source.getAttribute(attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue({url,source,event:PUSH_EVENT,form:null,control:null,fields:[...fields],quiet:true});}}}
+#subscribe(){if(!this.#push||this.#stopped||this.#leaving){return;}
+const tokens=[];for(const element of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}]`)){for(const token of tokensOf(element)){if(!tokens.includes(token)){tokens.push(token);}}}
+this.#push.update(tokens);}
+#halt(){this.#stopped=true;this.#push?.close();this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();}
 #fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
@@ -103,7 +130,7 @@ const element=headElement(this.#document,item.kind,url);if(!element){continue;}
 has.add(url);loading.push(loaded(element,url,signal));(this.#document.head??this.#document.documentElement).append(element);}
 if(loading.length===0){return;}
 const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
-#leave(){this.#leaving=true;this.#queue=[];this.#busy.showVeil();}
+#leave(){this.#leaving=true;this.#push?.close();this.#queue=[];this.#busy.showVeil();}
 #update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
 const added=[];morph(target,next,{removing:(element)=>this.removing.notify(element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.added.notify(element);}}}
@@ -116,6 +143,9 @@ try{fn(...list(call.args));}catch(error){console.error(`Bails: the function "${n
 function fieldsOf(fields){const sent=[];for(const[name,value]of Object.entries(fields??{})){if(name===STATE_FIELD||name===TOKEN_FIELD){throw new TypeError(`Bails: the field ${name} is the client's own`);}
 for(const item of Array.isArray(value)?value:[value]){if(item!==null&&item!==undefined){sent.push([name,String(item)]);}}}
 return sent;}
+function isRequest(item){return item!==null&&item!==undefined&&!('push'in item);}
+function topicOf(request){return request.fields.find(([name])=>name===TOPIC_FIELD)?.[1];}
+function tokensOf(element){return(element.getAttribute(PUSH_ATTRIBUTE)??'').split(/\s+/).filter((token)=>token!=='');}
 function isElement(target){return(target)?.nodeType===1;}
 function isForm(target){return isElement(target)&&target.localName==='form';}
 function isLinkOrButton(element){const tag=element.localName;if(tag==='a'||tag==='area'||tag==='button'){return true;}
@@ -148,5 +178,5 @@ const element=focus.element.isConnected
 ?document.getElementById(focus.element.id)
 :null;if(!element||document.activeElement===element){return;}
 (element).focus({preventScroll:true});if(focus.start!==null&&focus.end!==null&&document.activeElement===element){try{(element).setSelectionRange(focus.start,focus.end);}catch{}}}
-if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload()});client.listen();window.Bails=client.api();}
+if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload(),events:(url)=>new EventSource(url)});client.listen();window.Bails=client.api();}
 })();

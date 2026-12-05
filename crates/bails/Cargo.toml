@@ -49,7 +49,7 @@ regex = ["dep:regex"]
 
 [dev-dependencies]
 bails-test.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["test-util", "time"] }
 trybuild.workspace = true
 
 [lints]

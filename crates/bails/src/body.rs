@@ -30,8 +30,6 @@ impl Body {
     }
 
     /// A body that comes as `body` gives it, such as the server-sent events of a page's pushes (#13).
-    // The connections of the pages' pushes use it (#13).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn stream(body: impl http_body::Body<Data = Bytes, Error = Infallible> + Send + 'static) -> Self {
         Self(Kind::Stream(Box::pin(body)))
     }
