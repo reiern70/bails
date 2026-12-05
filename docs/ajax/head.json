@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/orders?s=7f3a.5",
+  "head": [
+    { "kind": "style", "url": "/assets/table-5d41402a.css" },
+    { "kind": "script", "url": "/assets/table-9e107d9d.js" }
+  ],
+  "updates": [
+    { "id": "bails-orders", "html": "<div id=\"bails-orders\" class=\"table\" data-bails-widget=\"1\"></div>" }
+  ],
+  "calls": [
+    { "name": "highlight", "args": ["bails-orders", 300] }
+  ]
+}

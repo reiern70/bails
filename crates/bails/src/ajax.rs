@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::head::{HeadItem, HeadKind};
+
 /// The version of the protocol, the `v` of every answer.
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -26,6 +28,11 @@ pub const TOKEN_FIELD: &str = "bails-token";
 /// whole when the version changes; it never morphs it.
 pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
 
+/// The attribute of the elements of a page's `<head>` that its components asked for (#60), a script or a style sheet:
+/// `data-bails-head="<key>"`, the item's key, its URL. The client adds an answer's [`head`](AjaxResponse::head) items
+/// that no element of the page names.
+pub const HEAD_ATTRIBUTE: &str = "data-bails-head";
+
 /// The path under which the application serves its own resources, such as the JavaScript client: no page is mounted
 /// there.
 pub const RESOURCES_PATH: &str = "/_bails/";
@@ -38,8 +45,8 @@ pub fn client_url() -> &'static str {
 
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
-/// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `updates`,
-/// `focus` and `calls`.
+/// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `head`,
+/// whose items it waits for; then `updates`, `focus` and `calls`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
     /// The protocol version, [`PROTOCOL_VERSION`].
@@ -53,6 +60,11 @@ pub struct AjaxResponse {
     /// The page's new URL, which replaces the current entry of the browser's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+
+    /// The scripts and style sheets of the components the answer updates (#60), each URL once: the client adds those
+    /// the page lacks and waits for them to load before it applies the updates and the calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub head: Vec<HeadItem>,
 
     /// The components to replace, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -81,6 +93,7 @@ impl Default for AjaxResponse {
             version: PROTOCOL_VERSION,
             state: None,
             url: None,
+            head: Vec::new(),
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),

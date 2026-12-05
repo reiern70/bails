@@ -23,8 +23,8 @@ pub use crate::markup::Markup;
 use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
 use crate::{
-    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, HtmlWriter, Language, Mode, Params,
-    Resource, ResourceContext, Result, Texts,
+    Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Language, Mode,
+    Params, Resource, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -116,6 +116,18 @@ pub trait Component<S>: Send + Sync {
     ) -> BoxFuture<'a, Result<Answer>> {
         let _ = (params, state, cx);
         Box::pin(ready(Err(no_such_resource(name))))
+    }
+
+    /// Asks `head` for the scripts and style sheets the component needs in the page's `<head>` (#60): an ES module
+    /// with [`Head::script`], a style sheet with [`Head::style`], each by its URL. Called for each component the page
+    /// renders, and for each one an Ajax answer renders (#10), whose answer brings them; a hidden component brings
+    /// nothing. The page has each URL once, however many components ask for it. The default asks for nothing.
+    ///
+    /// A component that wraps another, as [`Decorated`](crate::Decorated) does, asks for what the wrapped one asks
+    /// for; one that holds others leaves theirs to them, since each is asked as it renders.
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        let _ = (state, head);
+        Ok(())
     }
 
     /// What the component is to a form (#9): a form, a field it reads, or a button that submits it. `None`, the

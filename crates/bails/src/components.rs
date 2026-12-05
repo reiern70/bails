@@ -14,8 +14,8 @@ use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::{
-    Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, Model,
-    Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup,
+    Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -755,6 +755,10 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
             Some((_, handler)) => Box::pin(ready(handler(params, state, cx))),
             None => self.inner.on_resource(name, params, state, cx),
         }
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.inner.head(state, head)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

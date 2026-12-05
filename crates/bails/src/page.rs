@@ -23,8 +23,8 @@ use crate::app::Exchange;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
-    Answer, BoxFuture, Child, Component, Event, EventContext, Language, Lens, Markup, Model, Params, RenderContext,
-    ResourceContext, Result, SessionData, SessionGuard, WithChildren,
+    Answer, BoxFuture, Child, Component, Event, EventContext, Head, Language, Lens, Markup, Model, Params,
+    RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
 };
 
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
@@ -295,6 +295,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.on_resource(name, params, &mut page.state, cx)
     }
 
+    fn head(&self, page: &Loaded<S, D>, head: &mut Head<'_>) -> Result<()> {
+        self.0.head(&page.state, head)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, Loaded<S, D>>> {
         Some(match self.0.form_part()? {
             FormPart::Form(_) => FormPart::Form(self),
@@ -396,6 +400,10 @@ impl<S> Component<S> for Held<'_, S> {
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         self.0.component().on_resource(name, params, state, cx)
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.0.component().head(state, head)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

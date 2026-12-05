@@ -21,6 +21,15 @@ export const TOKEN_FIELD = 'bails-token';
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
+/** The attribute of the head's scripts and style sheets that components asked for: `data-bails-head="<url>"`. */
+export const HEAD_ATTRIBUTE = 'data-bails-head';
+
+/** A script (an ES module) or a style sheet the components an answer updates need; its key is its URL. */
+export interface HeadItem {
+	kind: 'script' | 'style';
+	url: string;
+}
+
 /** A component's new HTML. */
 export interface Update {
 	id: string;
@@ -40,6 +49,7 @@ export interface Answer {
 	reload?: boolean;
 	state?: string;
 	url?: string;
+	head?: HeadItem[];
 	updates?: Update[];
 	focus?: string;
 	calls?: Call[];
