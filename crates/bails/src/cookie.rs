@@ -264,6 +264,15 @@ fn is_reserved(name: &str) -> bool {
         || name.starts_with(crate::ajax::DOWNLOAD_COOKIE_PREFIX)
 }
 
+/// `host` without its port, a trailing `:` and digits. An IPv6 literal keeps its brackets, `[::1]`, so no domain is
+/// ever its.
+fn without_port(host: &str) -> &str {
+    match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()) => name,
+        _ => host,
+    }
+}
+
 /// Whether `host` is `domain` or a host under it.
 fn is_under(host: &str, domain: &str) -> bool {
     host == domain || host.strip_suffix(domain).is_some_and(|rest| rest.ends_with('.'))
@@ -326,11 +335,7 @@ impl AnswerCookies {
         let host = parts
             .uri
             .host()
-            .map(str::to_owned)
-            .or_else(|| {
-                let host = parts.headers.get(HOST)?.to_str().ok()?;
-                Some(host.rsplit_once(':').map_or(host, |(name, _)| name).to_owned())
-            })
+            .or_else(|| parts.headers.get(HOST)?.to_str().ok().map(without_port))
             .map(|host| host.trim_end_matches('.').to_ascii_lowercase());
         Self {
             domains,
@@ -567,7 +572,9 @@ mod tests {
         let cookie = Cookie::new("units", "1").domain("example.com");
         for (uri, host) in [
             ("https://shop.example.com/", None),
+            ("https://shop.example.com:8443/", None),
             ("/", Some("shop.example.com")),
+            ("/", Some("Shop.Example.com:443")),
             ("/", Some("example.com.:443")),
         ] {
             let cookies = AnswerCookies::new(Arc::clone(&domains), &parts(uri, host));
@@ -578,9 +585,22 @@ mod tests {
                 "{uri} {host:?}: {header:?}"
             );
         }
-        let cookies = AnswerCookies::new(domains, &parts("/", None));
-        cookies.set(&cookie).unwrap();
-        assert!(!cookies.take()[0].to_str().unwrap().contains("Domain"));
+        for host in [
+            None,
+            Some("[::1]"),
+            Some("[::1]:8080"),
+            Some("example.com:"),
+            Some("example.com:x"),
+        ] {
+            let cookies = AnswerCookies::new(Arc::clone(&domains), &parts("/", host));
+            cookies.set(&cookie).unwrap();
+            let header = cookies.take().remove(0);
+            assert!(!header.to_str().unwrap().contains("Domain"), "{host:?}: {header:?}");
+        }
+        assert_eq!(without_port("example.com:443"), "example.com");
+        assert_eq!(without_port("[::1]:443"), "[::1]");
+        assert_eq!(without_port("[::1]"), "[::1]");
+        assert_eq!(without_port("example.com"), "example.com");
     }
 
     #[test]
