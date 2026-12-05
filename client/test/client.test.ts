@@ -169,6 +169,79 @@ describe('events', () => {
 	});
 });
 
+describe('events fired by scripts', () => {
+	const TABLE =
+		'<table id="bails-people" data-bails-on-action="/people?e=people.action">' +
+		'<tr data-key="42"><td><a id="greet" data-dt-action="greet">Greet</a></td></tr></table>' +
+		'<p id="outside">x</p>';
+
+	test('a script fires an event at the closest element with its attribute, with its fields after the tokens', () => {
+		page(TABLE);
+
+		const sent = client.api().fire(document.getElementById('greet')!, 'action', {
+			action: 'greet',
+			key: 42,
+			tags: ['a', 'b'],
+			gone: null,
+			missing: undefined,
+			shown: true
+		});
+
+		expect(sent).toBe(true);
+		expect(server.requests.map((request) => request.url)).toEqual(['/people?e=people.action']);
+		expect(server.requests[0].init.headers).toMatchObject({ 'Bails-Ajax': '1' });
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['action', 'greet'],
+			['key', '42'],
+			['tags', 'a'],
+			['tags', 'b'],
+			['shown', 'true']
+		]);
+	});
+
+	test('without the attribute, as for a disabled component, nothing is sent', () => {
+		page(TABLE);
+
+		expect(client.api().fire(document.getElementById('outside')!, 'action')).toBe(false);
+		expect(client.api().fire(document.getElementById('greet')!, 'select')).toBe(false);
+
+		expect(server.requests).toHaveLength(0);
+	});
+
+	test('a fired event waits in the queue for the answer before it, and sends that answer\'s state', async () => {
+		page(COUNTER + TABLE);
+
+		click('#bails-increment');
+		client.api().fire(document.getElementById('bails-people')!, 'action', { action: 'greet', key: '42' });
+		expect(server.requests).toHaveLength(1);
+
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4' }));
+		await settle();
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.body(1)).toEqual([
+			['bails-state', '7f3a.4'],
+			['bails-token', 'tok'],
+			['action', 'greet'],
+			['key', '42']
+		]);
+	});
+
+	test('an event with no name of letters, digits and -, or a field of the client\'s own, is refused', () => {
+		page(TABLE);
+		const table = document.getElementById('bails-people')!;
+
+		expect(() => client.api().fire(table, '')).toThrow(TypeError);
+		expect(() => client.api().fire(table, 'on action')).toThrow(TypeError);
+		expect(() => client.api().fire(table, 'action', { 'bails-state': 'x' })).toThrow(TypeError);
+		expect(() => client.api().fire(table, 'action', { 'bails-token': 'x' })).toThrow(TypeError);
+
+		expect(server.requests).toHaveLength(0);
+	});
+});
+
 describe('answers', () => {
 	test('the fixture update.json: state, URL, updates, focus and calls', async () => {
 		page(COUNTER);
