@@ -34,6 +34,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
+| `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
@@ -224,8 +225,11 @@ for the ids inside `<form bails:id="form">`.
 that uses it, is `<bails:fragment name="…">`, whose struct `#[template]` writes, checked as a panel's
 ([Fragments](layouts.md#fragments), #157): the code puts `person_view::Edit { … }` or `person_view::Show { … }` in a
 slot, chosen by a plain `if` on the state, where Wicket gives `new Fragment(id, markupId, this)` the id of the markup.
-`<wicket:enclosure>` is not there yet: a `Container` with its child's
-`visible_when`; [#158](https://github.com/reiern70/bails/issues/158). A `Border` is a layout with a slot
+`<wicket:enclosure child="phone">` is `<bails:enclosure child="phone">` ([Enclosures](layouts.md#enclosures),
+#158): its ids belong to the level around it, as Wicket's, and it renders while its child is visible, asking once. It
+also has an attribute form, `<p bails:enclosure="phone">`, whose element carries an id, so an Ajax update of the child
+alone shows or hides it, where Wicket needs the enclosure's own markup id or a `setOutputMarkupPlaceholderTag` around it.
+A component inside a hidden enclosure takes no request, as one that is not visible. A `Border` is a layout with a slot
 ([Layouts](layouts.md)).
 
 ## Models: `IModel`, `PropertyModel`, `CompoundPropertyModel`
@@ -1231,8 +1235,8 @@ says how Bails names them, and how inheritance maps to Rust.
 
 ## What is still missing
 
-- Enclosures, [#158](https://github.com/reiern70/bails/issues/158); links to a mounted page by its type and
-  `<wicket:link>`'s automatic links, [#159](https://github.com/reiern70/bails/issues/159).
+- Links to a mounted page by its type and `<wicket:link>`'s automatic links,
+  [#159](https://github.com/reiern70/bails/issues/159).
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,

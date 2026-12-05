@@ -22,6 +22,7 @@ use super::security::LinkKeys;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
+use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
@@ -373,7 +374,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 page: PageContext::new(exchange),
                 listeners: &app.ajax_listeners,
             };
-            let mut answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            let Some(mut answer) = wanted.answer(root.as_ref(), &page, &rendering)? else {
+                // The page renders anew instead (#158), as when the handler asks for the whole page.
+                exchange.session.lock().keep_calls(kept_calls);
+                return app.redirect(exchange, &url);
+            };
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.calls);
@@ -505,6 +510,9 @@ fn dispatch<'a, S: Send + Sync>(
             _ => component.on_event(event, state, cx),
         },
         Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) if !shown(component, markup, child.markup(), state) => {
+                Box::pin(ready(Err(hidden_enclosure(path))))
+            }
             Some(child) => {
                 if let Some(FormPart::Form(_)) = component.form_part() {
                     // The fields in the form are named after their paths from it.
@@ -540,6 +548,7 @@ fn locate<S: Send + Sync>(
     match rest.split_first() {
         None => Ok(()),
         Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) if !shown(component, markup, child.markup(), state) => Err(hidden_enclosure(path)),
             Some(child) => locate(child.component(), child.markup(), path, rest, state),
             None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
         },
@@ -598,6 +607,15 @@ async fn stale<P: DataPage>(
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
 }
 
+/// The error of a request to the component at `path`, which sits in a hidden enclosure, or below one (#158): the page
+/// does not show it, as a component in a hidden one.
+fn hidden_enclosure(path: &ComponentPath) -> Error {
+    Error::new(
+        ErrorKind::Forbidden,
+        format!("the component at `{path}`, or one of its parents, sits in a hidden enclosure"),
+    )
+}
+
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does for an event, and asks the component at
 /// its end for its resource `name`. Every component on the way, and the target, must be visible and enabled.
 #[allow(clippy::too_many_arguments)]
@@ -621,6 +639,9 @@ fn dispatch_resource<'a, S: Send + Sync>(
     match rest.split_first() {
         None => component.on_resource(name, params, state, cx),
         Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) if !shown(component, markup, child.markup(), state) => {
+                Box::pin(ready(Err(hidden_enclosure(path))))
+            }
             Some(child) => {
                 cx.scope_mut().down(markup, child.markup());
                 Box::pin(async move {

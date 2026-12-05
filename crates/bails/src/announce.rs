@@ -142,6 +142,7 @@
 use std::any::{Any, TypeId, type_name};
 use std::collections::VecDeque;
 
+use crate::component::shown;
 use crate::form::FormPart;
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, EventContext, Markup, Result};
@@ -555,7 +556,9 @@ fn find<S, R>(
     match rest.split_first() {
         None => Some(f(component, markup)),
         Some((id, rest)) => {
-            let child = component.child(markup, state, id)?;
+            let child = component
+                .child(markup, state, id)
+                .filter(|child| shown(component, markup, child.markup(), state))?;
             find(child.component(), child.markup(), state, rest, f)
         }
     }
@@ -586,6 +589,9 @@ fn walk<S>(
         found.push(Hearer::Component(path.clone()));
     }
     component.for_each_child(markup, state, &mut |id, child| {
+        if !shown(component, markup, child.markup(), state) {
+            return Ok(());
+        }
         let path = path
             .child(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
@@ -677,7 +683,10 @@ fn reach<S>(
             },
         ),
         Some((id, rest)) => {
-            let Some(child) = component.child(markup, state, id) else {
+            let Some(child) = component
+                .child(markup, state, id)
+                .filter(|child| shown(component, markup, child.markup(), state))
+            else {
                 return Ok(());
             };
             if way.form.is_none() && matches!(component.form_part(), Some(FormPart::Form(_))) {

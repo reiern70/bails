@@ -1,0 +1,5 @@
+error: enclosure_malformed_path.html:2:20: the enclosure's child `address:` must be a bails:id inside it, or a path through ids, as `address:phone`
+ --> tests/ui/enclosure_malformed_path.rs:1:19
+  |
+1 | #[bails::template("enclosure_malformed_path.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

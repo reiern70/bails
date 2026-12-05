@@ -40,6 +40,8 @@ Kept:
   page's head (`<bails:head>`), merged at compile time. [Layouts](docs/layouts.md) shows it beside composition.
 - Fragments: markup written inside a template (`<bails:fragment name="edit">`), rendered by a component the code puts
   in a slot, one fragment or another as the state says, checked at compile time as a panel.
+- Enclosures: markup around a component (`<bails:enclosure child="phone">`, or `bails:enclosure="phone"` on an
+  element), shown only while the component is visible, also when Ajax updates the component alone.
 
 Dropped:
 
@@ -148,8 +150,8 @@ What works:
 
 - **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
   (`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), with texts in them
-  (`<bails:message key="title">`), and fragments a component renders in the slot the code chooses
-  (`<bails:fragment>`).
+  (`<bails:message key="title">`), fragments a component renders in the slot the code chooses
+  (`<bails:fragment>`), and enclosures shown while the component inside them is (`<bails:enclosure>`).
 - **Components**: labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
   behaviors, and the scripts and style sheets a component needs (`Component::head`), written once into the page's head
   and loaded by the client before the Ajax answer that brings them is applied.

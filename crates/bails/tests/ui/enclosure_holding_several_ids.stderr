@@ -1,0 +1,5 @@
+error: enclosure_holding_several_ids.html:2:1: an enclosure shows with the bails:id inside it, at its level, its child: it holds `phone`, `mail`, so name one with child="…"
+ --> tests/ui/enclosure_holding_several_ids.rs:1:19
+  |
+1 | #[bails::template("enclosure_holding_several_ids.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

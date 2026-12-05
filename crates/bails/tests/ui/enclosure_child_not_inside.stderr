@@ -1,0 +1,5 @@
+error: enclosure_child_not_inside.html:3:18: the enclosure's child `phone` is not a bails:id inside it, at its level: it holds none
+ --> tests/ui/enclosure_child_not_inside.rs:1:19
+  |
+1 | #[bails::template("enclosure_child_not_inside.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

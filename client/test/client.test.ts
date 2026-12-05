@@ -470,6 +470,25 @@ describe('answers', () => {
 		expect(document.getElementById('bails-count')!.textContent).toBe('5');
 	});
 
+	test("an enclosure's id, its child's markup id with `:` and `~`, which a CSS selector would read as combinators, is found (#158)", async () => {
+		const id = 'bails-card:note~enclosure';
+		page(`${COUNTER}<template id="${id}" data-bails-placeholder></template>`);
+		const shown = `<section id="${id}"><i id="bails-card:note">After six</i></section>`;
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, updates: [{ id, html: shown }] }));
+		await settle();
+
+		expect(document.getElementById(id)!.outerHTML).toBe(shown);
+
+		click('#bails-increment');
+		server.requests[1].answer(json({ v: 1, updates: [{ id, html: `<template id="${id}" data-bails-placeholder></template>` }] }));
+		await settle();
+
+		expect(document.getElementById('bails-card:note')).toBeNull();
+		expect(document.getElementById(id)!.localName).toBe('template');
+	});
+
 	test('a call of a function nobody registered is logged, and the others still run', async () => {
 		page(COUNTER);
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);

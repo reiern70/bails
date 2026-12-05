@@ -15,6 +15,11 @@
 //! A `<bails:fragment name="…">` is markup of the template that is not rendered where it is written (#157): its body is
 //! the root of a [`Markup`] of its own, with a [`TemplateInfo`] of its own, which the struct the macro writes for it
 //! renders inside the element of the slot it is put in.
+//!
+//! An enclosure (#158), a `<bails:enclosure child="…">` or an element with `bails:enclosure="…"`, is an
+//! [`Enclosure`] node: markup around a component, rendered only while the component is visible. Its ids belong to the
+//! level around it, and each [`Markup`] inside it knows the enclosure it sits in, so every walk of the components
+//! leaves out those of a hidden enclosure.
 
 use std::fmt;
 
@@ -26,6 +31,10 @@ pub struct Markup {
     body: &'static [Node],
     location: &'static str,
     template: Option<&'static TemplateInfo>,
+    /// The nested ids, those inside the body's enclosures too, when the body holds enclosures (#158).
+    children: Option<&'static [&'static Markup]>,
+    /// The innermost enclosure the markup sits in, at the level of its parent (#158).
+    enclosure: Option<&'static Enclosure>,
 }
 
 /// The template a [`Markup`] belongs to, as the `#[template]` macro read it (#36): its file, the layouts it extends,
@@ -84,6 +93,8 @@ pub enum Node {
     Child(&'static Markup),
     /// A `<bails:message key="…">`: a text of the component whose markup holds it, in the page's language (#11).
     Message(Message),
+    /// An enclosure (#158): markup around a component, rendered only while the component is visible.
+    Enclosure(&'static Enclosure),
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
     /// the page renders under a Content Security Policy (#183); nothing otherwise.
     Nonce,
@@ -95,6 +106,22 @@ pub enum Node {
 pub struct Message {
     key: &'static str,
     location: &'static str,
+}
+
+/// An enclosure of a template (#158): a `<bails:enclosure child="…">`, which writes no element, or an element with
+/// `bails:enclosure="…"`, which writes it. It renders while its child, a component it holds, is visible, and every
+/// component on the path to it, when the child is a path through ids, as `address:phone`; else nothing, or for an
+/// element, a placeholder an Ajax answer can replace.
+///
+/// Its ids belong to the level around it, and the [`Markup`] of each knows the enclosure: a component inside a hidden
+/// enclosure takes no events, input, announcements nor resource requests, as one inside a hidden component.
+#[derive(Debug)]
+pub struct Enclosure {
+    child: &'static [&'static str],
+    element: Option<Element>,
+    body: &'static [Node],
+    location: &'static str,
+    outer: Option<&'static Enclosure>,
 }
 
 /// The element of a `bails:id`, as the template wrote it.
@@ -137,6 +164,8 @@ impl Markup {
             body,
             location,
             template: None,
+            children: None,
+            enclosure: None,
         }
     }
 
@@ -148,6 +177,8 @@ impl Markup {
             body,
             location,
             template: None,
+            children: None,
+            enclosure: None,
         }
     }
 
@@ -155,6 +186,23 @@ impl Markup {
     pub const fn of(self, template: &'static TemplateInfo) -> Self {
         Self {
             template: Some(template),
+            ..self
+        }
+    }
+
+    /// The markup, whose body holds enclosures, with the nested ids, `children`, those inside its enclosures too, in the
+    /// order of the template (#158).
+    pub const fn with_children(self, children: &'static [&'static Markup]) -> Self {
+        Self {
+            children: Some(children),
+            ..self
+        }
+    }
+
+    /// The markup, sitting in `enclosure`, the innermost enclosure around it at the level of its parent (#158).
+    pub const fn in_enclosure(self, enclosure: &'static Enclosure) -> Self {
+        Self {
+            enclosure: Some(enclosure),
             ..self
         }
     }
@@ -208,17 +256,28 @@ impl Markup {
         }
     }
 
-    /// The markup of the nested `bails:id` `id`, among this markup's direct children.
+    /// The markup of the nested `bails:id` `id`, among this markup's direct children, those inside its enclosures too.
     pub fn find(&self, id: &str) -> Option<&'static Markup> {
         self.children().find(|child| child.id == id)
     }
 
-    /// The markup of the nested `bails:id`s, in the order of the template.
+    /// The markup of the nested `bails:id`s, in the order of the template, those inside its enclosures too (#158).
     pub fn children(&self) -> impl Iterator<Item = &'static Markup> + use<> {
-        self.body.iter().filter_map(|node| match node {
+        // A body with enclosures lists them all; else they are the body's.
+        let (listed, body) = match self.children {
+            Some(children) => (children, &[][..]),
+            None => (&[][..], self.body),
+        };
+        listed.iter().copied().chain(body.iter().filter_map(|node| match node {
             Node::Child(child) => Some(*child),
-            Node::Text(_) | Node::Message(_) | Node::Nonce => None,
-        })
+            Node::Text(_) | Node::Message(_) | Node::Nonce | Node::Enclosure(_) => None,
+        }))
+    }
+
+    /// The innermost enclosure the markup sits in (#158), at the level of its parent: the component renders only while
+    /// that enclosure, and those around it, show.
+    pub fn enclosure(&self) -> Option<&'static Enclosure> {
+        self.enclosure
     }
 
     /// Whether the element has a body that components can write into: not a void element.
@@ -291,6 +350,70 @@ pub(crate) fn file_of(location: &'static str) -> &'static str {
         }
     }
     rest
+}
+
+impl Enclosure {
+    /// The enclosure written at `location`, `contact.html:4:5`, which shows with the component at `child`, a path from
+    /// the level it is at, and holds `body`; it writes no element.
+    pub const fn new(child: &'static [&'static str], body: &'static [Node], location: &'static str) -> Self {
+        Self {
+            child,
+            element: None,
+            body,
+            location,
+            outer: None,
+        }
+    }
+
+    /// The enclosure, writing `element`, the one that holds `bails:enclosure`.
+    pub const fn with_element(self, element: Element) -> Self {
+        Self {
+            element: Some(element),
+            ..self
+        }
+    }
+
+    /// The enclosure, sitting in `outer`.
+    pub const fn within(self, outer: &'static Enclosure) -> Self {
+        Self {
+            outer: Some(outer),
+            ..self
+        }
+    }
+
+    /// The path of its child, from the level it is at: `["phone"]`, or `["address", "phone"]`.
+    pub fn child(&self) -> &'static [&'static str] {
+        self.child
+    }
+
+    /// The element it writes, which holds `bails:enclosure`; `None` for a `<bails:enclosure>`.
+    pub fn element(&self) -> Option<&Element> {
+        self.element.as_ref()
+    }
+
+    /// What it holds.
+    pub fn body(&self) -> &'static [Node] {
+        self.body
+    }
+
+    /// Where it starts in its template, `contact.html:4:5`.
+    pub fn location(&self) -> &'static str {
+        self.location
+    }
+
+    /// The enclosure it sits in, at the same level.
+    pub fn outer(&self) -> Option<&'static Enclosure> {
+        self.outer
+    }
+
+    /// The markup of the id `id` it holds, at its level, inside the enclosures it holds too.
+    pub(crate) fn find(&self, id: &str) -> Option<&'static Markup> {
+        self.body.iter().find_map(|node| match node {
+            Node::Child(child) if child.id == id => Some(*child),
+            Node::Enclosure(inner) => inner.find(id),
+            _ => None,
+        })
+    }
 }
 
 impl Element {
