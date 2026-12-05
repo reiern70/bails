@@ -283,9 +283,12 @@ export class Client {
 	}
 
 	#handle(event: Event): void {
+		if (event.type === 'keydown') {
+			this.#enter(event as KeyboardEvent);
+		}
 		const target = event.target;
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event.type;
-		const source = isElement(target) ? target.closest(`[${attribute}]`) : null;
+		const source = isElement(target) ? sourceOf(event, target, attribute) : null;
 		const url = source?.getAttribute(attribute);
 		if (!source || !url || event.defaultPrevented) {
 			return;
@@ -297,6 +300,44 @@ export class Client {
 			return;
 		}
 		this.#enqueue(this.#request(event, source, url));
+	}
+
+	/**
+	 * Enter in a text field of a form inside a form, which renders as a `<div>` (#142): the browser would submit the
+	 * outer `<form>` with its first button, which may be the outer form's, so the client submits the inner form, with
+	 * its first button, as a browser does a form of its own, or without one when it has none.
+	 */
+	#enter(event: KeyboardEvent): void {
+		const target = event.target;
+		if (
+			event.key !== 'Enter' ||
+			event.defaultPrevented ||
+			event.isComposing ||
+			!isElement(target) ||
+			target.localName !== 'input' ||
+			!isTyped(target)
+		) {
+			return;
+		}
+		const form = (target as HTMLInputElement).form;
+		const attribute = EVENT_ATTRIBUTE_PREFIX + 'submit';
+		const inner = target.closest(`[${attribute}]`);
+		const url = inner?.getAttribute(attribute);
+		if (!form || !inner || !url || inner === form || !form.contains(inner)) {
+			return;
+		}
+		event.preventDefault();
+		const button = Array.from(form.elements).find(
+			(control) =>
+				isSubmitButton(control) &&
+				!(control as HTMLButtonElement).disabled &&
+				control.closest(`[${attribute}]`) === inner,
+		);
+		if (button) {
+			form.requestSubmit(button as HTMLButtonElement);
+		} else if (!this.#leaving) {
+			this.#enqueue({ url, source: inner, event: 'submit', form, control: null, fields: formFields(form, null) });
+		}
 	}
 
 	#request(event: Event, source: Element, url: string): Request {
@@ -320,7 +361,7 @@ export class Client {
 	#enqueue(request: Request): void {
 		if (request.event === 'submit' && request.form) {
 			const same = (other: Request | Pushed | null): boolean =>
-				isRequest(other) && other.event === 'submit' && other.form === request.form;
+				isRequest(other) && other.event === 'submit' && other.form === request.form && other.source === request.source;
 			if (same(this.#current) || this.#queue.some(same)) {
 				return;
 			}
@@ -841,6 +882,28 @@ function isElement(target: EventTarget | null): target is Element {
 
 function isForm(target: EventTarget | null): target is HTMLFormElement {
 	return isElement(target) && target.localName === 'form';
+}
+
+/**
+ * The element with the event's attribute that `target` sends `event` to: the closest one around it. A submit goes to
+ * the one around the button that submitted the form, which may be a form inside it, rendered as a `<div>` (#142).
+ */
+function sourceOf(event: Event, target: Element, attribute: string): Element | null {
+	const submitter = event.type === 'submit' ? (event as SubmitEvent).submitter : null;
+	const inner = submitter?.closest(`[${attribute}]`);
+	if (inner && target.contains(inner)) {
+		return inner;
+	}
+	return target.closest(`[${attribute}]`);
+}
+
+/** Whether the element submits its form. */
+function isSubmitButton(element: Element): boolean {
+	const tag = element.localName;
+	if (tag === 'button') {
+		return (element as HTMLButtonElement).type === 'submit';
+	}
+	return tag === 'input' && ['submit', 'image'].includes((element as HTMLInputElement).type);
 }
 
 function isLinkOrButton(element: Element): boolean {

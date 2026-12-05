@@ -6,8 +6,8 @@
 
 use bails::form::ValidationError;
 use bails::{
-    App, CheckBox, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, TextArea, TextField,
-    Texts, lens, template,
+    App, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result, TextArea,
+    TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bails_widgets::wizard::WizardState;
@@ -396,4 +396,94 @@ async fn the_wizard_works_without_the_client() {
 
     tester.assert_status(StatusCode::OK);
     assert_eq!(step(&tester), "delivery");
+}
+
+#[template("templates/order_in_form.html")]
+struct OrderInFormView;
+
+struct OrderInFormPage;
+
+impl Page for OrderInFormPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order::default())
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(OrderInFormView {
+            page: Form::new(order_in_form_view::Page {
+                code: TextField::new(lens!(Order => city)),
+                wizard: Wizard::new(lens!(Order => wizard)).with_children(order_in_form_view::page::Wizard {
+                    customer: Container::new(order_in_form_view::page::wizard::Customer {
+                        name: TextField::new(lens!(Order => name)).required(),
+                    }),
+                    delivery: Container::new(order_in_form_view::page::wizard::Delivery {
+                        street: TextField::new(lens!(Order => street)).required(),
+                    }),
+                }),
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_wizard_in_a_form_names_its_fields_and_buttons_from_the_outer_form() {
+    let shows = |tester: &Tester, key: &str| tester.element(&format!("page:wizard:form:body:{key}")).is_some();
+    for javascript in [true, false] {
+        let app = App::builder()
+            .mount::<OrderInFormPage>("/order")
+            .widgets()
+            .texts(
+                Texts::builder()
+                    .add("en", TEXTS)
+                    .widget_texts(&["en"])
+                    .build()
+                    .expect("the texts read"),
+            )
+            .mode(Mode::Development)
+            .build();
+        let mut tester = Tester::new(app);
+        tester.start::<OrderInFormPage>(()).await;
+        tester.set_javascript(javascript);
+
+        // The wizard's form is inside the page's (#142): its hidden default button too is named from the outer form,
+        // and posts it to the wizard's form.
+        assert_eq!(
+            tester
+                .element("page:wizard:form")
+                .map(|form| form.name().to_owned())
+                .as_deref(),
+            Some("div"),
+            "{}",
+            tester.html()
+        );
+        tester
+            .assert_attribute(
+                "page:wizard:form:body:customer:name",
+                "name",
+                "wizard:form:body:customer:name",
+            )
+            .assert_contains("aria-hidden=\"true\" name=\"wizard:form:next\" formaction=\"");
+
+        tester
+            .form("page:wizard:form")
+            .fill("body:customer:name", "Ana")
+            .submit_with("next")
+            .await;
+        assert!(shows(&tester, "delivery"), "{}", tester.html());
+
+        // Previous keeps what the step holds, and the step shows it again.
+        tester
+            .form("page:wizard:form")
+            .fill("body:delivery:street", "1 Sea Road")
+            .submit_with("previous")
+            .await;
+        assert!(shows(&tester, "customer"));
+        tester.assert_value("page:wizard:form:body:customer:name", "Ana");
+        tester.form("page:wizard:form").submit_with("next").await;
+        assert!(shows(&tester, "delivery"));
+        tester.assert_value("page:wizard:form:body:delivery:street", "1 Sea Road");
+    }
 }

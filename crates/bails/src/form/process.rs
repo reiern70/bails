@@ -10,7 +10,8 @@ use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventC
 struct Part {
     /// Its path from the form, segment by segment.
     segments: Vec<String>,
-    /// The name of its form control: its path from the form, `address:street`.
+    /// The name of its form control: its path from the form, `address:street`, or from the outermost form around a
+    /// form inside another, `inner:address:street` (#142).
     name: String,
     /// The templates it sits in, for its texts.
     scope: Scope,
@@ -44,7 +45,15 @@ pub(crate) async fn submit<S: Send + Sync>(
     let base = cx.path().clone();
     let form_scope = cx.scope().clone();
     let mut parts = Vec::new();
-    collect(form, markup, state, &mut Vec::new(), &form_scope, &mut parts)?;
+    // Its fields are named after their paths from it, or from the outermost form around it (#142); the buttons'
+    // handlers find their names so.
+    let outermost = cx.in_form(base.depth());
+    let mut at: Vec<String> = base.segments().skip(outermost).map(str::to_owned).collect();
+    let prefix = at.len();
+    collect(form, markup, state, &mut at, &form_scope, &mut parts)?;
+    for part in &mut parts {
+        part.segments.drain(..prefix);
+    }
     let sent = event.form();
     let button = parts
         .iter()

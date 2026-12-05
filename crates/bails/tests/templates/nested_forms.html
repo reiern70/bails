@@ -3,10 +3,13 @@
 <head><title>Nested forms</title></head>
 <body>
 <p bails:id="saved"></p>
+<div bails:id="feedback"></div>
 <form bails:id="outer">
   <input type="text" bails:id="name">
   <button bails:id="save">Save</button>
-  <form bails:id="inner"><input type="text" bails:id="note"></form>
+  <form bails:id="inner" class="inner" action="/elsewhere" method="get" enctype="text/plain"><input type="text" bails:id="name"><button bails:id="add">Add</button></form>
+  <form bails:id="plain"><input type="text" bails:id="text"></form>
+  <input type="text" bails:id="after">
 </form>
 <form bails:id="off"><input type="text" bails:id="text"></form>
 </body>

@@ -364,8 +364,11 @@ pub struct RenderContext<'r> {
     /// the updated component's own.
     first: Option<(usize, String)>,
     feedback: &'r Feedback,
-    /// The depth of the form being rendered, whose fields are named after their paths from it (#9).
+    /// The depth of the outermost form around the component being rendered, whose fields, and those of the forms
+    /// inside it, are named after their paths from it (#9), as in Wicket: the browser posts them together (#142).
     form: Option<usize>,
+    /// The depth of the innermost form around the component being rendered, when it is inside another one (#142).
+    inner_form: Option<usize>,
     /// The forms being rendered, the outermost first, which take `multipart/form-data` when a control in them takes
     /// files (#124).
     forms: Vec<FormTag>,
@@ -380,10 +383,24 @@ pub struct RenderContext<'r> {
 /// A form being rendered (#124).
 struct FormTag {
     /// Where its start tag ends in the HTML written, before its `>`; `None` when it has an `enctype` of its own, which
-    /// it keeps, or wrote no tag.
+    /// it keeps, is inside another form, or wrote no tag.
     end: Option<usize>,
     /// Whether a control in it takes files.
     files: bool,
+}
+
+/// The forms around a form being rendered, which it puts back as it closes (#142).
+#[derive(Clone, Copy)]
+pub(crate) struct FormsAround {
+    outermost: Option<usize>,
+    innermost: Option<usize>,
+}
+
+impl FormsAround {
+    /// Whether the form is inside another one, which the browser posts: it renders as a `<div>` (#142).
+    pub(crate) fn is_some(self) -> bool {
+        self.outermost.is_some()
+    }
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -424,6 +441,7 @@ impl<'r> RenderContext<'r> {
             first: None,
             feedback: Feedback::none(),
             form: None,
+            inner_form: None,
             forms: Vec::new(),
             head: Head::new(),
             shown: Vec::new(),
@@ -454,10 +472,12 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The component renders within the form at `depth`, whose fields are named after their paths from it (#9): for
-    /// an Ajax update (#10) of a component inside a form, which renders without the form.
-    pub(crate) fn in_form(mut self, depth: Option<usize>) -> Self {
-        self.form = depth;
+    /// The component renders within the forms at the depths `outermost`, whose fields are named after their paths
+    /// from it (#9), and `innermost`, the same one or a form inside it (#142): for an Ajax update (#10) of a
+    /// component inside a form, which renders without the forms.
+    pub(crate) fn in_form(mut self, outermost: Option<usize>, innermost: Option<usize>) -> Self {
+        self.form = outermost;
+        self.inner_form = innermost;
         self
     }
 
@@ -536,30 +556,52 @@ impl<'r> RenderContext<'r> {
     }
 
     /// The name the component being rendered gives its form control, which the browser sends its value under: its
-    /// path from the form it sits in, `name` of `form:name` and `address:street` of `form:address:street`; its whole
-    /// path outside a form (#9).
+    /// path from the form it sits in, `name` of `form:name` and `address:street` of `form:address:street`, from the
+    /// outermost one in a form inside another, `inner:note` of `form:inner:note`, as the browser posts them together
+    /// (#142); its whole path outside a form (#9).
     pub fn field_name(&self) -> String {
         let segments: Vec<&str> = self.path.segments().skip(self.form.unwrap_or(0)).collect();
         segments.join(":")
     }
 
     /// Opens the element of the component being rendered, a form, whose fields are named after their paths from it
-    /// (#9); gives back the form around it, for [`close_form`](Self::close_form).
-    pub(crate) fn open_form(&mut self, markup: &Markup) -> Option<usize> {
-        let tag = self.write_open_tag(markup);
+    /// (#9), or from the outermost form around it; gives back the forms around it, for
+    /// [`close_form`](Self::close_form).
+    ///
+    /// Inside another form it opens a `<div>`, without `action`, `method` or `enctype`, as Wicket does (#142): HTML
+    /// has no form inside a form, so a browser would drop its start tag and end the outer form at its end tag.
+    pub(crate) fn open_form(&mut self, markup: &Markup) -> FormsAround {
+        let around = FormsAround {
+            outermost: self.form,
+            innermost: self.inner_form,
+        };
+        let tag = if around.is_some() {
+            for name in ["action", "method", "enctype"] {
+                self.remove_attribute(name);
+            }
+            self.write_open_tag_as(markup, Some("div"));
+            None
+        } else {
+            self.write_open_tag(markup)
+        };
         self.forms.push(FormTag {
             end: tag.filter(|tag| !tag.enctype).map(|tag| tag.end),
             files: false,
         });
-        self.form.replace(self.path.depth())
+        let depth = self.path.depth();
+        self.form.get_or_insert(depth);
+        self.inner_form = Some(depth);
+        around
     }
 
-    /// Closes the element of the form being rendered, whose fields are named after their paths from `outer` again.
-    /// When a control in it takes files, its start tag gets `enctype="multipart/form-data"`, unless it has an
-    /// `enctype` of its own (#124): a browser without JavaScript sends the files then, and not only their names.
-    pub(crate) fn close_form(&mut self, markup: &Markup, outer: Option<usize>) {
-        self.close_tag(markup);
-        self.form = outer;
+    /// Closes the element of the form being rendered, whose fields are named after their paths from the forms
+    /// `around` it again. When a control in it takes files, its start tag gets `enctype="multipart/form-data"`, unless
+    /// it has an `enctype` of its own or is inside another form, whose tag gets it (#124): a browser without
+    /// JavaScript sends the files then, and not only their names.
+    pub(crate) fn close_form(&mut self, markup: &Markup, around: FormsAround) {
+        self.close_tag_as(markup, around.is_some().then_some("div"));
+        self.form = around.outermost;
+        self.inner_form = around.innermost;
         if let Some(FormTag {
             end: Some(end),
             files: true,
@@ -567,6 +609,19 @@ impl<'r> RenderContext<'r> {
         {
             self.out.insert_raw(end, " enctype=\"multipart/form-data\"");
         }
+    }
+
+    /// The URL a submit button of the form being rendered posts the page's `<form>` to, its `formaction`, when that
+    /// form is inside another one (#142): its own `submit`, as the browser posts the outer `<form>` without the
+    /// JavaScript client; `None` in a form of its own. [`render_child`](Self::render_child) sets it on the element of
+    /// a button component; a component that writes a submit button itself writes it.
+    pub fn inner_form_action(&self) -> Option<String> {
+        let (outermost, innermost) = (self.form?, self.inner_form?);
+        if innermost == outermost {
+            return None;
+        }
+        let form = self.path.ancestors().find(|path| path.depth() == innermost)?;
+        Some(self.urls.event_url(&form, "submit"))
     }
 
     /// The component being rendered writes a control that takes files: an `<input type="file">` it writes itself,
@@ -757,6 +812,11 @@ impl<'r> RenderContext<'r> {
         let result = if component.is_visible(state) {
             let enabled = self.enabled;
             self.enabled = enabled && component.is_enabled(state);
+            if let Some(FormPart::Button(_)) = component.form_part()
+                && let Some(action) = self.inner_form_action()
+            {
+                self.set_attribute("formaction", &action);
+            }
             let result = component
                 .head(state, &mut self.head)
                 .and_then(|()| component.render(markup, state, self));
@@ -924,6 +984,11 @@ impl<'r> RenderContext<'r> {
 
     /// [`open_tag`](Self::open_tag); gives where the start tag ends, when it wrote one.
     fn write_open_tag(&mut self, markup: &Markup) -> Option<OpenTag> {
+        self.write_open_tag_as(markup, None)
+    }
+
+    /// [`write_open_tag`](Self::write_open_tag), the element named `name` in place of its own, when given.
+    fn write_open_tag_as(&mut self, markup: &Markup, name: Option<&str>) -> Option<OpenTag> {
         let mut changes = std::mem::take(&mut self.changes);
         changes.sort_by_key(|change| change.behavior);
         let element = markup.element().filter(|_| markup.has_tag())?;
@@ -989,7 +1054,7 @@ impl<'r> RenderContext<'r> {
         let enctype = value("enctype").is_some();
 
         self.out.push_raw("<");
-        self.out.push_raw(element.name());
+        self.out.push_raw(name.unwrap_or(element.name()));
         for (name, value) in &attributes {
             self.out.push_raw(" ");
             self.out.push_raw(name);
@@ -1007,11 +1072,16 @@ impl<'r> RenderContext<'r> {
     /// Writes the end tag of `markup`'s element; nothing for void elements, the root of a template or a
     /// `<bails:container>`.
     pub fn close_tag(&mut self, markup: &Markup) {
+        self.close_tag_as(markup, None);
+    }
+
+    /// [`close_tag`](Self::close_tag), the element named `name` in place of its own, when given.
+    fn close_tag_as(&mut self, markup: &Markup, name: Option<&str>) {
         if let Some(element) = markup.element().filter(|_| markup.has_tag())
             && element.kind() != ElementKind::Void
         {
             self.out.push_raw("</");
-            self.out.push_raw(element.name());
+            self.out.push_raw(name.unwrap_or(element.name()));
             self.out.push_raw(">");
         }
     }

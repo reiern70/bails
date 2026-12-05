@@ -15,8 +15,14 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
   [Pages without the client](#pages-without-the-client)); the client keeps them at the page's version.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
   Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `keydown`, `keyup`, `focusin` and
-  `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute. It
-  prevents the browser's default action for `click` on links and buttons and for `submit` on forms.
+  `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute; for
+  a `submit`, from the button that submitted the form, when the form holds it. It prevents the browser's default
+  action for `click` on links and buttons and for `submit` on forms.
+- A form inside another form is a `<div>` with `data-bails-on-submit` in the outer `<form>` (#142), as HTML has no form
+  inside a form. A submit with one of its buttons goes to it, with the fields of the whole `<form>`, which are named
+  after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
+  client prevents the browser's submit of the outer `<form>`, which would go with that form's first button, and
+  submits the inner form with its first button, or without one when it has none.
 - An event the browser does not have, such as a data table's row action (#62), is fired by a script with
   `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
@@ -422,6 +428,12 @@ server renders for the version.
 
 A form whose control takes files has `enctype="multipart/form-data"` (#124), so the browser sends the files; the
 server reads such a body as it reads the client's.
+
+A form inside another (#142) is a `<div>` without `action`, `method`, `enctype` or tokens, which the outer `<form>`
+has, a file of the inner form making it multipart. Its buttons have `formaction` set to its `submit` URL, so the
+browser posts the whole outer `<form>` to it, and the server processes the inner form alone. Enter in a field is the
+browser's: it submits the outer `<form>` with its first button, so the form that button belongs to processes it, or
+the outer form when the `<form>` has no button.
 
 ### Links
 
