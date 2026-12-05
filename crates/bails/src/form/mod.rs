@@ -1,6 +1,6 @@
 //! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
-//! [`CheckBox`], [`DropDownChoice`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of
-//! their input, and the [`FeedbackPanel`] that shows the messages.
+//! [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`], [`FileField`], [`FilesField`]), its
+//! [`Button`]s, the conversion and validation of their input, and the [`FeedbackPanel`] that shows the messages.
 //!
 //! ```
 //! use bails::form::{Length, Range};
@@ -164,6 +164,13 @@
 //! behavior's handler runs, as Wicket's `AjaxFormComponentUpdatingBehavior` (#64). When the field refuses it, the
 //! field gets its error message and keeps the input, and the handler of
 //! [`on_update_error`](crate::ComponentExt::on_update_error) runs instead.
+//! [`ComponentExt::on_change`](crate::ComponentExt::on_change) does so at each change of its value, as Wicket's
+//! `OnChangeAjaxBehavior`, once the user stopped typing into a control one types into (#186). An Ajax behavior of a
+//! [`RadioChoice`] or a [`CheckBoxMultipleChoice`] takes every box of the group that is checked (#211).
+//!
+//! A [validating](Form::validating) form checks all its input as the user types, as Wicket's
+//! `AjaxFormValidatingBehavior`, and takes none of it: each field it refuses gets its message, every field keeps what
+//! was typed, and the form's handler adds what shows them (#186).
 //!
 //! # Forms inside forms
 //!
@@ -231,6 +238,7 @@
 //! fields' messages are written in German, Spanish and French too, which an application adds to its texts with
 //! [`FileTextsExt::file_texts`].
 
+mod choices;
 mod convert;
 mod feedback;
 mod fields;
@@ -241,13 +249,14 @@ mod process;
 mod uploaded;
 mod validate;
 
-use crate::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD, TYPING_DEBOUNCE, VALIDATE_EVENT};
 use crate::component::{child_of, for_each_child_of, no_such_event};
 use crate::{
     BoxFuture, Child, Children, Component, Event, EventContext, Markup, PageContext, RenderContext, Result,
     WithChildren,
 };
 
+pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, RadioChoice};
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
@@ -260,7 +269,7 @@ pub use validate::Pattern;
 pub use validate::{Length, Range, ValidationError, Validator};
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
-pub(crate) use process::{submit, update_field};
+pub(crate) use process::{submit, update_field, validate};
 pub(crate) use uploaded::{
     FileLimits, Spool, Stop, TempStore, UploadedFiles, human_size as uploaded_human_size, keys as file_keys,
 };
@@ -298,6 +307,19 @@ pub trait FormHandler<S>: Send + Sync {
     fn independent(&self) -> bool {
         false
     }
+
+    /// Whether the form checks its input as the user types, without taking it (#186): its event
+    /// [`VALIDATE_EVENT`] is then processed; see [`Form::validating`]. `false` by
+    /// default.
+    fn validates_as_typed(&self) -> bool {
+        false
+    }
+
+    /// Runs once the form checked its input as the user typed, without taking it, the messages of what it refused
+    /// added (#186); see [`Form::validating`]. What it changes in the state is dropped. Nothing by default.
+    fn validated(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        let _ = (state, cx);
+    }
 }
 
 /// A field: a component whose form control the browser sends, which the form reads on a submit.
@@ -316,6 +338,12 @@ pub trait Field<S>: Send + Sync {
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>>;
+
+    /// Whether the field takes files, which only a submit sends: a form that [validates](Form::validating) as the
+    /// user types leaves it out (#186). `false` by default.
+    fn takes_files(&self) -> bool {
+        false
+    }
 }
 
 /// A button that submits a form, with a handler of its own.
@@ -350,6 +378,7 @@ pub struct Form<S, C = ()> {
     children: C,
     on_submit: Option<Handler<S>>,
     on_error: Option<Handler<S>>,
+    validating: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
     independent: bool,
 }
@@ -361,6 +390,7 @@ impl<S, C> Form<S, C> {
             children,
             on_submit: None,
             on_error: None,
+            validating: None,
             validators: Vec::new(),
             independent: false,
         }
@@ -413,6 +443,39 @@ impl<S, C> Form<S, C> {
         self
     }
 
+    /// Checks the input as the user types, as Wicket's `AjaxFormValidatingBehavior` (#186): the `input` of each of
+    /// its fields goes by Ajax once the user stopped typing for [`TYPING_DEBOUNCE`], with
+    /// every field of the form, and the form converts and checks them as on a submit, its fields', those of the forms
+    /// inside it and its own [validators](Self::validator), but takes nothing: it writes nothing into the state, and
+    /// runs no button's or form's handler. Each field it refused gets its error message, and every field keeps the input
+    /// it was sent, which it shows again; then `handler` runs, which adds the components that show them, as the form's
+    /// feedback panel, or the form itself, whose fields keep the focus and what the user typed since. What it changes
+    /// in the state is dropped. The answer updates the page; it is not loaded again, whatever the handler adds.
+    ///
+    /// ```
+    /// # use bails::{Form, ComponentExt};
+    /// # struct Signup { name: String }
+    /// # fn signup<C>(children: C) -> Form<Signup, C> {
+    /// Form::new(children).validating(|_: &mut Signup, cx| {
+    ///     cx.add("signup");
+    ///     cx.add("feedback");
+    /// })
+    /// # }
+    /// ```
+    ///
+    /// The form's element gets `data-bails-on-input` with the URL of its event
+    /// [`VALIDATE_EVENT`], and its calls the attributes of a debounce and of
+    /// [form fields](crate::ajax::AjaxAttributes::form_fields), which its own
+    /// [`ajax_attributes`](crate::ComponentExt::ajax_attributes) for `input` replace. A field with an `input` behavior
+    /// of its own ([`on_update`](crate::ComponentExt::on_update)) sends its own event instead. File fields are left
+    /// out: their files go with a submit. Every check is made at each call, so a field the user has not reached yet
+    /// may be refused as missing; a handler that adds only the fields it wants shown leaves the others as they were.
+    /// Without JavaScript nothing is sent: the form checks its input when it is submitted.
+    pub fn validating(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        self.validating = Some(Box::new(handler));
+        self
+    }
+
     /// Checks the state with every field's input written into it, once every field passed its own checks: for rules
     /// across several fields. Its error is about the form, or about the field its [`at`](ValidationError::at) names.
     ///
@@ -448,6 +511,11 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
             cx.set_attribute("action", &url);
             cx.set_attribute("method", "post");
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
+            if self.validating.is_some() {
+                let url = cx.event_url(VALIDATE_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}input"), &url);
+                cx.default_ajax_attributes("input", AjaxAttributes::new().debounce(TYPING_DEBOUNCE).form_fields());
+            }
         }
         let around = cx.open_form(markup);
         if enabled && !around.is_some() {
@@ -513,6 +581,16 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 
     fn independent(&self) -> bool {
         self.independent
+    }
+
+    fn validates_as_typed(&self) -> bool {
+        self.validating.is_some()
+    }
+
+    fn validated(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.validating {
+            handler(state, cx);
+        }
     }
 }
 

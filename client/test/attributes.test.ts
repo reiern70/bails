@@ -501,6 +501,86 @@ describe('the parameters of a call', () => {
 	});
 });
 
+describe('the fields a call sends', () => {
+	test("with f, those of the element's form, but its files and the page's tokens, once the user stopped typing", async () => {
+		page(
+			`<form id="signup" data-bails-on-input="/p?e=signup.validate" ${ajax({ input: { f: true, tr: { d: 300, p: true } } })}>` +
+				'<input type="hidden" name="bails-state" value="old"><input type="hidden" name="bails-token" value="old">' +
+				'<input id="name" name="name" value="Ana"><input name="age" value="7"><input type="file" name="photo">' +
+				'<input type="checkbox" name="terms" value="on" checked><input type="checkbox" name="news" value="on"></form>'
+		);
+		const forms: Array<string | undefined> = [];
+		client.topics.subscribe(Topic.AJAX_CALL_INIT, (_event, attrs) => forms.push((attrs as Attributes).f));
+
+		type('#name', 'An');
+		type('#name', 'Ann');
+		await vi.advanceTimersByTimeAsync(299);
+		expect(server.requests).toHaveLength(0);
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(server.urls).toEqual(['/p?e=signup.validate']);
+		expect(server.fields(0)).toEqual([
+			['name', 'Ann'],
+			['age', '7'],
+			['terms', 'on']
+		]);
+		// Its listeners get the id of the form, as a submit's.
+		expect(forms).toEqual(['signup']);
+		await server.answer();
+	});
+
+	test("with f, a form inside another, a <div>, sends the fields of the <form> around it, as its submit", async () => {
+		page(
+			'<form id="person"><input name="name" value="Ana">' +
+				`<div id="address" data-bails-on-input="/p?e=person.address.validate" ${ajax({ input: { f: true } })}>` +
+				'<input id="street" name="address:street" value=""></div></form>'
+		);
+
+		type('#street', 'Calle 50');
+
+		expect(server.fields(0)).toEqual([
+			['name', 'Ana'],
+			['address:street', 'Calle 50']
+		]);
+		await server.answer();
+	});
+
+	test('a check box of a group sends every box of its name that is checked, and a radio button its group’s', async () => {
+		page(
+			'<form id="order"><div id="toppings" data-bails-on-input="/p?e=toppings.input">' +
+				'<input type="checkbox" id="cheese" name="toppings" value="Cheese" checked>' +
+				'<input type="checkbox" id="olives" name="toppings" value="Olives">' +
+				'<input type="checkbox" id="basil" name="toppings" value="Basil" checked>' +
+				'<input type="checkbox" id="pepper" name="toppings" value="Pepper" checked disabled></div>' +
+				'<input type="checkbox" name="gift" value="on" checked>' +
+				'<div id="size" data-bails-on-input="/p?e=size.input">' +
+				'<input type="radio" id="s" name="size" value="S"><input type="radio" id="m" name="size" value="M" checked></div></form>'
+		);
+		const toggle = async (id: string): Promise<void> => {
+			const box = document.getElementById(id) as HTMLInputElement;
+			box.checked = !box.checked;
+			box.dispatchEvent(new Event('input', { bubbles: true }));
+			await server.answer();
+		};
+
+		await toggle('cheese');
+		await toggle('olives');
+		await toggle('olives');
+		await toggle('basil');
+		await toggle('s');
+
+		expect(server.fields(0)).toEqual([['toppings', 'Basil']]);
+		expect(server.fields(1)).toEqual([
+			['toppings', 'Olives'],
+			['toppings', 'Basil']
+		]);
+		expect(server.fields(2)).toEqual([['toppings', 'Basil']]);
+		// None checked sends none, as a submit.
+		expect(server.fields(3)).toEqual([]);
+		expect(server.fields(4)).toEqual([['size', 'S']]);
+	});
+});
+
 describe('an indicator', () => {
 	test('shows in place of the veil from when a call waits until it is done, and the element is busy', async () => {
 		page(

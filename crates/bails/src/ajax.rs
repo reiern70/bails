@@ -73,6 +73,16 @@ pub const TIMER_EVENT: &str = "timer";
 /// written with its event's attribute, `data-bails-on-timer`, while the timer runs.
 pub const TIMER_ATTRIBUTE: &str = "data-bails-timer";
 
+/// The event of a [validating](crate::Form::validating) form (#186): the form's element has `data-bails-on-input` with
+/// this event's URL, so the client sends the `input` of each of its fields there, with the form's fields
+/// ([`AjaxAttributes::form_fields`]), and the form checks them without writing them.
+pub const VALIDATE_EVENT: &str = "validate";
+
+/// How long the client waits for the user to stop typing before it sends the input (#186): the debounce of
+/// [`on_change`](crate::ComponentExt::on_change) on a control one types into and of a
+/// [validating](crate::Form::validating) form's input, which their own [`AjaxAttributes`] replace.
+pub const TYPING_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// The most bytes of a value of a call's parameter (#186): one an element's attributes give
 /// ([`AjaxAttributes::param`]), which panics at a longer one, and one a function of the page's script gives
 /// ([`AjaxAttributes::dynamic_params`]), which the client leaves out when it is longer.

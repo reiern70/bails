@@ -619,6 +619,8 @@ impl Tester {
             .filter_map(Control::of)
             .collect();
         let action = form.value().attr("action").map(str::to_owned);
+        // A validating form's element sends the `input` of its fields to its event `validate` (#186).
+        let validating = element.value().attr("data-bails-on-input").map(str::to_owned);
         let multipart = form
             .value()
             .attr("enctype")
@@ -628,6 +630,7 @@ impl Tester {
             path: path.to_owned(),
             url,
             action,
+            validating,
             multipart,
             controls,
         }
@@ -1563,6 +1566,9 @@ pub struct FormTester<'t> {
     /// The URL a browser without JavaScript posts the form to, its `action` (#131): the `<form>`'s around it, for a form
     /// inside another (#142).
     action: Option<String>,
+    /// The URL the client sends the `input` of its fields to when it [validates](bails::Form::validating) them as the
+    /// user types (#186), the form's `data-bails-on-input`.
+    validating: Option<String>,
     controls: Vec<Control>,
     /// Whether the form's `enctype` is `multipart/form-data`, how a browser without JavaScript sends it (#124).
     multipart: bool,
@@ -1588,7 +1594,7 @@ enum ControlKind {
     /// A text field or a text area.
     Text,
     /// A check box or a radio button, which sends `value` when it is checked.
-    Check { value: String },
+    Check { value: String, radio: bool },
     /// A drop-down choice, with its options' values, and whether several of them can be chosen.
     Select { options: Vec<String>, multiple: bool },
     /// A file input, with the files attached to it, and whether it holds several.
@@ -1640,10 +1646,11 @@ impl Control {
         let name = attr("name")?.to_owned();
         let (kind, values) = match element.value().name() {
             "input" => match attr("type").unwrap_or("text").to_ascii_lowercase().as_str() {
-                "checkbox" | "radio" => {
+                kind @ ("checkbox" | "radio") => {
                     let value = attr("value").unwrap_or("on").to_owned();
                     let values = attr("checked").map(|_| value.clone()).into_iter().collect();
-                    (ControlKind::Check { value }, values)
+                    let radio = kind == "radio";
+                    (ControlKind::Check { value, radio }, values)
                 }
                 "submit" | "image" => (
                     ControlKind::Button {
@@ -1762,19 +1769,24 @@ impl<'t> FormTester<'t> {
     pub fn check(mut self, field: &str, checked: bool) -> Self {
         let control = self.control(field, "check");
         match &control.kind {
-            ControlKind::Check { value } => control.values = checked.then(|| value.clone()).into_iter().collect(),
+            ControlKind::Check { value, .. } => control.values = checked.then(|| value.clone()).into_iter().collect(),
             _ => self.fail(format_args!("cannot check `{field}`: it is no check box")),
         }
         self
     }
 
-    /// Chooses the option of value `value` in the drop-down choice at `field`, a path from the form.
+    /// Chooses the option of value `value` in the drop-down choice at `field`, a path from the form; or the radio
+    /// button, or the check box, of that value, and no other, in the group of a [`RadioChoice`](bails::RadioChoice)
+    /// or a [`CheckBoxMultipleChoice`](bails::CheckBoxMultipleChoice) at `field` (#211).
     ///
     /// # Panics
     ///
-    /// When the form has no such field, it is disabled, it is no drop-down choice, or it has no such option.
+    /// When the form has no such field, it is disabled, it is no drop-down choice or group, or it has no such option.
     #[track_caller]
     pub fn select(mut self, field: &str, value: &str) -> Self {
+        if self.choose_in_group(field, &[value], true) {
+            return self;
+        }
         let control = self.control(field, "select");
         match &control.kind {
             ControlKind::Select { options, .. } if options.iter().any(|option| option == value) => {
@@ -1792,13 +1804,19 @@ impl<'t> FormTester<'t> {
     }
 
     /// Chooses the options of values `values` in the drop-down choice of several choices, a `<select multiple>`, at
-    /// `field`, a path from the form, and no others: none when `values` is empty.
+    /// `field`, a path from the form, and no others: none when `values` is empty. In the group of check boxes of a
+    /// [`CheckBoxMultipleChoice`](bails::CheckBoxMultipleChoice) at `field`, checks those of `values` and unchecks the
+    /// others (#211).
     ///
     /// # Panics
     ///
-    /// When the form has no such field, it is disabled, it is no `<select multiple>`, or it lacks one of the options.
+    /// When the form has no such field, it is disabled, it is no `<select multiple>` or group of check boxes, or it
+    /// lacks one of the options.
     #[track_caller]
     pub fn select_many(mut self, field: &str, values: &[&str]) -> Self {
+        if self.choose_in_group(field, values, false) {
+            return self;
+        }
         let control = self.control(field, "select");
         match &control.kind {
             ControlKind::Select {
@@ -2006,6 +2024,103 @@ impl<'t> FormTester<'t> {
         let FormTester { tester, .. } = self;
         async move {
             tester.post_event(url, body).await;
+            tester
+        }
+    }
+
+    /// Checks the boxes of `values`, and unchecks the others, in the group at `field`, from the form: the radio buttons
+    /// or the check boxes a [`RadioChoice`](bails::RadioChoice) or a
+    /// [`CheckBoxMultipleChoice`](bails::CheckBoxMultipleChoice) writes in its element, which are no components (#211).
+    /// `false` when there is no such group; `one` asks for one box, as radio buttons take.
+    #[track_caller]
+    fn choose_in_group(&mut self, field: &str, values: &[&str], one: bool) -> bool {
+        let path = format!("{}:{field}", self.path);
+        let boxes: Vec<usize> = self
+            .controls
+            .iter()
+            .enumerate()
+            .filter(|(_, control)| {
+                control.path.is_none()
+                    && control.within.as_deref() == Some(path.as_str())
+                    && matches!(control.kind, ControlKind::Check { .. })
+            })
+            .map(|(at, _)| at)
+            .collect();
+        if boxes.is_empty() {
+            return false;
+        }
+        let radio = boxes
+            .iter()
+            .any(|&at| matches!(self.controls[at].kind, ControlKind::Check { radio: true, .. }));
+        if radio && !one {
+            self.fail(format_args!(
+                "cannot choose several options in `{field}`: its radio buttons take one"
+            ));
+        }
+        let offered: Vec<String> = boxes
+            .iter()
+            .filter_map(|&at| match &self.controls[at].kind {
+                ControlKind::Check { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+        if let Some(missing) = values.iter().find(|value| !offered.iter().any(|own| own == *value)) {
+            self.fail(format_args!(
+                "cannot choose {missing:?} in `{field}`: its options are {offered:?}"
+            ));
+        }
+        if boxes.iter().any(|&at| self.controls[at].disabled) {
+            self.fail(format_args!("cannot choose in `{field}`: it is disabled"));
+        }
+        for at in boxes {
+            let control = &mut self.controls[at];
+            let ControlKind::Check { value, .. } = &control.kind else {
+                unreachable!("the group holds boxes alone")
+            };
+            control.values = values
+                .iter()
+                .any(|chosen| chosen == value)
+                .then(|| value.clone())
+                .into_iter()
+                .collect();
+        }
+        true
+    }
+
+    /// Sends the form's `input` as the JavaScript client does for a form that [validates](bails::Form::validating) its
+    /// input as the user types (#186): to the form's `data-bails-on-input`, with the page's tokens and every field of
+    /// the form as it is filled now, but its files. The form checks them without taking them; the tester follows the
+    /// answer, as for any other event.
+    ///
+    /// # Panics
+    ///
+    /// When the form does not validate as the user types, or without JavaScript, which sends nothing then.
+    #[track_caller]
+    pub fn validate(self) -> impl Future<Output = &'t mut Tester> {
+        let Some(url) = self.validating.clone() else {
+            self.fail(format_args!(
+                "cannot validate the form `{}`: it does not validate as the user types, so its element has no \
+                 data-bails-on-input",
+                self.path
+            ))
+        };
+        if !self.tester.javascript {
+            self.fail(format_args!(
+                "cannot validate the form `{}` without JavaScript: only the client sends its input",
+                self.path
+            ));
+        }
+        let mut sent = match self.tester.tokens() {
+            Ok(tokens) => tokens,
+            Err(why) => self.fail(format_args!("cannot validate the form `{}`: {why}", self.path)),
+        };
+        sent.extend(self.fields(None).into_iter().filter_map(|entry| match entry {
+            Entry::Text(name, value) => Some((name, value)),
+            Entry::File(..) => None,
+        }));
+        let FormTester { tester, .. } = self;
+        async move {
+            tester.post_event(url, Posted::form(&sent)).await;
             tester
         }
     }

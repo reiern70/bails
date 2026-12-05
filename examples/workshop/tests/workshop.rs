@@ -1,6 +1,6 @@
 //! The workshop, driven by the tester, with the client and without it: the reserve links carry their attributes, a
-//! reservation reads the visitor's time zone typed and refuses one that is none, and a full session's link is
-//! disabled. What the client does with the attributes, the indicator and the page script's parameters, is tested in a
+//! reservation reads the visitor's time zone typed and refuses one that is none, a full session's link is disabled,
+//! the clock ticks, and the sign-up form checks what is typed as it goes and takes it when it is sent. What the client does with the attributes, the indicator and the page script's parameters, is tested in a
 //! real Chromium by `bails-browser-tests`.
 
 use std::time::{Duration, UNIX_EPOCH};
@@ -133,5 +133,72 @@ fn the_clock_tells_the_time_of_day_in_utc() {
     assert_eq!(
         clock(UNIX_EPOCH + Duration::from_secs(86_400 * 3 + 13 * 3600 + 5 * 60 + 9)),
         "13:05:09 UTC"
+    );
+}
+
+#[tokio::test]
+async fn the_sign_up_form_checks_what_is_typed_as_it_goes_and_takes_it_when_it_is_sent() {
+    let mut tester = started().await;
+    tester.assert_attribute(
+        "page:signup",
+        AJAX_ATTRIBUTE,
+        r#"{"input":{"tr":{"d":300,"p":true},"f":true}}"#,
+    );
+
+    tester.form("page:signup").fill("name", "A").validate().await;
+    tester
+        .assert_updated("page:signup")
+        .assert_feedback(
+            "page:signup:feedback",
+            &[
+                "Your name must be between 2 and 40 characters long.",
+                "Your Rust is required.",
+                "What you want to learn is required.",
+            ],
+        )
+        .assert_value("page:signup:name", "A")
+        .assert_attribute("page:signup:level", "aria-invalid", "true");
+
+    tester
+        .form("page:signup")
+        .fill("name", "Ana")
+        .select("level", "Some Rust")
+        .select_many("topics", &["Async", "Ownership"])
+        .validate()
+        .await;
+    tester.assert_feedback("page:signup:feedback", &[]);
+
+    tester
+        .form("page:signup")
+        .fill("name", "Ana")
+        .select("level", "Some Rust")
+        .select_many("topics", &["Async", "Ownership"])
+        .submit_with("send")
+        .await;
+    tester.assert_feedback(
+        "page:signup:feedback",
+        &["Thank you, Ana: see you at the workshop, ready for ownership, async."],
+    );
+}
+
+#[tokio::test]
+async fn the_note_says_how_many_characters_are_left_as_it_is_typed() {
+    let mut tester = started().await;
+    tester.assert_text("page:signup:left", "140 characters left");
+
+    tester
+        .fire_with("page:signup:note", "input", &[("note", "Ownership, please")])
+        .await;
+    tester
+        .assert_updated("page:signup:left")
+        .assert_text("page:signup:left", "123 characters left");
+
+    let long = "x".repeat(141);
+    tester
+        .fire_with("page:signup:note", "input", &[("note", long.as_str())])
+        .await;
+    tester.assert_updated("page:signup:feedback").assert_feedback(
+        "page:signup:feedback",
+        &["The note must be at most 140 characters long."],
     );
 }

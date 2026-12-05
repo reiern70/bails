@@ -115,3 +115,91 @@ h2 {
 	border-left: 4px solid var(--accent);
 	background: var(--card);
 }
+
+/* The sign-up form, which checks what is typed as it goes. */
+.signup {
+	display: grid;
+	gap: 0.8em;
+	margin-top: 2em;
+	padding: 0.4em 1.2em 1.2em;
+	border: 1px solid var(--line);
+	border-radius: 0.6em;
+	background: var(--card);
+}
+
+.signup label {
+	display: grid;
+	gap: 0.3em;
+}
+
+.signup input[type='text'],
+.signup textarea {
+	font: inherit;
+	padding: 0.45em 0.6em;
+	border: 1px solid var(--line);
+	border-radius: 0.4em;
+	color: var(--ink);
+	background: var(--paper);
+}
+
+.signup fieldset {
+	border: 1px solid var(--line);
+	border-radius: 0.4em;
+}
+
+.choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em 1.2em;
+}
+
+.bails-choice {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35em;
+}
+
+.signup .bails-invalid,
+.signup [aria-invalid='true'] {
+	border-color: #c0392b;
+	outline: 1px solid #c0392b;
+}
+
+.feedback {
+	margin: 0;
+	padding-left: 1.2em;
+}
+
+.feedback:empty {
+	display: none;
+}
+
+.bails-feedback-error {
+	color: #c0392b;
+}
+
+@media (prefers-color-scheme: dark) {
+	.bails-feedback-error {
+		color: #ff7b6b;
+	}
+
+	.signup .bails-invalid,
+	.signup [aria-invalid='true'] {
+		border-color: #ff7b6b;
+		outline-color: #ff7b6b;
+	}
+}
+
+.left {
+	margin: 0;
+	font-size: 0.9em;
+	opacity: 0.8;
+}
+
+.signup .button {
+	justify-self: start;
+	border: none;
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}

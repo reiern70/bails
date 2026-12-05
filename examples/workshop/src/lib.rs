@@ -11,8 +11,13 @@
 //! The workshop's clock renders itself again every second, by a timer: each tick is an Ajax call of its own, which
 //! shows no veil, waits while the browser hides the page, and keeps the visitor's session alive while it shows it.
 //!
+//! The sign-up form checks what the visitor types as they go, without taking it: once they stopped typing, the form's
+//! fields go by Ajax and the form shows what it refuses, while the field keeps the focus and what was typed. Its
+//! level is a group of radio buttons and its topics a group of check boxes; the note says how many characters are
+//! left as the visitor types it, by its own Ajax behavior.
+//!
 //! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time; the
-//! clock shows the time the page loaded.
+//! clock shows the time the page loaded; the form checks what was typed when it is sent.
 //!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
@@ -23,9 +28,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
+use bails::form::{FeedbackPanel, Length};
 use bails::{
-    App, AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Link, Markup,
-    Mode, Page, PageContext, RenderContext, Result, WithChildren, template,
+    App, AppBuilder, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container, EventContext,
+    Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, TextArea, TextField,
+    Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +75,16 @@ impl Session {
     }
 }
 
-/// What the page keeps: the seats each session has left, and what the last reservation said.
+/// The most characters of the note for the teacher.
+pub const NOTE_LIMIT: usize = 140;
+
+/// The levels of Rust a visitor may have.
+pub const LEVELS: [&str; 3] = ["New to it", "Some Rust", "Seasoned"];
+
+/// The topics a visitor may want to learn.
+pub const TOPICS: [&str; 4] = ["Ownership", "Async", "Web pages", "Testing"];
+
+/// What the page keeps: the seats each session has left, what the last reservation said, and the sign-up form.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Workshop {
     /// The seats the morning has left.
@@ -77,6 +93,21 @@ pub struct Workshop {
     pub afternoon: u32,
     /// What the last reservation said.
     pub said: Option<String>,
+    /// What the visitor told about themselves.
+    pub signup: Signup,
+}
+
+/// What the sign-up form takes.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Signup {
+    /// The visitor's name.
+    pub name: String,
+    /// Their Rust, one of [`LEVELS`].
+    pub level: String,
+    /// What they want to learn, of [`TOPICS`].
+    pub topics: Vec<String>,
+    /// A note for the teacher.
+    pub note: String,
 }
 
 impl Default for Workshop {
@@ -85,6 +116,7 @@ impl Default for Workshop {
             morning: SEATS,
             afternoon: SEATS,
             said: None,
+            signup: Signup::default(),
         }
     }
 }
@@ -161,9 +193,46 @@ impl Page for WorkshopPage {
                 said: Label::new(|workshop: &Workshop| {
                     workshop.said.clone().unwrap_or_else(|| "No seat reserved yet.".into())
                 }),
+                // The sign-up form checks what the visitor types as they go, and takes it when they send it.
+                signup: Form::new(page_view::page::Signup {
+                    feedback: FeedbackPanel::new(),
+                    name: TextField::new(lens!(Workshop => signup.name))
+                        .required()
+                        .validator(Length::between(2, 40)),
+                    level: RadioChoice::new(lens!(Workshop => signup.level), |_: &Workshop| strings(&LEVELS))
+                        .required(),
+                    topics: CheckBoxMultipleChoice::new(lens!(Workshop => signup.topics), |_: &Workshop| {
+                        strings(&TOPICS)
+                    })
+                    .required(),
+                    note: TextArea::new(lens!(Workshop => signup.note))
+                        .validator(Length::max(NOTE_LIMIT))
+                        .on_change(|_: &mut Workshop, cx| cx.add("page:signup:left"))
+                        .on_update_error(|_: &mut Workshop, cx| {
+                            cx.add("page:signup:feedback");
+                            cx.add("page:signup:note");
+                        }),
+                    left: Label::new(|workshop: &Workshop| {
+                        let left = NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count());
+                        format!("{left} characters left")
+                    }),
+                    send: Button::new(|workshop: &mut Workshop, cx| {
+                        let signup = &workshop.signup;
+                        cx.success(format!(
+                            "Thank you, {}: see you at the workshop, ready for {}.",
+                            signup.name,
+                            signup.topics.join(", ").to_lowercase()
+                        ));
+                    }),
+                })
+                .validating(|_: &mut Workshop, cx| cx.add("page:signup")),
             }),
         })
     }
+}
+
+fn strings(all: &[&str]) -> Vec<String> {
+    all.iter().map(|one| (*one).to_owned()).collect()
 }
 
 /// The time of the workshop's clock at `now`, `hh:mm:ss UTC`.
@@ -249,11 +318,24 @@ pub fn app(mode: Mode) -> App {
     builder(mode).build()
 }
 
+/// The labels of the sign-up form's fields, for its messages, in the page's own bundle.
+const PAGE_TEXTS: &str = "
+page-signup-name-label = Your name
+page-signup-level-label = Your Rust
+page-signup-topics-label = What you want to learn
+page-signup-note-label = The note
+";
+
 /// What [`app`] is built from.
 pub fn builder(mode: Mode) -> AppBuilder {
+    let texts = Texts::builder()
+        .add_template("page", "en", PAGE_TEXTS)
+        .build()
+        .expect("the texts read");
     App::builder()
         .mount::<WorkshopPage>("/")
         .asset(&SCRIPT)
         .asset(&STYLE)
+        .texts(texts)
         .mode(mode)
 }

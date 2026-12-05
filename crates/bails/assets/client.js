@@ -161,7 +161,7 @@ const url=source.getAttribute(attribute);if(!url){return;}
 if(call.pd||type==='submit'||(type==='click'&&isLinkOrButton(child??source))){event.preventDefault();}
 if(call.sp==='stop'){event.stopPropagation();}else if(call.sp==='stop-immediate'){event.stopImmediatePropagation();}
 if(this.#leaving){return;}
-const request=this.#request(event,source,url);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
+const request=this.#request(event,source,url,call.f===true);if(child){request.attrs.ep.push({name:CHILD_FIELD,value:child.id});}
 this.#take(request);if(call.sp!=='bubble'){return;}}}
 #take(request){const throttle=request.attrs.tr;if(!throttle){this.#enqueue(request);return;}
 const key=typeof throttle.id==='string'&&throttle.id!==''?`#${throttle.id}`:`${keyOf(request.source)}.${request.event}`;const held=this.#held.get(key);const release=()=>{const now=this.#held.get(key);this.#held.delete(key);if(now&&!this.#leaving&&!this.#stopped){this.#enqueue(now.request);}};const delay=Math.max(0,Number(throttle.d)||0);if(!held){this.#held.set(key,{request,timer:setTimeout(release,delay)});return;}
@@ -182,7 +182,9 @@ this.#held.clear();}
 #enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
 const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner?.getAttribute(attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
 event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
-#request(event,source,url){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}}
+#request(event,source,url,whole){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
+const changed=event.type==='change'||event.type==='input';const control=changed?([event.target,source].find(isNamedControl)??undefined):undefined;const form=whole?(isForm(source)?source:source.closest('form')):null;if(form){const fields=formFields(form,null).filter(([,value])=>typeof value==='string');return requestOf(url,source,event.type,fields,{form,control,cause:event});}
+if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}
 return requestOf(url,source,event.type,[],{cause:event});}
 #enqueue(request,first=false){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
 for(const name of request.listeners){if(!this.#callListeners.has(name)){console.error(`Bails: no Ajax call listener is registered as "${name}"`);}}
@@ -300,10 +302,10 @@ for(const item of Array.isArray(value)?value:[value]){if(item!==null&&item!==und
 return sent;}
 function isRequest(item){return item!==null&&item!==undefined&&!('push'in item);}
 function topicOf(request){return request.attrs.ep.find((field)=>field?.name===TOPIC_FIELD)?.value;}
-function requestOf(url,source,event,fields,more={}){const{ep=[],...call}=callOf(source,event);const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:[...fields,...ep].map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{}),...call};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
+function requestOf(url,source,event,fields,more={}){const{ep=[],f:whole,...call}=callOf(source,event);const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:[...fields,...ep].map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{}),...call};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
 function callOf(element,event){const json=element.getAttribute(AJAX_ATTRIBUTE);if(!json){return{};}
 let own;try{own=Object(Object(JSON.parse(json))[event]);}catch(error){console.error('Bails: the Ajax attributes of an element are not JSON',error);return{};}
-const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,i}=own;if(typeof ch==='string'){call.ch=ch;}
+const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,f,i}=own;if(typeof ch==='string'){call.ch=ch;}
 if(typeof tr==='object'&&tr!==null&&typeof(tr).d==='number'){const{id,d,p}=tr;call.tr={...(typeof id==='string'?{id}:{}),d,p:p===true};}
 if(pd===true){call.pd=true;}
 if(typeof sp==='string'){call.sp=sp;}
@@ -311,6 +313,7 @@ if(typeof rt==='number'){call.rt=rt;}
 if(typeof sel==='string'){call.sel=sel;}
 if(Array.isArray(ep)){call.ep=ep.filter((pair)=>Array.isArray(pair)&&typeof pair[0]==='string'&&typeof pair[1]==='string');}
 if(Array.isArray(dep)){call.dep=dep.filter((name)=>typeof name==='string');}
+if(f===true){call.f=true;}
 if(typeof i==='string'){call.i=i;}
 return call;}
 function channelOf(ch){if(typeof ch!=='string'||ch===''){return['','queue'];}
@@ -341,8 +344,10 @@ if(typeof value==='string'){fields.push([name,value]);}else if(value.name!==''||
 const button=submitter;if(button?.name&&!button.disabled){fields.push([button.name,button.value]);}
 return fields;}
 function controlFields(control){const name=(control).name;if(control.localName==='select'){return Array.from((control).selectedOptions,(option)=>[name,option.value]);}
-const input=control;if(control.localName==='input'&&(input.type==='checkbox'||input.type==='radio')){return input.checked?[[name,input.value]]:[];}
+const input=control;if(control.localName==='input'&&(input.type==='checkbox'||input.type==='radio')){return groupOf(input).filter((box)=>box.checked).map((box)=>[name,box.value]);}
 return[[name,input.value]];}
+function groupOf(input){if(input.name===''){return[input];}
+const all=input.form?Array.from(input.form.elements):Array.from(input.ownerDocument.querySelectorAll('input'));return all.filter((other)=>other.localName==='input'&&(other).type===input.type&&(other).name===input.name&&!(other).disabled);}
 function headElement(document,kind,url,nonce){let element;if(kind==='script'){const script=document.createElement('script');script.type='module';script.async=false;script.src=url;element=script;}else if(kind==='style'){const link=document.createElement('link');link.rel='stylesheet';link.href=url;element=link;}else{return null;}
 element.setAttribute(HEAD_ATTRIBUTE,url);if(nonce!==''){element.nonce=nonce;}
 return element;}

@@ -194,7 +194,10 @@ export interface Attributes {
 	readonly e: string;
 	/** The id of the element that sends the event; empty when it has none. */
 	readonly c: string;
-	/** The id of the form a submit sends; absent for another event. */
+	/**
+	 * The id of the form whose fields the call sends: a submit's, or that of an element whose attributes say so (#186);
+	 * absent for another call.
+	 */
 	readonly f?: string;
 	/**
 	 * The fields the call sends after the page's tokens, read when the event happened: a form's, a control's, a
@@ -618,7 +621,7 @@ export class Client {
 			if (this.#leaving) {
 				return;
 			}
-			const request = this.#request(event, source, url);
+			const request = this.#request(event, source, url, call.f === true);
 			if (child) {
 				request.attrs.ep.push({ name: CHILD_FIELD, value: child.id });
 			}
@@ -772,18 +775,27 @@ export class Client {
 		}
 	}
 
-	#request(event: Event, source: Element, url: string): Request {
+	/**
+	 * The request of `event` from `source` to `url`, with its fields: a submit's form's, or a changed control's; with
+	 * `whole`, the fields of the form `source` is in, or is, but its files, as a validating form's (#186).
+	 */
+	#request(event: Event, source: Element, url: string, whole: boolean): Request {
 		if (event.type === 'submit') {
 			const form = isForm(event.target) ? event.target : source.closest('form');
 			if (form) {
 				const fields = formFields(form, (event as SubmitEvent).submitter ?? null);
 				return requestOf(url, source, event.type, fields, { form, cause: event });
 			}
-		} else if (event.type === 'change' || event.type === 'input') {
-			const control = [event.target, source].find(isNamedControl) ?? null;
-			if (control) {
-				return requestOf(url, source, event.type, controlFields(control), { control, cause: event });
-			}
+		}
+		const changed = event.type === 'change' || event.type === 'input';
+		const control = changed ? ([event.target, source].find(isNamedControl) ?? undefined) : undefined;
+		const form = whole ? (isForm(source) ? source : source.closest('form')) : null;
+		if (form) {
+			const fields = formFields(form, null).filter(([, value]) => typeof value === 'string');
+			return requestOf(url, source, event.type, fields, { form, control, cause: event });
+		}
+		if (control) {
+			return requestOf(url, source, event.type, controlFields(control), { control, cause: event });
 		}
 		return requestOf(url, source, event.type, [], { cause: event });
 	}
@@ -1641,7 +1653,8 @@ function requestOf(
 	fields: Array<[string, string | File]>,
 	more: { form?: HTMLFormElement; control?: Element; quiet?: boolean; cause?: Event } = {}
 ): Request {
-	const { ep = [], ...call } = callOf(source, event);
+	// The form's id, which the fields of `f` come from, takes the place of the attribute's `true`.
+	const { ep = [], f: whole, ...call } = callOf(source, event);
 	const attrs: Attributes = {
 		u: url,
 		e: event,
@@ -1681,7 +1694,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel, ep, dep, i } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -1709,6 +1722,9 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (Array.isArray(dep)) {
 		call.dep = dep.filter((name): name is string => typeof name === 'string');
+	}
+	if (f === true) {
+		call.f = true;
 	}
 	if (typeof i === 'string') {
 		call.i = i;
@@ -1877,9 +1893,30 @@ function controlFields(control: Element): Array<[string, string]> {
 	}
 	const input = control as HTMLInputElement;
 	if (control.localName === 'input' && (input.type === 'checkbox' || input.type === 'radio')) {
-		return input.checked ? [[name, input.value]] : [];
+		// The boxes of a group share its name: every one that is checked goes, as with a submit (#211).
+		return groupOf(input)
+			.filter((box) => box.checked)
+			.map((box) => [name, box.value]);
 	}
 	return [[name, input.value]];
+}
+
+/**
+ * The enabled check boxes or radio buttons of `input`'s name, in its form, or in its document when it is in none:
+ * those of its group, or itself alone when it has no name.
+ */
+function groupOf(input: HTMLInputElement): HTMLInputElement[] {
+	if (input.name === '') {
+		return [input];
+	}
+	const all = input.form ? Array.from(input.form.elements) : Array.from(input.ownerDocument.querySelectorAll('input'));
+	return all.filter(
+		(other): other is HTMLInputElement =>
+			other.localName === 'input' &&
+			(other as HTMLInputElement).type === input.type &&
+			(other as HTMLInputElement).name === input.name &&
+			!(other as HTMLInputElement).disabled
+	);
 }
 
 /**

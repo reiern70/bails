@@ -1472,6 +1472,13 @@ impl<'r> RenderContext<'r> {
         self.ajax.push((event.into(), attributes));
     }
 
+    /// Sets the attributes of the Ajax calls of `event` of the next element opened that a component gives them by
+    /// default (#186), as a [validating](crate::Form::validating) form's debounce: under those set for it before and
+    /// after, so each that a behavior sets wins.
+    pub fn default_ajax_attributes(&mut self, event: impl Into<Cow<'static, str>>, attributes: AjaxAttributes) {
+        self.ajax.insert(0, (event.into(), attributes));
+    }
+
     /// A change of a behavior, applied after the component's own. Values are escaped here.
     pub(crate) fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind, behavior: bool) {
         self.changes.push(AttributeChange { name, kind, behavior });

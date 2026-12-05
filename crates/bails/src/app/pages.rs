@@ -21,7 +21,9 @@ use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param,
 use super::security::LinkKeys;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
-use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
+use crate::ajax::{
+    AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT, client_url,
+};
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::push::{MARK_META, Topic};
@@ -507,6 +509,10 @@ fn dispatch<'a, S: Send + Sync>(
                 // The form took the input: its Ajax behavior for `submit`, if it has one, answers next (#10).
                 component.on_event(event, state, cx).await
             }),
+            // A validating form checks its input as the user types, and takes nothing (#186).
+            Some(FormPart::Form(form)) if event.name() == VALIDATE_EVENT && form.validates_as_typed() => {
+                Box::pin(crate::form::validate(component, markup, form, event, state, cx))
+            }
             _ => component.on_event(event, state, cx),
         },
         Some((id, rest)) => match component.child(markup, state, id) {

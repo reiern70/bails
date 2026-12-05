@@ -199,11 +199,12 @@ What works:
   application's texts and values, carried by the request's future across threads, and into a spawned task only on
   purpose (`current::scope`).
 - **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
-  `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several buttons, feedback messages by
+  `CheckBox`, `DropDownChoice`, `RadioChoice`, `CheckBoxMultipleChoice`), conversion, validation, form validators, several buttons, feedback messages by
   component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler
   adds the form (`Form::on_error`), fields that convert with the request's context, so a key finds its value in the
-  database, a field's change by Ajax taken into the state before its handler runs (`.on_update("change", …)`), forms
-  inside forms, and files.
+  database, a field's change by Ajax taken into the state before its handler runs (`.on_update("change", …)`, or
+  `.on_change(…)` as the user types), forms that check their input as the user types without taking it
+  (`Form::validating`), forms inside forms, and files.
 - **Server push**: components subscribe their page to topics, signed for the page and its session
   (`.on_push("notes", …)`), and handlers, background tasks and other servers push updates, calls, messages for the
   page's scripts and topics to fire to the pages of a topic, a session or a page (`cx.push(…)`, `app.pusher()`), over
@@ -240,8 +241,8 @@ resume, a repair claim whose photo and attachments go whole with its form, with 
 tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
 SQLite in the CRUD panel, in English and Spanish, and a workshop whose seats are reserved by Ajax calls with
-attributes of their own, an indicator and the visitor's time zone, and a clock a timer updates, show more, each
-with its tests:
+attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, and a sign-up form that
+checks itself as the visitor types, show more, each with its tests:
 
 ```sh
 cargo run --example counter

@@ -81,7 +81,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   are held to 8 deep and 64 announcements an event. The CRUD panel announces what it wrote, `crud::Changed`, which
   the crud example's line above the panel counts.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
-  again; fields that update by Ajax (#64); forms inside forms (#142); file fields of one file or several, whose
+  again; fields that update by Ajax (#64), as the user changes them (`.on_change`), and forms that check their input
+  as the user types, taking none of it (`Form::validating`) (#186); groups of radio buttons and of check boxes
+  (`RadioChoice`, `CheckBoxMultipleChoice`), whose Ajax event brings the group's every checked box (#211); forms
+  inside forms (#142); file fields of one file or several, whose
   limits and kinds are checked as their bytes come and whose files live for their request unless a handler keeps
   them, and a bar of how much of a form's files went while an Ajax submit sends them, which the page's scripts hear
   as `/ajax/call/progress` (#177); files, sent in pieces that pause and resume (#66, #124).
