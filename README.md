@@ -14,3 +14,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `104-look-ajax/`: the booking example's scroll bars follow a look changed by Ajax (#104): light, dark by Ajax, dark with the country drop-down open.
 - `aw198-chips/`: Advanced Widgets' chips in the dark theme (AW #198), before and after, in Wicket, React and Svelte, with the Antilia, Bootstrap and daisyUI looks, light and dark.
 - `32-server-table/`: the server-rendered data table (#32) on the people example's /table page: first page, third page, sorted by name, filtered with a row's link clicked, no records; light and dark.
+- `13-push/`: server push (#13), the tasks example: a shared to-do list in two browsers, a change in one shown in the other by a push.
