@@ -1,10 +1,10 @@
 /*
  * Builds the browser side of the widgets with esbuild: one ES module per widget, from src/widgets/<widget>.ts with what
  * it takes of @antilia/core, the code they share in chunks named with a hash of their content, so a page has one
- * mounter and one host whatever widgets it loads; each widget's style sheet, from @antilia/core's styles/; and the
- * looks, light, dark and the browser's, from styles/look.css. It writes them into crates/bails-widgets/assets/, and
- * their table into crates/bails-widgets/src/assets.rs. Both are committed, so building Bails needs no Node; the tests
- * check that they are the build of the sources.
+ * mounter and one host whatever widgets it loads; each widget's style sheet, from @antilia/core's styles/ and its own
+ * in styles/; and the looks, light, dark and the browser's, from styles/look.css. It writes them into
+ * crates/bails-widgets/assets/, and their table into crates/bails-widgets/src/assets.rs. Both are committed, so
+ * building Bails needs no Node; the tests check that they are the build of the sources.
  *
  *     node scripts/build.mjs     writes the files
  */
@@ -15,7 +15,10 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** The widgets: each its module, src/widgets/<widget>.ts, and the style sheets of @antilia/core it takes. */
+/**
+ * The widgets: each its module, src/widgets/<widget>.ts, the style sheets of @antilia/core it takes, and those of its
+ * own, from styles/, after them.
+ */
 export const WIDGETS = [
 	{ name: 'autocomplete', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
 	{ name: 'chips', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
@@ -25,6 +28,7 @@ export const WIDGETS = [
 	{ name: 'dialog', styles: ['modal.css'] },
 	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] },
 	{ name: 'notifications', styles: ['notifications.css'] },
+	{ name: 'tabs', styles: ['tabs.css', 'menu.css'], own: ['tabs.css'] },
 	{ name: 'uploader', styles: ['button.css', 'progress-bar.css', 'upload.css'] }
 ];
 
@@ -87,8 +91,11 @@ export async function build() {
 	for (const file of scripts.outputFiles) {
 		files.set(file.path.split('/').pop(), file.text);
 	}
-	for (const { name, styles } of WIDGETS) {
-		const css = styles.map((style) => `@import ${JSON.stringify(require.resolve(`@antilia/core/styles/${style}`))};`);
+	for (const { name, styles, own = [] } of WIDGETS) {
+		const css = [
+			...styles.map((style) => require.resolve(`@antilia/core/styles/${style}`)),
+			...own.map((style) => join(import.meta.dirname, '../styles', style))
+		].map((path) => `@import ${JSON.stringify(path)};`);
 		files.set(`${name}.css`, await stylesheet(css.join('\n')));
 	}
 	files.set('look.css', await stylesheet(looks(await readFile(join(import.meta.dirname, '../styles/look.css'), 'utf8'))));

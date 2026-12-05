@@ -24,6 +24,10 @@ rest of the workspace's.
   the room, the extras, in a drop-down of several; the arrival and the airport pickup, in date pickers; and the wishes,
   chips typed in or suggested. Each converts and checks what it is sent and shows its error, and the form posts with
   or without the client.
+- [`account`](account/): an account's settings in the tabs of Advanced Widgets: its profile, its plan and its
+  invoices, each panel rendered by Ajax when its tab is chosen, the tab kept in the page's state and in its URL, so a
+  page loaded again or a bookmark opens at it, and each tab a link that works without JavaScript; the plan upgraded in
+  its tab shows in the invoices' tab.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from
@@ -36,12 +40,13 @@ cargo run --example coupons
 cargo run --example people
 cargo run --example contacts
 cargo run --example booking
+cargo run --example account
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

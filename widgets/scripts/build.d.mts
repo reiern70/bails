@@ -1,5 +1,8 @@
-/** The widgets: each its module, src/widgets/<widget>.ts, and the style sheets of @antilia/core it takes. */
-export const WIDGETS: Array<{ name: string; styles: string[] }>;
+/**
+ * The widgets: each its module, src/widgets/<widget>.ts, the style sheets of @antilia/core it takes, and those of its
+ * own, from styles/, after them.
+ */
+export const WIDGETS: Array<{ name: string; styles: string[]; own?: string[] }>;
 
 /** Where the files go. */
 export const ASSETS: string;

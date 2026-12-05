@@ -128,3 +128,8 @@ antilia-upload-grant = Cette page est trop ancienne pour poursuivre l’importat
 antilia-upload-no-room = Le serveur n’a pas de place pour le fichier en ce moment : réessayez plus tard.
 antilia-upload-lost = Le serveur n’a plus l’importation : choisissez à nouveau le fichier.
 antilia-upload-missing = Une importation n’est pas terminée ou n’est plus là : choisissez de nouveau son fichier.
+
+## The tabs (#65).
+
+# The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
+antilia-tabs-all = Tous les onglets

@@ -20,6 +20,7 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
+account = { path = "../../examples/account" }
 bails-axum.workspace = true
 booking = { path = "../../examples/booking" }
 bytes.workspace = true

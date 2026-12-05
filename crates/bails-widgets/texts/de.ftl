@@ -128,3 +128,8 @@ antilia-upload-grant = Diese Seite ist zu alt, um den Upload fortzusetzen: laden
 antilia-upload-no-room = Der Server hat gerade keinen Platz für die Datei: versuchen Sie es später erneut.
 antilia-upload-lost = Der Server hat den Upload nicht mehr: wählen Sie die Datei erneut.
 antilia-upload-missing = Ein Upload ist nicht fertig oder nicht mehr da: wählen Sie seine Datei erneut.
+
+## The tabs (#65).
+
+# The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
+antilia-tabs-all = Alle Tabs
