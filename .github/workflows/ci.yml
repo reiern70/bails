@@ -28,6 +28,15 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # The database store builds its drivers only with its features; its tests run on SQLite here, and on PostgreSQL,
+      # MySQL and MariaDB only with the feature `containers`, on the owner's machine.
+      - name: The database store with every dialect, tested on SQLite
+        run: |
+          cargo clippy -p bails-sqlx --all-targets --features sqlite,postgres,mysql --locked -- -D warnings
+          cargo test -p bails-sqlx --features sqlite,postgres,mysql --locked
+          cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
 
   msrv:
     name: Build on the minimum supported Rust version
@@ -42,6 +51,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --all-targets --locked
+      - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql --locked
 
   client:
     name: The JavaScript client's types, tests and build
