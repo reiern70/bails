@@ -873,6 +873,9 @@ What Wicket leaves to the application, the panel does:
 - **Without JavaScript.** Bails' own table shows the same rows, its actions links, the dialogs forms the browser
   posts: as an `AjaxFallbackLink` falls back to a full request.
 - **The state.** The page keeps the table's page, sort and search and the record being edited, never a page of rows.
+- **What it wrote.** Once it wrote a record, the panel announces a `crud::Changed` to the page, as a Wicket panel would
+  `send` an event of its own: the components next to it hear it and update themselves (#185,
+  [above](#events-between-components-send-and-onevent)).
 
 ## Texts: `.properties` and Fluent
 

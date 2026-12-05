@@ -53,7 +53,8 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   `Reach`), and the components that listen for that type (`ComponentExt::on_announce`, `Component::on_announcement`),
   the page's root and the application (`AppBuilder::on_announce`) hear it in the same request, in a fixed order, and
   change the state and update themselves. Hidden and disabled components hear nothing; listeners that announce again
-  are held to 8 deep and 64 announcements an event.
+  are held to 8 deep and 64 announcements an event. The CRUD panel announces what it wrote, `crud::Changed`, which
+  the crud example's line above the panel counts.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64); forms inside forms (#142); file fields of one file or several, whose
   limits and kinds are checked as their bytes come and whose files live for their request unless a handler keeps

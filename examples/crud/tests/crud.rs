@@ -2,7 +2,8 @@
 //! listed ten products a page in both tables, searched by name and category, sorted and paged; a new product added,
 //! one edited and one deleted in the panel's dialogs; input the form or the panel refuses, which keeps the dialog
 //! open; a product someone else changed since it was opened, which is not overwritten; keys that are not those of the
-//! rows shown; the page in Spanish; and the same without JavaScript.
+//! rows shown; the line above the panel, which counts what the panel announces it wrote; the page in Spanish; and the
+//! same without JavaScript.
 
 use bails::Mode;
 use bails_sqlx::sqlx::sqlite::SqlitePool;
@@ -180,6 +181,8 @@ async fn the_page_lists_the_catalogue_ten_products_a_page_in_both_tables() {
 
     tester
         .assert_text("products:toolbar:new", "New")
+        .assert_text("changes", "You have not changed any product since you opened the page.")
+        .assert_contains(&format!("<link rel=\"stylesheet\" href=\"{}\"", crud::STYLE.url()))
         .assert_contains("<th class=\"date wicket_orderNone\"")
         .assert_contains(">Date added<");
     let data = rows(&mut tester).await;
@@ -286,6 +289,9 @@ async fn new_adds_a_product() {
     );
     assert_eq!(version, 1);
     assert_eq!(count(&pool).await, 41);
+    tester
+        .assert_updated("changes")
+        .assert_text("changes", "Since you opened the page: added 1, saved 0, deleted 0.");
 }
 
 #[tokio::test]
@@ -349,6 +355,7 @@ async fn edit_saves_the_product_at_the_version_it_read() {
     let (saved, version) = stored(&pool, 8).await.unwrap();
     assert_eq!(saved.price, price(1750));
     assert_eq!((saved.name.as_str(), version), ("Kite", 2));
+    tester.assert_text("changes", "Since you opened the page: added 0, saved 1, deleted 0.");
 }
 
 #[tokio::test]
@@ -371,6 +378,7 @@ async fn delete_asks_first_and_deletes_the_product() {
     assert!(stored(&pool, 3).await.is_none());
     assert_eq!(keys(&mut tester).await[..3], [1, 2, 4]);
     assert_eq!(rows(&mut tester).await.item_count, Some(39));
+    tester.assert_text("changes", "Since you opened the page: added 0, saved 0, deleted 1.");
 }
 
 #[tokio::test]
@@ -403,6 +411,8 @@ async fn a_product_changed_since_it_was_opened_is_not_overwritten() {
     );
     let (kept, version) = stored(&pool, 5).await.unwrap();
     assert_eq!((kept.price, version), (price(999), 2), "theirs");
+    tester.assert_text("changes", "You have not changed any product since you opened the page.");
+    other.assert_text("changes", "Since you opened the page: added 0, saved 1, deleted 0.");
 }
 
 #[tokio::test]
@@ -438,7 +448,8 @@ async fn the_page_speaks_spanish_once_chosen() {
     tester
         .assert_contains("<title>Productos</title>")
         .assert_contains(">Fecha de alta<")
-        .assert_text("products:toolbar:new", "Nuevo");
+        .assert_text("products:toolbar:new", "Nuevo")
+        .assert_text("changes", "No ha cambiado ningún producto desde que abrió la página.");
     tester.click("products:toolbar:new").await;
     tester.assert_text("products:edit:title", "Nuevo producto");
     tester
@@ -468,6 +479,10 @@ async fn the_page_speaks_spanish_once_chosen() {
         [("success".to_owned(), "Se agregó «Peonza».".to_owned())]
     );
     assert!(stored(&pool, 41).await.is_some());
+    tester.assert_text(
+        "changes",
+        "Desde que abrió la página: añadidos 1, guardados 0, eliminados 0.",
+    );
 }
 
 #[test]
@@ -552,6 +567,7 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
         .await;
     tester.assert_feedback("products:messages", &["“Flower pot” was added."]);
     assert!(stored(&pool, 41).await.is_some());
+    tester.assert_text("changes", "Since you opened the page: added 1, saved 1, deleted 1.");
 }
 
 #[tokio::test]

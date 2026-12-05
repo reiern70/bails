@@ -3,17 +3,20 @@
 //! dialogs; input the form or the panel's validator refuses, which keeps the dialog open; a record someone else
 //! changed since it was opened, which is not overwritten; and keys the browser sends that are not those of the rows
 //! it was shown, a made-up one, one of a record the user may not see and one of a record deleted since, which all
-//! get the same answer.
+//! get the same answer. Once it wrote a record the panel announces it to the page, and a field of its dialog hears
+//! what the page announces (#185).
 
 use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
 use bails::table::{TableRows, TableTextsExt};
 use bails::{
-    App, Button, Component, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded, Mode, PageContext,
-    Result, TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Keyed, Label, Link, Loaded,
+    Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
-use bails_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event};
+use bails_widgets::crud::{
+    Changed, Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event,
+};
 use bails_widgets::table::{ACTION_EVENT, Column, DataTable, DataTableConfig, DataTableData};
 use bails_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields, function_name};
 use serde::{Deserialize, Serialize};
@@ -71,7 +74,12 @@ struct ShopView;
 #[derive(Default, Serialize, Deserialize)]
 struct Shop {
     products: CrudState<Product>,
+    /// What the page heard the panel announce (#185).
+    changes: Vec<String>,
 }
+
+/// What the page announces to have the dialog's form suggest a name (#185).
+struct Suggest;
 
 struct Shown {
     products: TableRows<Product>,
@@ -82,8 +90,10 @@ type View = Loaded<Shop, Shown>;
 const PER_PAGE: u64 = 10;
 
 fn crud(per_page: u64) -> Box<dyn Component<View>> {
-    Box::new(ShopView {
+    let shop = ShopView {
         notifications: Notifications::new(),
+        changes: Label::new(|page: &View| page.changes.join("; ")),
+        suggest: Link::new(|_: &mut View, cx| cx.announce(Suggest)),
         products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
             &page.data().products
         })
@@ -94,7 +104,12 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
                 price: Column::new(fields!(Product: price)).sortable("price"),
             }),
             form: Container::new(shop_view::products::Form {
-                name: TextField::new(lens!(Product => name)).required(),
+                name: TextField::new(lens!(Product => name)).required().on_announce(
+                    |_: &Suggest, product: &mut Product, cx| {
+                        product.name = format!("Suggested for {}", product.id);
+                        cx.add(cx.path().clone());
+                    },
+                ),
                 price: TextField::new(lens!(Product => price)),
             }),
         })
@@ -103,7 +118,16 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
             0 => Err(ValidationError::new("price-zero").at("price")),
             _ => Ok(()),
         }),
-    })
+    };
+    Box::new(shop.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
+        page.changes.push(match changed {
+            Changed::Added { key, record } => format!("added {key} {}", record.name),
+            Changed::Saved { key, record } => format!("saved {key} {}", record.name),
+            Changed::Deleted { key } => format!("deleted {key}"),
+            _ => return,
+        });
+        cx.add("changes");
+    }))
 }
 
 struct ShopPage;
@@ -506,6 +530,9 @@ async fn new_opens_an_empty_dialog_and_save_adds_the_record() {
     let added = stored(&store, 26).expect("the record was added");
     assert_eq!((added.record.name.as_str(), added.record.price), ("Garden hose", 25));
     tester
+        .assert_updated("changes")
+        .assert_text("changes", "added 26 Garden hose");
+    tester
         .form("products:toolbar:search")
         .fill("text", "hose")
         .submit_with("find")
@@ -550,6 +577,30 @@ async fn input_the_form_or_the_validator_refuses_keeps_the_dialog_open() {
         }
     );
     assert!(notified(&tester).is_empty());
+    tester.assert_text("changes", "");
+}
+
+#[tokio::test]
+async fn a_field_of_the_open_dialog_hears_what_the_page_announces() {
+    let (mut tester, store) = shop().await;
+
+    tester.click("suggest").await;
+    tester.assert_text("changes", "");
+
+    act(&mut tester, EDIT_ACTION, "7").await;
+    tester.click("suggest").await;
+    tester
+        .assert_updated("products:edit:form:fields:name")
+        .assert_value("products:edit:form:fields:name", "Suggested for 7");
+    assert!(is_open(&tester, "products:edit"));
+    assert_eq!(
+        stored(&store, 7).unwrap().record.name,
+        "Product 07",
+        "nothing is saved yet"
+    );
+
+    tester.form("products:edit:form").submit_with("save").await;
+    tester.assert_text("changes", "saved 7 Suggested for 7");
 }
 
 #[tokio::test]
@@ -573,6 +624,7 @@ async fn edit_saves_the_record_at_the_version_it_read() {
     let saved = stored(&store, 2).unwrap();
     assert_eq!((saved.record.name.as_str(), saved.version), ("Renamed", 2));
     assert_eq!(saved.record.price, product(2).price);
+    tester.assert_text("changes", "saved 2 Renamed");
 }
 
 #[tokio::test]
@@ -605,6 +657,7 @@ async fn delete_asks_first_and_deletes_the_record() {
     assert!(reloads(&tester));
     assert!(stored(&store, 3).is_none());
     assert_eq!(keys(&mut tester).await[..3], [1, 2, 4]);
+    tester.assert_text("changes", "deleted 3");
 }
 
 #[tokio::test]
@@ -649,6 +702,7 @@ async fn a_record_changed_since_it_was_opened_is_not_overwritten() {
         )]
     );
     assert!(stored(&store, 5).is_some());
+    tester.assert_text("changes", "");
 }
 
 #[tokio::test]
@@ -764,6 +818,7 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete() {
         .await;
     tester.assert_feedback("products:messages", &["“Garden hose” was added."]);
     assert!(stored(&store, 26).is_some());
+    tester.assert_text("changes", "saved 2 Renamed; deleted 3; added 26 Garden hose");
 }
 
 #[tokio::test]

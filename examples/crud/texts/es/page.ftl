@@ -3,6 +3,12 @@
 title = Productos
 footer = Un ejemplo de Bails: los productos se guardan en SQLite, en memoria.
 
+# The line above the panel: what the user changed since opening the page, as the panel announced it.
+changes = { $changes ->
+    [0] No ha cambiado ningún producto desde que abrió la página.
+   *[other] Desde que abrió la página: añadidos { $added }, guardados { $saved }, eliminados { $deleted }.
+}
+
 # The columns' headers, and the fields' labels in the template.
 name = Nombre
 category = Categoría
