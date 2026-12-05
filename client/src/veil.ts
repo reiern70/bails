@@ -140,3 +140,57 @@ export class Busy {
 		return this.#document.body ?? this.#document.documentElement;
 	}
 }
+
+/**
+ * The indicators of the calls that wait or are on their way (#186): each element of an indicator's id shows while one
+ * of its calls does, without its `hidden`, and the element of each call is `aria-busy` meanwhile.
+ */
+export class Indicators {
+	readonly #document: Document;
+	/** How many calls show each indicator, by its id. */
+	readonly #shown = new Map<string, number>();
+	/** How many calls of each element wait or are on their way. */
+	readonly #busy = new Map<Element, number>();
+
+	constructor(document: Document) {
+		this.#document = document;
+	}
+
+	/** A call of `source` with the indicator `id` waits: the indicator shows, and `source` is busy. */
+	show(id: string, source: Element): void {
+		this.#shown.set(id, (this.#shown.get(id) ?? 0) + 1);
+		this.#document.getElementById(id)?.removeAttribute('hidden');
+		this.#busy.set(source, (this.#busy.get(source) ?? 0) + 1);
+		source.setAttribute('aria-busy', 'true');
+	}
+
+	/** The call of `source` with the indicator `id` is done: the last one of each hides it and frees `source`. */
+	hide(id: string, source: Element): void {
+		const shown = (this.#shown.get(id) ?? 1) - 1;
+		if (shown > 0) {
+			this.#shown.set(id, shown);
+		} else {
+			this.#shown.delete(id);
+			this.#document.getElementById(id)?.setAttribute('hidden', '');
+		}
+		const busy = (this.#busy.get(source) ?? 1) - 1;
+		if (busy > 0) {
+			this.#busy.set(source, busy);
+		} else {
+			this.#busy.delete(source);
+			source.removeAttribute('aria-busy');
+		}
+	}
+
+	/** The client stops: every indicator hides, and no element is busy. */
+	end(): void {
+		for (const id of this.#shown.keys()) {
+			this.#document.getElementById(id)?.setAttribute('hidden', '');
+		}
+		for (const source of this.#busy.keys()) {
+			source.removeAttribute('aria-busy');
+		}
+		this.#shown.clear();
+		this.#busy.clear();
+	}
+}

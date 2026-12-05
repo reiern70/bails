@@ -56,6 +56,10 @@ rest of the workspace's.
   another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
   showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
   rest. In English and Spanish.
+- [`workshop`](workshop/): a workshop's two sessions, each with its seats and a link that reserves one by Ajax, with
+  the attributes of its calls (#186): while a reservation waits or is on its way, the link's own indicator shows in
+  place of the veil over the page, and the call sends the visitor's time zone, which a function of the page's script
+  gives and the handler reads typed, refusing one that is none. Without JavaScript the links reserve as links.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
@@ -76,6 +80,7 @@ cargo run --example album
 cargo run --example claims
 cargo run --example notes
 cargo run --example crud
+cargo run --example workshop
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:

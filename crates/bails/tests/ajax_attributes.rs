@@ -1,7 +1,8 @@
 //! The attributes of an element's Ajax calls (#186): a component sets them for its events, its own or a behavior's;
 //! the application's listeners change those of every event after it; the element gets those that are not the
 //! client's default as JSON, in the page and in an Ajax answer, and none while it sends no event. A behavior answers
-//! several events, and tells which came, and the child an element's child selector matched.
+//! several events, and tells which came, and the child an element's child selector matched. A handler reads the call's
+//! parameters typed, and fails the event at one that is no value of its type, as a bad request.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,6 +13,7 @@ use bails::{
     Page, PageContext, Result, template,
 };
 use bails_test::Tester;
+use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 #[template("templates/tuned.html")]
@@ -77,6 +79,31 @@ impl Page for TunedPage {
                     cx.add("heard");
                 })
                 .ajax_attributes("click", AjaxAttributes::new().child_selector("li")),
+            pick: Link::new(
+                |tally: &mut Tally, cx| match (cx.param::<u32>("row"), cx.param_values::<String>("tag")) {
+                    (Ok(row), Ok(tags)) => {
+                        tally.count += 1;
+                        tally.heard = format!("{row:?} [{}]", tags.join(","));
+                        cx.add("count");
+                        cx.add("heard");
+                    }
+                    (Err(error), _) | (_, Err(error)) => {
+                        tally.count += 100;
+                        cx.fail(error);
+                    }
+                },
+            )
+            .ajax_attributes(
+                "click",
+                AjaxAttributes::new()
+                    .param("row", "7")
+                    .dynamic_params("tags")
+                    .indicator("picking"),
+            ),
+            own: Link::new(|tally: &mut Tally, cx| match cx.param::<String>("bails-child") {
+                Ok(child) => tally.heard = format!("{child:?}"),
+                Err(error) => cx.fail(error),
+            }),
         })
     }
 }
@@ -168,6 +195,8 @@ async fn the_application_s_listeners_change_the_attributes_of_every_event_after_
             "keydown of keys: None",
             "keyup of keys: None",
             "click of rows: None",
+            "click of pick: None",
+            "click of own: None",
         ]
     );
 
@@ -223,4 +252,92 @@ fn a_behavior_s_events_are_names() {
 #[should_panic(expected = "names no event")]
 fn attributes_are_for_some_event() {
     let _ = ComponentExt::<Tally>::ajax_attributes(Container::empty(), "  ", AjaxAttributes::new());
+}
+
+#[tokio::test]
+async fn a_handler_reads_the_call_s_parameters_typed() {
+    let mut tester = started(builder().build()).await;
+    tester.assert_attribute(
+        "pick",
+        AJAX_ATTRIBUTE,
+        r#"{"click":{"ep":[["row","7"]],"dep":["tags"],"i":"picking"}}"#,
+    );
+
+    // What the client sends: the element's parameter, then those of the page script's function.
+    tester
+        .fire_with("pick", "click", &[("row", "7"), ("tag", "red"), ("tag", "blue")])
+        .await;
+    tester.assert_text("heard", "Some(7) [red,blue]");
+
+    // Without them, as without the client, the handler does without.
+    tester.fire("pick", "click").await;
+    tester.assert_text("heard", "None []").assert_text("count", "2");
+}
+
+#[tokio::test]
+async fn a_parameter_that_is_no_value_of_its_type_fails_the_event_as_a_bad_request() {
+    let long = "1".repeat(4097);
+    for (name, value, says) in [
+        ("row", "seven", "the parameter `row` is no u32"),
+        ("row", "-1", "the parameter `row` is no u32"),
+        (
+            "tag",
+            long.as_str(),
+            "the parameter `tag` has 4097 bytes, more than 4096",
+        ),
+    ] {
+        let mut tester = started(builder().build()).await;
+
+        tester.fire_with("pick", "click", &[(name, value)]).await;
+
+        tester.assert_status(StatusCode::BAD_REQUEST).assert_contains(says);
+        assert!(tester.ajax_answer().is_none());
+        // The state stays as it was before the event.
+        tester.start::<TunedPage>(()).await;
+        tester.assert_text("count", "0");
+    }
+}
+
+#[tokio::test]
+async fn bails_own_fields_are_no_parameters() {
+    let mut tester = started(builder().build()).await;
+
+    tester.fire_with("own", "click", &[("bails-child", "row-1")]).await;
+
+    tester
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("`bails-child` is Bails' own field");
+}
+
+#[test]
+#[should_panic(expected = "is Bails' own, no parameter's name")]
+fn an_element_s_parameter_has_a_name_of_its_own() {
+    let _ = AjaxAttributes::new().param("bails-token", "x");
+}
+
+#[tokio::test]
+async fn in_production_the_answer_to_a_failed_event_tells_nothing_of_why() {
+    let mut tester = Tester::new(
+        App::builder()
+            .mode(Mode::Production)
+            .mount::<TunedPage>("/tuned")
+            .build(),
+    );
+    tester.get("/tuned").await;
+    // The URL a browser without the client follows for the link whose handler fails the event.
+    let html = tester.html().to_owned();
+    let at = html.find("e=own.click").expect("the page has the link");
+    let start = html[..at].rfind("href=\"").expect("the link has an href") + "href=\"".len();
+    let end = start + html[start..].find('"').expect("the href ends");
+    let href = html[start..end].replace("&amp;", "&");
+
+    tester.get(&href).await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!tester.html().contains("Bails' own"), "{}", tester.html());
+
+    tester.get("/tuned").await;
+    tester.set_header(http::HeaderName::from_static("bails-ajax"), "1");
+    tester.get(&href).await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(tester.html(), "Internal Server Error");
 }

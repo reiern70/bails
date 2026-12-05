@@ -275,8 +275,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &mut cx,
             )
             .await?;
+            // A handler that failed the event answers with its error, and keeps nothing it did (#186).
+            if let Some(error) = cx.take_failure() {
+                return Err(error);
+            }
             // What the handler announced, its listeners hear (#185).
             crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
+            if let Some(error) = cx.take_failure() {
+                return Err(error);
+            }
             let redirect = cx.take_redirect();
             let kept_calls = cx.kept_calls();
             let requested = cx.take_requested().filter(|_| exchange.ajax);

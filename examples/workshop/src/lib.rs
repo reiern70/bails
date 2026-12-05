@@ -1,0 +1,245 @@
+//! The workshop (#186): two sessions, each with its seats, and a link that reserves one. A reservation is an Ajax call
+//! with attributes of its own, which the client keeps to:
+//!
+//! - its indicator: while the call waits or is on its way, the ring and the words next to the link show and the link
+//!   is `aria-busy`, in place of the veil over the whole page;
+//! - the parameters of a function of the page's script, `page.js`: the visitor's time zone, as the browser names it,
+//!   which the handler reads typed, as a [`Zone`], to say when the reminder goes. It is the user's input: one that is no
+//!   time zone fails the call as a bad request.
+//!
+//! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time.
+//!
+//! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
+
+use std::fmt;
+use std::str::FromStr;
+
+use bails::ajax::AjaxAttributes;
+use bails::asset::Asset;
+use bails::component::{child_of, for_each_child_of};
+use bails::{
+    App, AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Link, Markup,
+    Mode, Page, PageContext, RenderContext, Result, WithChildren, template,
+};
+use serde::{Deserialize, Serialize};
+
+#[template("page.html")]
+struct PageView;
+
+/// The page's script, which gives the reservations the visitor's time zone.
+pub static SCRIPT: Asset = Asset::new(
+    "workshop/page.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("page.js"),
+);
+
+/// The page's style sheet.
+pub static STYLE: Asset = Asset::new(
+    "workshop/page.css",
+    "text/css; charset=utf-8",
+    include_bytes!("page.css"),
+);
+
+/// The seats of a session.
+pub const SEATS: u32 = 12;
+
+/// One of the workshop's sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Session {
+    /// From 9:00 to 12:00.
+    Morning,
+    /// From 14:00 to 17:00.
+    Afternoon,
+}
+
+impl Session {
+    /// The session's name in the page's words.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Morning => "morning",
+            Self::Afternoon => "afternoon",
+        }
+    }
+}
+
+/// What the page keeps: the seats each session has left, and what the last reservation said.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Workshop {
+    /// The seats the morning has left.
+    pub morning: u32,
+    /// The seats the afternoon has left.
+    pub afternoon: u32,
+    /// What the last reservation said.
+    pub said: Option<String>,
+}
+
+impl Default for Workshop {
+    fn default() -> Self {
+        Self {
+            morning: SEATS,
+            afternoon: SEATS,
+            said: None,
+        }
+    }
+}
+
+impl Workshop {
+    /// The seats `session` has left.
+    pub fn left(&self, session: Session) -> u32 {
+        match session {
+            Session::Morning => self.morning,
+            Session::Afternoon => self.afternoon,
+        }
+    }
+
+    fn left_mut(&mut self, session: Session) -> &mut u32 {
+        match session {
+            Session::Morning => &mut self.morning,
+            Session::Afternoon => &mut self.afternoon,
+        }
+    }
+}
+
+/// A time zone as the browser names it, `Europe/Madrid`: up to 64 ASCII letters, digits, `/`, `_`, `+` and `-`. The
+/// page's script sends it; the handler reads it as the user's input, which could be anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Zone(String);
+
+impl FromStr for Zone {
+    type Err = NoZone;
+
+    fn from_str(name: &str) -> std::result::Result<Self, NoZone> {
+        let fits = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_' | b'+' | b'-'));
+        if fits { Ok(Self(name.to_owned())) } else { Err(NoZone) }
+    }
+}
+
+impl fmt::Display for Zone {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What [`Zone::from_str`] says of a name that is no time zone's.
+#[derive(Debug)]
+pub struct NoZone;
+
+/// The page, at `/`.
+pub struct WorkshopPage;
+
+impl Page for WorkshopPage {
+    type Params = ();
+    type State = Workshop;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Workshop> {
+        Ok(Workshop::default())
+    }
+
+    fn build(_workshop: &Workshop) -> Box<dyn Component<Workshop>> {
+        Box::new(PageView {
+            page: Body(page_view::Page {
+                morning: Container::new(page_view::page::Morning {
+                    left: seats_left(Session::Morning),
+                    reserve: reserve(Session::Morning),
+                }),
+                afternoon: Container::new(page_view::page::Afternoon {
+                    left: seats_left(Session::Afternoon),
+                    reserve: reserve(Session::Afternoon),
+                }),
+                said: Label::new(|workshop: &Workshop| {
+                    workshop.said.clone().unwrap_or_else(|| "No seat reserved yet.".into())
+                }),
+            }),
+        })
+    }
+}
+
+/// The seats `session` has left.
+fn seats_left(session: Session) -> impl Component<Workshop> {
+    Label::new(move |workshop: &Workshop| workshop.left(session))
+}
+
+/// The link that reserves a seat of `session`, while it has one: its calls show the indicator next to it, and send
+/// the visitor's time zone, which the page's script gives.
+fn reserve(session: Session) -> impl Component<Workshop> {
+    Link::new(move |workshop: &mut Workshop, cx| reserved(session, workshop, cx))
+        .enabled_when(move |workshop: &Workshop| workshop.left(session) > 0)
+        .ajax_attributes(
+            "click",
+            AjaxAttributes::new()
+                .indicator(format!("reserving-{}", session.name()))
+                .dynamic_params("zone"),
+        )
+}
+
+/// Takes a seat of `session`, and says when the reminder goes: at 9:00 of the day before in the visitor's time zone,
+/// when the call brought it, else in the workshop's. A zone that is no time zone fails the call.
+fn reserved(session: Session, workshop: &mut Workshop, cx: &mut EventContext<'_>) {
+    let zone = match cx.param::<Zone>("zone") {
+        Ok(zone) => zone,
+        Err(error) => return cx.fail(error),
+    };
+    let left = workshop.left_mut(session);
+    let Some(now) = left.checked_sub(1) else {
+        return;
+    };
+    *left = now;
+    let at = zone.map_or_else(|| "the workshop's time".to_owned(), |zone| format!("your time, {zone}"));
+    workshop.said = Some(format!(
+        "A seat is yours in the {} session. The reminder goes the day before, at 9:00 {at}.",
+        session.name()
+    ));
+    cx.add("page:morning");
+    cx.add("page:afternoon");
+    cx.add("page:said");
+}
+
+/// The page's `<body>`, which asks for its script and its style sheet.
+struct Body<C>(C);
+
+impl<C> WithChildren for Body<C> {
+    type Children = C;
+}
+
+impl<C: Children<Workshop>> Component<Workshop> for Body<C> {
+    fn render(&self, markup: &Markup, workshop: &Workshop, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.render_element(markup, &self.0, workshop)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _workshop: &Workshop, id: &str) -> Option<Child<'a, Workshop>> {
+        child_of(markup, &self.0, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _workshop: &Workshop,
+        visit: &mut dyn FnMut(&str, Child<'_, Workshop>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn head(&self, _workshop: &Workshop, head: &mut Head<'_>) -> Result<()> {
+        head.script(SCRIPT.url()).style(STYLE.url());
+        Ok(())
+    }
+}
+
+/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
+/// paths in the page.
+pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from.
+pub fn builder(mode: Mode) -> AppBuilder {
+    App::builder()
+        .mount::<WorkshopPage>("/")
+        .asset(&SCRIPT)
+        .asset(&STYLE)
+        .mode(mode)
+}

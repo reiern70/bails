@@ -62,6 +62,25 @@ pub const AJAX_ATTRIBUTE: &str = "data-bails-ajax";
 /// [`EventContext::child`](crate::EventContext::child).
 pub const CHILD_FIELD: &str = "bails-child";
 
+/// The most bytes of a value of a call's parameter (#186): one an element's attributes give
+/// ([`AjaxAttributes::param`]), which panics at a longer one, and one a function of the page's script gives
+/// ([`AjaxAttributes::dynamic_params`]), which the client leaves out when it is longer.
+/// [`EventContext::param`](crate::EventContext::param) refuses a longer one as a bad request.
+pub const PARAM_VALUE_LIMIT: usize = 4096;
+
+/// The most values the functions of the page's script add to one call (#186,
+/// [`AjaxAttributes::dynamic_params`]): the client leaves out those after them.
+pub const DYNAMIC_PARAMS_LIMIT: usize = 32;
+
+/// Whether `name` is no name for a call's parameter (#186) because Bails' own fields and parameters have it, or may: it
+/// starts with `bails-` (the page's tokens, [`STATE_FIELD`] and [`TOKEN_FIELD`], and [`CHILD_FIELD`]), it is one of
+/// the URL's and the socket's own, `e`, `s`, `k`, `r`, `t` and `c`, or it holds the `~` of a file field's grant (#177).
+/// [`AjaxAttributes::param`] panics at one, the client leaves out one a function gives, and
+/// [`EventContext::param`](crate::EventContext::param) reads none: Bails reads its fields from their places alone.
+pub fn is_reserved_param(name: &str) -> bool {
+    name.starts_with("bails-") || matches!(name, "e" | "s" | "k" | "r" | "t" | "c") || name.contains(LINK_KEY_SEPARATOR)
+}
+
 /// The attribute of a form's `<progress>` elements that show how much of the files of its Ajax submit went (#177),
 /// written by [`UploadProgress`](crate::form::UploadProgress): `data-bails-upload-progress`. The client shows them while
 /// the files go, fills them as their bytes go, and hides them again.

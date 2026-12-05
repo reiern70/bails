@@ -1,6 +1,7 @@
 //! The attributes of an element's Ajax calls (#186) in a browser: a debounce sends what was typed once the user
 //! stopped, an active channel sends one save of a burst of clicks, and one behavior on a list takes the clicks of its
-//! rows, telling which.
+//! rows, telling which. A call sends its element's parameters and those of a function of the page's script, and its
+//! indicator shows while it is on its way, in place of the veil.
 
 use std::time::Duration;
 
@@ -19,6 +20,7 @@ struct Desk {
     searched: Option<String>,
     saved: u32,
     chosen: Option<String>,
+    picked: Option<String>,
 }
 
 struct AttributesPage;
@@ -57,6 +59,22 @@ impl Page for AttributesPage {
             })
             .ajax_attributes("click", AjaxAttributes::new().child_selector("li")),
             chosen: Label::new(lens!(Desk => chosen?)),
+            pick: Container::empty()
+                .on("click", |desk: &mut Desk, cx| {
+                    match (cx.param::<u32>("row"), cx.param::<u32>("top")) {
+                        (Ok(row), Ok(top)) => desk.picked = Some(format!("{row:?} {top:?}")),
+                        (Err(error), _) | (_, Err(error)) => cx.fail(error),
+                    }
+                    cx.add("picked");
+                })
+                .ajax_attributes(
+                    "click",
+                    AjaxAttributes::new()
+                        .param("row", "7")
+                        .dynamic_params("scroll")
+                        .indicator("picking"),
+                ),
+            picked: Label::new(lens!(Desk => picked?)),
         })
     }
 }
@@ -121,5 +139,35 @@ async fn a_list_takes_the_clicks_of_its_rows_and_tells_which() {
     tab.click(&by_id("bails-rows:first")).await;
     tab.wait_for("document.getElementById('bails-chosen').textContent === 'bails-rows:first'")
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_call_sends_its_parameters_and_shows_its_indicator_while_it_is_on_its_way() {
+    let (server, browser, tab) = open().await;
+    tab.run("Bails.parameters('scroll', () => ({ top: String(42) }))").await;
+    server.hold();
+
+    tab.click(&by_id("bails-pick")).await;
+    let sent = server.wait_for_ajax(1).await;
+    assert!(!tab.eval::<bool>("document.getElementById('picking').hidden").await);
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('bails-pick').getAttribute('aria-busy')")
+            .await,
+        "true"
+    );
+    assert!(!tab.eval::<bool>("document.querySelector('.bails-veil') !== null").await);
+    assert_eq!(sent[0].field("row"), Some("7"));
+    assert_eq!(sent[0].field("top"), Some("42"));
+    server.open();
+
+    tab.wait_for("document.getElementById('bails-picked').textContent === 'Some(7) Some(42)'")
+        .await;
+    tab.wait_for("document.getElementById('picking').hidden").await;
+    assert!(
+        !tab.eval::<bool>("document.getElementById('bails-pick').hasAttribute('aria-busy')")
+            .await
+    );
     browser.close().await;
 }

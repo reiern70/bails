@@ -70,6 +70,7 @@ describe('the built client', () => {
 			'onMessage',
 			'onNodeAdded',
 			'onNodeRemoving',
+			'parameters',
 			'register'
 		]);
 		expect(Object.keys(bails.Event).sort()).toEqual(['Topic', 'publish', 'subscribe', 'unsubscribe']);

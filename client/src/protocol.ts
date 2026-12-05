@@ -39,6 +39,20 @@ export const AJAX_ATTRIBUTE = 'data-bails-ajax';
 /** The field of a call that holds the id of the child an element's child selector matched (#186). */
 export const CHILD_FIELD = 'bails-child';
 
+/** The most bytes of a value of a call's parameter that a function of the page's script gives (#186). */
+export const PARAM_VALUE_LIMIT = 4096;
+
+/** The most values the functions of the page's script add to one call (#186). */
+export const DYNAMIC_PARAMS_LIMIT = 32;
+
+/**
+ * Whether `name` is the client's own, no name for a parameter (#186): one that starts with `bails-`, one of the URL's and
+ * the socket's, or one that holds the `~` of a file field's grant.
+ */
+export function isReservedParam(name: string): boolean {
+	return name.startsWith('bails-') || ['e', 's', 'k', 'r', 't', 'c'].includes(name) || name.includes(LINK_KEY_SEPARATOR);
+}
+
 /** How the client holds an element's events before it sends them (#186). */
 export interface Throttle {
 	/** The id the events are held under; absent for the element and its event. */
@@ -63,6 +77,12 @@ export interface CallAttributes {
 	rt?: number;
 	/** The CSS selector of the children whose events the element takes. */
 	sel?: string;
+	/** The parameters the calls send after the event's fields, each a name and a value. */
+	ep?: Array<[string, string]>;
+	/** The names of the functions registered with `Bails.parameters` whose parameters the calls send. */
+	dep?: string[];
+	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
+	i?: string;
 }
 
 /**

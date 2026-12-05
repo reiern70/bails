@@ -16,11 +16,13 @@ import {
 	DATA_FIELD,
 	DOWNLOAD_FAILED_EVENT,
 	DOWNLOADED_EVENT,
+	DYNAMIC_PARAMS_LIMIT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
+	PARAM_VALUE_LIMIT,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
@@ -32,6 +34,7 @@ import {
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
+	isReservedParam,
 	type Answer,
 	type Call,
 	type CallAttributes,
@@ -44,7 +47,7 @@ import {
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
-import { Busy } from './veil.ts';
+import { Busy, Indicators } from './veil.ts';
 
 /** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
 export const REFUSED_KEY = 'bails-push-refused';
@@ -134,11 +137,18 @@ export type Upload = (url: string, init: RequestInit, progress: (loaded: number,
  */
 export type Fields = Record<string, unknown>;
 
+/**
+ * A function of the page's script that gives the parameters of the calls whose elements name it (#186), registered with
+ * `Bails.parameters`: an object of names and values, each a string or a list of strings, read when a call is queued.
+ */
+export type Parameters = (attrs: Attributes) => Record<string, string | string[]>;
+
 /** What the page's scripts reach as `window.Bails`. */
 export interface Api {
 	fire(element: Element, event: string, fields?: Fields): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	ajaxCallListener(name: string, listener: AjaxCallListener): void;
+	parameters(name: string, fn: Parameters): void;
 	onNodeAdded(listener: (element: Element) => void): Unsubscribe;
 	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
 	onMessage(listener: (message: unknown) => void): Unsubscribe;
@@ -208,6 +218,10 @@ export interface Attributes {
 	rt?: number;
 	/** The selector of the children whose events its element takes (#186). */
 	readonly sel?: string;
+	/** The names of the functions whose parameters it sends (#186), added to `ep` before its `init`. */
+	readonly dep?: string[];
+	/** The id of the element that shows it waits or is on its way (#186), in place of the veil. */
+	readonly i?: string;
 }
 
 /**
@@ -265,6 +279,8 @@ interface Request {
 	attrs: Attributes;
 	/** The names of its element's Ajax call listeners. */
 	listeners: string[];
+	/** Whether its indicator shows (#186), until it is done. */
+	indicated?: boolean;
 }
 
 /** A push to apply, in order with the answers (#13). */
@@ -297,9 +313,12 @@ export class Client {
 	readonly topics = new Topics();
 	readonly #functions = new Map<string, (...args: unknown[]) => unknown>();
 	readonly #callListeners = new Map<string, AjaxCallListener>();
+	/** The functions that give calls' parameters (#186), by name. */
+	readonly #parameters = new Map<string, Parameters>();
 	readonly #environment: Environment;
 	readonly #document: Document;
 	readonly #busy: Busy;
+	readonly #indicators: Indicators;
 	#queue: Array<Request | Pushed> = [];
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
@@ -325,6 +344,7 @@ export class Client {
 		this.#nonce = environment.nonce ?? '';
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
+		this.#indicators = new Indicators(this.#document);
 		const events = environment.events;
 		this.#push = events
 			? new PushConnection(
@@ -408,6 +428,7 @@ export class Client {
 			fire: (element: Element, event: string, fields?: Fields) => this.fire(element, event, fields),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
 			ajaxCallListener: (name: string, listener: AjaxCallListener) => this.ajaxCallListener(name, listener),
+			parameters: (name: string, fn: Parameters) => this.parameters(name, fn),
 			onNodeAdded: (listener: (element: Element) => void) =>
 				this.#alias([Topic.DOM_NODE_ADDED], listener, 'the elements added'),
 			onNodeRemoving: (listener: (element: Element) => void) =>
@@ -493,6 +514,17 @@ export class Client {
 			}
 		}
 		this.#callListeners.set(name, { ...listener });
+	}
+
+	/**
+	 * Registers the function `name` that gives the parameters of the calls whose elements name it in their `dep` (#186),
+	 * in place of the one registered under the name before.
+	 */
+	parameters(name: string, fn: Parameters): void {
+		if (typeof name !== 'string' || !CALL_LISTENER_NAME.test(name) || typeof fn !== 'function') {
+			throw new TypeError('Bails: register a function of parameters under a name of ASCII letters, digits, -, _ and .');
+		}
+		this.#parameters.set(name, fn);
 	}
 
 	/** Changes the options given; the others stay. */
@@ -670,6 +702,7 @@ export class Client {
 				console.error(`Bails: no Ajax call listener is registered as "${name}"`);
 			}
 		}
+		this.#addParameters(request);
 		this.#moment('init', request);
 		if (this.#leaving || this.#stopped) {
 			return;
@@ -688,6 +721,11 @@ export class Client {
 				this.#queue = this.#queue.filter((other) => !same(other));
 				this.#drop(dropped);
 			}
+		}
+		const indicator = request.attrs.i;
+		if (typeof indicator === 'string' && indicator !== '') {
+			this.#indicators.show(indicator, request.source);
+			request.indicated = true;
 		}
 		const last = this.#queue[this.#queue.length - 1];
 		if (
@@ -709,7 +747,7 @@ export class Client {
 			const dropped = this.#queue.filter(older);
 			this.#queue = this.#queue.filter((other) => !older(other));
 			this.#drop(dropped);
-		} else {
+		} else if (!request.indicated) {
 			this.#busy.start();
 		}
 		if (first) {
@@ -718,6 +756,50 @@ export class Client {
 			this.#queue.push(request);
 		}
 		this.#next();
+	}
+
+	/**
+	 * Adds to `request`'s fields the parameters the functions its element names in `dep` give (#186), in order: each a
+	 * string, of at most `PARAM_VALUE_LIMIT` bytes, under a name not the client's own, up to `DYNAMIC_PARAMS_LIMIT` of
+	 * them. What is left out is logged, and so is a function that is not registered or throws; the call goes on.
+	 */
+	#addParameters(request: Request): void {
+		let count = 0;
+		for (const name of request.attrs.dep ?? []) {
+			const fn = this.#parameters.get(name);
+			if (!fn) {
+				console.error(`Bails: no function of parameters is registered as "${name}"`);
+				continue;
+			}
+			let given: unknown;
+			try {
+				given = fn(request.attrs);
+			} catch (error) {
+				console.error(`Bails: the function of parameters "${name}" failed`, error);
+				continue;
+			}
+			if (typeof given !== 'object' || given === null || Array.isArray(given)) {
+				console.error(`Bails: the function of parameters "${name}" gave no object of parameters`);
+				continue;
+			}
+			for (const [param, values] of Object.entries(given)) {
+				for (const value of Array.isArray(values) ? values : [values]) {
+					if (isReservedParam(param) || param === '') {
+						console.error(`Bails: "${param}" is the client's own, no parameter of "${name}"`);
+					} else if (typeof value !== 'string') {
+						console.error(`Bails: the parameter "${param}" of "${name}" is no string`);
+					} else if (new TextEncoder().encode(value).length > PARAM_VALUE_LIMIT) {
+						console.error(`Bails: the parameter "${param}" of "${name}" is longer than ${PARAM_VALUE_LIMIT} bytes`);
+					} else if (count >= DYNAMIC_PARAMS_LIMIT) {
+						console.error(`Bails: a call sends at most ${DYNAMIC_PARAMS_LIMIT} parameters of functions`);
+						return;
+					} else {
+						request.attrs.ep.push({ name: param, value });
+						count++;
+					}
+				}
+			}
+		}
 	}
 
 	/** The calls among `items`, taken out of the queue unsent, are done (#152). */
@@ -737,6 +819,10 @@ export class Client {
 	 * @returns whether the call goes on: `false` when a `precondition` returned `false`
 	 */
 	#moment(moment: Moment, request: Request, ...args: unknown[]): boolean {
+		if (moment === 'done' && request.indicated) {
+			request.indicated = false;
+			this.#indicators.hide(request.attrs.i ?? '', request.source);
+		}
 		if (this.#stopped) {
 			return moment !== 'precondition';
 		}
@@ -1199,6 +1285,7 @@ export class Client {
 		this.#controller = null;
 		controller?.abort();
 		this.#busy.end();
+		this.#indicators.end();
 	}
 
 	/**
@@ -1427,15 +1514,16 @@ function requestOf(
 	fields: Array<[string, string | File]>,
 	more: { form?: HTMLFormElement; control?: Element; quiet?: boolean; cause?: Event } = {}
 ): Request {
+	const { ep = [], ...call } = callOf(source, event);
 	const attrs: Attributes = {
 		u: url,
 		e: event,
 		c: source.id,
 		...(more.form ? { f: more.form.id } : {}),
-		ep: fields.map(([name, value]) => ({ name, value })),
+		ep: [...fields, ...ep].map(([name, value]) => ({ name, value })),
 		element: source,
 		...(more.cause ? { event: more.cause } : {}),
-		...callOf(source, event)
+		...call
 	};
 	return {
 		url,
@@ -1466,7 +1554,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, i } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -1485,6 +1573,18 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (typeof sel === 'string') {
 		call.sel = sel;
+	}
+	if (Array.isArray(ep)) {
+		call.ep = ep.filter(
+			(pair): pair is [string, string] =>
+				Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string'
+		);
+	}
+	if (Array.isArray(dep)) {
+		call.dep = dep.filter((name): name is string => typeof name === 'string');
+	}
+	if (typeof i === 'string') {
+		call.i = i;
 	}
 	return call;
 }
