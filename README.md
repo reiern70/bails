@@ -152,8 +152,8 @@ Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from
 
 The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
 them, the first widget of Advanced Widgets, a thousand people in its data table, contacts added in its dialogs, with
-notifications, and a booking form with its drop-downs, date pickers, chips and auto-completes, show more, each with its
-tests:
+notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, and an account's settings in
+its tabs, show more, each with its tests:
 
 ```sh
 cargo run --example counter
@@ -162,6 +162,7 @@ cargo run --example coupons
 cargo run --example people
 cargo run --example contacts
 cargo run --example booking
+cargo run --example account
 ```
 
 The work toward the first version is tracked in the milestone

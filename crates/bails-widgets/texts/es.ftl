@@ -128,3 +128,8 @@ antilia-upload-grant = Esta página es demasiado antigua para continuar la subid
 antilia-upload-no-room = El servidor no tiene sitio para el archivo ahora: inténtelo más tarde.
 antilia-upload-lost = El servidor ya no tiene la subida: elija el archivo otra vez.
 antilia-upload-missing = Una subida no terminó o ya no está: elija su archivo otra vez.
+
+## The tabs (#65).
+
+# The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
+antilia-tabs-all = Todas las pestañas

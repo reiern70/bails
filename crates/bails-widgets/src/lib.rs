@@ -71,6 +71,8 @@
 //!   "Saved.")`, to the next page the browser shows, and the page's feedback messages shown so (#63).
 //! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
 //!   tus server and can resume after a break, and whose value is the finished uploads (#66).
+//! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
+//!   of lazy tabs rendered when they are first chosen (#65): `Tabs::new("tab", lens!(Settings => tab))`.
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
@@ -127,6 +129,7 @@
 //! ```
 
 pub mod table;
+pub mod tabs;
 pub mod upload;
 
 /// Reads the table of the files that `widgets/scripts/build.mjs` writes into `assets/`: each its kind, its static and
@@ -198,6 +201,7 @@ pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use look::Look;
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use tabs::Tabs;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
 pub const NAME_ATTRIBUTE: &str = "data-antilia";

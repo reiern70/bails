@@ -1,0 +1,8 @@
+/*
+ * What the tabs (#65) add to @antilia/core's style sheets: Bails writes each tab as a link to the page at it, which
+ * the browser follows without the client, where @antilia/core writes a button, and draws it as the button.
+ */
+
+a.antilia-tab-button {
+	text-decoration: none;
+}
