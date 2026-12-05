@@ -126,11 +126,18 @@ the browser download without leaving the page (#179). The names are constants in
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
   them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
   `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
-- After the client come the scripts and style sheets the page's components asked for (#60), each once, in the order
-  first asked: `<link rel="stylesheet" href="<url>" data-bails-head="<url>">` and
-  `<script type="module" src="<url>" data-bails-head="<url>"></script>`, with the page's `nonce` too. `data-bails-head`
-  holds the item's key, its URL, so the client knows what the page has. They are URLs, never inline code. Modules are
-  deferred, so they run once the page is read, and find the client.
+- After the client come the page's head items, each once: the application's (#182, `AppBuilder::head`), then those
+  the page's components asked for (#60), in the order first asked, then the application's that go after them, as the
+  application's decorators (`AppBuilder::head_decorator`) left them. A style sheet is
+  `<link rel="stylesheet" href="<url>" data-bails-head="<url>">`, a module
+  `<script type="module" src="<url>" data-bails-head="<url>"></script>`, a classic script has no `type`; a link is
+  `<link rel="<rel>" href="<url>" data-bails-head="<rel> <url>">`, a meta element `<meta name="<name>"
+  content="<content>" data-bails-head="name <name>">` (or `property`, and `property <property>`). They may carry
+  `defer`, `async`, `media`, `integrity`, `crossorigin` and a preload link's `as`; scripts, style sheets and preload
+  links carry the page's `nonce` too. `data-bails-head` holds the item's key, so the client knows what the page has.
+  They are URLs of the web, `http` or `https` or relative, and typed values, never inline code. Modules are deferred,
+  so they run once the page is read, and find the client. The items a decorator moved to the end of the `<body>` are
+  written before its last `</body>`.
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
 - An element with `bails:enclosure` (#158), which shows while a component inside it is visible, has the id written in
@@ -244,11 +251,16 @@ the browser download without leaving the page (#179). The names are constants in
 - `mark` (string): the page's push mark (#139), when the components the answer updates subscribe the page to topics.
   A page that rendered without subscriptions has none, and takes this one for the `bails-push-mark` meta element, so
   its connection [catches up](#catching-up) from it; a page that has one keeps it.
-- `head` (array of `{ "kind": "script" | "style", "url" }`): the scripts (ES modules) and style sheets of the components
-  the answer updates (#60), each URL once, in the order first asked; the server sends them whether or not the page has
-  them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes
-  them, with the page's nonce, and waits until each has loaded, or failed to, before it goes on. It skips an item of a
-  kind it does not know.
+- `head` (array of `{ "kind": "script" | "style" | "link" | "meta", ... }`): the head items of the components the answer
+  updates (#60), each key once, in the order first asked, with the application's before and after them (#182), as the
+  application's decorators left them; the server sends them whether or not the page has them. A script or a style sheet
+  has its `url`, a link its `rel` and `url`, and a preload link its `as`; a meta element its `name` or `property`, and
+  its `content`. They may have `classic`, `defer`, `async` (`true`), `media`, `integrity` and `crossorigin`
+  (`"anonymous"` or `"use-credentials"`), and `body` (`true`) for an item at the end of the `<body>`. The client adds
+  to the page's `<head>`, or to its `<body>` for `body`, those whose key no element's `data-bails-head` names, as the
+  page writes them, with the page's nonce on scripts, style sheets and preload links; it never changes an element the
+  page has. It waits until each script and style sheet has loaded, or failed to, before it goes on. It skips an item
+  of a kind it does not know, and one whose URL is not `http` or `https` as the page's address resolves it.
 - `prepend` (array of `{ "name", "args" }`): before the updates are applied, once the `head` items have loaded, call
   these functions in order, as `calls` (#186, `EventContext::prepend_call`), while the elements the updates replace
   are still in the page: what a list was scrolled to, an animation that starts before an element goes.

@@ -1,10 +1,14 @@
 //! Head contributions (#60): the scripts and style sheets components ask for in their `head`, which the page writes
-//! once each into its `<head>`, after the client, and an Ajax answer brings for the components it updates.
+//! once each into its `<head>`, after the client, and an Ajax answer brings for the components it updates; and the
+//! application's items and decorators (#182).
+
+use std::sync::{Arc, Mutex};
 
 use bails::ajax::client_url;
+use bails::head::{CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, LinkRel};
 use bails::{
-    Answer, App, Children, Component, ComponentExt, ComponentPath, ErrorKind, Head, HeadItem, Label, Link, ListView,
-    Markup, Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, Children, Component, ComponentExt, ComponentPath, ErrorKind, Head, HeadItem, Label, Link,
+    ListView, Markup, Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -302,4 +306,356 @@ fn outside_an_application_a_mounted_resource_has_no_url() {
     let error = Unmounted.head(&(), &mut head).unwrap_err();
 
     assert_eq!(error.kind(), ErrorKind::Internal);
+}
+
+// The application's items and decorators (#182).
+
+const SRI: &str = "sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC";
+
+/// The application's items: before the components', after them, and at the end of the body.
+fn globals() -> [HeadItem; 4] {
+    [
+        HeadItem::meta("theme-color", "#1f2a5c"),
+        HeadItem::style("/assets/site.css"),
+        HeadItem::script("/assets/late.js"),
+        HeadItem::script("https://cdn.example.com/stats.js")
+            .classic()
+            .defer()
+            .integrity(SRI)
+            .crossorigin(CrossOrigin::Anonymous)
+            .at_body_end(),
+    ]
+}
+
+fn global_builder() -> AppBuilder {
+    let [theme, site, late, stats] = globals();
+    App::builder()
+        .mount::<BoardPage>("/board")
+        .mount::<HeadlessPage>("/headless")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Development)
+        .head(theme)
+        .head(site)
+        .head(GlobalHeadItem::new(late).after_components())
+        .head(GlobalHeadItem::new(stats).after_components())
+}
+
+/// The board's items with the application's: those before, the charts', those after.
+fn board_with_globals() -> Vec<HeadItem> {
+    let [theme, site, late, stats] = globals();
+    let [style, script] = chart();
+    vec![theme, site, style, script, late, stats]
+}
+
+#[tokio::test]
+async fn the_applications_items_go_to_every_page_around_the_components_items() {
+    let mut tester = Tester::new(global_builder().build());
+    tester.start::<BoardPage>(()).await;
+
+    assert_eq!(tester.head(), board_with_globals());
+    let html = tester.html();
+    let at = |text: &str| html.find(text).unwrap_or_else(|| panic!("{text} in {html}"));
+    assert!(at(client_url()) < at("theme-color"), "{html}");
+    assert!(at("/assets/late.js") < at("</head>"), "{html}");
+    assert!(
+        at("<body>") < at("stats.js") && at("stats.js") < at("</body>"),
+        "{html}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<script src=\"https://cdn.example.com/stats.js\" defer integrity=\"{SRI}\" crossorigin=\"anonymous\" \
+             data-bails-head=\"https://cdn.example.com/stats.js\" nonce=\"\"></script>"
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains(
+            "<meta name=\"theme-color\" content=\"#1f2a5c\" data-bails-head=\"name theme-color\"><link rel=\"stylesheet\""
+        ),
+        "a <meta> gets no nonce: {html}"
+    );
+
+    tester.start::<HeadlessPage>(()).await;
+
+    assert!(!tester.html().contains("<head"), "{}", tester.html());
+    assert_eq!(
+        tester.head(),
+        board_with_globals(),
+        "a page without a <head> or a <body>"
+    );
+    assert!(tester.html().trim_end().ends_with("</script>"), "{}", tester.html());
+}
+
+#[tokio::test]
+async fn ajax_answers_bring_the_applications_items_and_the_page_keeps_them_once() {
+    let mut tester = Tester::new(global_builder().build());
+    tester.start::<BoardPage>(()).await;
+
+    tester.click("toggle").await;
+
+    let [theme, site, late, stats] = globals();
+    assert_eq!(
+        tester.ajax_answer().unwrap().head,
+        [
+            theme,
+            site,
+            HeadItem::script("/assets/map.js"),
+            HeadItem::style("/assets/chart.css"),
+            late,
+            stats
+        ]
+    );
+    let mut expected = board_with_globals();
+    expected.insert(5, HeadItem::script("/assets/map.js"));
+    assert_eq!(tester.head(), expected, "only the map's script was missing");
+
+    tester.click("touch").await;
+
+    assert_eq!(
+        tester.ajax_answer().unwrap().head.len(),
+        4,
+        "the application's, though the note asks for none"
+    );
+    assert_eq!(tester.head(), expected);
+}
+
+#[tokio::test]
+async fn items_go_only_to_the_pages_of_their_types_or_mounted_under_their_paths() {
+    let app = App::builder()
+        .mount::<BoardPage>("/admin/board")
+        .mount::<HeadlessPage>("/administrator")
+        .mount_resource::<Asset>("/assets/{file}")
+        .mode(Mode::Development)
+        .head(GlobalHeadItem::new(HeadItem::style("/assets/admin.css")).under("/admin"))
+        .head(GlobalHeadItem::new(HeadItem::style("/assets/headless.css")).on_page::<HeadlessPage>())
+        .head(
+            GlobalHeadItem::new(HeadItem::style("/assets/both.css"))
+                .on_page::<BoardPage>()
+                .under("/administrator"),
+        )
+        .build();
+    let mut tester = Tester::new(app);
+    let styles = |tester: &Tester| -> Vec<String> {
+        tester
+            .head()
+            .iter()
+            .map(|item| item.url.clone())
+            .filter(|url| !url.contains("chart"))
+            .collect()
+    };
+
+    tester.start::<BoardPage>(()).await;
+    assert_eq!(styles(&tester), ["/assets/admin.css", "/assets/both.css"]);
+    tester.click("toggle").await;
+    let answered: Vec<&str> = tester
+        .ajax_answer()
+        .unwrap()
+        .head
+        .iter()
+        .map(|item| item.url.as_str())
+        .collect();
+    assert!(answered.contains(&"/assets/admin.css") && !answered.contains(&"/assets/headless.css"));
+
+    tester.start::<HeadlessPage>(()).await;
+    assert_eq!(
+        styles(&tester),
+        ["/assets/headless.css", "/assets/both.css"],
+        "/administrator is not under /admin"
+    );
+}
+
+/// What the decorators saw, in order.
+#[derive(Clone, Default)]
+struct Seen(Arc<Mutex<Vec<String>>>);
+
+impl Seen {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+#[tokio::test]
+async fn decorators_see_every_item_in_order_and_run_in_the_order_added_for_pages_and_answers() {
+    let seen = Seen::default();
+    let first = seen.clone();
+    let second = seen.clone();
+    let app = global_builder()
+        .head_decorator(move |cx: &HeadContext<'_>, head: &mut HeadItems| {
+            let keys: Vec<String> = head.iter().map(|item| item.key().into_owned()).collect();
+            first.0.lock().unwrap().push(format!(
+                "{} {} ajax={}: {}",
+                cx.page(),
+                cx.route(),
+                cx.is_ajax(),
+                keys.join(", ")
+            ));
+            assert!(cx.is_page::<BoardPage>() && cx.is_under("/board") && !cx.is_under("/boar"));
+            // The module scripts go to the end of the body, deferred, and the theme goes.
+            for item in head.iter_mut().filter(|item| item.is_script() && !item.is_classic()) {
+                item.set_body_end(true);
+            }
+            head.remove("name theme-color");
+        })
+        .head_decorator(move |_cx: &HeadContext<'_>, head: &mut HeadItems| {
+            second.0.lock().unwrap().push(format!("then {}", head.len()));
+            head.insert_first(HeadItem::link(LinkRel::Icon, "/favicon.svg"));
+            head.sort_by_key(|item| item.is_script());
+        })
+        .build();
+    let mut tester = Tester::new(app);
+
+    tester.start::<BoardPage>(()).await;
+
+    let page = std::any::type_name::<BoardPage>();
+    assert_eq!(
+        seen.take(),
+        [
+            format!(
+                "{page} /board ajax=false: name theme-color, /assets/site.css, /assets/chart.css, /assets/chart.js, \
+                 /assets/late.js, https://cdn.example.com/stats.js"
+            ),
+            "then 5".to_owned()
+        ]
+    );
+    let keys: Vec<String> = tester.head().iter().map(|item| item.key().into_owned()).collect();
+    assert_eq!(
+        keys,
+        [
+            "icon /favicon.svg",
+            "/assets/site.css",
+            "/assets/chart.css",
+            "/assets/chart.js",
+            "/assets/late.js",
+            "https://cdn.example.com/stats.js"
+        ]
+    );
+    assert!(tester.head()[3].is_at_body_end(), "moved by the first decorator");
+    let html = tester.html();
+    assert!(html.find("/assets/chart.js") > html.find("<body>"), "{html}");
+
+    tester.click("toggle").await;
+
+    assert_eq!(
+        seen.take(),
+        [
+            format!(
+                "{page} /board ajax=true: name theme-color, /assets/site.css, /assets/map.js, /assets/chart.css, \
+                 /assets/late.js, https://cdn.example.com/stats.js"
+            ),
+            "then 5".to_owned()
+        ]
+    );
+    let answer = &tester.ajax_answer().unwrap().head;
+    assert_eq!(answer[0], HeadItem::link(LinkRel::Icon, "/favicon.svg"));
+    assert!(answer.iter().all(|item| item.name() != Some("theme-color")));
+    assert!(
+        answer
+            .iter()
+            .filter(|item| item.is_script())
+            .all(HeadItem::is_at_body_end)
+    );
+}
+
+#[tokio::test]
+async fn a_decorator_reorders_and_drops_items() {
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mount_resource::<Asset>("/assets/{file}")
+        .head(HeadItem::style("/assets/site.css"))
+        .head_decorator(|_cx: &HeadContext<'_>, head: &mut HeadItems| {
+            head.sort_by_key(|item| std::cmp::Reverse(item.key().into_owned()));
+            head.retain(|item| item.url != "/assets/chart.css");
+        })
+        .build();
+    let mut tester = Tester::new(app);
+
+    tester.start::<BoardPage>(()).await;
+
+    let html = tester.html();
+    assert!(
+        html.contains("<head><title>Head</title>"),
+        "the template's head is the page's own: {html}"
+    );
+    let keys: Vec<String> = tester.head().iter().map(|item| item.key().into_owned()).collect();
+    assert_eq!(keys, ["/assets/site.css", "/assets/chart.js"]);
+}
+
+#[tokio::test]
+async fn an_item_a_decorator_turns_into_code_fails_the_page_and_the_answer() {
+    for url in [
+        "data:text/javascript,alert(1)",
+        "javascript:alert(1)",
+        "/\\evil.example/a.js",
+    ] {
+        for ajax in [false, true] {
+            let app = App::builder()
+                .mount::<BoardPage>("/board")
+                .mount_resource::<Asset>("/assets/{file}")
+                .mode(Mode::Development)
+                .head_decorator(move |cx: &HeadContext<'_>, head: &mut HeadItems| {
+                    if cx.is_ajax() == ajax {
+                        assert!(head.replace("/assets/chart.js", HeadItem::script(url)).is_some());
+                    }
+                })
+                .build();
+            let mut tester = Tester::new(app);
+
+            tester.start::<BoardPage>(()).await;
+            if ajax {
+                tester.assert_status(StatusCode::OK);
+                tester.click("again").await;
+            }
+
+            tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            let html = tester.html();
+            assert!(html.contains("a head item: the URL"), "{html}");
+            assert!(
+                !html.contains(&format!("src=\"{url}")) && !html.contains(&format!("href=\"{url}")),
+                "{html}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_item_without_integrity_never_takes_the_place_of_one_with_it() {
+    let protected = || HeadItem::script("/assets/chart.js").integrity(SRI);
+    let builder = || {
+        App::builder()
+            .mount::<BoardPage>("/board")
+            .mount_resource::<Asset>("/assets/{file}")
+            .head(GlobalHeadItem::new(protected()).after_components())
+    };
+
+    let mut tester = Tester::new(builder().mode(Mode::Development).build());
+    tester.start::<BoardPage>(()).await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    tester.assert_contains("two head items have the key `/assets/chart.js`");
+
+    let mut tester = Tester::new(builder().build());
+    tester.start::<BoardPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(
+        tester.head(),
+        [HeadItem::style("/assets/chart.css"), protected()],
+        "in production the application's item, in the place of the first"
+    );
+}
+
+#[test]
+#[should_panic(expected = "cannot add the head item")]
+fn the_application_refuses_an_item_that_would_be_code() {
+    let _ = App::builder().head(HeadItem::script("data:text/javascript,alert(1)"));
+}
+
+#[test]
+#[should_panic(expected = "is a parameter")]
+fn the_application_refuses_a_path_with_a_parameter() {
+    let _ = App::builder().head(GlobalHeadItem::new(HeadItem::style("/a.css")).under("/admin/{id}"));
+}
+
+#[test]
+#[should_panic(expected = "http-equiv")]
+fn the_application_refuses_a_meta_that_changes_the_headers() {
+    let _ = App::builder().head(HeadItem::meta("http-equiv", "refresh"));
 }
