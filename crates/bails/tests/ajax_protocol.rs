@@ -7,6 +7,7 @@ const UPDATE: &str = include_str!("../../../docs/ajax/update.json");
 const REDIRECT: &str = include_str!("../../../docs/ajax/redirect.json");
 const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
 const HEAD: &str = include_str!("../../../docs/ajax/head.json");
+const PUSH: &str = include_str!("../../../docs/ajax/push.json");
 
 fn read(fixture: &str) -> AjaxResponse {
     serde_json::from_str(fixture).expect("the fixture is an answer of the protocol")
@@ -96,4 +97,21 @@ fn an_empty_answer_holds_only_the_version() {
 #[test]
 fn an_answer_without_a_version_is_refused() {
     assert!(serde_json::from_str::<AjaxResponse>(r#"{ "reload": true }"#).is_err());
+}
+
+#[test]
+fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
+    let push: bails::push::Push = serde_json::from_str(PUSH).expect("the fixture is a push of the protocol");
+
+    assert_eq!(push.answer.version, PROTOCOL_VERSION);
+    assert_eq!(push.answer.calls[0].name, "antilia.notify");
+    assert_eq!(
+        push.messages,
+        [json!({ "tableId": "bails-people", "typeId": "reload" })]
+    );
+    assert_eq!(push.fire[0].topic.as_str(), "people");
+    assert_eq!(push.fire[0].data, json!({ "added": "Bob" }));
+    assert!(!push.end);
+    let expected: Value = serde_json::from_str(PUSH).unwrap();
+    assert_eq!(serde_json::to_value(&push).unwrap(), expected);
 }

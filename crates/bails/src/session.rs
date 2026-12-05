@@ -578,10 +578,16 @@ impl RequestSession {
 /// its id. The application keeps it where it keeps something of the session, such as an upload, and compares it with
 /// the key of a later request: [`PageContext::session_key`](crate::PageContext::session_key) and its kin. Unlike the
 /// id, the cookie's secret, it does not let anyone act as the session.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SessionKey(String);
 
 impl SessionKey {
+    // The connections of the pages' pushes make it (#13).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn new(key: String) -> Self {
+        Self(key)
+    }
+
     /// The key as text: 43 characters of URL-safe base64.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -626,6 +632,21 @@ impl SessionCell {
         let session = self.lock();
         (session.brought() || self.keeps_new)
             .then(|| SessionKey(crate::app::security::session_key(&self.secret, session.id())))
+    }
+
+    /// The key of the page `instance` of the session (#13).
+    pub(crate) fn page_key(&self, instance: InstanceId) -> crate::push::PageKey {
+        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
+        crate::app::security::page_key(&self.secret, &session, instance)
+    }
+
+    /// The token of the page `instance`'s subscription to `topic` (#13), signed for the session as it is now: kept in
+    /// the store or not.
+    pub(crate) fn push_token(&self, instance: InstanceId, topic: &crate::push::Topic) -> String {
+        let session = self.lock();
+        let kept = session.stored.is_some() && !session.moved;
+        let key = SessionKey(crate::app::security::session_key(&self.secret, session.id()));
+        crate::app::security::push_token(&self.secret, &key, instance, kept, topic)
     }
 
     /// The session, for the application, which never asks while a guard lives.

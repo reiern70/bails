@@ -21,6 +21,7 @@ use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 pub use crate::markup::Markup;
 use crate::markup::{ElementKind, HeadPart, Node};
+use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
     Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter,
@@ -314,6 +315,14 @@ pub trait EventUrls: Send + Sync {
     fn page_url(&self) -> &str {
         ""
     }
+
+    /// The token of the page's subscription to `topic` (#13), which the element of a component subscribed to it holds
+    /// in its [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE): signed for the page and its session. `None` by default,
+    /// outside a page, as in tests of components.
+    fn push_token(&self, topic: &Topic) -> Option<String> {
+        let _ = topic;
+        None
+    }
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
@@ -600,6 +609,14 @@ impl<'r> RenderContext<'r> {
     /// as in tests of components.
     pub fn page_url(&self) -> &str {
         self.urls.page_url()
+    }
+
+    /// The token of the page's subscription to `topic` (#13), for the component to write into the
+    /// [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE) of its element, as
+    /// [`ComponentExt::subscribe`](crate::ComponentExt::subscribe) does: the page gets the pushes to the topic while
+    /// the element is on it. `None` outside a page, as in tests of components.
+    pub fn push_token(&self, topic: &Topic) -> Option<String> {
+        self.urls.push_token(topic)
     }
 
     /// The URL of resource `R` with `params` (#26), for the component to write into its markup:

@@ -57,3 +57,37 @@ export interface Answer {
 	focus?: string;
 	calls?: Call[];
 }
+
+/** The path of the connection a page receives its pushes through, as server-sent events (#13). */
+export const PUSH_PATH = '/_bails/push';
+
+/** The attribute of an element subscribed to topics: `data-bails-push="<token> <token>"`, a token per topic. */
+export const PUSH_ATTRIBUTE = 'data-bails-push';
+
+/** The event an element subscribed with a handler sends when a push fires one of its topics. */
+export const PUSH_EVENT = 'push';
+
+/** The field of a push event that names the topic fired. */
+export const TOPIC_FIELD = 'topic';
+
+/** The field of a push event that holds the data the push gave the topic, as JSON. */
+export const DATA_FIELD = 'data';
+
+/** The query parameter of the push connection that holds a subscription's token. */
+export const TOKEN_PARAM = 't';
+
+/** The query parameter of the push connection that holds the id of the last push the page got. */
+export const LAST_PARAM = 'last';
+
+/** A topic a push fires, with its data. */
+export interface Fire {
+	topic: string;
+	data?: unknown;
+}
+
+/** What the server pushes: an answer without state and URL, messages for the page's scripts, and topics to fire. */
+export interface Push extends Omit<Answer, 'state' | 'url'> {
+	messages?: unknown[];
+	fire?: Fire[];
+	end?: boolean;
+}

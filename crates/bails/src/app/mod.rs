@@ -81,6 +81,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::FileParts;
+use crate::push::{Audience, MemoryPushBus, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
@@ -136,6 +137,12 @@ impl App {
     pub fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
         self.inner.routes.params_of::<P>(url)
     }
+
+    /// What sends pushes to the pages (#13), from anywhere: a background task, or a request's code, whose extensions
+    /// hold it too. A handler pushes with [`EventContext::push`](crate::EventContext::push) instead.
+    pub fn pusher(&self) -> Pusher {
+        self.inner.pusher.clone()
+    }
 }
 
 impl fmt::Debug for App {
@@ -167,6 +174,28 @@ pub struct AppBuilder {
     extensions: Vec<AddExtension>,
     file_parts: Option<Box<dyn FileParts>>,
     file_limit: u64,
+    push: PushOptions,
+}
+
+/// How the application pushes to pages (#13).
+pub(crate) struct PushOptions {
+    pub(crate) bus: Option<Arc<dyn PushBus>>,
+    pub(crate) heartbeat: Duration,
+    pub(crate) per_session: usize,
+    pub(crate) per_server: usize,
+    pub(crate) replay: usize,
+}
+
+impl Default for PushOptions {
+    fn default() -> Self {
+        Self {
+            bus: None,
+            heartbeat: Duration::from_secs(30),
+            per_session: 8,
+            per_server: 10_000,
+            replay: 256,
+        }
+    }
 }
 
 /// Puts a value into a request's extensions.
@@ -193,6 +222,7 @@ impl Default for AppBuilder {
             extensions: Vec::new(),
             file_parts: None,
             file_limit: 100 * 1024 * 1024,
+            push: PushOptions::default(),
         }
     }
 }
@@ -382,6 +412,45 @@ impl AppBuilder {
         self
     }
 
+    /// Brings the pushes to the pages (#13) through `bus`, which the servers behind one load balancer share, so a push
+    /// any of them sends reaches the pages that have their connections open to the others: Redis' publish and
+    /// subscribe in `bails-redis`, or a bus of the application's own. By default a [`MemoryPushBus`], which suits one
+    /// server.
+    pub fn push_bus(mut self, bus: impl PushBus) -> Self {
+        self.push.bus = Some(Arc::new(bus));
+        self
+    }
+
+    /// How often a page's connection gets a heartbeat when nothing is pushed (#13), so proxies keep it open and the
+    /// server finds those that broke; at each, the server checks that the page's session lives still. 30 seconds by
+    /// default. The heartbeats need the runtime's [`Timer`](crate::push::Timer), which the server's adapter puts into
+    /// the requests' extensions, as `bails-axum` does.
+    pub fn push_heartbeat(mut self, interval: Duration) -> Self {
+        self.push.heartbeat = interval;
+        self
+    }
+
+    /// The most connections of the pages a session may have open to this server at once (#13), 8 by default: a new one
+    /// past it ends the session's oldest. And the most this server holds of all sessions, 10 000 by default: past it,
+    /// a new one is answered with `503 Service Unavailable`, and the page tries again later.
+    ///
+    /// # Panics
+    ///
+    /// When either is 0.
+    pub fn push_limits(mut self, per_session: usize, per_server: usize) -> Self {
+        assert!(per_session > 0 && per_server > 0, "a page must be able to connect");
+        self.push.per_session = per_session;
+        self.push.per_server = per_server;
+        self
+    }
+
+    /// How many of the last pushes this server keeps (#13), 256 by default, so a page whose connection broke gets those
+    /// it missed when it connects again, to this server or to another: older ones are lost to it.
+    pub fn push_replay(mut self, pushes: usize) -> Self {
+        self.push.replay = pushes;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         let secret = self.secret.unwrap_or_else(|| {
@@ -389,8 +458,10 @@ impl AppBuilder {
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
             secret
         });
+        let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         App {
             inner: Arc::new(Inner {
+                pusher: Pusher::new(bus),
                 routes: self.routes,
                 store: self.store.unwrap_or_else(|| Box::new(MemoryStore::new())),
                 mode: self.mode,
@@ -457,6 +528,8 @@ pub(crate) struct Inner {
     /// What takes the files of the forms' submits (#66).
     file_parts: Option<Box<dyn FileParts>>,
     file_limit: u64,
+    /// What sends pushes to the pages, through the application's bus (#13).
+    pusher: Pusher,
 }
 
 /// A request being answered.
@@ -531,6 +604,7 @@ impl Inner {
         for extend in &self.extensions {
             extend(&mut parts.extensions);
         }
+        parts.extensions.insert(self.pusher.clone());
         if routes::is_bails_path(parts.uri.path()) {
             return self.assets.answer(&parts);
         }
@@ -731,6 +805,13 @@ impl Inner {
 
     pub(crate) async fn save(&self, key: &StateKey, state: Bytes) -> Result<StateToken> {
         self.store.save(key, state, self.state_ttl).await
+    }
+
+    /// Sends what a handler pushed, once its event is handled (#13).
+    pub(crate) fn push_all(&self, pushes: Vec<(Audience, Push)>) {
+        for (to, push) in pushes {
+            self.pusher.send(to, push);
+        }
     }
 
     /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so.

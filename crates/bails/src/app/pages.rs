@@ -16,7 +16,9 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, CALLS_META, Call, STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::form::{Feedback, FormPart};
+use crate::push::Topic;
 use crate::resource::STATE_HEADER;
+use crate::session::SessionCell;
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
     Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
@@ -114,7 +116,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let token = app
                 .save(&key, seal::<P>(route, &page.state, &Feedback::new(), app.state_limit)?)
                 .await?;
-            render::<P>(app, route, exchange, &page, &token, &Feedback::new())
+            render::<P>(app, route, exchange, &page, &token, key.instance, &Feedback::new())
         })
     }
 
@@ -129,7 +131,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             let (state, feedback) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
-            render::<P>(app, route, exchange, &page, &token, &feedback)
+            render::<P>(app, route, exchange, &page, &token, stored.key.instance, &feedback)
         })
     }
 
@@ -147,7 +149,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
-            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), event.params(), &app.texts);
+            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), event.params(), &app.texts)
+                .for_page(stored.key.instance);
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
@@ -164,12 +167,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let language = cx.language().clone();
             let rejected = cx.is_rejected();
             let feedback = cx.take_feedback();
+            let pushes = cx.take_pushes();
             drop(cx);
             drop(root);
 
             if let Some(url) = redirect {
                 // The page the browser goes to makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
+                app.push_all(pushes);
                 return app.redirect(exchange, &url);
             }
             // After a login or a logout, the next version is kept under the session's new id, and the whole page
@@ -188,6 +193,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let token = app
                 .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
                 .await?;
+            // The event is handled: what its handler pushed goes (#13).
+            app.push_all(pushes);
             let base = base_url::<P>(route, exchange, &page.state)?;
             let url = with_param(&base, STATE_PARAM, token.as_str());
             let Some(wanted) = wanted else {
@@ -201,6 +208,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let urls = PageUrls {
                 base: &base,
                 state: token.as_str(),
+                session: &exchange.session,
+                instance: key.instance,
             };
             let rendering = Rendering {
                 mode: app.mode,
@@ -417,6 +426,10 @@ struct PageUrls<'a> {
     base: &'a str,
     /// The token of the version of the page's state being rendered.
     state: &'a str,
+    /// The page's session, which its push tokens are signed for (#13).
+    session: &'a SessionCell,
+    /// The page instance, which its push tokens name (#13).
+    instance: InstanceId,
 }
 
 impl EventUrls for PageUrls<'_> {
@@ -436,6 +449,10 @@ impl EventUrls for PageUrls<'_> {
     fn page_url(&self) -> &str {
         self.base
     }
+
+    fn push_token(&self, topic: &Topic) -> Option<String> {
+        Some(self.session.push_token(self.instance, topic))
+    }
 }
 
 fn render<P: DataPage>(
@@ -444,6 +461,7 @@ fn render<P: DataPage>(
     exchange: &Exchange,
     page: &Loaded<P::State, P::Data>,
     token: &StateToken,
+    instance: InstanceId,
     feedback: &Feedback,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
@@ -451,6 +469,8 @@ fn render<P: DataPage>(
     let urls = PageUrls {
         base: &base,
         state: token.as_str(),
+        session: &exchange.session,
+        instance,
     };
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_texts(&app.texts, exchange.language.clone())
