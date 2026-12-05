@@ -133,7 +133,9 @@ pub use component::{Child, Children, Component, EachChild, EventUrls, Markup, Re
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
-pub use form::{Button, CheckBox, DropDownChoice, FeedbackPanel, Form, TextArea, TextField};
+pub use form::{
+    Button, CheckBox, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, TextArea, TextField, UploadedFile,
+};
 pub use head::{Head, HeadItem, HeadKind};
 pub use html::{HtmlWriter, TrustedHtml};
 pub use listener::{AjaxAnswerContext, AjaxRequestListener};

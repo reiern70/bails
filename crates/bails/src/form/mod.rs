@@ -1,6 +1,6 @@
 //! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
-//! [`CheckBox`], [`DropDownChoice`]), its [`Button`]s, the conversion and validation of their input, and the
-//! [`FeedbackPanel`] that shows the messages.
+//! [`CheckBox`], [`DropDownChoice`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of
+//! their input, and the [`FeedbackPanel`] that shows the messages.
 //!
 //! ```
 //! use bails::form::{Length, Range};
@@ -91,17 +91,60 @@
 //!
 //! # Files
 //!
+//! A [`FileField`] takes one file and a [`FilesField`] several, as Wicket's `FileUploadField` and
+//! `MultiFileUploadField` (#177): their value in the state is an [`UploadedFile`], which a handler reads or
+//! [persists](UploadedFile::persist), as a photo kept where the application keeps its files.
+//!
+//! ```
+//! use bails::form::{FileField, FileType, FilesField, UploadedFile};
+//! use bails::{Button, lens};
+//!
+//! #[derive(Default, serde::Serialize, serde::Deserialize)]
+//! struct Claim {
+//!     photo: Option<UploadedFile>,
+//!     attachments: Vec<UploadedFile>,
+//! }
+//!
+//! let photo = FileField::new(lens!(Claim => photo))
+//!     .required()
+//!     .max_size(5 * 1024 * 1024)
+//!     .types(&[FileType::Jpeg, FileType::Png]);
+//! let attachments = FilesField::new(lens!(Claim => attachments))
+//!     .max_files(5)
+//!     .max_total(20 * 1024 * 1024);
+//! let save = Button::new(|claim: &mut Claim, _| {
+//!     if let Some(photo) = claim.photo.take() {
+//!         photo.persist("/srv/claims/42.jpg").expect("the photo is kept");
+//!     }
+//! });
+//! # fn of<C: bails::Component<Claim>>(_: C) {}
+//! # of(photo);
+//! # of(attachments);
+//! # of(save);
+//! ```
+//!
 //! A submit whose form holds a file goes as `multipart/form-data` (#66): the JavaScript client sends it so, and a
 //! browser without it as the form's `enctype` says, which the form sets to `multipart/form-data` when a control in it
 //! takes files, as it renders them (#124); a component that writes its file input itself, not with
 //! [`RenderContext::open_tag`], tells it with [`RenderContext::takes_files`]. Bails reads the body as it comes: its text
-//! parts are the fields, as in any submit, and each file goes, once the request token before it proved where the
-//! request comes from, to the application's [`FileParts`] ([`AppBuilder::file_parts`](crate::AppBuilder::file_parts)),
-//! which keeps its bytes as they come and gives the text the field reads as its input in place of the file, such as
-//! the id it keeps the file under. A file the application refuses, as too large, is its field's error (step 3), and a
-//! file is kept only when the whole body came, within the application's limits
-//! ([`file_limit`](crate::AppBuilder::file_limit)). A field tells the values made for it by its path
-//! ([`PageContext::field_path`](crate::PageContext::field_path)).
+//! parts are the fields, as in any submit, and each file goes on once the request token before it proved where the
+//! request comes from:
+//!
+//! - The control of a file field is named with the field's grant, `photo~<grant>`: its limits and kinds, signed for
+//!   the session and the page. Bails keeps its files itself, as their bytes come, in memory while they are small and
+//!   else in a private temporary directory ([`upload_dir`](crate::AppBuilder::upload_dir)), and refuses one as soon
+//!   as it passes the field's limits or its first bytes show a kind the field does not take, without keeping the rest.
+//!   The field reads the id Bails gave each file ([`PageContext::uploaded_file`](crate::PageContext::uploaded_file)),
+//!   a random one, so an id the browser makes up names none. Whatever the handler does not persist is deleted when the
+//!   request ends, however it ends: answered, refused, panicked, or dropped as its body came.
+//! - Any other file goes to the application's [`FileParts`] ([`AppBuilder::file_parts`](crate::AppBuilder::file_parts)),
+//!   which keeps its bytes as they come and gives the text the field reads as its input in place of the file, such as
+//!   the id it keeps the file under, as `bails-widgets`' resumable upload field does. A field tells the values made
+//!   for it by its path ([`PageContext::field_path`](crate::PageContext::field_path)).
+//!
+//! A file refused, by its field's limits or by the application, is its field's error (step 3). A file is kept only
+//! when the whole body came, within the application's limits: the [fields'](crate::AppBuilder::body_limit), the
+//! [files'](crate::AppBuilder::file_limit) and their [number](crate::AppBuilder::file_count_limit).
 //!
 //! # A field's change
 //!
@@ -166,15 +209,26 @@
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
+//! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
+//! | `files-too-large` | `$size` | Attachments takes at most 20 MB of files together. |
+//! | `too-many-files` | `$count` | Attachments takes at most 5 files. |
+//! | `file-wrong-type` | `$file` | Photo does not take files of the kind of notes.txt. |
+//! | `file-grant` | | Photo cannot take the file from this page: reload the page and choose the file again. |
+//! | `file-no-room` | | Photo cannot take the file now: the server has no room for it. Try again later. |
 //!
 //! An integer too large or too small for its type gives `too-large` or `too-small` with the type's bounds. The
-//! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]).
+//! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]). The file
+//! fields' messages are written in German, Spanish and French too, which an application adds to its texts with
+//! [`FileTextsExt::file_texts`].
 
 mod convert;
 mod feedback;
 mod fields;
+mod file_fields;
+mod file_type;
 mod files;
 mod process;
+mod uploaded;
 mod validate;
 
 use crate::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
@@ -187,12 +241,19 @@ use crate::{
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
+pub use file_fields::{FileField, FileTextsExt, FilesField, file_text_languages};
+pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
+pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{Length, Range, ValidationError, Validator};
 
+pub(crate) use file_fields::GRANT_SEPARATOR;
 pub(crate) use process::{submit, update_field};
+pub(crate) use uploaded::{
+    FileLimits, Spool, Stop, TempStore, UploadedFiles, human_size as uploaded_human_size, keys as file_keys,
+};
 use validate::default_message;
 
 /// The class a field with an error message gets, besides `aria-invalid="true"`.

@@ -44,7 +44,7 @@ pub(crate) fn control_name(cx: &RenderContext<'_>, markup: &Markup) -> Result<St
 }
 
 /// Marks the next element: `disabled`, `aria-required` and, with an error message, `aria-invalid` and the class.
-fn mark(cx: &mut RenderContext<'_>, required: bool) {
+pub(crate) fn mark(cx: &mut RenderContext<'_>, required: bool) {
     if !cx.is_enabled() {
         cx.set_flag("disabled");
     }

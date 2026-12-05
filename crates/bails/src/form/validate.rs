@@ -8,9 +8,10 @@ use std::sync::LazyLock;
 use crate::text::Scope;
 use crate::{Arg, Args, ComponentPath, Language, Result, Texts};
 
-/// The default messages of the built-in validators and converters, in English, as Fluent: what a field shows when the
-/// application's texts have no text of the key.
-pub(crate) const DEFAULT_MESSAGES: &str = "\
+/// The default messages of the built-in validators and converters, and of the file fields (#177), in English, as
+/// Fluent: what a field shows when the application's texts have no text of the key.
+pub(crate) const DEFAULT_MESSAGES: &str = concat!(
+    "\
 required = { $label } is required.
 not-a-number = { $label } must be a number.
 not-an-integer = { $label } must be a whole number.
@@ -31,7 +32,9 @@ too-small = { $label } must be at least { $min }.
 too-large = { $label } must be at most { $max }.
 out-of-range = { $label } must be between { $min } and { $max }.
 no-match = { $label } is not in the expected form.
-";
+",
+    include_str!("../../texts/files/en.ftl")
+);
 
 static DEFAULTS: LazyLock<Texts> = LazyLock::new(|| {
     Texts::builder()
@@ -431,7 +434,10 @@ mod tests {
             .with("label", "Name")
             .with("min", 1)
             .with("max", 2)
-            .with("pattern", "x");
+            .with("pattern", "x")
+            .with("size", "2 MB")
+            .with("file", "a.png")
+            .with("count", 3);
         for line in DEFAULT_MESSAGES.lines() {
             let Some((key, _)) = line.split_once(" = ") else {
                 continue;

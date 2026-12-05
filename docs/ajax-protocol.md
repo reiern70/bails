@@ -64,12 +64,18 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
     it. A file input that holds no file sends nothing.
   - a `submit` whose form holds a file (#66) goes as `multipart/form-data` instead: `bails-state` and `bails-token`
     first, then the form's fields in the order of the form, each file a part with its file name and type, then the
-    button. The server reads the body as it comes, checks the request token before a file's first byte goes anywhere,
-    and gives each file to the application's `FileParts`, whose text is the field's input in place of the file; a file
-    it refuses is the field's error. Its fields together are within the application's body limit, its files within its
-    file limit (`413` past either), and a file before the request token is refused (`403`). The client sends it so
-    whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all the same once a field in it takes
-    files, for a browser without the client (#124).
+    button. The server reads the body as it comes and checks the request token before a file's first byte goes
+    anywhere. The file of a file field (#177) comes under its control's name, `photo~<limits>.<page>.<mac>`: the
+    field's limits (`<size>-<files>-<total>-<kinds>`, in decimal, `0` for none), its page instance in 16 hexadecimal
+    digits, and an HMAC of the session's key, the page, the field's name and its limits. The server keeps the file
+    itself as its bytes come, and refuses it, as the field's error, once it passes the limits or its first bytes show a
+    kind the field does not take, or when the grant is changed or another session's (`file-grant`); the field's input
+    is a random id the server gave the file. A grant of another page of the session is refused (`403`). Any other file
+    goes to the application's `FileParts`, whose text is the field's input in place of the file; a file it refuses is
+    the field's error. Its fields together are within the application's body limit, its files within its file limit,
+    and their number within its file count limit (`413` past any), and a file before the request token is refused
+    (`403`). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
+    the same once a field in it takes files, for a browser without the client (#124).
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - other events: nothing more.

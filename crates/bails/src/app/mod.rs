@@ -115,7 +115,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
-use crate::form::FileParts;
+use crate::form::{FileParts, TempStore};
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
@@ -212,6 +212,9 @@ pub struct AppBuilder {
     extensions: Vec<AddExtension>,
     file_parts: Option<Box<dyn FileParts>>,
     file_limit: u64,
+    file_count_limit: usize,
+    upload_dir: Option<std::path::PathBuf>,
+    upload_memory_limit: usize,
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     forward_panics: bool,
@@ -265,6 +268,9 @@ impl Default for AppBuilder {
             extensions: Vec::new(),
             file_parts: None,
             file_limit: 100 * 1024 * 1024,
+            file_count_limit: 100,
+            upload_dir: None,
+            upload_memory_limit: 64 * 1024,
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
             forward_panics: false,
@@ -388,8 +394,9 @@ impl AppBuilder {
         self
     }
 
-    /// Takes the files the forms' submits bring with `file_parts` (#66): see [`FileParts`]. Without, a submit that
-    /// brings a file is a bad request.
+    /// Takes the files the forms' submits bring with `file_parts` (#66): see [`FileParts`]. Bails' own file fields
+    /// ([`FileField`](crate::form::FileField), #177) keep theirs without it; without it, a submit that brings a file
+    /// for another control is a bad request.
     ///
     /// # Panics
     ///
@@ -407,6 +414,33 @@ impl AppBuilder {
     /// default (#66). A larger body is answered with 413, and the files it brought are dropped.
     pub fn file_limit(mut self, bytes: u64) -> Self {
         self.file_limit = bytes;
+        self
+    }
+
+    /// The most files a submit may bring, those refused too; 100 by default (#177). A body with more is answered with
+    /// 413, and the files it brought are dropped.
+    pub fn file_count_limit(mut self, count: usize) -> Self {
+        self.file_count_limit = count;
+        self
+    }
+
+    /// Where Bails keeps the files of its file fields ([`FileField`](crate::form::FileField), #177) while their
+    /// requests are handled, when they are larger than the [memory limit](Self::upload_memory_limit); the system's
+    /// temporary directory by default. Bails makes a directory of its own inside it at the first file, readable by the
+    /// server's user alone, named `bails-uploads-` and random letters, and deletes it with the application; then it
+    /// deletes the directories of that name an application of the same user left behind more than a day ago, and
+    /// nothing else. Another application, or another server of this one, sharing the directory deletes this one too
+    /// when it took no file for a day: the next file then makes a new one. Each file is deleted when its request ends,
+    /// unless a handler persists it.
+    pub fn upload_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.upload_dir = Some(dir.into());
+        self
+    }
+
+    /// The largest a file of Bails' file fields is kept in memory, in bytes, while its request is handled; a larger one
+    /// goes into the [upload directory](Self::upload_dir). 64 KiB by default; 0 keeps every file on disk.
+    pub fn upload_memory_limit(mut self, bytes: usize) -> Self {
+        self.upload_memory_limit = bytes;
         self
     }
 
@@ -560,6 +594,11 @@ impl AppBuilder {
                 extensions: self.extensions,
                 file_parts: self.file_parts,
                 file_limit: self.file_limit,
+                file_count_limit: self.file_count_limit,
+                uploads: TempStore::new(
+                    self.upload_dir.unwrap_or_else(std::env::temp_dir),
+                    self.upload_memory_limit,
+                ),
                 ajax_listeners: self.ajax_listeners,
                 forward_panics: self.forward_panics,
                 sessions: Sessions {
@@ -638,6 +677,9 @@ pub(crate) struct Inner {
     /// What takes the files of the forms' submits (#66).
     file_parts: Option<Box<dyn FileParts>>,
     file_limit: u64,
+    file_count_limit: usize,
+    /// Where Bails' file fields keep their files while their requests are handled (#177).
+    uploads: TempStore,
     /// What sends pushes to the pages, through the application's bus (#13).
     pusher: Pusher,
     /// This server's connections of the pages (#13).
@@ -1004,13 +1046,16 @@ impl Inner {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
         let (target, name) = parse_target(event, "event")?;
-        let (form, refused) = match multipart::boundary(&exchange.parts) {
-            Some(boundary) => {
-                let submitted = self.read_multipart(exchange, body, boundary).await?;
-                (submitted.fields, submitted.refused)
-            }
-            None => (self.read_form(&exchange.parts, body).await?, Vec::new()),
+        let submitted = match multipart::boundary(&exchange.parts) {
+            Some(boundary) => self.read_multipart(exchange, body, boundary).await?,
+            None => multipart::Submitted::form(self.read_form(&exchange.parts, body).await?),
         };
+        let multipart::Submitted {
+            fields: form,
+            refused,
+            files,
+            instances,
+        } = submitted;
         if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
         }
@@ -1028,10 +1073,14 @@ impl Inner {
             })
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
         let stored = self.load(exchange, &StateToken::new(token)).await?;
+        if instances.iter().any(|instance| *instance != stored.key.instance) {
+            return Err(Error::new(ErrorKind::Forbidden, "a file field's grant is of another page").into());
+        }
         let params: Params = query.iter().chain(&form).cloned().collect();
         let event = Event::new(name, params)
             .with_form(form.into_iter().collect())
-            .with_refused_files(refused);
+            .with_refused_files(refused)
+            .with_files(files);
         Ok(page.event(self, route, exchange, stored, target, event).await?)
     }
 

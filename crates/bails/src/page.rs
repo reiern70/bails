@@ -494,6 +494,8 @@ pub struct PageContext<'r> {
     language: &'r Language,
     /// The path of the field whose input is being read, in [`Field::update`].
     field: Option<&'r crate::ComponentPath>,
+    /// The files the request brought for Bails' file fields (#177), while a field's input is read.
+    files: Option<&'r crate::form::UploadedFiles>,
 }
 
 impl<'r> PageContext<'r> {
@@ -508,18 +510,32 @@ impl<'r> PageContext<'r> {
             session,
             language,
             field: None,
+            files: None,
         }
     }
 
-    /// The same context, for the field at `path` whose input is being read.
-    pub(crate) fn for_field<'p>(self, path: &'p crate::ComponentPath) -> PageContext<'p>
+    /// The same context, for the field at `path` whose input is being read, with `files`, those the request brought
+    /// for Bails' file fields (#177).
+    pub(crate) fn for_field<'p>(
+        self,
+        path: &'p crate::ComponentPath,
+        files: &'p crate::form::UploadedFiles,
+    ) -> PageContext<'p>
     where
         'r: 'p,
     {
         PageContext {
             field: Some(path),
+            files: Some(files),
             ..self
         }
+    }
+
+    /// The file of id `id` the request brought for a file field (#177), in [`Field::update`]: Bails keeps each file of
+    /// a [`FileField`](crate::form::FileField) for the request, and gives the field its id as its input, a random one,
+    /// so an id the browser made up names none. `None` elsewhere.
+    pub fn uploaded_file(&self, id: &str) -> Option<crate::form::UploadedFile> {
+        self.files?.get(id).cloned()
     }
 
     /// The path of the field whose input is being read, in [`Field::update`]: a field that takes only values made for

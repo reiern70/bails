@@ -18,6 +18,7 @@ mod data_table;
 mod dialog;
 mod examples;
 mod expired;
+mod file_fields;
 mod fire;
 mod fixtures;
 mod head;
