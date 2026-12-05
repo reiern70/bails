@@ -6,6 +6,6 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `62-table/`: the people example, the data table with rows as JSON (#62): paging, sorting, search, selection, a row action, dark.
 - `63-dialog/`: the contacts example, the dialog and the notifications (#63): a dialog open, a form error inside it, two stacked dialogs, a notification after saving, dark.
 - `64-inputs/`: the booking example, the inputs as form fields (#64): drop-down, multiple drop-down, date picker, chips, auto-complete, a refused value, dark.
-- `101-logo/`: the proposals for the Bails icon and logo (#101): an overview of all eight, and a sheet per proposal with the icon at 256, 64, 32 and 16 px, as a favicon, with the word beside and below it, light, dark and in one colour.
+- `101-logo/`: the proposals for the Bails icon and logo (#101): an overview of all eight, and a sheet per proposal with the icon at 256, 64, 32 and 16 px, as a favicon, with the word beside and below it, light, dark and in one colour; and the chosen one, the shield, at every size it is used at.
 - `65-tabs/`: the account example, the tabs and the wizard (#65): tabs with the chosen one in the URL, the overflow menu, a wizard step with an error, the last step, finished, dark.
 - `66-uploads/`: the album example, resumable uploads (#66): empty, uploading with progress, paused, resumed and finished, a refused file, the form saved with its uploads, dark.
