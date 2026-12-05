@@ -24,6 +24,7 @@ import {
 	STATE_PARAM,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
+	UPLOAD_PROGRESS_ATTRIBUTE,
 	type Answer,
 	type Call,
 	type Fire,
@@ -60,6 +61,12 @@ export interface Options {
 export interface Environment {
 	window: Window & typeof globalThis;
 	fetch(url: string, init: RequestInit): Promise<Response>;
+	/**
+	 * Sends a request with files (#177), as `fetch` does, and tells `progress` how many bytes of its body went so far and
+	 * how many there are, or 0 while it does not know, as `XMLHttpRequest` tells them; without it, files go by `fetch`,
+	 * which tells nothing of them.
+	 */
+	upload?: Upload;
 	/** Goes to another URL. */
 	assign(url: string): void;
 	/** Loads the page again. */
@@ -69,6 +76,9 @@ export interface Environment {
 	/** Opens a WebSocket (#14), as `new WebSocket(url)`; without it, the page keeps to server-sent events and Ajax. */
 	socket?: OpenSocket;
 }
+
+/** Sends a request with files, telling `progress` how much of its body went (#177). */
+export type Upload = (url: string, init: RequestInit, progress: (loaded: number, total: number) => void) => Promise<Response>;
 
 /**
  * The fields a script sends with an event it fires: a value of text, a number or a boolean, or a list of them under
@@ -146,6 +156,8 @@ export interface AjaxCallListener {
 	precondition?(attrs: Attributes): unknown;
 	beforeSend?(attrs: Attributes): void;
 	after?(attrs: Attributes): void;
+	/** Bails' own (#177): a call that sends files sent `loaded` bytes of its body's `total`, or 0 while unknown. */
+	progress?(attrs: Attributes, loaded: number, total: number): void;
 	success?(attrs: Attributes, answer: unknown, status: number): void;
 	failure?(attrs: Attributes, error: unknown, status: number): void;
 	complete?(attrs: Attributes, status: number): void;
@@ -159,6 +171,7 @@ const MOMENTS = Object.freeze({
 	precondition: Topic.AJAX_CALL_PRECONDITION,
 	beforeSend: Topic.AJAX_CALL_BEFORE_SEND,
 	after: Topic.AJAX_CALL_AFTER,
+	progress: Topic.AJAX_CALL_PROGRESS,
 	success: Topic.AJAX_CALL_SUCCESS,
 	failure: Topic.AJAX_CALL_FAILURE,
 	complete: Topic.AJAX_CALL_COMPLETE,
@@ -688,21 +701,43 @@ export class Client {
 			await this.#answered(request, answer, since, controller, status);
 			return;
 		}
+		const init: RequestInit = {
+			method: 'POST',
+			headers: files
+				? { [AJAX_HEADER]: '1', Accept: 'application/json' }
+				: {
+						[AJAX_HEADER]: '1',
+						'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+						Accept: 'application/json'
+					},
+			body: files ? body : body.toString(),
+			credentials: 'same-origin',
+			signal: controller.signal
+		};
+		// Files go so that the page hears how much of them went (#177): the call's `progress`, and the form's bars, which
+		// the veil leaves uncovered until the last byte went.
+		const upload = files ? this.#environment.upload : undefined;
+		const bars = upload ? progressBars(request.form) : [];
 		let fetching: Promise<Response>;
 		try {
-			fetching = this.#environment.fetch(request.url, {
-				method: 'POST',
-				headers: files
-					? { [AJAX_HEADER]: '1', Accept: 'application/json' }
-					: {
-							[AJAX_HEADER]: '1',
-							'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-							Accept: 'application/json'
-						},
-				body: files ? body : body.toString(),
-				credentials: 'same-origin',
-				signal: controller.signal
-			});
+			if (upload) {
+				if (bars.length > 0) {
+					this.#busy.hold();
+					showBars(bars);
+				}
+				fetching = upload.call(this.#environment, request.url, init, (loaded, total) => {
+					if (this.#current !== request || controller.signal.aborted) {
+						return;
+					}
+					fillBars(bars, loaded, total);
+					this.#moment('progress', request, loaded, total);
+					if (total > 0 && loaded >= total) {
+						this.#busy.release();
+					}
+				});
+			} else {
+				fetching = this.#environment.fetch(request.url, init);
+			}
 		} catch (error) {
 			fetching = Promise.reject(error);
 		}
@@ -716,12 +751,16 @@ export class Client {
 			answer = await response.json();
 		} catch (error) {
 			if (this.#current === request) {
+				hideBars(bars);
+				this.#busy.release();
 				this.#fail(request, status, error);
 			}
 			return;
 		} finally {
 			clearTimeout(timer);
 		}
+		hideBars(bars);
+		this.#busy.release();
 		await this.#answered(request, answer, since, controller, status);
 	}
 
@@ -1389,6 +1428,43 @@ function setMeta(document: Document, name: string, content: string): void {
 		(document.head ?? document.documentElement).append(element);
 	}
 	element.setAttribute('content', content);
+}
+
+/** The bars of `form` that show how much of its files went (#177). */
+function progressBars(form: HTMLFormElement | null): HTMLProgressElement[] {
+	if (!form) {
+		return [];
+	}
+	return [...form.querySelectorAll(`[${UPLOAD_PROGRESS_ATTRIBUTE}]`)].filter(
+		(element): element is HTMLProgressElement => element.localName === 'progress'
+	);
+}
+
+/** Shows `bars`, which know nothing yet. */
+function showBars(bars: HTMLProgressElement[]): void {
+	for (const bar of bars) {
+		bar.removeAttribute('value');
+		bar.hidden = false;
+	}
+}
+
+/** `bars` show that `loaded` bytes of `total` went; nothing yet while `total` is unknown. */
+function fillBars(bars: HTMLProgressElement[], loaded: number, total: number): void {
+	if (total <= 0) {
+		return;
+	}
+	for (const bar of bars) {
+		bar.max = total;
+		bar.value = Math.min(loaded, total);
+	}
+}
+
+/** Hides `bars` again, as the server wrote them. */
+function hideBars(bars: HTMLProgressElement[]): void {
+	for (const bar of bars) {
+		bar.hidden = true;
+		bar.removeAttribute('value');
+	}
 }
 
 function isJson(response: Response): boolean {

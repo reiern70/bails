@@ -13,7 +13,8 @@ use std::time::Duration;
 
 use bails::form::{FeedbackPanel, FileType, FilesField, UploadedFile};
 use bails::{
-    App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, Result, TextField, UploadProgress, lens,
+    template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -70,6 +71,7 @@ impl Page for ClaimPage {
                             Ok(())
                         }
                     }),
+                sent: UploadProgress::new(),
                 save: Button::new(|claim: &mut Claim, cx| {
                     let kept = cx.extension::<Kept>().expect("the test keeps its files somewhere");
                     let mut got = vec![claim.title.clone()];
@@ -231,6 +233,13 @@ async fn a_field_writes_its_control_with_its_grant_and_the_kinds_it_takes() {
     assert_eq!(attachments.attribute("multiple"), Some(""));
     assert_eq!(attachments.attribute("accept"), None);
     tester.assert_attribute("form", "enctype", "multipart/form-data");
+
+    let sent = tester.element("form:sent").unwrap();
+    assert_eq!(sent.attribute("data-bails-upload-progress"), Some(""));
+    assert_eq!(sent.attribute("hidden"), Some(""), "until the client shows it");
+    assert_eq!(sent.attribute("value"), None);
+    assert_eq!(sent.attribute("aria-label"), Some("Sending"));
+    tester.assert_text("form:sent", "Sending the files");
 }
 
 /// Files attached to fields: each the field's name, the file's name and its bytes.

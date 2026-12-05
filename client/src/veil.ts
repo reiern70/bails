@@ -16,6 +16,8 @@ export class Busy {
 	#timer: ReturnType<typeof setTimeout> | undefined = undefined;
 	#veil: HTMLElement | null = null;
 	#message: HTMLElement | null = null;
+	/** Whether the veil waits while a form's files go, so that it covers no bar of theirs (#177). */
+	#held = false;
 
 	/**
 	 * @param document the page
@@ -30,7 +32,7 @@ export class Busy {
 	start(): void {
 		this.#hideMessage();
 		this.#document.documentElement.classList.add(BUSY_CLASS);
-		if (this.#timer !== undefined || this.#veil?.isConnected) {
+		if (this.#held || this.#timer !== undefined || this.#veil?.isConnected) {
 			return;
 		}
 		const delay = this.#delay();
@@ -51,8 +53,28 @@ export class Busy {
 
 	/** The client stops: no timer is left, and the page is neither busy nor veiled, nor shows a message (#72). */
 	end(): void {
+		this.#held = false;
 		this.stop();
 		this.#hideMessage();
+	}
+
+	/** A form's files go, and its bars show how much went (#177): the veil waits, and goes if it showed. */
+	hold(): void {
+		this.#held = true;
+		clearTimeout(this.#timer);
+		this.#timer = undefined;
+		this.#veil?.remove();
+	}
+
+	/** The files went, or failed to: the veil shows after a moment again while the page is busy. */
+	release(): void {
+		if (!this.#held) {
+			return;
+		}
+		this.#held = false;
+		if (this.#document.documentElement.classList.contains(BUSY_CLASS)) {
+			this.start();
+		}
 	}
 
 	/** Puts the veil over the page now. */

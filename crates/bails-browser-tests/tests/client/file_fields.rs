@@ -1,6 +1,7 @@
 //! Bails' own file fields (#177) in a real browser: a `FileField` and a `FilesField` post their files with the client
 //! and without it, the handler persists what it keeps, and a file the field refuses, as too large or of another kind,
-//! is its error and leaves nothing on the server's disk.
+//! is its error and leaves nothing on the server's disk. With the client, the form's `UploadProgress` and the topic
+//! `/ajax/call/progress` show how much of the files went, and the veil waits for the last byte.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -8,12 +9,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use bails::form::{FeedbackPanel, FileType, FilesField, UploadedFile};
-use bails::{App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, TextField, lens, template};
+use bails::{
+    App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, TextField, UploadProgress, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::{text_of, without_client};
+use crate::uploads::throttle;
 
 #[template("claim.html")]
 struct ClaimView;
@@ -50,6 +54,7 @@ impl Page for ClaimPage {
                     .max_size(1024)
                     .types(&[FileType::Png]),
                 attachments: FilesField::new(lens!(Claim => attachments)).max_files(3),
+                sent: UploadProgress::new(),
                 save: Button::new(|claim: &mut Claim, cx| {
                     let mut got = vec![claim.title.clone()];
                     if let Some(photo) = &claim.photo {
@@ -64,6 +69,8 @@ impl Page for ClaimPage {
                             .map(|file| format!("{} {}", file.file_name(), file.size())),
                     );
                     claim.got = got.join(" | ");
+                    // The page stays, so that what its scripts heard stays too.
+                    cx.add("got");
                 }),
             }),
         })
@@ -241,4 +248,76 @@ async fn a_file_the_field_refuses_is_its_error_and_leaves_nothing_on_disk() {
         }
         browser.close().await;
     }
+}
+
+/// What the page heard of a progress of its files: the topic's arguments, and the bar and the veil then.
+#[derive(Debug, Deserialize)]
+struct Told {
+    event: String,
+    loaded: u64,
+    total: u64,
+    shown: bool,
+    value: f64,
+    max: f64,
+    veiled: bool,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bar_and_the_progress_topic_show_how_much_of_the_files_went_and_the_veil_waits_for_the_last_byte() {
+    let scratch = Scratch::new();
+    let server = Server::start(Router::new().bails(app(&scratch))).await;
+    let (browser, tab) = open(&server, true).await;
+    const BAR: &str = "document.querySelector('[data-bails-upload-progress]')";
+    assert!(
+        tab.eval::<bool>(&format!("{BAR}.hidden")).await,
+        "hidden until files go"
+    );
+
+    // The bytes go slowly enough to be told as they go, and the veil would show at once, but for the bar.
+    throttle(&tab, Some(1_000_000.0)).await;
+    tab.run(&format!(
+        "(() => {{
+            window.told = [];
+            Bails.configure({{ veilDelay: 0 }});
+            Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_PROGRESS, (_event, attrs, loaded, total) => {{
+                const bar = {BAR};
+                told.push({{
+                    event: attrs.e, loaded, total, shown: !bar.hidden, value: bar.value, max: bar.max,
+                    veiled: document.querySelector('.bails-veil') !== null
+                }});
+            }});
+            const chosen = new DataTransfer();
+            chosen.items.add(new File([new Uint8Array(600000).fill(97)], 'large.txt', {{ type: 'text/plain' }}));
+            const input = document.getElementById('bails-form:attachments');
+            input.files = chosen.files;
+        }})()"
+    ))
+    .await;
+    tab.click(&by_id("bails-form:save")).await;
+    tab.wait_for(&format!("{} === ' | large.txt 600000'", text_of("bails-got")))
+        .await;
+
+    let told: Vec<Told> = tab.eval("told").await;
+    assert!(
+        told.iter().any(|told| told.total > 0 && told.loaded < told.total),
+        "some of the bytes went before the others: {told:?}"
+    );
+    let last = told.last().unwrap();
+    assert!(last.total > 600_000, "the whole body: {last:?}");
+    assert_eq!(last.loaded, last.total);
+    for (before, after) in told.iter().zip(told.iter().skip(1)) {
+        assert!(before.loaded <= after.loaded, "{told:?}");
+    }
+    for told in &told {
+        assert_eq!(told.event, "submit");
+        assert!(told.shown && !told.veiled, "{told:?}");
+        if told.total > 0 {
+            assert_eq!((told.value, told.max), (told.loaded as f64, told.total as f64));
+        }
+    }
+    assert!(tab.eval::<bool>(&format!("{BAR}.hidden")).await, "hidden again");
+    assert!(tab.eval::<bool>("document.querySelector('.bails-veil') === null").await);
+    assert_eq!(scratch.uploaded(), Vec::<PathBuf>::new());
+    browser.close().await;
 }

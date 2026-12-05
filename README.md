@@ -209,8 +209,9 @@ The [examples](examples/), a counter, a guestbook in English and Spanish with a 
 them, the first widget of Advanced Widgets, a thousand people in its data table and in Bails' own, rendered on the server, contacts added in its dialogs, with
 notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, an account's settings in its
 tabs, with a wizard that invites to its team, an album whose photos go to the server in pieces that pause and
-resume, a list of tasks whose changes the server pushes to every browser open on it, over server-sent events or,
-with `BAILS_WEBSOCKETS=1`, WebSockets, and a notebook with a menu bar, its drop-downs and submenus, show more, each with
+resume, a repair claim whose photo and attachments go whole with its form, with a bar of how much went, a list of
+tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
+`BAILS_WEBSOCKETS=1`, WebSockets, and a notebook with a menu bar, its drop-downs and submenus, show more, each with
 its tests:
 
 ```sh
@@ -222,6 +223,7 @@ cargo run --example contacts
 cargo run --example booking
 cargo run --example account
 cargo run --example album
+cargo run --example claims
 cargo run --example tasks
 cargo run --example notes
 ```

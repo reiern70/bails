@@ -3,6 +3,7 @@
  */
 
 import { Client, type Api } from './client.ts';
+import { xhrUpload } from './upload.ts';
 
 declare global {
 	interface Window {
@@ -14,6 +15,7 @@ if (!window.Bails) {
 	const client = new Client({
 		window,
 		fetch: (url, init) => window.fetch(url, init),
+		upload: xhrUpload(window),
 		assign: (url) => window.location.assign(url),
 		reload: () => window.location.reload(),
 		events: (url) => new EventSource(url),

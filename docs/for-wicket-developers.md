@@ -25,6 +25,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `LoadableDetachableModel` | `DataPage`: data loaded for each request, never stored |
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
+| `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
@@ -447,6 +448,41 @@ Form::new(children).independent()
 ```
 
 From the documentation of `Form::independent`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+
+## Files: `FileUploadField`, `MultiFileUploadField` and `UploadProgressBar`
+
+A `FileUploadField` is a `FileField`, and a `MultiFileUploadField` a `FilesField`
+([#177](https://github.com/reiern70/bails/issues/177)): an `<input type="file">` whose value in the state is an
+`UploadedFile`, or a `Vec` of them, which the handler reads or persists where the application keeps its files, as
+`FileUpload.writeTo`. What Wicket checks after the request came, with `Form.setMaxSize` and `setFileMaxSize`, Bails
+checks as the bytes come: the limits of each field travel signed with its control, so a file too large, one too many,
+or one whose first bytes show a kind the field does not take is its field's error before the rest of it is written
+anywhere. The files wait in memory while they are small, else in a private temporary directory, and whatever the
+handler does not persist is deleted when the request ends, however it ends.
+
+```rust
+let photo = FileField::new(lens!(Claim => photo))
+    .required()
+    .max_size(5 * 1024 * 1024)
+    .types(&[FileType::Jpeg, FileType::Png]);
+let attachments = FilesField::new(lens!(Claim => attachments))
+    .max_files(5)
+    .max_total(20 * 1024 * 1024);
+```
+
+From the documentation of `bails::form`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+
+An `UploadProgressBar` is an `UploadProgress` on a `<progress>` inside the form. Wicket's bar asks the server, again
+and again, how much of the files came; Bails' client knows how much it sent, and fills the bar as the bytes go, with no
+resource to mount. It tells the page's scripts too, as the topic `/ajax/call/progress` and the `progress` of their Ajax
+call listeners, a Bails addition ([The Ajax protocol](ajax-protocol.md)). Without JavaScript, the form posts its files
+all the same, and the browser shows how the request goes.
+
+Which to use: these fields send their files whole, with the form, and need nothing but Bails; a photo, a few
+documents. `bails-widgets`' `UploadField`, the resumable uploader of Advanced Widgets, sends them in pieces before
+the form is submitted, which pause, resume and go on where they stopped after a broken connection, even from a page
+loaded again; large files, or users on a poor connection. The [`claims`](../examples/claims/) example has the first,
+the [`album`](../examples/album/) the second.
 
 ## Ajax: links, behaviors and `AjaxRequestTarget`
 

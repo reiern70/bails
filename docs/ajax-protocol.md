@@ -54,6 +54,9 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
   (#23), has `data-bails-widget="<version>"`. An update leaves such an element alone, its attributes and its content,
   while the version stays the same, and replaces it whole when the version changes or the attribute goes: it is never
   morphed. The server changes the version when what it wrote of the element changes, such as the widget's options.
+- A `<progress>` inside a form that shows how much of the files of its Ajax submit went (#177, `UploadProgress`) has
+  `data-bails-upload-progress` and `hidden`: the client shows it while the form's files go, sets its `max` to the
+  body's bytes and its `value` to those sent, and hides it again when the answer came, or the call failed.
 
 ## Request
 
@@ -75,7 +78,12 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
     the field's error. Its fields together are within the application's body limit, its files within its file limit,
     and their number within its file count limit (`413` past any), and a file before the request token is refused
     (`403`). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
-    the same once a field in it takes files, for a browser without the client (#124).
+    the same once a field in it takes files, for a browser without the client (#124). The client sends it by
+    `XMLHttpRequest`, which tells how much of the body went, where `fetch` tells nothing (#177): it publishes
+    `/ajax/call/progress` (see [The page's scripts'](#the-pages-scripts)) as the bytes go, and shows the form's
+    `<progress>` elements with the attribute `data-bails-upload-progress` (`UploadProgress`) while they go, filled to
+    the bytes sent, then hides them again; the veil waits meanwhile, while the form has such an element, until the
+    last byte went.
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - other events: nothing more.
@@ -247,6 +255,7 @@ console, and stops neither the others nor the call.
 | `AJAX_CALL_PRECONDITION` | `/ajax/call/precondition` | `attrs` | its element's preconditions passed; `false` from a subscriber cancels the call |
 | `AJAX_CALL_BEFORE_SEND` | `/ajax/call/beforeSend` | `attrs` | the call's body is written, and it is about to go |
 | `AJAX_CALL_AFTER` | `/ajax/call/after` | `attrs` | the call went, and its answer has not come yet |
+| `AJAX_CALL_PROGRESS` | `/ajax/call/progress` | `attrs`, `loaded`, `total` | a call that sends files sent `loaded` bytes of its body's `total`, or of `0` while the browser does not know it (#177); Bails' own, Wicket's client has no such topic |
 | `AJAX_CALL_SUCCESS` | `/ajax/call/success` | `attrs`, `answer`, `status` | the answer, the JSON above, was applied; `status` is 200 |
 | `AJAX_CALL_FAILURE` | `/ajax/call/failure` | `attrs`, `error`, `status` | the call failed, as above: `status` is the answer's, or `0` for none |
 | `AJAX_CALL_COMPLETE` | `/ajax/call/complete` | `attrs`, `status` | after its success or failure |
@@ -285,7 +294,9 @@ comes after the `failure` moment and before `complete`.
 `AJAX_CALL_PRECONDITION` is a Bails addition: Wicket publishes the topic once the preconditions passed, and its
 subscribers cannot cancel. In Bails, a subscriber that returns `false` cancels the call as an element's precondition
 does, so that one script guards every call of the pages, as a confirmation before leaving unsaved work. The topics of
-the server-sent events, `/push/…`, are Bails' own too: Wicket has the socket's alone.
+the server-sent events, `/push/…`, are Bails' own too: Wicket has the socket's alone. So is `/ajax/call/progress`
+(#177): Wicket's `UploadProgressBar` asks the server how much of a form's files came, again and again; Bails' client
+knows how much it sent, and tells it to the page as it goes, so a page's script draws a bar of its own.
 
 #### An element's
 
@@ -304,9 +315,10 @@ Bails.ajaxCallListener('confirm-delete', {
 });
 ```
 
-The handlers are `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete` and `done`,
-each optional. Each gets the call's attributes first, then the arguments of its topic: `success(attrs, answer,
-status)`, `failure(attrs, error, status)` and `complete(attrs, status)`. A `precondition` that returns `false` cancels
+The handlers are `init`, `before`, `precondition`, `beforeSend`, `after`, `progress`, `success`, `failure`, `complete`
+and `done`, each optional. Each gets the call's attributes first, then the arguments of its topic: `progress(attrs,
+loaded, total)`, Bails' own (#177), for a call that sends files, `success(attrs, answer, status)`, `failure(attrs,
+error, status)` and `complete(attrs, status)`. A `precondition` that returns `false` cancels
 the call: the handlers after it, and the topic, do not run, and the call is done. At each moment, the handlers of the
 element's listeners run in the order the element names them, then the subscribers of the topic. A handler that throws is
 logged and stops neither the others nor the call. A name registered again replaces the handlers registered before; a
@@ -322,7 +334,8 @@ call whose element names a listener that no script registered logs it, and goes 
 | `updateAjaxAttributes(behavior, attributes)` | none yet: see "The application's" |
 | `getAjaxRequestTargetListeners().add(listener)` | `AppBuilder::ajax_request_listener(listener)` |
 | `AjaxCallListener`, added to a behavior's attributes | `Bails.ajaxCallListener(name, { … })` in a script, and `ComponentExt::ajax_call_listener(name)` |
-| `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done` |
+| `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done`; and `progress`, Bails' own |
+| `UploadProgressBar` and its `UploadStatusResource` | `UploadProgress`, filled by the client from `/ajax/call/progress`, with no resource |
 | `Wicket.Event.subscribe(topic, fn)` | `Bails.Event.subscribe(topic, fn)`, which returns a function that stops it |
 | `Wicket.Event.unsubscribe(topic, fn)` | `Bails.Event.unsubscribe(topic, fn)` |
 | `Wicket.Event.publish(topic, …)` | `Bails.Event.publish(topic, …)` |
