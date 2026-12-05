@@ -27,6 +27,9 @@ export const EVENT_PARAM = 'e';
 /** What parts the event of a link's URL from its key (#131). */
 export const LINK_KEY_SEPARATOR = '~';
 
+/** The attribute of an element that names the Ajax call listeners of its calls, separated by spaces (#152). */
+export const CALL_LISTENERS_ATTRIBUTE = 'data-bails-call-listeners';
+
 /** The meta element of the calls a page makes once it has loaded, as JSON: those kept for the next page shown. */
 export const CALLS_META = 'bails-calls';
 

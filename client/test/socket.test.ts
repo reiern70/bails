@@ -428,3 +428,66 @@ describe('the socket', () => {
 		expect(document.getElementById('bails-count')!.textContent).toBe('0');
 	});
 });
+
+describe('the topics of the socket (#152)', () => {
+	test('tell its scripts when it opens, what its pushes bring, when it fails and when it closes', async () => {
+		page();
+		const heard: string[] = [];
+		window.Bails!.Event.subscribe('*', (event, value?: unknown) => {
+			if (!event.type.startsWith('/ajax/')) {
+				heard.push(value === undefined ? event.type : `${event.type} ${JSON.stringify(value)}`);
+			}
+		});
+		const messages: unknown[] = [];
+		window.Bails!.onMessage((message) => messages.push(message));
+		await settle();
+
+		socket().greet();
+		socket().frame({ id: 'p1', push: { v: 1, messages: ['hello'] } });
+		await settle();
+		socket().break();
+
+		expect(heard).toEqual(['/websocket/open', '/websocket/message "hello"', '/websocket/error', '/websocket/closed']);
+		expect(messages).toEqual(['hello']);
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+	});
+
+	test('tell an event sent over it as any Ajax call\'s, which knows it goes over the socket', async () => {
+		page();
+		const heard: string[] = [];
+		window.Bails!.Event.subscribe('*', (event, attrs?: { socket?: boolean }) => {
+			if (event.type.startsWith('/ajax/')) {
+				heard.push(`${event.type} ${String(attrs?.socket)}`);
+			}
+		});
+		await settle();
+		socket().greet();
+
+		post();
+		await settle();
+		expect(heard).toEqual([
+			'/ajax/call/init undefined',
+			'/ajax/call/before undefined',
+			'/ajax/call/precondition undefined',
+			'/ajax/call/beforeSend true',
+			'/ajax/call/after true'
+		]);
+		socket().frame({ re: 1, answer: UPDATED(1) });
+		await settle();
+
+		expect(heard.slice(5)).toEqual(['/ajax/call/success true', '/ajax/call/complete true', '/ajax/call/done true']);
+	});
+
+	test('tell no socket closed that never opened: the page keeps to server-sent events', async () => {
+		page();
+		const heard: string[] = [];
+		window.Bails!.Event.subscribe('*', (event) => void heard.push(event.type));
+		await settle();
+
+		socket().break();
+		await settle();
+
+		expect(heard).toEqual(['/websocket/error']);
+		expect(sources).toHaveLength(1);
+	});
+});

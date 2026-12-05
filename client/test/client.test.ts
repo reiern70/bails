@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { Client, type Environment } from '../src/client.ts';
+import { Topic } from '../src/topics.ts';
 
 /** An answer of the protocol's fixtures, docs/ajax/<name>.json. */
 function fixture(name: string): unknown {
@@ -873,8 +874,9 @@ describe('the host', () => {
 	test('is told when an update adds an element and before it takes one out', async () => {
 		page('<ul id="bails-list"><li id="a">a</li><li id="b">b</li></ul><a id="go" data-bails-on-click="/p?e=go.click">go</a>');
 		const told: string[] = [];
-		client.added.add((element) => told.push(`added ${element.id} ${element.isConnected}`));
-		const stopRemoving = client.removing.add((element) => told.push(`removing ${element.id} ${element.isConnected}`));
+		const api = client.api();
+		api.onNodeAdded((element) => told.push(`added ${element.id} ${element.isConnected}`));
+		const stopRemoving = api.onNodeRemoving((element) => told.push(`removing ${element.id} ${element.isConnected}`));
 
 		click('#go');
 		server.requests[0].answer(
@@ -896,8 +898,8 @@ describe('the host', () => {
 		const grid = document.getElementById('grid')!;
 		grid.innerHTML = '<table><tr><td>rows drawn in the browser</td></tr></table>';
 		const told: string[] = [];
-		client.added.add((element) => told.push(`added ${element.id}`));
-		client.removing.add((element) => told.push(`removing ${element.id}`));
+		client.topics.subscribe(Topic.DOM_NODE_ADDED, (_event, element: Element) => told.push(`added ${element.id}`));
+		client.topics.subscribe(Topic.DOM_NODE_REMOVING, (_event, element: Element) => told.push(`removing ${element.id}`));
 
 		click('#go');
 		server.requests[0].answer(

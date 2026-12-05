@@ -39,6 +39,12 @@ pub const CALLS_META: &str = "bails-calls";
 /// whole when the version changes; it never morphs it.
 pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
 
+/// The attribute of an element that names the Ajax call listeners of its calls (#152), separated by spaces:
+/// `data-bails-call-listeners="confirm-delete audit"`, written by
+/// [`ComponentExt::ajax_call_listener`](crate::ComponentExt::ajax_call_listener). The client runs the handlers the page's
+/// scripts registered under each name with `Bails.ajaxCallListener` around every Ajax call of the element.
+pub const CALL_LISTENERS_ATTRIBUTE: &str = "data-bails-call-listeners";
+
 /// The attribute of the elements of a page's `<head>` that its components asked for (#60), a script or a style sheet:
 /// `data-bails-head="<key>"`, the item's key, its URL. The client adds an answer's [`head`](AjaxResponse::head) items
 /// that no element of the page names.

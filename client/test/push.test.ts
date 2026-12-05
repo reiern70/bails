@@ -503,3 +503,49 @@ describe('a push', () => {
 		expect(events().closed).toBe(false);
 	});
 });
+
+describe('the topics of the connection (#152)', () => {
+	test('tell its scripts when it opens, what its pushes bring and when it closes', async () => {
+		page(BOARD);
+		const heard: string[] = [];
+		window.Bails!.Event.subscribe('*', (event, value?: unknown) =>
+			heard.push(value === undefined ? event.type : `${event.type} ${JSON.stringify(value)}`)
+		);
+		const messages: unknown[] = [];
+		window.Bails!.onMessage((message) => messages.push(message));
+		await settle();
+
+		events().open();
+		events().push({ v: 1, messages: ['one', { two: 2 }] }, 'a1');
+		await settle();
+		events().break();
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		events().open();
+		events().push({ v: 1, end: true }, 'a2');
+		await settle();
+
+		expect(heard).toEqual([
+			'/push/open',
+			'/push/message "one"',
+			'/push/message {"two":2}',
+			'/push/closed',
+			'/push/open',
+			'/push/closed'
+		]);
+		expect(messages).toEqual(['one', { two: 2 }]);
+	});
+
+	test('do not tell a connection closed that never opened, nor anything once the client stopped', async () => {
+		page(BOARD);
+		const heard: string[] = [];
+		window.Bails!.Event.subscribe('*', (event) => void heard.push(event.type));
+		await settle();
+
+		events().break();
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		events().open();
+		stop();
+
+		expect(heard).toEqual(['/push/open']);
+	});
+});
