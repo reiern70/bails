@@ -754,7 +754,8 @@ another session's, or whose key is not the URL's `k`. A ticket that expired is `
 The first request that passes those checks spends the ticket, whatever its answer: its id is kept in the session's
 record until the ticket expires, and a second request with it is `410`. The session's store keeps it, so the mark holds
 on every server that shares the store, and with a session the browser carries in a cookie (`SealedSessionStore`), the
-answer brings the cookie with it. Two requests of the session that write its record at the same moment keep the last
+answer brings the cookie with it; a browser that sent the cookie it had before, without the mark, could fetch the URL
+again until it expires, and only that browser. Two requests of the session that write its record at the same moment keep the last
 one's, which may lose the mark: then the same session, and only it, could fetch the URL again until it expires. The
 mark may move onto the atomic spending of the stores that #176 brings
 ([#176](https://github.com/reiern70/bails/issues/176)).
@@ -762,16 +763,19 @@ mark may move onto the atomic spending of the stores that #176 brings
 Then the server answers the request as it answers the resource's own URL, through the same checks: a component's
 resource is read by `GET` from the version the ticket names, which must be of the page instance it names (`403`
 otherwise), from a component that is visible and enabled; a mounted resource is answered as at its path. An answer that
-is not a success never carries `Content-Disposition`, so the browser saves no failure as the file:
+is not a success never carries `Content-Disposition`, so the browser saves no failure as the file, and no answer is
+kept in a cache (`Cache-Control: no-store`), as the URL serves once:
 
 - For `blob`, an error is answered with its status and plain text, at most 1 KiB, without control characters: in
   production the generic text of its status, as the error pages, and in development the error's own message.
 - For `frame`, `new-window` and `same-window`, which the URL's `k` tells, refusals among them, the answer sets the
-  cookie `bails-download-<key>`, `<key>` being `k`: `200` with the file, and for a failure `<status>:<text>`, the same text as for `blob`, percent-encoded, with `204 No Content` in place of
-  the error, so the frame, the window or the page stays as it is, and the address bar never shows the URL. The cookie is
-  `Path=/; Max-Age=60; SameSite=Strict`, and `Secure` when the request came over HTTPS, as the application judges it
-  for `Strict-Transport-Security` (#188): the URL's scheme, or `Forwarded` and `X-Forwarded-Proto`. It is not
-  `HttpOnly`, since the page reads it; it holds no secret.
+  cookie `bails-download-<key>`, `<key>` being `k`: `200` with the file, and for a failure `<status>:<text>`, the same
+  text as for `blob`, percent-encoded, with `204 No Content` in place of the error, so the frame, the window or the
+  page stays as it is, and the address bar never shows the URL. A request from another site, a prefetch, and another
+  method than `GET` hear no more than their status, and set no cookie, so no other site fills the browser's cookies
+  with them. The cookie is `Path=/; Max-Age=60; SameSite=Strict`, and `Secure` when the request came over HTTPS, as
+  the application judges it for `Strict-Transport-Security` (#188): the URL's scheme, or `Forwarded` and
+  `X-Forwarded-Proto`. It is not `HttpOnly`, since the page reads it; it holds no secret.
 
 ### The client's modes
 

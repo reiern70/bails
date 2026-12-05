@@ -154,6 +154,12 @@ impl Inner {
             .or_else(|| field(query, STATE_PARAM))
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
         let stored = self.load(exchange, &StateToken::new(token)).await?;
+        if exchange
+            .instance
+            .is_some_and(|instance| instance != stored.key.instance)
+        {
+            return Err(Error::new(ErrorKind::Forbidden, "the download's ticket is of another page").into());
+        }
         let params: Params = query.iter().chain(&form).cloned().collect();
         Ok(page
             .resource(self, route, exchange, stored, target, name, params, body)

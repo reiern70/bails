@@ -447,6 +447,9 @@ struct Record {
     data: Option<Vec<u8>>,
     /// The calls kept for the next page the browser shows (#63), as JSON; `None` when there are none.
     calls: Option<String>,
+    /// The ids of the download tickets the session spent (#179), each with when the ticket expires, in milliseconds
+    /// since the Unix epoch: kept until then, so a ticket is spent once.
+    spent: Vec<(u64, [u8; 16])>,
 }
 
 /// The session of the request being answered.
@@ -468,6 +471,10 @@ pub(crate) struct RequestSession {
     moved: bool,
     /// The calls kept for the next page the browser shows (#63).
     calls: Vec<Call>,
+    /// The download tickets the session spent (#179), with when each expires.
+    spent: Vec<(u64, [u8; 16])>,
+    /// Whether the request spent a ticket, which the session keeps whatever its answer.
+    spends: bool,
 }
 
 impl RequestSession {
@@ -482,6 +489,8 @@ impl RequestSession {
             language: None,
             moved: false,
             calls: Vec::new(),
+            spent: Vec::new(),
+            spends: false,
         }
     }
 
@@ -538,6 +547,18 @@ impl RequestSession {
     /// The calls kept for the next page the browser shows, which this answer makes: none are kept any longer.
     pub(crate) fn take_calls(&mut self) -> Vec<Call> {
         std::mem::take(&mut self.calls)
+    }
+
+    /// Spends the download ticket `id`, which expires at `expires`, at `now`, both in milliseconds since the Unix epoch
+    /// (#179): `false` when the session spent it before. The session keeps it until it expires, whatever the answer.
+    pub(crate) fn spend(&mut self, id: [u8; 16], expires: u64, now: u64) -> bool {
+        self.spent.retain(|(until, _)| *until > now);
+        if self.spent.iter().any(|(_, spent)| *spent == id) {
+            return false;
+        }
+        self.spent.push((expires, id));
+        self.spends = true;
+        true
     }
 
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
@@ -762,6 +783,7 @@ impl Sessions {
                     .as_deref()
                     .and_then(|calls| serde_json::from_str(calls).ok())
                     .unwrap_or_default();
+                session.spent.clone_from(&record.spent);
                 session.stored = Some(record);
             }
             Err(error) => tracing::debug!("the session no longer fits its record, so it starts anew: {error}"),
@@ -781,8 +803,12 @@ impl Sessions {
     }
 
     /// Works out what the end of a request does with `session`. Only an answer that is `kept`, a success or a
-    /// redirect, keeps what the request did to it.
+    /// redirect, keeps what the request did to it; but the download ticket it spent, whatever its answer (#179).
     pub(crate) fn closing(&self, session: &RequestSession, kept: bool) -> Result<Closing> {
+        self.closing_at(session, kept, now_millis())
+    }
+
+    fn closing_at(&self, session: &RequestSession, kept: bool, now: u64) -> Result<Closing> {
         let mut closing = Closing {
             id: session.id.clone(),
             write: Write::Nothing,
@@ -790,27 +816,43 @@ impl Sessions {
             send_id: false,
             drop_carried: session.carried && session.stored.is_none(),
         };
-        if !kept {
+        if !kept && (!session.spends || session.moved()) {
             return Ok(closing);
         }
-        let now = now_millis();
-        let data = match &session.data {
-            Some(data) => data.kept()?,
-            None => session.stored.as_ref().and_then(|record| record.data.clone()),
-        };
-        let language = session.language.as_ref().map(ToString::to_string);
-        let calls = if session.calls.is_empty() {
-            None
+        let stored = session.stored.as_ref();
+        let (data, language, calls) = if kept {
+            let data = match &session.data {
+                Some(data) => data.kept()?,
+                None => stored.and_then(|record| record.data.clone()),
+            };
+            let language = session.language.as_ref().map(ToString::to_string);
+            let calls = if session.calls.is_empty() {
+                None
+            } else {
+                Some(
+                    serde_json::to_string(&session.calls)
+                        .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
+                )
+            };
+            (data, language, calls)
         } else {
-            Some(
-                serde_json::to_string(&session.calls)
-                    .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
+            // A failed answer keeps the session as it was, with the ticket it spent.
+            (
+                stored.and_then(|record| record.data.clone()),
+                stored.and_then(|record| record.language.clone()),
+                stored.and_then(|record| record.calls.clone()),
             )
         };
+        let spent: Vec<(u64, [u8; 16])> = session
+            .spent
+            .iter()
+            .filter(|(until, _)| *until > now)
+            .copied()
+            .collect();
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none();
-        if data.is_none() && language.is_none() && calls.is_none() {
+        if data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() {
             if kept_now.is_some() {
                 closing.write = Write::Remove;
                 closing.drop_carried = session.carried;
@@ -823,11 +865,13 @@ impl Sessions {
                 language,
                 data,
                 calls,
+                spent,
             };
             let changed = kept_now.is_none_or(|kept| {
                 kept.data != record.data
                     || kept.language != record.language
                     || kept.calls != record.calls
+                    || kept.spent != record.spent
                     || now.saturating_sub(kept.seen) >= self.renew_every()
             });
             if changed {
@@ -901,7 +945,7 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     millis(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default())
 }
 
@@ -1145,6 +1189,7 @@ mod tests {
             language: Some("es".into()),
             data: None,
             calls: None,
+            spent: Vec::new(),
         };
         let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
         session.language = Language::parse("es");
@@ -1172,11 +1217,66 @@ mod tests {
             language: None,
             data: None,
             calls: None,
+            spent: Vec::new(),
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
         assert!(sessions.expired(&record(now, now - millis(HOUR)), now), "idle");
         assert!(sessions.expired(&record(now - millis(HOUR * 12), now), now), "absolute");
+    }
+
+    #[test]
+    fn a_download_ticket_is_spent_once_until_it_expires() {
+        let mut session = RequestSession::new(None, Some(SessionId::generate()), false);
+        let (one, two) = ([1; 16], [2; 16]);
+
+        assert!(session.spend(one, 2_000, 1_000));
+        assert!(!session.spend(one, 2_000, 1_500), "spent");
+        assert!(session.spend(two, 3_000, 1_500));
+        assert!(session.spend(one, 4_000, 2_000), "expired, and forgotten");
+        assert_eq!(session.spent, [(3_000, two), (4_000, one)]);
+    }
+
+    #[test]
+    fn a_spent_ticket_is_kept_whatever_the_answer_and_forgotten_once_it_expires() {
+        let sessions = sessions();
+        let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
+        session.language = Language::parse("es");
+        session.stored = Some(Record {
+            created: 0,
+            seen: 1_000,
+            language: Some("en".into()),
+            data: None,
+            calls: None,
+            spent: Vec::new(),
+        });
+        assert!(matches!(
+            sessions.closing_at(&session, false, 1_000).unwrap().write,
+            Write::Nothing
+        ));
+
+        assert!(session.spend([7; 16], 61_000, 1_000));
+        let Write::Save(bytes, _) = sessions.closing_at(&session, false, 1_000).unwrap().write else {
+            panic!("a spent ticket is kept after an error too");
+        };
+        let record: Record = postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(record.spent, [(61_000, [7; 16])]);
+        assert_eq!(
+            record.language.as_deref(),
+            Some("en"),
+            "what the failed request changed is not kept"
+        );
+
+        // Once it expired, the session has nothing to keep.
+        session.language = None;
+        session.stored = Some(Record {
+            language: None,
+            ..record
+        });
+        assert!(matches!(
+            sessions.closing_at(&session, true, 61_000).unwrap().write,
+            Write::Remove
+        ));
     }
 
     #[tokio::test]
