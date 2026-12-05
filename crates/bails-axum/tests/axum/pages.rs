@@ -2,8 +2,10 @@
 
 use std::time::Duration;
 
+use bails::push::{Audience, Push};
 use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 #[template("counter.html")]
 struct CounterView;
@@ -49,6 +51,35 @@ impl Page for NewsPage {
     fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(NewsView {
             news: Container::empty().subscribe("news"),
+        })
+    }
+}
+
+#[template("talk.html")]
+struct TalkView;
+
+/// A page subscribed to the topic `talk`, whose link pushes to it (#14).
+pub struct TalkPage;
+
+impl Page for TalkPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter::default())
+    }
+
+    fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+        Box::new(TalkView {
+            talk: Container::new(talk_view::Talk {
+                count: Label::new(|counter: &Counter| counter.count),
+            })
+            .subscribe("talk"),
+            say: Link::new(|counter: &mut Counter, cx| {
+                counter.count += 1;
+                cx.add("talk");
+                cx.push(Audience::topic("talk"), Push::new().message(json!("said")));
+            }),
         })
     }
 }

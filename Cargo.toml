@@ -66,6 +66,8 @@ redis = { version = "1", default-features = false, features = ["cluster-async", 
 testcontainers-modules = { version = "0.15", default-features = false }
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tokio = { version = "1", features = ["macros", "rt"] }
+# A WebSocket client for the tests of the pages' sockets (#14), the one Axum's WebSockets are built on.
+tokio-tungstenite = "0.29"
 tower = "0.5"
 tower-http = "0.6"
 tower-service = "0.3"

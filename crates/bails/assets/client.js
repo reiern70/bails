@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MAX_PUSH_TOKENS=64;class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
 add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
 const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
 notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
@@ -50,22 +50,37 @@ showMessage(text){if(!this.#message){const message=this.#document.createElement(
 this.#message.textContent=text;if(!this.#message.isConnected){this.#parent().append(this.#message);}}
 #hideMessage(){this.#message?.remove();}
 #parent(){return this.#document.body??this.#document.documentElement;}}
-const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#receive;#source=null;#tokens=[];#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive){this.#open=open;this.#receive=receive;}
-update(tokens){const same=tokens.length===this.#tokens.length&&tokens.every((token,i)=>token===this.#tokens[i]);if(same&&(this.#source!==null||this.#timer!==undefined||this.#ended)){return;}
-this.close();this.#tokens=tokens;this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
-close(){const source=this.#source;this.#source=null;source?.close();clearTimeout(this.#timer);this.#timer=undefined;}
+const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#openSocket;#receive;#source=null;#socket=null;#greeted=false;#events=false;#socketUrl='';#refused=false;#pending=null;#sent=0;#tokens=[];#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive,openSocket){this.#open=open;this.#receive=receive;this.#openSocket=openSocket??null;}
+update(tokens,socket=''){const same=tokens.length===this.#tokens.length&&tokens.every((token,i)=>token===this.#tokens[i]);if(same&&(this.#source!==null||this.#socket!==null||this.#timer!==undefined||this.#ended)){return;}
+this.close();this.#tokens=tokens;this.#socketUrl=this.#openSocket&&!this.#refused?socket:'';this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
+close(){const source=this.#source;this.#source=null;source?.close();const socket=this.#socket;this.#socket=null;this.#greeted=false;this.#events=false;socket?.close();this.#fail(new Error('the socket closed'));clearTimeout(this.#timer);this.#timer=undefined;}
+get events(){return this.#socket!==null&&this.#greeted&&this.#events&&this.#pending===null;}
+send(url,body,signal){const socket=this.#socket;if(!socket||!this.events){return Promise.reject(new Error('the socket takes no events'));}
+const re=++this.#sent;return new Promise((resolve,reject)=>{const pending={re,resolve,reject};this.#pending=pending;signal.addEventListener('abort',()=>{if(this.#pending===pending){this.#pending=null;reject(new DOMException('aborted','AbortError'));}},{once:true});try{socket.send(JSON.stringify({event:re,url,body}));}catch(error){this.#pending=null;reject(error);}});}
 #connect(){const query=new URLSearchParams();for(const token of this.#tokens){query.append(TOKEN_PARAM,token);}
 if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
+if(this.#socketUrl!==''){this.#connectSocket(`${this.#socketUrl}?${query}`);return;}
 let source;try{source=this.#open(`${PUSH_PATH}?${query}`);}catch(error){console.error('Bails: the connection for pushes could not be opened',error);this.#retry();return;}
-this.#source=source;source.addEventListener('open',()=>{if(this.#source===source){this.#failures=0;}});source.addEventListener('message',(event)=>{if(this.#source===source){this.#message(event);}});source.addEventListener('error',()=>{if(this.#source===source){this.close();this.#retry();}});}
-#message(event){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
-let push;try{push=JSON.parse(String(event.data));}catch(error){console.error('Bails: the server pushed what is not JSON',error);return;}
-if(typeof push!=='object'||push===null||(push).v!==PROTOCOL_VERSION){console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');this.#end();return;}
+this.#source=source;source.addEventListener('open',()=>{if(this.#source===source){this.#failures=0;}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
+this.#message(event.data);}});source.addEventListener('error',()=>{if(this.#source===source){this.close();this.#retry();}});}
+#connectSocket(url){let socket;try{socket=this.#openSocket(url);}catch(error){console.error('Bails: the socket could not be opened',error);this.#fallBack();return;}
+this.#socket=socket;socket.addEventListener('message',(event)=>{if(this.#socket===socket){this.#frame(event.data);}});socket.addEventListener('close',()=>{if(this.#socket===socket){this.#lost();}});}
+#frame(data){let frame;try{frame=JSON.parse(String(data));}catch(error){console.error('Bails: the socket sent what is not JSON',error);return;}
+if(typeof frame!=='object'||frame===null){return;}
+if(!this.#greeted){if(frame.v!==PROTOCOL_VERSION){console.error('Bails: the socket is not of this version of the protocol, so the page keeps to server-sent events');this.#fallBack();return;}
+this.#greeted=true;this.#failures=0;this.#events=frame.events===true;}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
+this.#pushed(frame.push);}else if(typeof frame.re==='number'){const pending=this.#pending;if(pending?.re===frame.re){this.#pending=null;pending.resolve(frame);}}else if(frame.events===false){this.#events=false;}}
+#lost(){const greeted=this.#greeted;this.close();if(greeted){this.#retry();}else{this.#fallBack();}}
+#fallBack(){this.close();this.#refused=true;this.#socketUrl='';this.#connect();}
+#fail(error){const pending=this.#pending;this.#pending=null;pending?.reject(error);}
+#message(data){let push;try{push=JSON.parse(String(data));}catch(error){console.error('Bails: the server pushed what is not JSON',error);return;}
+this.#pushed(push);}
+#pushed(push){if(typeof push!=='object'||push===null||(push).v!==PROTOCOL_VERSION){console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');this.#end();return;}
 if((push).end===true){this.#end();}
 this.#receive(push);}
 #end(){this.close();this.#ended=true;}
 #retry(){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);this.#failures++;const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
-const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events?new PushConnection(events,(push)=>this.#pushed(push)):null;}
+const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.',websocket:true};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events?new PushConnection(events,(push)=>this.#pushed(push),environment.socket):null;}
 listen(){this.#stopped=false;const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();this.#subscribe();}};const hidden=()=>this.#push?.close();this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
 window.addEventListener('pageshow',shown);window.addEventListener('pagehide',hidden);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();this.#subscribe();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
 return()=>{loaded=true;this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
@@ -76,9 +91,10 @@ const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const s
 this.#enqueue({url,source,event,form:null,control:null,fields:sent});return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
 this.#functions.set(name,fn);}
-configure(options){const{veilDelay,timeout,errorText}=options??{};if(typeof veilDelay==='number'&&!Number.isNaN(veilDelay)){this.options.veilDelay=veilDelay;}
+configure(options){const{veilDelay,timeout,errorText,websocket}=options??{};if(typeof veilDelay==='number'&&!Number.isNaN(veilDelay)){this.options.veilDelay=veilDelay;}
 if(typeof timeout==='number'&&timeout>=0){this.options.timeout=timeout;}
-if(typeof errorText==='string'){this.options.errorText=errorText;}}
+if(typeof errorText==='string'){this.options.errorText=errorText;}
+if(typeof websocket==='boolean'){this.options.websocket=websocket;}}
 #handle(event){const target=event.target;const attribute=EVENT_ATTRIBUTE_PREFIX+event.type;const source=isElement(target)?target.closest(`[${attribute}]`):null;const url=source?.getAttribute(attribute);if(!source||!url||event.defaultPrevented){return;}
 if(event.type==='submit'||(event.type==='click'&&isLinkOrButton(source))){event.preventDefault();}
 if(this.#leaving){return;}
@@ -93,15 +109,22 @@ this.#queue.push(request);this.#next();}
 const item=this.#queue.shift();if(!item){this.#busy.stop();return;}
 this.#current=item;void(isRequest(item)?this.#send(item):this.#applyPush(item));}
 async#send(request){const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const files=request.fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}
-const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
+const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;const push=this.#push;if(push?.events===true&&!files){try{const reply=await push.send(request.url,body.toString(),controller.signal);if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
+if(typeof reply.error==='number'){status=reply.error;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
+status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(status,error);}
+return;}finally{clearTimeout(timer);}
+await this.#answered(request,answer,since,controller,status);return;}
+try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
 :{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
 answer=await response.json();}catch(error){if(this.#current===request){this.#fail(status,error);}
 return;}finally{clearTimeout(timer);}
-if(this.#current!==request){return;}
+await this.#answered(request,answer,since,controller,status);}
+async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
 try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(status,error);}
 return;}
 if(this.#current===request){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
+async#setCookies(sealed,token,signal){const body=new URLSearchParams();body.append(COOKIE_FIELD,sealed);body.append(TOKEN_FIELD,token);const response=await this.#environment.fetch(COOKIE_PATH,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString(),credentials:'same-origin',signal});if(response.status!==204){throw new Error(`the cookies of the answer were not set (${response.status})`);}}
 #pushed(push){if(this.#leaving||this.#stopped){return;}
 this.#queue.push({push,since:this.#editCount});this.#next();}
 async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){for(const message of list(push.messages)){this.messages.notify(message);}
@@ -112,7 +135,9 @@ const fields=[[TOPIC_FIELD,topic]];if(fire.data!==undefined&&fire.data!==null){f
 const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=source.getAttribute(attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue({url,source,event:PUSH_EVENT,form:null,control:null,fields:[...fields],quiet:true});}}}
 #subscribe(){if(!this.#push||this.#stopped||this.#leaving){return;}
 const tokens=[];for(const element of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}]`)){for(const token of tokensOf(element)){if(!tokens.includes(token)){tokens.push(token);}}}
-this.#push.update(tokens);}
+this.#push.update(tokens,this.#socketUrl());}
+#socketUrl(){const path=this.options.websocket?meta(this.#document,SOCKET_META):'';if(path===''){return'';}
+const url=new URL(path,this.#environment.window.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.search='';url.hash='';return url.href;}
 #halt(){this.#stopped=true;this.#push?.close();this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();}
 #fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
@@ -178,5 +203,5 @@ const element=focus.element.isConnected
 ?document.getElementById(focus.element.id)
 :null;if(!element||document.activeElement===element){return;}
 (element).focus({preventScroll:true});if(focus.start!==null&&focus.end!==null&&document.activeElement===element){try{(element).setSelectionRange(focus.start,focus.end);}catch{}}}
-if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload(),events:(url)=>new EventSource(url)});client.listen();window.Bails=client.api();}
+if(!window.Bails){const client=new Client({window,fetch:(url,init)=>window.fetch(url,init),assign:(url)=>window.location.assign(url),reload:()=>window.location.reload(),events:(url)=>new EventSource(url),socket:(url)=>new WebSocket(url)});client.listen();window.Bails=client.api();}
 })();

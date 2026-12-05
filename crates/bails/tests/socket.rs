@@ -640,3 +640,71 @@ impl Opened {
         Self { tester }
     }
 }
+
+#[tokio::test]
+async fn the_tester_connects_by_socket_and_sends_the_page_s_events_over_it() {
+    let app = builder().websockets().body_limit(1024).build();
+    let mut ana = Tester::new(app.clone());
+    ana.start::<ChatPage>(()).await.connect().await;
+    assert!(ana.events_by_socket());
+
+    ana.click("send").await;
+    ana.assert_text("messages:count", "1").assert_updated("messages");
+    ana.receive().await;
+    assert_eq!(ana.pushed().expect("a push").messages, [json!("sent")], "its own push");
+
+    let mut bea = Tester::new(app.clone());
+    bea.start::<ChatPage>(()).await;
+    bea.set_websocket(false).connect().await;
+    assert!(!bea.events_by_socket(), "server-sent events, and Ajax");
+    bea.click("send").await;
+    bea.assert_text("messages:count", "1");
+    bea.receive().await;
+    ana.receive().await;
+    assert_eq!(ana.pushed().expect("a push").messages, [json!("sent")], "bea's push");
+    ana.assert_no_push();
+
+    // An answer that is an error is the status the request would have had: a body past the limit.
+    let long = "x".repeat(2_000);
+    ana.fire_with("send", "click", &[("text", &long)]).await;
+    ana.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(ana.is_connected(), "the socket stays open");
+    ana.start::<ChatPage>(()).await.connect().await;
+
+    // A login: its cookies reach the browser through the cookie path, before it goes where the answer sends it.
+    let before = ana.cookie(SESSION_COOKIE).expect("a session").to_owned();
+    ana.click("login").await;
+    ana.assert_status(StatusCode::OK);
+    let after = ana.cookie(SESSION_COOKIE).expect("the new session").to_owned();
+    assert_ne!(after, before, "the session's new id");
+    assert!(!ana.is_connected(), "the page went");
+    ana.connect().await;
+    assert!(ana.events_by_socket(), "the new session's socket");
+    ana.click("send").await;
+    ana.assert_text("messages:count", "1");
+}
+
+#[tokio::test]
+async fn the_tester_sends_by_ajax_the_events_of_a_session_carried_in_a_cookie() {
+    let app = builder()
+        .websockets()
+        .session_store(SealedSessionStore::signed(vec![SealingKey::generate(1)]))
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<ChatPage>(()).await.connect().await;
+    assert!(tester.events_by_socket(), "the store has nothing of the session yet");
+
+    tester.click("note").await;
+    assert!(
+        tester.cookie(SESSION_DATA_COOKIE).is_some(),
+        "the session's cookie, set through the cookie path"
+    );
+    assert!(!tester.events_by_socket(), "the session is carried now");
+    tester.click("send").await;
+    tester.assert_text("messages:count", "1");
+    tester.receive().await;
+    assert_eq!(tester.pushed().expect("a push").messages, [json!("sent")]);
+
+    tester.reload().await.connect().await;
+    assert!(tester.is_connected() && !tester.events_by_socket(), "pushes alone");
+}

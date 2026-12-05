@@ -61,14 +61,29 @@
 //! streamed body. [`bails`](RouterExt::bails) gives the application Tokio's timer, which sends their heartbeats and
 //! checks their sessions now and then. Middleware that gathers a response's whole body before it sends it holds their
 //! events back; `tower_http`'s compression leaves `text/event-stream` alone.
+//!
+//! # WebSockets
+//!
+//! An application that takes WebSockets ([`AppBuilder::websockets`](bails::AppBuilder::websockets), #14) gets the
+//! upgrades of its pages' sockets from [`bails`](RouterExt::bails) and [`with_timer`]: the application checks each
+//! request, and once it takes it, this crate completes the handshake with Axum's WebSockets and passes the frames
+//! between the connection and the application's [`Socket`] on a task of its own, until either side closes. Frames
+//! larger than the socket takes are refused before they are read whole. A socket opens over HTTP/1.1; a page that asks
+//! for one over HTTP/2 is refused, and keeps to server-sent events.
+//!
+//! The events a page sends over its socket reach the application without the middleware in front of it: what a
+//! layer puts into the extensions of the request that opened the socket, each event's request has too.
 
 use std::convert::Infallible;
 use std::task::{Context, Poll};
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
+use axum::extract::{FromRequestParts, Request};
 use bails::push::Timer;
+use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
+use http::StatusCode;
 use tower_service::Service;
 
 /// Mounts a Bails application in a router.
@@ -111,6 +126,83 @@ impl Service<Request> for WithTimer {
 
     fn call(&mut self, mut request: Request) -> Self::Future {
         request.extensions_mut().insert(self.timer.clone());
+        if request.uri().path() == SOCKET_PATH {
+            let app = self.app.clone();
+            return Box::pin(async move { Ok(upgrade(app, request).await) });
+        }
         self.app.call(request)
+    }
+}
+
+/// Answers a request for a page's socket: the application checks it, with [`Upgrades`] when Axum can upgrade it, and
+/// once it takes it, the handshake is completed and its frames passed on.
+async fn upgrade(mut app: App, request: Request) -> http::Response<Body> {
+    let (mut parts, body) = request.into_parts();
+    let upgrade = WebSocketUpgrade::from_request_parts(&mut parts, &()).await;
+    if upgrade.is_ok() {
+        parts.extensions.insert(Upgrades);
+    }
+    let response = match app.call(Request::from_parts(parts, body)).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    };
+    let socket = (response.status() == StatusCode::SWITCHING_PROTOCOLS)
+        .then(|| response.extensions().get::<Accepted>().and_then(Accepted::take))
+        .flatten();
+    let (Ok(upgrade), Some(socket)) = (upgrade, socket) else {
+        return response;
+    };
+    let limit = socket.max_frame();
+    let (parts, _) = upgrade
+        .max_message_size(limit)
+        .max_frame_size(limit)
+        .on_upgrade(move |connection| pass(connection, socket))
+        .into_parts();
+    http::Response::from_parts(parts, Body::empty())
+}
+
+/// Passes the frames between `connection` and `socket` until either closes.
+async fn pass(mut connection: WebSocket, mut socket: Socket) {
+    let close = |close: Close| {
+        Message::Close(Some(CloseFrame {
+            code: close.code,
+            reason: close.reason.into(),
+        }))
+    };
+    loop {
+        tokio::select! {
+            received = connection.recv() => match received {
+                Some(Ok(Message::Text(text))) => {
+                    if let Err(refused) = socket.receive(text.as_str()) {
+                        let _ = connection.send(close(refused)).await;
+                        return;
+                    }
+                }
+                Some(Ok(Message::Binary(_))) => {
+                    let _ = connection.send(close(Close::UNSUPPORTED)).await;
+                    return;
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return,
+            },
+            outgoing = socket.next() => {
+                let message = match outgoing {
+                    Some(Outgoing::Text(text)) => Message::Text(text.into()),
+                    Some(Outgoing::Ping) => Message::Ping(Default::default()),
+                    None => {
+                        let _ = connection
+                            .send(Message::Close(Some(CloseFrame {
+                                code: close_code::NORMAL,
+                                reason: "".into(),
+                            })))
+                            .await;
+                        return;
+                    }
+                };
+                if connection.send(message).await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 }

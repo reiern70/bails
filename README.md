@@ -48,7 +48,9 @@ Dropped:
   user chose, in a `SessionStore` of the same kinds: in memory, sealed into a cookie, in a SQL database or in Redis.
   It gets a new id at login, and ends at logout or after its idle and absolute timeouts.
 - The browser talks to the server over plain HTTP by default. The server pushes to pages over server-sent events, with
-  the same update protocol, through a bus the servers share; WebSockets come later.
+  the same update protocol, through a bus the servers share. An application can take WebSockets too, over which its
+  pages get their pushes and send their events, answered in the same protocol; where a socket does not open, they keep
+  to server-sent events and Ajax.
 - A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
   that keeps focus and input, a veil, and a guard against double submits. It needs no inline JavaScript, so pages work
   under a strict Content Security Policy.
@@ -153,7 +155,9 @@ tester (`tester.form("form").fill("name", "Ana").submit_with("save")`), and serv
 page to topics, signed for the page and its session (`.on_push("notes", …)`), and handlers, background tasks and other
 servers push updates, calls, messages for the page's scripts and topics to fire to the pages of a topic, a session or a
 page (`cx.push(…)`, `app.pusher()`), over server-sent events that the client opens again from the last push it got,
-and that the tester opens too (`tester.connect()`, `tester.receive()`). The rest of the
+and that the tester opens too (`tester.connect()`, `tester.receive()`), or, in an application that takes them
+(`.websockets()`), over WebSockets, which `bails-axum` upgrades, over which the pages send their events too, and whose
+answers' cookies reach the browser sealed for its session. The rest of the
 interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
 [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
