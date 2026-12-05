@@ -96,6 +96,17 @@
 //! [classes](Look::classes) on its `<body>`, or any element, and asks for its [style sheet](Look::style), which every
 //! widget asks for too.
 //!
+//! The element under the look takes its colors as well, the background around the content and the text, so a page
+//! whose `<body>` is under a look is light or dark all over with no colors of its own, as the examples' pages are:
+//!
+//! ```html
+//! <body class="antilia-theme antilia-theme-browser">
+//! ```
+//!
+//! or, for a look the page's state keeps, `append_attribute("class", |page: &Page| page.look, " ")` on the `<body>`
+//! (see [`Look`]). The page's own style sheet may still give its background and its text other colors: its rules win
+//! over the look's.
+//!
 //! # The browser side
 //!
 //! The browser side is in `widgets/`, in TypeScript: the host of `@antilia/core` backed by the Bails client, which

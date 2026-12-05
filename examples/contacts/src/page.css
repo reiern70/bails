@@ -1,11 +1,9 @@
-/* The page of the contacts, in the colors of the look its body has (bails_widgets::Look). */
+/* The page of the contacts, its colors those of the look its body is under (bails_widgets::Look). */
 body {
 	max-width: 40em;
 	margin: 2em auto;
 	padding: 0 1em;
 	font-family: system-ui, sans-serif;
-	background: var(--antilia-theme-page, #ffffff);
-	color: var(--antilia-theme-text, #1c2333);
 }
 
 a {
