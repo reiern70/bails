@@ -6,8 +6,22 @@
 
 import type { Host } from '@antilia/core/host';
 
+/**
+ * The fields a widget sends with an event it fires: a value of text, a number or a boolean, or a list of them under
+ * the same name; null and undefined send nothing.
+ */
+export type Fields = Record<string, unknown>;
+
 /** What the widgets use of the Bails client, window.Bails. */
 export interface BailsApi {
+	/**
+	 * Sends an event the browser does not have, such as a dialog closed with Escape or a table's row action, to the
+	 * handler of the element's component, or of the nearest one around it with a handler of the event, as the client
+	 * sends the events of the elements (docs/ajax-protocol.md).
+	 *
+	 * @returns whether the event is sent: not when no component there has a handler of it, or the page is going away
+	 */
+	fire(element: Element, event: string, fields?: Fields): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	onNodeAdded(listener: (element: Element) => void): () => void;
 	onNodeRemoving(listener: (element: Element) => void): () => void;

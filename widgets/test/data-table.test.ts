@@ -55,14 +55,14 @@ function page(first: number, page: number, count = 2) {
 }
 
 let registered: Map<string, (...args: unknown[]) => unknown>;
-let fire: ReturnType<typeof vi.fn>;
+let fire: ReturnType<typeof vi.fn<BailsApi['fire']>>;
 let fetched: string[];
 let answers: unknown[];
 
 beforeEach(() => {
 	registered = new Map();
 	fire = vi.fn(() => true);
-	const bails: BailsApi & { fire: typeof fire } = {
+	const bails: BailsApi = {
 		register: (name, fn) => void registered.set(name, fn as (...args: unknown[]) => unknown),
 		onNodeAdded: () => () => undefined,
 		onNodeRemoving: () => () => undefined,

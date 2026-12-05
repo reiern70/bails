@@ -40,11 +40,6 @@ export interface Navigation {
 /** The rows of a table, with what its navigation tells. */
 export type Rows = DataTableData & { navigation?: Navigation | null };
 
-/** What the table uses of the Bails client besides what the widgets do: Bails.fire. */
-interface Firing {
-	fire(element: Element, event: string, fields?: Record<string, unknown>): boolean;
-}
-
 /**
  * @param document the page
  * @returns the token of the page's state, as its last answer left it
@@ -134,8 +129,7 @@ export function startTable(element: HTMLElement, options: TableOptions): Dynamic
 		if (PAGE_ACTIONS.includes(name)) {
 			fields.shown = shown(table);
 		}
-		const bails = view.Bails as (typeof view.Bails & Partial<Firing>) | undefined;
-		bails?.fire?.(element, ACTION_EVENT, fields);
+		view.Bails?.fire(element, ACTION_EVENT, fields);
 	};
 
 	table = new DynamicDataTable({ ...options, load }, action);
