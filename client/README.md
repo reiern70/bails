@@ -2,7 +2,8 @@
 
 The browser side of Bails (#18): it sends the events the pages' elements name (`data-bails-on-click` and the like) by
 Ajax, one at a time, and applies the answers: redirects and reloads, the page's new state and URL, updates by morphing
-that keeps the focus, the caret and typed input, the focus, and calls of the functions the page's scripts registered.
+that keeps the focus, the caret and typed input, the focus, and calls of the functions the page's scripts registered;
+and it sends the events those scripts fire (`Bails.fire`).
 [docs/ajax-protocol.md](../docs/ajax-protocol.md) is its contract with the server, and its fixtures in `docs/ajax/` are
 the tests' answers.
 

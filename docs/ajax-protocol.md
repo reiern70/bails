@@ -14,6 +14,9 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `keydown`, `keyup`, `focusin` and
   `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute. It
   prevents the browser's default action for `click` on links and buttons and for `submit` on forms.
+- An event the browser does not have, such as a data table's row action (#62), is fired by a script with
+  `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
+  `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
   `<script>` follows them (see [The client](#the-client)).
@@ -37,6 +40,7 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   - `submit`: the form's fields, as the browser would send them, and the name and value of the button that submitted
     it. (Forms with files come later.)
   - `change` and `input` on a form control with a `name`: that control's name and value.
+  - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - other events: nothing more.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
@@ -99,6 +103,12 @@ listener cancels it, the client shows its message (`errorText`) in an element of
 
 The page's own scripts reach the client as `window.Bails`:
 
+- `Bails.fire(element, event, fields)`: sends `event` as the elements send theirs, through the same queue: to the URL
+  of the attribute `data-bails-on-<event>` of `element` or of the closest element around it that has one, with
+  `fields` after the tokens. `fields` is an object whose values are text, numbers or booleans, or lists of them sent
+  under the same name; `null` and `undefined` send nothing, and `bails-state` and `bails-token` are the client's own.
+  It returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
+  when the page is going away. A widget sends its events so (#23), as a data table its row actions (#62).
 - `Bails.register(name, fn)`: the function an answer's `calls` names `name`; it gets the call's `args`.
 - `Bails.onNodeAdded(listener)`: `listener(element)` is called once an update has put `element` into the page: the
   element added, not each of its descendants. It returns a function that stops listening.
@@ -179,6 +189,18 @@ and its module:
     { "name": "highlight", "args": ["bails-orders", 300] }
   ]
 }
+```
+
+A data table's row action, which the table's script fires at the row's element with
+`Bails.fire(row, 'action', { action: 'greet', key: '42' })`, and the client posts to the table's
+`data-bails-on-action="/people?e=people.action"`:
+
+```
+POST /people?e=people.action
+Bails-Ajax: 1
+Content-Type: application/x-www-form-urlencoded;charset=UTF-8
+
+bails-state=7f3a.4&bails-token=yED4Hs0n&action=greet&key=42
 ```
 
 [`ajax/redirect.json`](ajax/redirect.json) and [`ajax/reload.json`](ajax/reload.json):

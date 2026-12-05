@@ -52,7 +52,10 @@ const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','fo
 listen(){const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();}};this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
 window.addEventListener('pageshow',shown);return()=>{this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
 window.removeEventListener('pageshow',shown);};}
-api(){return Object.freeze({register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
+api(){return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
+fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
+const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving){return false;}
+this.#enqueue({url,source,event,form:null,control:null,fields:sent});return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
 this.#functions.set(name,fn);}
 configure(options){const{veilDelay,timeout,errorText}=options??{};if(typeof veilDelay==='number'&&!Number.isNaN(veilDelay)){this.options.veilDelay=veilDelay;}
@@ -97,6 +100,9 @@ const added=[];morph(target,next,{removing:(element)=>this.removing.notify(eleme
 #keeps(control,since){const typing=control===this.#document.activeElement&&isTyped(control);return typing||(this.#edits.get(control)??0)>since;}
 #call(call){const name=call?.name;const fn=typeof name==='string'?this.#functions.get(name):undefined;if(!fn){console.error(`Bails: no function is registered as "${String(name)}"`);return;}
 try{fn(...list(call.args));}catch(error){console.error(`Bails: the function "${name}" failed`,error);}}}
+function fieldsOf(fields){const sent=[];for(const[name,value]of Object.entries(fields??{})){if(name===STATE_FIELD||name===TOKEN_FIELD){throw new TypeError(`Bails: the field ${name} is the client's own`);}
+for(const item of Array.isArray(value)?value:[value]){if(item!==null&&item!==undefined){sent.push([name,String(item)]);}}}
+return sent;}
 function isElement(target){return(target)?.nodeType===1;}
 function isForm(target){return isElement(target)&&target.localName==='form';}
 function isLinkOrButton(element){const tag=element.localName;if(tag==='a'||tag==='area'||tag==='button'){return true;}

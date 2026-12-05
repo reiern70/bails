@@ -42,8 +42,15 @@ export interface Environment {
 	reload(): void;
 }
 
+/**
+ * The fields a script sends with an event it fires: a value of text, a number or a boolean, or a list of them under
+ * the same name; null and undefined send nothing.
+ */
+export type Fields = Record<string, unknown>;
+
 /** What the page's scripts reach as `window.Bails`. */
 export interface Api {
+	fire(element: Element, event: string, fields?: Fields): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	onNodeAdded(listener: (element: Element) => void): Unsubscribe;
 	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
@@ -136,12 +143,37 @@ export class Client {
 	/** What the page's scripts reach as `window.Bails`. */
 	api(): Api {
 		return Object.freeze({
+			fire: (element: Element, event: string, fields?: Fields) => this.fire(element, event, fields),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
 			onNodeAdded: (listener: (element: Element) => void) => this.added.add(listener),
 			onNodeRemoving: (listener: (element: Element) => void) => this.removing.add(listener),
 			onMessage: (listener: (message: unknown) => void) => this.messages.add(listener),
 			configure: (options: Partial<Options>) => this.configure(options)
 		});
+	}
+
+	/**
+	 * Sends `event` as the page's elements send theirs, for a script such as a widget's: to the URL of the attribute
+	 * `data-bails-on-<event>` of `element` or the closest element around it that has one, with `fields` after the
+	 * tokens, through the same queue. The event may have any name of ASCII letters, digits and `-`: the client listens
+	 * for none of its own, so only scripts send it.
+	 *
+	 * @returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
+	 *          when the page is going away
+	 */
+	fire(element: Element, event: string, fields?: Fields): boolean {
+		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
+			throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');
+		}
+		const sent = fieldsOf(fields);
+		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
+		const source = element.closest(`[${attribute}]`);
+		const url = source?.getAttribute(attribute);
+		if (!source || !url || this.#leaving) {
+			return false;
+		}
+		this.#enqueue({ url, source, event, form: null, control: null, fields: sent });
+		return true;
 	}
 
 	/** Registers the function the answers' calls name `name`. */
@@ -420,6 +452,22 @@ export class Client {
 			console.error(`Bails: the function "${name}" failed`, error);
 		}
 	}
+}
+
+/** The fields of `fields`, in order, a list's values under its name; refuses the client's own fields. */
+function fieldsOf(fields: Fields | undefined): Array<[string, string]> {
+	const sent: Array<[string, string]> = [];
+	for (const [name, value] of Object.entries(fields ?? {})) {
+		if (name === STATE_FIELD || name === TOKEN_FIELD) {
+			throw new TypeError(`Bails: the field ${name} is the client's own`);
+		}
+		for (const item of Array.isArray(value) ? value : [value]) {
+			if (item !== null && item !== undefined) {
+				sent.push([name, String(item)]);
+			}
+		}
+	}
+	return sent;
 }
 
 function isElement(target: EventTarget | null): target is Element {
