@@ -54,7 +54,8 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - **Data** (#32, #62, #135, #151, #155): data providers that read a page of rows, sorted and filtered; a data table
   rendered on the server, with sorting, paging and filters. The tables sort only by their columns' keys, never by one
   the browser made up. Records that are also inserted, updated and deleted, at the version they were read at and
-  within what the user may see, and records in memory for tests.
+  within what the user may see, records in memory for tests, and `InRequest`, which finds the records of each request
+  in its extensions.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
@@ -73,7 +74,7 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   Advanced Widgets from its own source and vendored from a release of it (#119). A CRUD panel built on them: records
   listed, searched, sorted and paged, created and edited in a dialog with the application's own form, and deleted
   after a question, each at the version it was read at.
-- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, tasks and notes.
+- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
 
 ### Known limitations
 

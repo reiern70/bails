@@ -348,6 +348,7 @@ dependencies = [
  "contacts",
  "counter",
  "coupons",
+ "crud",
  "form_urlencoded",
  "futures-util",
  "guestbook",
@@ -956,6 +957,24 @@ name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
+
+[[package]]
+name = "crud"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-sqlx",
+ "bails-test",
+ "bails-widgets",
+ "chrono",
+ "favicon",
+ "rust_decimal",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "crypto-common"

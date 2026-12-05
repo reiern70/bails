@@ -1,0 +1,283 @@
+# The CRUD panel
+
+The screen a Wicket developer builds first lists the records of one type, searches, sorts and pages them, creates and
+edits one in a dialog, and deletes one after a question. In `bails-widgets` that screen is one component,
+[`Crud`](../crates/bails-widgets/src/crud/mod.rs) (#155), drawn with the widgets of
+[Advanced Widgets](https://github.com/reiern70/advanced-widgets): its data table, its dialogs, its notifications and,
+in the application's own form, its inputs. [`examples/crud`](../examples/crud/) shows it on the products of a shop, in a
+table of SQLite:
+
+```sh
+cargo run --example crud
+```
+
+This page follows that example: the record, its table, the page, the form, and what the panel guards.
+
+## The record and its table
+
+A record is a `serde` struct with a key ([`Keyed`](../crates/bails/src/model.rs)) and a `Default`, which the dialog
+«New» starts from:
+
+```rust
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Product {
+    pub id: i64,
+    pub name: String,
+    #[serde(with = "rust_decimal::serde::str_option")]
+    pub price: Option<Decimal>,
+    pub category: Option<Category>,
+    pub added: Option<NaiveDate>,
+}
+
+impl Keyed for Product {
+    type Key = i64;
+
+    fn key(&self) -> i64 {
+        self.id
+    }
+}
+```
+
+The fields the form edits are optional, so the dialog «New» starts empty, and the form requires each.
+
+The panel reads and writes the records through [`Records`](../crates/bails/src/data/records.rs): a
+[`DataProvider`](../crates/bails/src/data/mod.rs) (`count`, `rows`, `row`) that also gives a record with the version it
+is at (`get`) and inserts, updates and deletes one, the last two at the version it was read at. Bails has two:
+[`MemoryRecords`](../crates/bails/src/data/memory.rs), in memory, for tests; and `bails-sqlx`'s
+[`SqlRecords`](../crates/bails-sqlx/src/records.rs), one table of SQLite or PostgreSQL. The application describes its
+table once:
+
+```rust
+pub type Products = SqlRecords<Sqlite, Product>;
+
+pub fn products(pool: SqlitePool) -> Products {
+    let table = Table::new("product")
+        .columns(["name", "price_cents", "category", "added"])
+        .searched(["name", "category"])
+        .sort("name", "name")
+        .sort("price", "price_cents")
+        .sort("category", "category")
+        .sort("added", "added");
+    SqlRecords::new(pool, table)
+}
+```
+
+The record reads itself from a row with `sqlx`'s `FromRow`, and binds the columns the table writes, in their order,
+with `TableRecord::bind`. The table has a key column, `id`, which the database gives, and a version column, `version`,
+which `SqlRecords` keep: an update or a delete names the version it read, and changes nothing when the row has another
+one since. The price is kept in cents, `price_cents`, so that it sorts as a number; the sort key the page's column
+names, `price`, orders by that column.
+
+Every name in a `Table` is a `&'static str` of the code, checked to be letters, digits and underscores; every value,
+the search's text among them, is bound as a parameter. No statement is built from what a user typed. A table whose
+users see only some of its rows, such as a tenant's, has a scope: `SqlRecords::scope("tenant", |cx| …)` keeps every
+statement to the rows whose column holds the request's value, and an insert writes it.
+
+## The records in each request
+
+`SqlRecords` hold the database's pool, but a page builds its components without a request. The application puts the
+records into every request's extensions, and the components hold an
+[`InRequest`](../crates/bails/src/data/in_request.rs), which finds them in each request:
+
+```rust
+pub const PRODUCTS: InRequest<Products> = InRequest::new();
+
+pub fn app(mode: Mode, products: Products) -> App {
+    App::builder()
+        .mount::<ShopPage>("/")
+        .extension(products)
+        .texts(texts())
+        .widgets()
+        .mode(mode)
+        .build()
+}
+```
+
+A request that does not bring them is an internal error that names their type, and nothing of the request. A
+`tower` layer (`Extension(products)` in Axum) or the tester's `with_extension` puts them there as well.
+
+## The page
+
+The panel's element holds the columns of the table, each a template of its cells, and the fields of the form, as any
+panel's HTML writes them; the panel writes the rest: the toolbar with the search and «New», the table with a column
+of actions, the dialogs and their buttons.
+
+```html
+<div bails:id="notifications"></div>
+<div bails:id="products">
+  <table bails:id="columns">
+    <td bails:id="name">{{name}}</td>
+    <td bails:id="category">{{category}}</td>
+    <td bails:id="price" class="number">{{price}}</td>
+    <td bails:id="added" class="date">{{added}}</td>
+  </table>
+  <div bails:id="form" class="product-form">
+    <div class="field"><label><bails:message key="name">Name</bails:message>
+      <input type="text" bails:id="name" maxlength="80"></label></div>
+    <div class="field"><label><bails:message key="price">Price</bails:message>
+      <input type="text" bails:id="price" inputmode="decimal"></label></div>
+    <div class="field"><label for="bails-products:edit:form:fields:category-control"><bails:message
+      key="category">Category</bails:message></label> <select bails:id="category"></select></div>
+    <div class="field"><label for="bails-products:edit:form:fields:added-control"><bails:message
+      key="added">Date added</bails:message></label> <input type="date" bails:id="added"></div>
+  </div>
+</div>
+```
+
+The page is a [`DataPage`](../crates/bails/src/page.rs). Its state keeps the panel's [`CrudState`]: the table's page,
+sort and search, and the record the dialog edits with the version it was read at; never a page of rows. Its `load`
+reads the page of rows the state asks for, as many as the panel shows, which the panel reads back:
+
+```rust
+#[derive(Default, Serialize, Deserialize)]
+pub struct Shop {
+    pub products: CrudState<Product>,
+}
+
+pub struct Shown {
+    pub products: TableRows<Product>,
+}
+
+pub type View = Loaded<Shop, Shown>;
+
+impl DataPage for ShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(PageView {
+            notifications: Notifications::new(),
+            products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
+                &page.data().products
+            })
+            .rows_per_page(PER_PAGE)
+            .with_children(page_view::Products {
+                columns: Columns::new(page_view::products::Columns {
+                    name: Column::new(fields!(Product: name)).sortable("name"),
+                    category: Column::new(fields!(Product: category)).sortable("category"),
+                    price: Column::new(fields!(Product: price)).sortable("price"),
+                    added: Column::new(fields!(Product: added)).sortable("added"),
+                }),
+                form: Container::new(page_view::products::Form {
+                    name: TextField::new(lens!(Product => name)).required(),
+                    price: TextField::new(lens!(Product => price))
+                        .required()
+                        .validator(Range::between(Decimal::new(1, 2), Decimal::new(9_999_999, 2))),
+                    category: Dropdown::new(lens!(Product => category), categories)
+                        .renderer((category_name, category_name))
+                        .required(),
+                    added: DatePicker::new(lens!(Product => added)).required(),
+                }),
+            })
+            .describe(|product: &Product| product.name.clone())
+            .validator(|product: &Product| match (product.category, product.price) {
+                (Some(Category::Toys), Some(price)) if price > toy_price_limit() => {
+                    Err(ValidationError::new("toy-too-expensive")
+                        .with("max", toy_price_limit().to_string())
+                        .at("price"))
+                }
+                _ => Ok(()),
+            }),
+        })
+    }
+}
+```
+
+The panel takes the struct the `#[template]` macro writes for its element (`with_children`), as a `Dialog` or a `Form`
+does. The form's fields are components of the record, not of the page: `lens!(Product => name)`, which the panel points
+at the record the dialog edits. They are any form fields: Bails' own, or the inputs of Advanced Widgets, as the
+drop-down and the date picker here. A check of the whole record is the panel's `validator`; its error goes to the field
+its `at` names.
+
+The record is kept in the page's state, which Bails stores with `postcard`: a format that does not name the types of
+its values. A field whose `Deserialize` reads any form, as `rust_decimal`'s `Decimal` does by default, is kept in its
+`str` form, as the price above.
+
+## Saving, and what someone else saved
+
+«Save» checks the form as any form; refused, the dialog stays open with the messages, and nothing is written. Taken,
+the panel inserts the new record, or updates the one it read, at the version it read it at: the dialog closes, the
+table loads its rows again, and a notification says «“Kite” was saved.», naming the record with `describe`.
+
+When another user saved the record since the dialog opened it, the update changes nothing: the dialog stays open and
+says that someone else changed it, so it was not saved. A delete is at the version read too. A record deleted since
+closes the dialog with a warning that it is no longer in the list.
+
+## Keys
+
+The browser names a row by its key, in a row's button and in the link of a row without JavaScript. The panel takes a
+key only when it is the key of one of the rows its page loaded for the event, never as the browser sent it; it then
+reads that record again, and keeps its key and version in the page's state, so the dialog saves that record whatever
+the browser sends later. A made-up key, the key of a row on another page, of a record the user may not see or of one
+deleted since, all get the same answer: a warning that the record is no longer in the list, and the list loaded again.
+Nothing tells whether a record with that key exists.
+
+The table sorts only by the keys its columns name: a sort by another key, such as `price_cents`, is refused (`404`),
+as for every table of Bails (#151).
+
+## Without JavaScript
+
+Without JavaScript, Bails' own table shows the same rows, written by the server from the same columns' templates, and
+the row's actions are links. Each link holds its row's key in the name of its event and has a key of its own, bound to
+the session and the page, so a link to a row the panel did not write is refused (`403`). The dialogs are forms the
+browser posts; the page loads again after each, with the dialog open or closed, and the messages that would be
+notifications are written in the panel, above the table.
+
+Both tables are in the page, and the panel's style sheet shows one: the server's until the data table of Advanced
+Widgets has drawn its rows, then that one alone. It tells by a hidden row the server writes into the data table's body,
+which Advanced Widgets replaces with the rows it draws, until Advanced Widgets marks a table that started
+([advanced-widgets#205](https://github.com/reiern70/advanced-widgets/issues/205)). A browser without JavaScript, or one
+where the widgets' scripts do not load, shows the server's table, which pages, sorts and searches, by Ajax when the
+client runs. A page whose Bails client fails to load while the widgets load is not covered until AW #205.
+
+## Texts
+
+The panel's texts are the widgets' (`antilia-crud-…`), in English, German, Spanish and French. A page words them its
+own way in its template's bundle, as the example's dialogs say «New product»:
+
+```properties
+antilia-crud-new-title = New product
+antilia-crud-edit-title = Edit product
+antilia-crud-delete-title = Delete product
+```
+
+The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
+`label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. The example has its
+texts in English and Spanish, in [`examples/crud/texts/`](../examples/crud/texts/), and the messages of its form's
+checks worded for the shop.
+
+## Testing
+
+The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
+data table), `<panel>:plain` (the server's), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at
+`<panel>:edit:form:fields:<id>`, and `<panel>:delete:confirm`. With the tester, a row's button is the data table's
+event with the action and the key, as the browser sends it:
+
+```rust
+tester
+    .fire_with("products:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "8")])
+    .await;
+tester
+    .form("products:edit:form")
+    .fill("fields:price", "17.50")
+    .submit_with("save")
+    .await;
+```
+
+[`examples/crud/tests/crud.rs`](../examples/crud/tests/crud.rs) drives the example so, with and without the client,
+on a database of SQLite in memory of its own for each test; the browser tests, in
+[`crates/bails-browser-tests/tests/client/crud_panel.rs`](../crates/bails-browser-tests/tests/client/crud_panel.rs),
+click through it in Chrome, with the widgets, with their scripts blocked and without JavaScript.
+
+[`CrudState`]: ../crates/bails-widgets/src/crud/mod.rs
