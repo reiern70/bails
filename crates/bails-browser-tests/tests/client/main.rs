@@ -1,7 +1,7 @@
 //! The JavaScript client in a real browser (#16): the request queue, morphing that keeps the focus and what the user
 //! typed, the veil, the guard against double submits, expired state, the protocol's fixtures, the scripts and style
 //! sheets components bring (#60), the events scripts fire (#62), the calls kept for the next page the browser
-//! shows (#63), the examples, and the widgets of Advanced Widgets (#61).
+//! shows (#63), the examples, and the widgets of Advanced Widgets (#61): the copy buttons, and the data table (#62).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -16,5 +16,6 @@ mod head;
 mod morph;
 mod queue;
 mod submit;
+mod table;
 mod veil;
 mod widgets;

@@ -26,6 +26,23 @@ pub struct DataTableData<D = serde_json::Value> {
     /// The data the columns' footer templates are filled with, such as totals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footer: Option<serde_json::Value>,
+    /// What the navigation of a table shown a page at a time tells: Bails' own, which the browser side of the
+    /// widget reads and `@antilia/core` does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation: Option<Navigation>,
+}
+
+/// What the navigation of a table shown a page at a time tells, once its rows are loaded: which rows it shows, and
+/// which page of how many. The browser side of the widget writes the label and enables the buttons of the pages.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Navigation {
+    /// Which rows are shown, among how many, in the page's language: `Showing 21 to 40 of 900`, or that there are none.
+    pub label: String,
+    /// The page shown, counting from 0.
+    pub page: u64,
+    /// How many pages there are; 0 when there are no rows.
+    pub pages: u64,
 }
 
 /// A row, as `@antilia/core` reads it (`DataTableRow`): its key, its number, whether it is selected, its data, and
@@ -59,7 +76,8 @@ pub struct DataTableRow<D = serde_json::Value> {
 pub struct DataTableConfig {
     /// The `id` of the table's element.
     pub id: String,
-    /// The URL that answers with the rows shown, and with the next ones for `more=true`: the table's resource `rows`.
+    /// The URL that answers with the rows shown, and with the next ones for `more=true`: the table's resource `rows`,
+    /// without the token of the state, which the browser side adds as the page has it when it loads them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_url: Option<String>,
     /// The columns, in order.
@@ -127,6 +145,11 @@ mod tests {
             current_page: Some(0),
             top: false,
             footer: None,
+            navigation: Some(Navigation {
+                label: "Showing 1 to 1 of 1".into(),
+                page: 0,
+                pages: 1,
+            }),
         };
 
         assert_eq!(
@@ -141,7 +164,8 @@ mod tests {
                     "disabledActions": { "delete": "Paid already" }
                 }],
                 "itemCount": 1000,
-                "currentPage": 0
+                "currentPage": 0,
+                "navigation": { "label": "Showing 1 to 1 of 1", "page": 0, "pages": 1 }
             })
         );
     }
@@ -150,7 +174,7 @@ mod tests {
     fn options_leave_out_what_the_table_does_not_set() {
         let config = DataTableConfig {
             id: "bails-orders".into(),
-            data_url: Some("/orders?s=1.2&r=orders.rows".into()),
+            data_url: Some("/orders?r=orders.rows".into()),
             selection: Selection::Many,
             ..DataTableConfig::default()
         };
@@ -159,7 +183,7 @@ mod tests {
             serde_json::to_value(&config).unwrap(),
             json!({
                 "id": "bails-orders",
-                "dataUrl": "/orders?s=1.2&r=orders.rows",
+                "dataUrl": "/orders?r=orders.rows",
                 "columns": [],
                 "selection": "many"
             })

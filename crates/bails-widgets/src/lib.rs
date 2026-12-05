@@ -59,7 +59,10 @@
 //!
 //! # The widgets
 //!
-//! - [`table`]: the data table, whose rows come as JSON from a data provider (#62).
+//! - [`table`]: the data table, [`AntiliaTable`](table::AntiliaTable), whose rows come as JSON from a data provider, a
+//!   page at a time or as an infinite list, sorted by its headers, with its actions, its selection and its footer
+//!   (#62); its columns are written in the page's HTML and checked against the fields of the row when the code is
+//!   built ([`fields!`]).
 //! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
 //!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
 //!

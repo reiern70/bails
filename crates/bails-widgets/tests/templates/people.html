@@ -2,11 +2,16 @@
 <html>
 <head><title>People</title></head>
 <body>
-<table bails:id="people"></table>
+<table bails:id="people">
+  <td bails:id="name" class="name">{{name}}</td>
+  <td bails:id="id" class="number" data-footer="{{count}}">{{id}}</td>
+  <td bails:id="greet"><button type="button" data-dt-action="greet"><bails:message key="greet">Greet</bails:message> {{name}}</button></td>
+</table>
 <a href="#" bails:id="next">Next page</a>
 <a href="#" bails:id="last">Last page</a>
 <a href="#" bails:id="sort">Sort by name</a>
 <a href="#" bails:id="search">Only those with a 7</a>
+<a href="#" bails:id="nobody">Nobody</a>
 <p>Greeted: <span bails:id="greeted">Nobody</span></p>
 <p>Selected: <span bails:id="selected">0</span></p>
 </body>

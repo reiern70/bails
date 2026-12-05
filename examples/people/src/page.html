@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People</title>
+</head>
+<body class="antilia-theme antilia-theme-browser">
+<h1>People</h1>
+<form bails:id="search">
+<label>Name or city <input type="text" bails:id="text"></label>
+<button type="submit" bails:id="find">Find</button>
+</form>
+<table bails:id="people">
+<td bails:id="name" class="name" data-footer="{{count}} people">{{name}}</td>
+<td bails:id="city" class="city">{{city}}</td>
+<td bails:id="id" class="number">{{id}}</td>
+<td bails:id="greet"><button type="button" data-dt-action="greet"><bails:message key="greet">Greet</bails:message></button></td>
+</table>
+<p bails:id="greeted">Nobody greeted yet.</p>
+<p><a href="#" bails:id="count">How many are selected?</a> <span bails:id="selected">0</span></p>
+</body>
+</html>
