@@ -98,8 +98,12 @@ export class Client {
 	readonly #busy: Busy;
 	#queue: Request[] = [];
 	#current: Request | null = null;
+	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
+	#controller: AbortController | null = null;
 	/** Whether the page is going away, after a redirect or a reload. */
 	#leaving = false;
+	/** Whether the function `listen` returned stopped the client: it sends nothing more (#72). */
+	#stopped = false;
 	/** When each form control was last changed by the user, by the count of changes. */
 	readonly #edits = new WeakMap<Element, number>();
 	#editCount = 0;
@@ -110,8 +114,12 @@ export class Client {
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 	}
 
-	/** Listens on the document; the function returned stops it. */
+	/**
+	 * Listens on the document. The function returned stops the client: it stops listening, drops the requests that
+	 * wait, aborts the one on its way and applies no answer, and leaves no timer, veil or message behind (#72).
+	 */
 	listen(): () => void {
+		this.#stopped = false;
 		const window = this.#environment.window;
 		const edited = (event: Event): void => {
 			if (isElement(event.target)) {
@@ -153,6 +161,7 @@ export class Client {
 			}
 			this.#document.removeEventListener('DOMContentLoaded', load);
 			window.removeEventListener('pageshow', shown);
+			this.#halt();
 		};
 	}
 
@@ -185,7 +194,7 @@ export class Client {
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
 		const source = element.closest(`[${attribute}]`);
 		const url = source?.getAttribute(attribute);
-		if (!source || !url || this.#leaving) {
+		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
 		}
 		this.#enqueue({ url, source, event, form: null, control: null, fields: sent });
@@ -274,7 +283,7 @@ export class Client {
 
 	/** Sends the next request, unless one is on its way. */
 	#next(): void {
-		if (this.#current || this.#leaving) {
+		if (this.#current || this.#leaving || this.#stopped) {
 			return;
 		}
 		const request = this.#queue.shift();
@@ -311,8 +320,10 @@ export class Client {
 		}
 		const since = this.#editCount;
 		const controller = new AbortController();
+		this.#controller = controller;
 		const timeout = this.options.timeout;
 		const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : undefined;
+		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
 		try {
@@ -335,25 +346,48 @@ export class Client {
 			}
 			answer = await response.json();
 		} catch (error) {
-			this.#fail(status, error);
+			if (this.#current === request) {
+				this.#fail(status, error);
+			}
 			return;
 		} finally {
 			clearTimeout(timer);
 		}
-		try {
-			await this.#apply(answer, since);
-		} catch (error) {
-			this.#fail(status, error);
+		// A client stopped while the request was on its way applies nothing of its answer.
+		if (this.#current !== request) {
 			return;
 		}
+		try {
+			await this.#apply(answer, since, controller.signal);
+		} catch (error) {
+			if (this.#current === request) {
+				this.#fail(status, error);
+			}
+			return;
+		}
+		if (this.#current === request) {
+			this.#current = null;
+			this.#controller = null;
+			this.#next();
+		}
+	}
+
+	/** Stops the client: what waits is dropped, what is on its way aborted, and the page is no longer busy. */
+	#halt(): void {
+		this.#stopped = true;
+		this.#queue = [];
 		this.#current = null;
-		this.#next();
+		const controller = this.#controller;
+		this.#controller = null;
+		controller?.abort();
+		this.#busy.end();
 	}
 
 	#fail(status: number, error: unknown): void {
 		console.error(`Bails: the request failed (${status})`, error);
 		this.#queue = [];
 		this.#current = null;
+		this.#controller = null;
 		this.#busy.stop();
 		const window = this.#environment.window;
 		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
@@ -362,7 +396,7 @@ export class Client {
 		}
 	}
 
-	async #apply(answer: unknown, since: number): Promise<void> {
+	async #apply(answer: unknown, since: number, signal: AbortSignal): Promise<void> {
 		if (!isAnswer(answer)) {
 			this.#leave();
 			this.#environment.reload();
@@ -385,7 +419,10 @@ export class Client {
 			const history = this.#environment.window.history;
 			history.replaceState(history.state, '', answer.url);
 		}
-		await this.#head(list<HeadItem>(answer.head));
+		await this.#head(list<HeadItem>(answer.head), signal);
+		if (signal.aborted) {
+			return;
+		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
@@ -401,9 +438,9 @@ export class Client {
 
 	/**
 	 * Adds the scripts and style sheets the page lacks to its head, as the page writes them, and waits until each has
-	 * loaded or failed to; at most the request's timeout.
+	 * loaded or failed to; at most the request's timeout, and no longer once the client stops.
 	 */
-	async #head(items: HeadItem[]): Promise<void> {
+	async #head(items: HeadItem[], signal: AbortSignal): Promise<void> {
 		const has = new Set<string>();
 		for (const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)) {
 			has.add(element.getAttribute(HEAD_ATTRIBUTE) ?? '');
@@ -419,7 +456,7 @@ export class Client {
 				continue;
 			}
 			has.add(url);
-			loading.push(loaded(element, url));
+			loading.push(loaded(element, url, signal));
 			(this.#document.head ?? this.#document.documentElement).append(element);
 		}
 		if (loading.length === 0) {
@@ -428,6 +465,14 @@ export class Client {
 		const timeout = this.options.timeout;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const late = new Promise<void>((resolve) => {
+			signal.addEventListener(
+				'abort',
+				() => {
+					clearTimeout(timer);
+					resolve();
+				},
+				{ once: true }
+			);
 			if (timeout > 0) {
 				timer = setTimeout(() => {
 					console.error('Bails: the scripts and style sheets of the answer did not load in time');
@@ -613,17 +658,17 @@ function headElement(document: Document, kind: unknown, url: string): HTMLElemen
 	return element;
 }
 
-/** Settles once `element` has loaded, or failed to, which is logged. */
-function loaded(element: HTMLElement, url: string): Promise<void> {
+/** Settles once `element` has loaded, or failed to, which is logged; `signal` takes the listeners away. */
+function loaded(element: HTMLElement, url: string, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve) => {
-		element.addEventListener('load', () => resolve(), { once: true });
+		element.addEventListener('load', () => resolve(), { once: true, signal });
 		element.addEventListener(
 			'error',
 			() => {
 				console.error(`Bails: ${url} did not load`);
 				resolve();
 			},
-			{ once: true }
+			{ once: true, signal }
 		);
 	});
 }

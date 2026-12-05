@@ -43,20 +43,21 @@ const BUSY_CLASS='bails-busy';const VEIL_CLASS='bails-veil';const ERROR_CLASS='b
 start(){this.#hideMessage();this.#document.documentElement.classList.add(BUSY_CLASS);if(this.#timer!==undefined||this.#veil?.isConnected){return;}
 const delay=this.#delay();if(delay<=0){this.showVeil();}else if(Number.isFinite(delay)){this.#timer=setTimeout(()=>this.showVeil(),delay);}}
 stop(){this.#document.documentElement.classList.remove(BUSY_CLASS);clearTimeout(this.#timer);this.#timer=undefined;this.#veil?.remove();}
+end(){this.stop();this.#hideMessage();}
 showVeil(){clearTimeout(this.#timer);this.#timer=undefined;if(!this.#veil){const veil=this.#document.createElement('div');veil.className=VEIL_CLASS;veil.setAttribute('aria-hidden','true');Object.assign(veil.style,{position:'fixed',top:'0',right:'0',bottom:'0',left:'0',zIndex:TOP,cursor:'wait',background:'rgba(128, 128, 128, 0.25)'});this.#veil=veil;}
 if(!this.#veil.isConnected){this.#parent().append(this.#veil);}}
 showMessage(text){if(!this.#message){const message=this.#document.createElement('div');message.className=ERROR_CLASS;message.setAttribute('role','alert');Object.assign(message.style,{position:'fixed',top:'1rem',left:'50%',transform:'translateX(-50%)',maxWidth:'calc(100% - 2rem)',zIndex:TOP,padding:'0.75rem 1rem',borderRadius:'0.375rem',background:'#b3261e',color:'#fff',font:'0.875rem/1.4 system-ui, sans-serif',boxShadow:'0 2px 8px rgba(0, 0, 0, 0.3)',cursor:'pointer'});message.addEventListener('click',()=>this.#hideMessage());this.#message=message;}
 this.#message.textContent=text;if(!this.#message.isConnected){this.#parent().append(this.#message);}}
 #hideMessage(){this.#message?.remove();}
 #parent(){return this.#document.body??this.#document.documentElement;}}
-const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#leaving=false;#edits=new WeakMap();#editCount=0;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);}
-listen(){const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();}};this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
+const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);}
+listen(){this.#stopped=false;const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();}};this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
 window.addEventListener('pageshow',shown);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
 return()=>{loaded=true;this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
-this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);};}
+this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);this.#halt();};}
 api(){return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
 fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
-const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving){return false;}
+const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
 this.#enqueue({url,source,event,form:null,control:null,fields:sent});return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
 this.#functions.set(name,fn);}
@@ -72,31 +73,36 @@ return request;}
 #enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>other?.event==='submit'&&other.form===request.form;if(same(this.#current)||this.#queue.some(same)){return;}}
 const last=this.#queue[this.#queue.length-1];if(last&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;return;}
 this.#queue.push(request);this.#busy.start();this.#next();}
-#next(){if(this.#current||this.#leaving){return;}
+#next(){if(this.#current||this.#leaving||this.#stopped){return;}
 const request=this.#queue.shift();if(!request){this.#busy.stop();return;}
 this.#current=request;void this.#send(request);}
 async#send(request){const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const files=request.fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}
-const since=this.#editCount;const controller=new AbortController();const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
+const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
 :{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
-answer=await response.json();}catch(error){this.#fail(status,error);return;}finally{clearTimeout(timer);}
-try{await this.#apply(answer,since);}catch(error){this.#fail(status,error);return;}
-this.#current=null;this.#next();}
-#fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
-async#apply(answer,since){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
+answer=await response.json();}catch(error){if(this.#current===request){this.#fail(status,error);}
+return;}finally{clearTimeout(timer);}
+if(this.#current!==request){return;}
+try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(status,error);}
+return;}
+if(this.#current===request){this.#current=null;this.#controller=null;this.#next();}}
+#halt(){this.#stopped=true;this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();}
+#fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
+async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);}
 if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}
-await this.#head(list(answer.head));const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
+await this.#head(list(answer.head),signal);if(signal.aborted){return;}
+const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
 restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
 for(const call of list(answer.calls)){this.#call(call);}}
-async#head(items){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
+async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
 const loading=[];for(const item of items){const url=item?.url;if(typeof url!=='string'||url===''||has.has(url)){continue;}
 const element=headElement(this.#document,item.kind,url);if(!element){continue;}
-has.add(url);loading.push(loaded(element,url));(this.#document.head??this.#document.documentElement).append(element);}
+has.add(url);loading.push(loaded(element,url,signal));(this.#document.head??this.#document.documentElement).append(element);}
 if(loading.length===0){return;}
-const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
+const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
 #leave(){this.#leaving=true;this.#queue=[];this.#busy.showVeil();}
 #update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
@@ -125,7 +131,7 @@ const input=control;if(control.localName==='input'&&(input.type==='checkbox'||in
 return[[name,input.value]];}
 function headElement(document,kind,url){let element;if(kind==='script'){const script=document.createElement('script');script.type='module';script.async=false;script.src=url;element=script;}else if(kind==='style'){const link=document.createElement('link');link.rel='stylesheet';link.href=url;element=link;}else{return null;}
 element.setAttribute(HEAD_ATTRIBUTE,url);return element;}
-function loaded(element,url){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true});});}
+function loaded(element,url,signal){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true,signal});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true,signal});});}
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
 function setMeta(document,name,content){let element=document.querySelector(`meta[name="${name}"]`);if(!element){element=document.createElement('meta');element.setAttribute('name',name);(document.head??document.documentElement).append(element);}
 element.setAttribute('content',content);}

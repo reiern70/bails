@@ -35,12 +35,9 @@ let client: Client;
 let environment: Environment;
 let stop: () => void;
 
-/** Lets the client read the answers given so far, and apply them. */
+/** Lets the client read the answers given so far, and apply them; the timers that are due fire. */
 async function settle(): Promise<void> {
-	for (let i = 0; i < 5; i++) {
-		await Promise.resolve();
-	}
-	await new Promise((resolve) => setTimeout(resolve, 0));
+	await vi.advanceTimersByTimeAsync(0);
 }
 
 function page(body: string): void {
@@ -67,6 +64,8 @@ const COUNTER =
 	'<button name="save" value="1">Save</button></form>';
 
 beforeEach(() => {
+	// Every timer is the test's (#72): one the client left running cannot fire in a later test.
+	vi.useFakeTimers();
 	server = new Server();
 	environment = { window, fetch: server.fetch, assign: vi.fn(), reload: vi.fn() };
 	client = new Client(environment);
@@ -74,14 +73,11 @@ beforeEach(() => {
 	history.replaceState(null, '', '/counter');
 });
 
-afterEach(async () => {
-	vi.useRealTimers();
-	// Answers what the test left on its way, so that no timer of this client, such as the veil's, fires in a later test.
-	for (let next = 0; next < server.requests.length; next++) {
-		server.requests[next].answer(json({ v: 1 }));
-		await settle();
-	}
+afterEach(() => {
+	// The client stops with whatever the test left waiting or on its way, and leaves no timer behind (#72).
 	stop();
+	expect(vi.getTimerCount()).toBe(0);
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
 	document.documentElement.className = '';
@@ -517,7 +513,6 @@ describe('head items', () => {
 	});
 
 	test('items that do not load in time are given up on, and the answer is applied', async () => {
-		vi.useFakeTimers();
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		page(COUNTER);
 		client.configure({ timeout: 1000 });
@@ -895,7 +890,6 @@ describe('errors and the veil', () => {
 	});
 
 	test('a request with no answer in time is an error', async () => {
-		vi.useFakeTimers();
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		page(COUNTER);
 		client.configure({ timeout: 1000 });
@@ -909,7 +903,6 @@ describe('errors and the veil', () => {
 	});
 
 	test('the page is busy while a request waits, and veiled after a moment', async () => {
-		vi.useFakeTimers();
 		page(COUNTER);
 
 		click('#bails-increment');
@@ -927,7 +920,6 @@ describe('errors and the veil', () => {
 	});
 
 	test('a quick answer shows no veil', async () => {
-		vi.useFakeTimers();
 		page(COUNTER);
 		client.configure({ veilDelay: 50 });
 
@@ -936,5 +928,108 @@ describe('errors and the veil', () => {
 		await vi.advanceTimersByTimeAsync(100);
 
 		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+});
+
+describe('a stopped client', () => {
+	test('with a request on its way and one waiting never shows a veil, and leaves no timer behind (#72)', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+
+		click('#bails-increment');
+		click('button[name="save"]');
+		await vi.advanceTimersByTimeAsync(299);
+		stop();
+
+		expect(vi.getTimerCount()).toBe(0);
+		expect(server.requests[0].init.signal!.aborted).toBe(true);
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.querySelector('.bails-error')).toBeNull();
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+		expect(server.requests).toHaveLength(1);
+		expect(error).not.toHaveBeenCalled();
+	});
+
+	test('takes its veil and its message away', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(new Response('', { status: 500 }));
+		await settle();
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(300);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+		expect(document.querySelector('.bails-error')).toBeNull();
+		server.requests[1].answer(new Response('', { status: 500 }));
+		await settle();
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(300);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+
+		stop();
+
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.querySelector('.bails-error')).toBeNull();
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('applies no answer that comes after all, and sends nothing more', async () => {
+		page(COUNTER);
+		const ran: string[] = [];
+		client.register('highlight', () => ran.push('highlight'));
+		let answer: (response: Response) => void = () => undefined;
+		server.fetch.mockImplementationOnce((url, init) => {
+			server.requests.push({ url, init, answer: () => undefined, fail: () => undefined });
+			// A fetch that does not heed the signal.
+			return new Promise<Response>((resolve) => (answer = resolve));
+		});
+
+		click('#bails-increment');
+		stop();
+		answer(json(fixture('update')));
+		await settle();
+
+		expect(document.getElementById('bails-count')!.textContent).toBe('4');
+		expect(document.querySelector('meta[name="bails-state"]')!.getAttribute('content')).toBe('7f3a.3');
+		expect(ran).toEqual([]);
+		expect(client.api().fire(document.getElementById('bails-increment')!, 'click')).toBe(false);
+		type('#bails-form\\:name', 'Ana');
+		expect(server.requests).toHaveLength(1);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+
+	test('waits no longer for the head items of an answer, and applies none of it', async () => {
+		page('<div id="bails-orders"></div>' + COUNTER);
+		const ran: unknown[][] = [];
+		client.register('highlight', (...args: never[]) => ran.push(args));
+
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('head')));
+		await settle();
+		expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+		stop();
+
+		expect(vi.getTimerCount()).toBe(0);
+		document.head.querySelectorAll('[data-bails-head]').forEach((element) => element.dispatchEvent(new Event('load')));
+		await settle();
+		expect(document.getElementById('bails-orders')!.hasAttribute('data-bails-widget')).toBe(false);
+		expect(ran).toEqual([]);
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+		document.head.querySelectorAll('[data-bails-head]').forEach((element) => element.remove());
+	});
+
+	test('listens again and sends again when it is started again', async () => {
+		page(COUNTER);
+		stop();
+
+		stop = client.listen();
+		click('#bails-increment');
+		server.requests[0].answer(json(fixture('update')));
+		await settle();
+
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
 	});
 });

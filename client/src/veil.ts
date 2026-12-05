@@ -49,6 +49,12 @@ export class Busy {
 		this.#veil?.remove();
 	}
 
+	/** The client stops: no timer is left, and the page is neither busy nor veiled, nor shows a message (#72). */
+	end(): void {
+		this.stop();
+		this.#hideMessage();
+	}
+
 	/** Puts the veil over the page now. */
 	showVeil(): void {
 		clearTimeout(this.#timer);
