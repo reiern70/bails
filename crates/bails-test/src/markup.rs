@@ -7,6 +7,8 @@
 
 use std::ops::Range;
 
+use bails::ajax::STATE_FIELD;
+
 /// The elements that have no end tag.
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
@@ -45,12 +47,28 @@ pub(crate) fn meta(html: &str, name: &str) -> Option<Range<usize>> {
         .map(|tag| tag.range)
 }
 
-/// Where the end tag of the page's `<head>` is in `html`: where the client adds the scripts and style sheets of an Ajax
-/// answer (#60). `None` when the page has none.
+/// Where the page's head ends in `html`: where the client adds the scripts and style sheets of an Ajax answer (#60), at
+/// the end of the `<head>`. That is the end tag of the page's `<head>`; on a page without one, where the application
+/// wrote its tokens' `<meta>` elements, the client's `<script>` and the head items after the doctype, the end of those,
+/// which the browser puts into the head it makes. `None` when the page has neither.
 pub(crate) fn head_end(html: &str) -> Option<usize> {
-    Tags::new(html)
-        .find(|tag| tag.end && tag.name == "head")
-        .map(|tag| tag.range.start)
+    if let Some(tag) = Tags::new(html).find(|tag| tag.end && tag.name == "head") {
+        return Some(tag.range.start);
+    }
+    let first = meta(html, STATE_FIELD)?;
+    let mut end = first.start;
+    for tag in Tags::new(html).skip_while(|tag| tag.range.start < first.start) {
+        let written = match tag.name.as_str() {
+            "meta" | "link" => !tag.end,
+            "script" => true,
+            _ => false,
+        };
+        if !written || !html[end..tag.range.start].trim().is_empty() {
+            break;
+        }
+        end = tag.range.end;
+    }
+    Some(end)
 }
 
 /// Whether `html` holds an element whose attribute `name` has `value`.
@@ -243,6 +261,21 @@ mod tests {
 
     fn at(range: Option<Range<usize>>) -> &'static str {
         range.map_or("", |range| &PAGE[range])
+    }
+
+    #[test]
+    fn the_head_ends_at_its_end_tag_or_after_what_the_application_wrote_after_the_doctype() {
+        assert_eq!(&PAGE[head_end(PAGE).unwrap()..][..7], "</head>");
+
+        let headless = "<!DOCTYPE html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">\
+            <script src=\"/_bails/client-1.js\"></script><link rel=\"stylesheet\" href=\"/a.css\" data-bails-head=\"/a.css\">\
+            <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script>\n<p id=\"x\">x</p><script src=\"/b.js\"></script>";
+        assert_eq!(
+            &headless[head_end(headless).unwrap()..],
+            "\n<p id=\"x\">x</p><script src=\"/b.js\"></script>"
+        );
+
+        assert_eq!(head_end("<p>no head, no tokens</p>"), None);
     }
 
     #[test]
