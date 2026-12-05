@@ -177,6 +177,7 @@ name = "bails-test"
 version = "0.1.0"
 dependencies = [
  "bails",
+ "bytes",
  "form_urlencoded",
  "http",
  "http-body-util",

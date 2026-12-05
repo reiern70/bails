@@ -1,0 +1,635 @@
+//! A test suite that every [`StateStore`] passes (#15), so each store, Bails' own or an application's, is checked the
+//! same way: round trips, sessions and keys, versions, expiry, size limits, ended sessions and concurrent saves.
+//!
+//! [`StoreSuite::run`] runs every check, and each check is a method of its own too. They run on a Tokio runtime, such
+//! as `#[tokio::test]`'s: the expiry check waits with Tokio's timer, for about two seconds. Each check works in
+//! sessions of its own, random ones, so the store may keep other data while it runs: a database other tests use too,
+//! or one Redis. A check that fails panics, naming the check and what it found.
+//!
+//! The suite is told what the store promises beyond the [`StateStore`] trait: how many versions of a page and how
+//! many pages of a session it keeps, if it bounds them, and whether it keeps the states on the server at all.
+//!
+//! ```
+//! use bails::state::{MemoryStore, MemoryStoreLimits};
+//! use bails_test::stores::StoreSuite;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() {
+//! let limits = MemoryStoreLimits::default();
+//! let store = MemoryStore::with_limits(limits);
+//!
+//! StoreSuite::new(&store)
+//!     .versions_per_page(limits.versions_per_page)
+//!     .pages_per_session(limits.pages_per_session)
+//!     .run()
+//!     .await;
+//! # }
+//! ```
+
+use std::future::poll_fn;
+use std::task::Poll;
+use std::time::{Duration, Instant};
+
+use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::{BoxFuture, ErrorKind};
+use bytes::Bytes;
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// The checks every [`StateStore`] passes; see [the module](self).
+#[derive(Debug)]
+pub struct StoreSuite<'s, S: ?Sized> {
+    store: &'s S,
+    on_the_server: bool,
+    versions_per_page: Option<usize>,
+    pages_per_session: Option<usize>,
+    large_state: usize,
+}
+
+impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
+    /// The suite for `store`, which keeps the states on the server, with no bound on their number, and keeps a state
+    /// of 1 MiB.
+    pub fn new(store: &'s S) -> Self {
+        Self {
+            store,
+            on_the_server: true,
+            versions_per_page: None,
+            pages_per_session: None,
+            large_state: 1024 * 1024,
+        }
+    }
+
+    /// The store keeps the states in the page, as [`SealedStore`](bails::SealedStore) does: forgetting a session
+    /// forgets nothing, and a version saved again leaves the earlier token as it was.
+    pub fn in_the_page(mut self) -> Self {
+        self.on_the_server = false;
+        self
+    }
+
+    /// The store keeps the last `versions` versions of a page, at least 2, and lets the older go.
+    pub fn versions_per_page(mut self, versions: usize) -> Self {
+        assert!(
+            versions >= 2,
+            "the suite needs a store that keeps at least 2 versions of a page"
+        );
+        self.versions_per_page = Some(versions);
+        self
+    }
+
+    /// The store keeps the last `pages` pages of a session, at least 2, and lets the ones saved longest ago go.
+    pub fn pages_per_session(mut self, pages: usize) -> Self {
+        assert!(
+            pages >= 2,
+            "the suite needs a store that keeps at least 2 pages of a session"
+        );
+        self.pages_per_session = Some(pages);
+        self
+    }
+
+    /// The size of the largest state, in bytes, that the store must keep whole; 1 MiB by default, well over the
+    /// application's default limit (64 KiB).
+    pub fn large_state(mut self, bytes: usize) -> Self {
+        self.large_state = bytes;
+        self
+    }
+
+    /// Runs every check.
+    pub async fn run(&self) {
+        self.round_trips().await;
+        self.sessions_and_keys().await;
+        self.versions().await;
+        self.size_limits().await;
+        self.ended_sessions().await;
+        self.concurrent_saves().await;
+        self.expiry().await;
+    }
+
+    /// A saved state comes back whole, with its key: an empty one, a small one and a large one of every byte value.
+    pub async fn round_trips(&self) {
+        const CHECK: &str = "round trips";
+        let session = SessionId::generate();
+        let states = [Bytes::new(), Bytes::from_static(b"cart"), noise(1, self.large_state)];
+
+        for (instance, state) in (1..).zip(states) {
+            let key = key(&session, instance, 1);
+            let token = self.save(CHECK, &key, state.clone(), HOUR).await;
+            let stored = self.load(CHECK, &session, &token).await;
+            let stored = stored.unwrap_or_else(|| panic!("{CHECK}: a state of {} bytes is gone", state.len()));
+            assert_eq!(stored.key, key, "{CHECK}: the state came back with another key");
+            assert!(
+                stored.state == state,
+                "{CHECK}: a state of {} bytes came back changed, with {} bytes",
+                state.len(),
+                stored.state.len()
+            );
+        }
+    }
+
+    /// A state is found only within its session: another session finds nothing with its token, two sessions keep
+    /// their own states under the same page and version, and a token the store did not make finds nothing (or is
+    /// refused as [`Forbidden`](ErrorKind::Forbidden)).
+    pub async fn sessions_and_keys(&self) {
+        const CHECK: &str = "sessions and keys";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        let anas = self.save(CHECK, &key(&ana, 7, 1), state("ana"), HOUR).await;
+        let luiss = self.save(CHECK, &key(&luis, 7, 1), state("luis"), HOUR).await;
+
+        for (session, token, own) in [(&ana, &anas, &b"ana"[..]), (&luis, &luiss, &b"luis"[..])] {
+            assert_eq!(
+                self.state(CHECK, session, token).await.as_deref(),
+                Some(own),
+                "{CHECK}: two sessions' states of the same page and version are not kept apart"
+            );
+        }
+        // A store on the server may make the same token for the same page and version of two sessions: each then
+        // finds its own state with it, never the other's.
+        assert_ne!(
+            self.state(CHECK, &luis, &anas).await.as_deref(),
+            Some(&b"ana"[..]),
+            "{CHECK}: another session found a state with its token"
+        );
+        assert_ne!(
+            self.state(CHECK, &ana, &luiss).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: another session found a state with its token"
+        );
+        assert_eq!(
+            self.state(CHECK, &SessionId::generate(), &anas).await,
+            None,
+            "{CHECK}: a new session found a state with another's token"
+        );
+
+        let mut unknown = vec![String::new(), "7".into(), "7.".into(), ".1".into(), "x.1".into()];
+        unknown.extend(
+            [
+                "7.x",
+                "7.2",
+                "8.1",
+                "7.1.1",
+                "-7.1",
+                "7.-1",
+                "7.4294967296",
+                "18446744073709551616.1",
+            ]
+            .map(String::from),
+        );
+        unknown.extend([format!("{anas}x"), "%00".into(), "7.1'--".into(), "*".into()]);
+        for token in unknown {
+            match self.store.load(&ana, &StateToken::new(token.clone())).await {
+                Ok(None) => {}
+                Err(error) if error.kind() == ErrorKind::Forbidden => {}
+                Ok(Some(stored)) => panic!("{CHECK}: the token {token:?} found the state of {:?}", stored.key),
+                Err(error) => panic!("{CHECK}: the token {token:?} failed other than as forbidden: {error}"),
+            }
+        }
+    }
+
+    /// Each version of a page is kept apart, so the back button finds the earlier ones; a version saved again holds
+    /// the new state; and a store that bounds the versions of a page lets the oldest go.
+    pub async fn versions(&self) {
+        const CHECK: &str = "versions";
+        let session = SessionId::generate();
+        let kept = self.versions_per_page.unwrap_or(5).min(5);
+        let mut tokens = Vec::new();
+        for version in 1..=kept {
+            let version = u32::try_from(version).expect("a few versions");
+            tokens.push(
+                self.save(CHECK, &key(&session, 1, version), numbered(version), HOUR)
+                    .await,
+            );
+        }
+
+        for (version, token) in (1..).zip(&tokens) {
+            let stored = self.load(CHECK, &session, token).await;
+            let stored = stored.unwrap_or_else(|| panic!("{CHECK}: version {version} of {kept} is gone"));
+            assert_eq!(stored.key.version, version, "{CHECK}: a token found another version");
+            assert_eq!(
+                stored.state,
+                numbered(version),
+                "{CHECK}: version {version} holds another's state"
+            );
+        }
+        for (i, token) in tokens.iter().enumerate() {
+            assert!(
+                !tokens[..i].contains(token),
+                "{CHECK}: two versions have the same token"
+            );
+        }
+
+        let again = self.save(CHECK, &key(&session, 1, 2), state("again"), HOUR).await;
+        assert_eq!(
+            self.state(CHECK, &session, &again).await.as_deref(),
+            Some(&b"again"[..]),
+            "{CHECK}: a version saved again does not hold its new state"
+        );
+        if self.on_the_server {
+            assert_eq!(
+                self.state(CHECK, &session, &tokens[1]).await.as_deref(),
+                Some(&b"again"[..]),
+                "{CHECK}: the token of a version saved again does not find its new state"
+            );
+        }
+        assert_eq!(
+            self.state(CHECK, &session, &tokens[0]).await,
+            Some(numbered(1u32)),
+            "{CHECK}: saving a version again changed another"
+        );
+
+        if let Some(limit) = self.versions_per_page {
+            let session = SessionId::generate();
+            let mut tokens = Vec::new();
+            for version in 1..=limit + 1 {
+                let version = u32::try_from(version).expect("a bounded number of versions");
+                tokens.push(
+                    self.save(CHECK, &key(&session, 1, version), numbered(version), HOUR)
+                        .await,
+                );
+            }
+            assert_eq!(
+                self.state(CHECK, &session, &tokens[0]).await,
+                None,
+                "{CHECK}: the oldest version is kept beyond the limit of {limit}"
+            );
+            for (version, token) in (2u32..).zip(&tokens[1..]) {
+                assert_eq!(
+                    self.state(CHECK, &session, token).await,
+                    Some(numbered(version)),
+                    "{CHECK}: version {version} is gone, though within the limit of {limit}"
+                );
+            }
+        }
+    }
+
+    /// A store that bounds the pages of a session lets the one saved longest ago go, and keeps other sessions'
+    /// pages.
+    pub async fn size_limits(&self) {
+        const CHECK: &str = "size limits";
+        let Some(limit) = self.pages_per_session else {
+            return;
+        };
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        let luiss = self.save(CHECK, &key(&luis, 1, 1), state("luis"), HOUR).await;
+        let mut tokens = Vec::new();
+        for page in 1..=limit + 1 {
+            let page = u64::try_from(page).expect("a bounded number of pages");
+            tokens.push(self.save(CHECK, &key(&ana, page, 1), numbered(page), HOUR).await);
+        }
+
+        assert_eq!(
+            self.state(CHECK, &ana, &tokens[0]).await,
+            None,
+            "{CHECK}: the page saved longest ago is kept beyond the limit of {limit} pages"
+        );
+        for (page, token) in (2u64..).zip(&tokens[1..]) {
+            assert_eq!(
+                self.state(CHECK, &ana, token).await,
+                Some(numbered(page)),
+                "{CHECK}: page {page} is gone, though within the limit of {limit} pages"
+            );
+        }
+        assert_eq!(
+            self.state(CHECK, &luis, &luiss).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: another session lost its page"
+        );
+    }
+
+    /// Forgetting a session that ended forgets its states, and no other session's; forgetting it again, or a session
+    /// the store never saw, is no error. A store that keeps the states in the page only has to succeed.
+    pub async fn ended_sessions(&self) {
+        const CHECK: &str = "ended sessions";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        let first = self.save(CHECK, &key(&ana, 1, 1), state("1"), HOUR).await;
+        let second = self.save(CHECK, &key(&ana, 2, 1), state("2"), HOUR).await;
+        let luiss = self.save(CHECK, &key(&luis, 1, 1), state("luis"), HOUR).await;
+
+        for session in [&ana, &ana, &SessionId::generate()] {
+            if let Err(error) = self.store.remove_session(session).await {
+                panic!("{CHECK}: forgetting a session failed: {error}");
+            }
+        }
+
+        if self.on_the_server {
+            assert_eq!(
+                self.state(CHECK, &ana, &first).await,
+                None,
+                "{CHECK}: a state outlived its session"
+            );
+            assert_eq!(
+                self.state(CHECK, &ana, &second).await,
+                None,
+                "{CHECK}: a state outlived its session"
+            );
+        }
+        assert_eq!(
+            self.state(CHECK, &luis, &luiss).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: forgetting a session forgot another's state"
+        );
+    }
+
+    /// Saves at once of many sessions, pages and versions all hold, each with its own state; saves at once of the
+    /// same version leave one of them whole; and loads at once of the same token find the same state.
+    pub async fn concurrent_saves(&self) {
+        const CHECK: &str = "concurrent saves";
+        let sessions: Vec<SessionId> = (0..8).map(|_| SessionId::generate()).collect();
+        let keys: Vec<StateKey> = sessions
+            .iter()
+            .flat_map(|session| {
+                (1..=2).flat_map(move |instance| (1..=2).map(move |version| key(session, instance, version)))
+            })
+            .collect();
+        let states: Vec<Bytes> = (0u64..).zip(&keys).map(|(seed, _)| noise(seed, 512)).collect();
+        let saves = keys
+            .iter()
+            .zip(&states)
+            .map(|(key, state)| self.store.save(key, state.clone(), HOUR))
+            .collect();
+        let tokens = self.all(CHECK, "saving", join_all(saves).await);
+
+        let loads = keys
+            .iter()
+            .zip(&tokens)
+            .map(|(key, token)| self.store.load(&key.session, token))
+            .collect();
+        for ((key, state), stored) in keys
+            .iter()
+            .zip(&states)
+            .zip(self.all(CHECK, "loading", join_all(loads).await))
+        {
+            let stored = stored.unwrap_or_else(|| panic!("{CHECK}: a state saved at once with others is gone"));
+            assert_eq!(&stored.key, key, "{CHECK}: a state came back with another key");
+            assert!(
+                stored.state == state,
+                "{CHECK}: a state saved at once with others holds another's state"
+            );
+        }
+
+        let session = SessionId::generate();
+        let same = key(&session, 1, 1);
+        let rivals: Vec<Bytes> = (100..116).map(|seed| noise(seed, 4096)).collect();
+        let saves = rivals
+            .iter()
+            .map(|state| self.store.save(&same, state.clone(), HOUR))
+            .collect();
+        let tokens = self.all(CHECK, "saving the same version", join_all(saves).await);
+        for token in &tokens {
+            let found = self.state(CHECK, &session, token).await;
+            let found = found.unwrap_or_else(|| panic!("{CHECK}: a version saved at once by several is gone"));
+            assert!(
+                rivals.contains(&found),
+                "{CHECK}: a version saved at once by several holds none of their states whole"
+            );
+        }
+
+        let token = &tokens[0];
+        let loads = (0..16).map(|_| self.store.load(&session, token)).collect();
+        let found = self.all(CHECK, "loading the same token", join_all(loads).await);
+        assert!(
+            found.windows(2).all(|pair| pair[0] == pair[1]),
+            "{CHECK}: loads at once of the same token found different states"
+        );
+    }
+
+    /// A state saved with no time to live is gone at once, and one saved for a second is there at once and gone two
+    /// seconds later; one saved for an hour stays.
+    pub async fn expiry(&self) {
+        const CHECK: &str = "expiry";
+        let session = SessionId::generate();
+        let at_once = self.save(CHECK, &key(&session, 1, 1), state("x"), Duration::ZERO).await;
+        assert_eq!(
+            self.state(CHECK, &session, &at_once).await,
+            None,
+            "{CHECK}: a state saved with no time to live was found"
+        );
+
+        let short = self
+            .save(CHECK, &key(&session, 2, 1), state("short"), Duration::from_secs(1))
+            .await;
+        let saved = Instant::now();
+        let long = self.save(CHECK, &key(&session, 2, 2), state("long"), HOUR).await;
+        assert_eq!(
+            self.state(CHECK, &session, &short).await.as_deref(),
+            Some(&b"short"[..]),
+            "{CHECK}: a state saved for a second is gone at once"
+        );
+
+        tokio::time::sleep_until((saved + Duration::from_secs(2)).into()).await;
+        assert_eq!(
+            self.state(CHECK, &session, &short).await,
+            None,
+            "{CHECK}: a state saved for a second is there two seconds later"
+        );
+        assert_eq!(
+            self.state(CHECK, &session, &long).await.as_deref(),
+            Some(&b"long"[..]),
+            "{CHECK}: a state saved for an hour went with an expired version of its page"
+        );
+    }
+
+    async fn save(&self, check: &str, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
+        match self.store.save(key, state, ttl).await {
+            Ok(token) => token,
+            Err(error) => panic!("{check}: saving a state failed: {error}"),
+        }
+    }
+
+    async fn load(&self, check: &str, session: &SessionId, token: &StateToken) -> Option<StoredState> {
+        match self.store.load(session, token).await {
+            Ok(stored) => stored,
+            Err(error) => panic!("{check}: loading a state failed: {error}"),
+        }
+    }
+
+    async fn state(&self, check: &str, session: &SessionId, token: &StateToken) -> Option<Bytes> {
+        self.load(check, session, token).await.map(|stored| stored.state)
+    }
+
+    fn all<T>(&self, check: &str, doing: &str, results: Vec<bails::Result<T>>) -> Vec<T> {
+        results
+            .into_iter()
+            .map(|result| result.unwrap_or_else(|error| panic!("{check}: {doing} at once failed: {error}")))
+            .collect()
+    }
+}
+
+fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
+    StateKey {
+        session: session.clone(),
+        instance: InstanceId(instance),
+        version,
+    }
+}
+
+fn state(text: &'static str) -> Bytes {
+    Bytes::from_static(text.as_bytes())
+}
+
+fn numbered(n: impl Into<u64>) -> Bytes {
+    Bytes::from(format!("state {}", n.into()))
+}
+
+/// `len` bytes that look random and take every value, zero and invalid UTF-8 included, the same for the same seed.
+fn noise(seed: u64, len: usize) -> Bytes {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut bytes = Vec::with_capacity(len);
+    while bytes.len() < len {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        bytes.extend_from_slice(&x.to_le_bytes()[..(len - bytes.len()).min(8)]);
+    }
+    Bytes::from(bytes)
+}
+
+/// Runs the futures at once, on the task that awaits it, and gives their outputs in their order.
+async fn join_all<'a, T>(futures: Vec<BoxFuture<'a, T>>) -> Vec<T> {
+    let mut pending: Vec<Option<BoxFuture<'a, T>>> = futures.into_iter().map(Some).collect();
+    let mut outputs: Vec<Option<T>> = pending.iter().map(|_| None).collect();
+    poll_fn(|cx| {
+        let mut done = true;
+        for (slot, output) in pending.iter_mut().zip(outputs.iter_mut()) {
+            if let Some(future) = slot {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(value) => {
+                        *output = Some(value);
+                        *slot = None;
+                    }
+                    Poll::Pending => done = false,
+                }
+            }
+        }
+        if done { Poll::Ready(()) } else { Poll::Pending }
+    })
+    .await;
+    outputs
+        .into_iter()
+        .map(|output| output.expect("every future finished"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use bails::state::MemoryStore;
+
+    use super::*;
+
+    /// A [`MemoryStore`] with one fault, to show that the suite finds it.
+    #[derive(Default)]
+    struct Faulty {
+        inner: MemoryStore,
+        ignores_ttl: bool,
+        ignores_session: bool,
+        truncates_at: Option<usize>,
+    }
+
+    impl StateStore for Faulty {
+        fn save<'a>(
+            &'a self,
+            key: &'a StateKey,
+            mut state: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<StateToken>> {
+            let ttl = if self.ignores_ttl { HOUR } else { ttl };
+            if let Some(limit) = self.truncates_at {
+                state.truncate(limit);
+            }
+            Box::pin(async move {
+                if self.ignores_session {
+                    let shared = StateKey {
+                        session: SessionId::new("shared"),
+                        ..key.clone()
+                    };
+                    self.inner.save(&shared, state, ttl).await
+                } else {
+                    self.inner.save(key, state, ttl).await
+                }
+            })
+        }
+
+        fn load<'a>(
+            &'a self,
+            session: &'a SessionId,
+            token: &'a StateToken,
+        ) -> BoxFuture<'a, bails::Result<Option<StoredState>>> {
+            if self.ignores_session {
+                Box::pin(async move {
+                    let stored = self.inner.load(&SessionId::new("shared"), token).await?;
+                    Ok(stored.map(|stored| StoredState {
+                        key: StateKey {
+                            session: session.clone(),
+                            ..stored.key
+                        },
+                        ..stored
+                    }))
+                })
+            } else {
+                self.inner.load(session, token)
+            }
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "expiry: a state saved with no time to live was found")]
+    async fn a_store_that_ignores_the_time_to_live_fails() {
+        let store = Faulty {
+            ignores_ttl: true,
+            ..Faulty::default()
+        };
+
+        StoreSuite::new(&store).expiry().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(
+        expected = "sessions and keys: two sessions' states of the same page and version are not kept apart"
+    )]
+    async fn a_store_that_mixes_up_sessions_fails() {
+        let store = Faulty {
+            ignores_session: true,
+            ..Faulty::default()
+        };
+
+        StoreSuite::new(&store).sessions_and_keys().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "round trips: a state of 1048576 bytes came back changed, with 65535 bytes")]
+    async fn a_store_that_cuts_large_states_fails() {
+        let store = Faulty {
+            truncates_at: Some(65_535),
+            ..Faulty::default()
+        };
+
+        StoreSuite::new(&store).round_trips().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "versions: the oldest version is kept beyond the limit of 3")]
+    async fn a_store_that_keeps_more_versions_than_it_says_fails() {
+        StoreSuite::new(&MemoryStore::new())
+            .versions_per_page(3)
+            .versions()
+            .await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "ended sessions: a state outlived its session")]
+    async fn a_store_on_the_server_that_forgets_no_session_fails() {
+        // It keeps the trait's `remove_session`, which forgets nothing.
+        StoreSuite::new(&Faulty::default()).ended_sessions().await;
+    }
+
+    #[test]
+    fn noise_is_repeatable_and_takes_every_byte_value() {
+        let bytes = noise(1, 64 * 1024);
+
+        assert_eq!(bytes.len(), 64 * 1024);
+        assert_eq!(bytes, noise(1, 64 * 1024));
+        assert_ne!(bytes, noise(2, 64 * 1024));
+        assert_eq!(noise(3, 5).len(), 5);
+        for value in 0..=u8::MAX {
+            assert!(bytes.contains(&value), "{value}");
+        }
+    }
+}

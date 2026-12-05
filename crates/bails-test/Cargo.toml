@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 bails.workspace = true
+bytes.workspace = true
 form_urlencoded.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -18,9 +19,8 @@ scraper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tower-service.workspace = true
-
-[dev-dependencies]
-tokio.workspace = true
+# The store suite (#15) waits for states to expire with Tokio's timer.
+tokio = { workspace = true, features = ["time"] }
 
 [lints]
 workspace = true
