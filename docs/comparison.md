@@ -96,16 +96,21 @@ one user, the server's time at the median:
 | Ajax click on one row | 0.18 ms | 9.07 ms |
 | Ajax update of all 2,000 rows | 4.38 ms | 34.77 ms |
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
-| Memory with 1,000 sessions | 14 MB | 3,851 MB |
+| Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
 | The page's HTML, gzipped | 43.4 KB | 31.0 KB |
+
+Wicket 11 ran on Jetty in deployment mode, with its default page manager: the page kept in the session, serialized
+with `JavaSerializer` and written to disk by `DiskPageStore`, the customers behind a `LoadableDetachableModel`. Its
+heap was fixed at 4 GB, so its resident memory follows the collector more than its need; after a full collection
+the heap held about 1 MB per session ([Memory](benchmarks.md#memory), [Fairness](benchmarks.md#fairness)).
 
 The last line is against Bails: its page is larger, as it writes an id on every component's element and each link's
 URL twice ([#140](https://github.com/reiern70/bails/issues/140)), where Wicket writes ids only where asked and a
 script per Ajax link. A third or more of Bails' render time goes to escaping HTML and growing the output buffer,
-both cheap to fix ([#141](https://github.com/reiern70/bails/issues/141)). The data is in memory on both sides; with a database query in
-each request, the difference a user notices shrinks by the query's time. The benchmarks say what they do not cover
-yet.
+both cheap to fix ([#141](https://github.com/reiern70/bails/issues/141)). The data is in memory on both sides;
+with a database query in each request, the difference a user notices shrinks by the query's time. The benchmarks say
+[what they do not cover yet](benchmarks.md#what-this-part-does-not-cover-yet).
 
 Wicket has what Bails does not: twenty years of use, a large set of components (and Wicketstuff's), books, a
 community, and the Java ecosystem around it. It reloads templates in development without a rebuild. Some of its
