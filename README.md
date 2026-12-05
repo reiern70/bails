@@ -21,3 +21,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `185-announce/`: events between components (#185) in examples/crud, light and dark: the line above the table that hears the CRUD panel's `crud::Changed` announcements, before any change and after an add, a save and a delete, without knowing the panel.
 - `175-hosting/`: the examples as hosted at bails.<domain> (#175), light and dark: the index page linking each example at its own host, and the CRUD example as served behind Caddy on the stand-in.
 - `186-ajax/`: Ajax attributes (#186), the workshop example, light and dark: a link's own busy indicator while its call is on its way, without the page's veil, and the seat reserved.
+  Timers: the workshop clock, a self-updating component, and the same clock a few ticks later.
