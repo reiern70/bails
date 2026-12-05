@@ -9,3 +9,5 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `101-logo/`: the proposals for the Bails icon and logo (#101): an overview of all eight, and a sheet per proposal with the icon at 256, 64, 32 and 16 px, as a favicon, with the word beside and below it, light, dark and in one colour; and the chosen one, the shield, at every size it is used at.
 - `65-tabs/`: the account example, the tabs and the wizard (#65): tabs with the chosen one in the URL, the overflow menu, a wizard step with an error, the last step, finished, dark.
 - `66-uploads/`: the album example, resumable uploads (#66): empty, uploading with progress, paused, resumed and finished, a refused file, the form saved with its uploads, dark.
+- `99-dark-tables/`: the people, contacts and account examples in the dark look, before and after the fix of the table's dark colours (#99).
+- `100-copy-label/`: the copy button's check mark in place of its label after copying (#100), light and dark, and the button after the mark goes.
