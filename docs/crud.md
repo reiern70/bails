@@ -1,8 +1,8 @@
 # The CRUD panel
 
 The screen a Wicket developer builds first lists the records of one type, searches, sorts and pages them, creates and
-edits one in a dialog, and deletes one after a question. In `bails-widgets` that screen is one component,
-[`Crud`](../crates/bails-widgets/src/crud/mod.rs) (#155), drawn with the widgets of
+edits one in a dialog, and deletes one after a question. In `antilia-widgets` that screen is one component,
+[`Crud`](../crates/antilia-widgets/src/crud/mod.rs) (#155), drawn with the widgets of
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets): its data table, its dialogs, its notifications and,
 in the application's own form, its inputs. [`examples/crud`](../examples/crud/) shows it on the products of a shop, in a
 table of SQLite:
@@ -302,4 +302,4 @@ on a database of SQLite in memory of its own for each test; the browser tests, i
 [`crates/bails-browser-tests/tests/client/crud_panel.rs`](../crates/bails-browser-tests/tests/client/crud_panel.rs),
 click through it in Chrome, with the widgets, with their scripts blocked and without JavaScript.
 
-[`CrudState`]: ../crates/bails-widgets/src/crud/mod.rs
+[`CrudState`]: ../crates/antilia-widgets/src/crud/mod.rs

@@ -3,10 +3,10 @@
 //! state token; and its actions, sent to its `data-bails-on-action` with the row's key. Drawing the rows is the
 //! browser's: the tests of `widgets/`, and of `crates/bails-browser-tests`.
 
+use antilia_widgets::Widget;
+use antilia_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData, Navigation, Selection};
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
-use bails_widgets::Widget;
-use bails_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData, Navigation, Selection};
 use people::{COUNT, PeoplePage, Person, app, found, person};
 use serde_json::json;
 

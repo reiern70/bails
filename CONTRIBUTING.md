@@ -142,7 +142,7 @@ assistant, no "Generated with". The person who opens the pull request is its aut
 
 The widgets' browser side is TypeScript of [Advanced Widgets](https://github.com/reiern70/advanced-widgets), which
 builds it for Bails; Bails holds its packed `@antilia/core` in `widgets/vendor/` and the build in
-`crates/bails-widgets/assets/`. [widgets/README.md](widgets/README.md) explains the contract between the two. A change
+`crates/antilia-widgets/assets/`. [widgets/README.md](widgets/README.md) explains the contract between the two. A change
 to a widget's browser side, or to its options, goes:
 
 1. **A pull request in Advanced Widgets**, with the change to the glue or the core and, for options, the widget's

@@ -1,7 +1,7 @@
 # Changelog
 
 What changes in each version of Bails' crates: `bails`, `bails-macros`, `bails-axum`, `bails-test`, `bails-sqlx`,
-`bails-redis` and `bails-widgets`, which are released together, with one version.
+`bails-redis` and `antilia-widgets`, which are released together, with one version.
 
 Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
@@ -23,7 +23,12 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB, and an application's records in a
   table of SQLite or PostgreSQL (#155).
 - `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
-- `bails-widgets`: the components of Advanced Widgets.
+- `antilia-widgets`, Antilia Widgets for Rust: the components of Advanced Widgets, on top of Bails (#225). It was
+  `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates
+  above never depend on it nor name it, which CI checks (`scripts/check-layers.sh`).
+
+They are published in the order of their dependencies: `bails-macros`, `bails`, `bails-test`, `bails-axum`,
+`bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
 
 ### What is in it
 

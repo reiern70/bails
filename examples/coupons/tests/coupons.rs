@@ -2,9 +2,9 @@
 //! sheets the page loads for them, the buttons an Ajax answer adds and takes out, and the page's look. The buttons'
 //! start and stop in the browser are the tests of `widgets/`, and of `crates/bails-browser-tests`.
 
+use antilia_widgets::{Clipboard, Look, Widget};
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
-use bails_widgets::{Clipboard, Look, Widget};
 use coupons::{CouponsPage, ORDER, STYLE, app, code};
 
 async fn coupons() -> Tester {

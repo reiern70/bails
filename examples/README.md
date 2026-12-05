@@ -9,7 +9,7 @@ rest of the workspace's.
   application does not own, signed with a form that checks what it is sent, added, removed and paged through by Ajax, in English and Spanish, the language chosen kept in the
   session, and the entries as JSON from a resource of their own.
 - [`coupons`](coupons/): discount codes, each with a button that copies it, the first widget of Advanced Widgets
-  (`bails-widgets`): the buttons start when the page loads, a code added by Ajax comes with its button, one removed
+  (`antilia-widgets`): the buttons start when the page loads, a code added by Ajax comes with its button, one removed
   takes its button with it, and the page's look, light, dark or the browser's, is changed by Ajax.
 - [`people`](people/): a thousand people in the data table of Advanced Widgets: the browser loads their rows as JSON
   a page at a time, its navigation turns the pages, its headers sort them by name or city, a form searches them, a
@@ -49,10 +49,10 @@ rest of the workspace's.
   enabled while the note has changes, the look chosen in «View» is the current one, and the administration's
   drop-down shows once the user signed in as an administrator. Without JavaScript the bar's links and events work as
   links.
-- [`crud`](crud/): a shop's products in a table of SQLite, in the CRUD panel of `bails-widgets` ([docs](../docs/crud.md)):
-  listed ten a page in the data table of Advanced Widgets, searched by name or category, sorted by any column and
-  paged; a new one created and one edited in a dialog with the application's form, its drop-down and date picker, and
-  one deleted after a question. Each is saved at the version it was read at, so an edit does not overwrite what
+- [`crud`](crud/): a shop's products in a table of SQLite, in the CRUD panel of `antilia-widgets`
+  ([docs](../docs/crud.md)): listed ten a page in the data table of Advanced Widgets, searched by name or category,
+  sorted by any column and paged; a new one created and one edited in a dialog with the application's form, its
+  drop-down and date picker, and one deleted after a question. Each is saved at the version it was read at, so an edit does not overwrite what
   another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
   showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
   rest. In English and Spanish.

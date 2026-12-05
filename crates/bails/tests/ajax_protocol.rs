@@ -158,7 +158,7 @@ fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
     let push: bails::push::Push = serde_json::from_str(PUSH).expect("the fixture is a push of the protocol");
 
     assert_eq!(push.answer.version, PROTOCOL_VERSION);
-    assert_eq!(push.answer.calls[0].name, "antilia.notify");
+    assert_eq!(push.answer.calls[0].name, "widgets.notify");
     assert_eq!(
         push.messages,
         [json!({ "tableId": "bails-people", "typeId": "reload" })]

@@ -13,6 +13,10 @@ Bails is early: 0.1 is not on crates.io yet, and its interfaces still change. Wh
 missing, the guide says so and links its issue. [Who Bails is for](audience.md) and [the comparison](comparison.md)
 say where it stands; [Benchmarks](benchmarks.md) measures one page written in both.
 
+Bails is the core, as Wicket is. The components of Advanced Widgets, its `ui-components` for Wicket, are a layer on
+top of it: Antilia Widgets for Rust, the crate `antilia-widgets` (#225), which this guide names where one of them is
+the counterpart of a Wicket component. The core knows nothing of them.
+
 ## At a glance
 
 | Wicket | Bails |
@@ -40,7 +44,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
-| A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `bails_widgets::crud::Crud` over `Records` |
+| A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over `Records` |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
@@ -543,7 +547,7 @@ call listeners, a Bails addition ([The Ajax protocol](ajax-protocol.md)). Withou
 all the same, and the browser shows how the request goes.
 
 Which to use: these fields send their files whole, with the form, and need nothing but Bails; a photo, a few
-documents. `bails-widgets`' `UploadField`, the resumable uploader of Advanced Widgets, sends them in pieces before
+documents. `antilia-widgets`' `UploadField`, the resumable uploader of Advanced Widgets, sends them in pieces before
 the form is submitted, which pause, resume and go on where they stopped after a broken connection, even from a page
 loaded again; large files, or users on a poor connection. The [`claims`](../examples/claims/) example has the first,
 the [`album`](../examples/album/) the second.
@@ -910,7 +914,7 @@ by a `DataProvider` (`count`, `rows` for a page of them sorted and filtered, `ro
 stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
 `wicket_orderUp`…), so a style sheet made for Wicket's table dresses it.
 
-`bails-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
+`antilia-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
 the browser from rows as JSON, as in `examples/people`: it sorts only by its columns' keys, as Bails' own table does,
 so a provider gets no key the browser made up ([#151](https://github.com/reiern70/bails/issues/151)), and it keeps its
 paging, sorting and filter in the same `TableState` ([#135](https://github.com/reiern70/bails/issues/135)).
@@ -944,7 +948,7 @@ add(new AjaxLink<Void>("new") {
 // or a confirmation, for its row; the version check is the application's.
 ```
 
-In Bails it is one panel of `bails-widgets`, [`Crud`](crud.md), over [`Records`](../crates/bails/src/data/records.rs):
+In Bails it is one panel of `antilia-widgets`, [`Crud`](crud.md), over [`Records`](../crates/bails/src/data/records.rs):
 a provider that also reads a record with its version and writes one at that version, in memory or in a table of
 SQLite or PostgreSQL (`bails-sqlx`'s `SqlRecords`). The page's HTML writes the columns and the form's fields, and the
 panel the rest:

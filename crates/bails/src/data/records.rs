@@ -35,7 +35,7 @@ pub enum Written {
 }
 
 /// Records of one type that a screen lists, searches, creates, edits and deletes, such as the CRUD panel of
-/// `bails-widgets` (#155): a [`DataProvider`], which lists and counts them a page at a time, sorted and filtered, and
+/// a widgets crate (#155): a [`DataProvider`], which lists and counts them a page at a time, sorted and filtered, and
 /// finds one by its key, and which also gives one with its version, inserts one, and updates and deletes one at the
 /// version it was read at.
 ///

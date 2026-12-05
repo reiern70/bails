@@ -11,7 +11,7 @@
 //! While an Ajax submit sends the files, the form's [`UploadProgress`] shows how much of them went, and the veil
 //! waits for the last byte.
 //!
-//! The resumable uploader of Advanced Widgets (`bails-widgets`, the `album` example) sends large files in pieces that
+//! The resumable uploader of Advanced Widgets (`antilia-widgets`, the `album` example) sends large files in pieces that
 //! survive a broken connection; these fields send them whole with the form, with nothing more than Bails.
 //!
 //! `main.rs` serves the application on Axum, and `tests/claims.rs` drives it with the tester.

@@ -1,6 +1,6 @@
 [package]
 name = "crud"
-description = "A Bails example: a shop's products in a table of SQLite, listed, searched, sorted, paged, created, edited and deleted with the CRUD panel of bails-widgets"
+description = "A Bails example: a shop's products in a table of SQLite, listed, searched, sorted, paged, created, edited and deleted with the CRUD panel of antilia-widgets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 bails.workspace = true
 bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
-bails-widgets.workspace = true
+antilia-widgets.workspace = true
 chrono.workspace = true
 # Its `str` forms, which the page's state, kept with postcard, reads back: the default reads any form.
 rust_decimal = { workspace = true, features = ["serde-with-str"] }

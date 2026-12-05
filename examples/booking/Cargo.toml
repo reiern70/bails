@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 bails.workspace = true
-bails-widgets.workspace = true
+antilia-widgets.workspace = true
 chrono.workspace = true
 serde.workspace = true
 

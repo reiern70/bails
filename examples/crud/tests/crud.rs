@@ -5,13 +5,13 @@
 //! rows shown; the line above the panel, which counts what the panel announces it wrote; the page in Spanish; and the
 //! same without JavaScript.
 
+use antilia_widgets::crud::{DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event};
+use antilia_widgets::function_name;
+use antilia_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData};
 use bails::Mode;
 use bails_sqlx::sqlx::sqlite::SqlitePool;
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_test::{StatusCode, Tester};
-use bails_widgets::crud::{DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event};
-use bails_widgets::function_name;
-use bails_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData};
 use crud::product::{CATALOGUE, database, product, products};
 use crud::{Category, Product, ShopPage, app};
 use rust_decimal::Decimal;

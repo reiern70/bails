@@ -17,6 +17,7 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/contacts.rs` drives it with the tester.
 
+use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Level, ValidationError};
@@ -24,7 +25,6 @@ use bails::{
     App, AppBuilder, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head, Label,
     Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
 };
-use bails_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetsExt};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]

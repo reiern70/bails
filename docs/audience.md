@@ -39,7 +39,7 @@ its issue. The first version, built in the milestone
   scripts and style sheets components need are files too, named by their URLs (#60). So pages work under a strict
   Content Security Policy (#18, #10), which Bails sends by default, with a nonce per page (#183). Works today.
 - **The look of Advanced Widgets** (#23): its data table, dialogs, notifications, tabs, wizard, inputs and uploader,
-  reusing their browser side, and its menu (#113), in `bails-widgets`. Works today. Its browser code has one source,
+  reusing their browser side, and its menu (#113), in `antilia-widgets`. Works today. Its browser code has one source,
   built by Advanced Widgets for Bails and for Wicket (#119); its tree, split panel, infinite list and breadcrumb come
   in #114 to #117.
 

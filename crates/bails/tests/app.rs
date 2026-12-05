@@ -946,11 +946,7 @@ async fn bails_own_path_holds_nothing_else() {
 }
 
 /// The style sheet of a crate built on Bails, served with a hash of its content in its URL.
-static STYLE: Asset = Asset::new(
-    "widgets/look.css",
-    "text/css; charset=utf-8",
-    b".antilia { color: red }",
-);
+static STYLE: Asset = Asset::new("widgets/look.css", "text/css; charset=utf-8", b".widget { color: red }");
 
 /// A chunk a bundler named with a hash of its content, served under its own name.
 static CHUNK: Asset = Asset::hashed(
@@ -974,7 +970,7 @@ async fn the_assets_of_other_crates_are_served_under_bails_own_path_to_be_kept_f
     assert_eq!(style.headers[CONTENT_TYPE], "text/css; charset=utf-8");
     assert_eq!(style.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
     assert!(style.headers.get(SET_COOKIE).is_none(), "an asset makes no session");
-    assert_eq!(style.body, ".antilia { color: red }");
+    assert_eq!(style.body, ".widget { color: red }");
 
     let again = browser
         .send(

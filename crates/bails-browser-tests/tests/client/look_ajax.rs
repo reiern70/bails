@@ -3,6 +3,8 @@
 
 use std::sync::Mutex;
 
+use antilia_widgets::table::{AntiliaTable, Column, TableState};
+use antilia_widgets::{Clipboard, Dropdown, Look, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query};
 use bails::{
@@ -10,8 +12,6 @@ use bails::{
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_id, eventually};
-use bails_widgets::table::{AntiliaTable, Column, TableState};
-use bails_widgets::{Clipboard, Dropdown, Look, WidgetTextsExt, WidgetsExt, fields};
 use serde::{Deserialize, Serialize};
 
 #[template("look_ajax.html")]

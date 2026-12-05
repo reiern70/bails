@@ -1,10 +1,10 @@
 /*
  * Copies the widgets' browser side out of the vendored @antilia/core, vendor/antilia-core-<version>.tgz, packed from
  * Advanced Widgets (frontend/core), which builds it into dist/bails (#119): its scripts, the chunks they share and its
- * style sheets go into crates/bails-widgets/assets/ as they are, their table into crates/bails-widgets/src/assets.rs,
- * from the build's manifest.json, and the fixtures of the widgets' options into crates/bails-widgets/tests/fixtures/,
- * which the crate's test `contract` compares its options structs with. All are committed, so building Bails needs no
- * Node. It needs nothing but Node 24 itself: no dependencies, no build.
+ * style sheets go into crates/antilia-widgets/assets/ as they are, their table into
+ * crates/antilia-widgets/src/assets.rs, from the build's manifest.json, and the fixtures of the widgets' options into
+ * crates/antilia-widgets/tests/fixtures/, which the crate's test `contract` compares its options structs with. All are
+ * committed, so building Bails needs no Node. It needs nothing but Node 24 itself: no dependencies, no build.
  *
  *     node scripts/assets.mjs            writes the files
  *     node scripts/assets.mjs --check    fails unless they are those of the tarball, and the tarball a tag's
@@ -19,13 +19,13 @@ import { gunzipSync } from 'node:zlib';
 export const VENDOR = join(import.meta.dirname, '../vendor');
 
 /** Where the scripts and style sheets go. */
-export const ASSETS = join(import.meta.dirname, '../../crates/bails-widgets/assets');
+export const ASSETS = join(import.meta.dirname, '../../crates/antilia-widgets/assets');
 
 /** Where their table goes. */
-export const TABLE = join(import.meta.dirname, '../../crates/bails-widgets/src/assets.rs');
+export const TABLE = join(import.meta.dirname, '../../crates/antilia-widgets/src/assets.rs');
 
 /** Where the fixtures of the options go. */
-export const FIXTURES = join(import.meta.dirname, '../../crates/bails-widgets/tests/fixtures');
+export const FIXTURES = join(import.meta.dirname, '../../crates/antilia-widgets/tests/fixtures');
 
 /** The name of a tarball packed from a tag of Advanced Widgets, and the tag. */
 const TAGGED = /^antilia-core-(v\d+\.\d+\.\d+(?:-RC\d+)?)\.tgz$/;
