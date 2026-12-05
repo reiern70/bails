@@ -23,7 +23,11 @@
 //! value does not fit is left out, as if the browser had not sent it; the others are kept. The whole fits in a few
 //! hundred bytes, so a session kept in a cookie stays small. It is kept with the session's data and goes with it: a
 //! logout ([`EventContext::end_session`](crate::EventContext::end_session)) drops it, a login
-//! ([`renew_session`](crate::EventContext::renew_session)) keeps it.
+//! ([`renew_session`](crate::EventContext::renew_session)) keeps it, and it ends when the session expires.
+//!
+//! Together these tell browsers apart, as fingerprints do: an application that asks for them says so in its privacy
+//! notice. Bails itself keeps them in the session alone; what an application copies elsewhere, into a page's state or
+//! a database, is the application's to keep and to drop.
 //!
 //! | Field | From the browser's | Kept as |
 //! |---|---|---|

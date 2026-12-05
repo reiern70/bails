@@ -792,6 +792,10 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// components that show it; every request of the session reads it from then on. What is kept, and what is not
     /// trusted: see [`client_info`](crate::client_info).
     ///
+    /// The time zone, the languages, the screen's size and the rest tell browsers apart, as fingerprints do: an
+    /// application that asks for them says so in its privacy notice. Bails keeps them in the session alone, and drops
+    /// them with it, at a logout and when it expires.
+    ///
     /// ```
     /// # use bails::{ComponentExt, Label};
     /// # #[derive(Default)]

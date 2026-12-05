@@ -149,5 +149,8 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), authorization in one place (#160), fields bound to a getter and
   a setter (#69).
+- A session's record is encoded by position, without a version: what the browser tells of itself (#186) added a
+  field to it, so a session written before no longer reads, and starts anew. Before 0.1 no application has sessions to
+  keep; the record gets a version, for servers that run two versions at once while one is deployed, in #233.
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).
