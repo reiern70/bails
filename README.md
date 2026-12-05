@@ -1,4 +1,9 @@
-# Bails
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/bails-horizontal-dark.svg">
+    <img alt="Bails" src="docs/logo/bails-horizontal.svg" height="72">
+  </picture>
+</h1>
 
 Bails is a server-side component framework for Rust, built on the ideas of [Apache Wicket](https://wicket.apache.org).
 It is for developers who know Wicket, JSF or Phoenix LiveView and move to Rust, for teams building back offices and

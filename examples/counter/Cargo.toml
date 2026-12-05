@@ -22,6 +22,7 @@ serde.workspace = true
 [dev-dependencies]
 axum.workspace = true
 bails-axum.workspace = true
+favicon.workspace = true
 bails-test.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 

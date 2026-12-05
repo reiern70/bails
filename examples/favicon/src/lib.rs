@@ -1,0 +1,121 @@
+//! Bails' favicon, from [`docs/logo/`](../../../docs/logo/) (#101), which the examples serve on Axum next to their
+//! application: the icon as an SVG; as PNGs of 16 px, drawn pixel by pixel, and of 32 px for the browsers' tabs; of
+//! 180 px for Apple's home screens; and of 512 px for the rest.
+//!
+//! An example's router starts from these routes, and Bails answers the rest, as its fallback:
+//!
+//! ```ignore
+//! let router = favicon::routes().bails(counter::app(Mode::Development));
+//! ```
+//!
+//! Its pages link the files in their `<head>`:
+//!
+//! ```html
+//! <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+//! <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+//! <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png">
+//! <link rel="icon" href="/icon-512.png" sizes="512x512" type="image/png">
+//! <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+//! ```
+
+use axum::Router;
+use axum::http::header::CONTENT_TYPE;
+use axum::routing::get;
+
+/// Each file the routes serve: its path, its content type and its content.
+const FILES: [(&str, &str, &[u8]); 5] = [
+    (
+        "/favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../../../docs/logo/bails-icon.svg"),
+    ),
+    (
+        "/favicon-16.png",
+        "image/png",
+        include_bytes!("../../../docs/logo/favicon-16.png"),
+    ),
+    (
+        "/favicon-32.png",
+        "image/png",
+        include_bytes!("../../../docs/logo/favicon-32.png"),
+    ),
+    (
+        "/apple-touch-icon.png",
+        "image/png",
+        include_bytes!("../../../docs/logo/apple-touch-icon.png"),
+    ),
+    (
+        "/icon-512.png",
+        "image/png",
+        include_bytes!("../../../docs/logo/icon-512.png"),
+    ),
+];
+
+/// The routes that serve the favicon's files, each at its path.
+pub fn routes() -> Router {
+    FILES
+        .into_iter()
+        .fold(Router::new(), |router, (path, content_type, content)| {
+            router.route(
+                path,
+                get(move || async move { ([(CONTENT_TYPE, content_type)], content) }),
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    /// The width and the height a PNG's header gives.
+    fn size(png: &[u8]) -> (u32, u32) {
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "a PNG");
+        let number = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        (number(16), number(20))
+    }
+
+    #[tokio::test]
+    async fn each_file_is_served_at_its_path_with_its_type() {
+        for (path, content_type, content) in FILES {
+            let response = routes()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_eq!(response.headers()[CONTENT_TYPE], content_type, "{path}");
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, content, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_pngs_have_the_sizes_their_names_give() {
+        let sizes: Vec<_> = FILES[1..]
+            .iter()
+            .map(|(path, _, content)| (*path, size(content)))
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                ("/favicon-16.png", (16, 16)),
+                ("/favicon-32.png", (32, 32)),
+                ("/apple-touch-icon.png", (180, 180)),
+                ("/icon-512.png", (512, 512)),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_svg_is_the_icon() {
+        let svg = std::str::from_utf8(FILES[0].2).unwrap();
+        assert!(
+            svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\""),
+            "{svg}"
+        );
+        assert!(svg.contains("<title>Bails</title>"), "{svg}");
+    }
+}

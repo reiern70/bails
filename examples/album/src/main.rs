@@ -8,14 +8,13 @@
 //! files go into `bails-album` in the system's temporary folder: the pieces under `incoming`, the files kept under
 //! `album`.
 
-use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let folder = std::env::temp_dir().join("bails-album");
-    let router = Router::new().bails(album::app(Mode::Development, &folder)?);
+    let router = favicon::routes().bails(album::app(Mode::Development, &folder)?);
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;

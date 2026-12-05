@@ -58,3 +58,6 @@ cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
 Chromium.
+
+[`favicon`](favicon/) is not an example: it serves Bails' favicon, from [`docs/logo/`](../docs/logo/), which every
+example's router starts from and every example's page links.
