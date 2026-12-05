@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
 use super::{Exchange, Failure, Inner, accept_language, answering, panics, security};
 use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
+use crate::cookie::AnswerCookies;
 use crate::current::{self, Scope};
 use crate::download::{DownloadMode, Ordered, failure_text};
 use crate::headers;
@@ -146,10 +147,11 @@ impl Inner {
             }
             None => (None, opened),
         };
+        let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), &parts);
         let exchange = Exchange {
             base: routes::base_url(&parts.uri),
             parts,
-            session: Arc::new(SessionCell::new(session).keyed(self.secret, false)),
+            session: Arc::new(SessionCell::new(session).keyed(self.secret, false).answering(cookies)),
             ajax: false,
             language,
             resource: true,

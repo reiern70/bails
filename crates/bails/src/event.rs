@@ -7,6 +7,7 @@ use crate::announce::{Announcements, Reach};
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
+use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
 use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
 use crate::push::{Audience, PageKey, Push};
@@ -446,6 +447,27 @@ impl<'r> EventContext<'r> {
     /// `Accept-Language` asks for (#28).
     pub fn language(&self) -> &Language {
         &self.language
+    }
+
+    /// Sets `cookie` on the answer, should the request succeed or redirect (#239); in place of one of the same name,
+    /// domain and path the request set before. See [`cookie`](crate::cookie) for its defaults and its rules.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when the cookie breaks one of the rules, or the answer
+    /// sets [`MAX_COOKIES`](crate::cookie::MAX_COOKIES) already.
+    pub fn set_cookie(&mut self, cookie: Cookie) -> Result<()> {
+        self.session.cookies().set(&cookie)
+    }
+
+    /// Removes the cookie `name` of the whole site, the host's own; [`set_cookie`](Self::set_cookie) with a
+    /// [`Cookie::removal`] removes one set with a path or a domain.
+    pub fn remove_cookie(&mut self, name: &str) -> Result<()> {
+        self.set_cookie(Cookie::removal(name))
+    }
+
+    /// The value of the cookie `name` the request brings; the first, when it brings several
+    /// ([`cookie::values`](crate::cookie::values)).
+    pub fn cookie(&self, name: &str) -> Option<&'r str> {
+        crate::cookie::value(&self.parts.headers, name)
     }
 
     /// Keeps `language` in the session as the one the user chose, for this request's texts from now on and for the

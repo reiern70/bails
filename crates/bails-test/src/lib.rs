@@ -263,6 +263,8 @@ pub struct Tester {
     websocket: bool,
     /// The file the last step downloaded, or how its download failed (#179).
     downloaded: Option<Fetched>,
+    /// The `Set-Cookie` headers of the answers since the test last asked for them (#239).
+    set_cookies: Vec<String>,
 }
 
 /// Puts a value into a request's extensions.
@@ -358,6 +360,7 @@ impl Tester {
             push_last: None,
             pushed: None,
             websocket: true,
+            set_cookies: Vec::new(),
             downloaded: None,
         }
     }
@@ -749,6 +752,14 @@ impl Tester {
     /// answer is the file: a browser saves an attachment that a link or a form's post brings, and stays on the page.
     pub fn downloaded(&self) -> Option<&Fetched> {
         self.downloaded.as_ref()
+    }
+
+    /// The `Set-Cookie` headers of the answers the tester got since the test last asked for them, in order and as the
+    /// application wrote them: to check a cookie's path, domain and flags, which [`cookie`](Self::cookie) leaves out
+    /// (#239). Those of the answers to an event, of the redirects it led to, and of the cookie path that sets an
+    /// event's cookies over a socket, as the step's answers come.
+    pub fn take_set_cookies(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.set_cookies)
     }
 
     /// The value of the cookie `name` the application has set; `None` when it has set none, or removed it.
@@ -1495,6 +1506,8 @@ impl Tester {
         };
         for cookie in parts.headers.get_all(SET_COOKIE) {
             self.keep_cookie(cookie);
+            self.set_cookies
+                .push(String::from_utf8_lossy(cookie.as_bytes()).into_owned());
         }
         (parts, body)
     }
