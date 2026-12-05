@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title>Tasks</title></bails:head>
+</head>
+<bails:extend layout="../../layout.html">
+<body class="antilia-theme antilia-theme-browser" bails:id="page">
+<div bails:id="notifications"></div>
+<header>
+<h1>Tasks</h1>
+<p class="who">You are <strong bails:id="name">Ana</strong>. Open this page in another browser, or in another tab
+<a href="/?name=Bea" target="_blank" bails:id="other">as <span bails:id="name">Bea</span></a>: what one does shows in
+the other at once.</p>
+</header>
+<form class="new" bails:id="form" novalidate>
+<label for="task-text">New task</label>
+<input type="text" id="task-text" placeholder="What is there to do?" bails:id="text">
+<button bails:id="add">Add</button>
+<ul class="messages" bails:id="messages"></ul>
+</form>
+<section bails:id="tasks">
+<p class="summary" bails:id="summary">2 tasks, 1 done</p>
+<p class="empty" bails:id="empty">Nothing to do.</p>
+<ul class="list">
+<li bails:id="rows"><div class="task" bails:id="task">
+<a class="toggle" href="#" bails:id="toggle"></a>
+<span class="text" bails:id="text">Buy milk</span>
+<span class="by">by <span bails:id="by">Ana</span></span>
+<a class="remove" href="#" bails:id="remove">Remove</a>
+</div></li>
+</ul>
+</section>
+</body>
+</bails:extend>
+</html>

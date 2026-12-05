@@ -1,0 +1,97 @@
+/* The page of the tasks, its colors those of the look its body is under (bails_widgets::Look). */
+body {
+	max-width: 36em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+.who {
+	color: var(--antilia-theme-muted, #5b6475);
+}
+
+button,
+input {
+	padding: 0.35em 0.7em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: 0.4em;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: inherit;
+	font: inherit;
+}
+
+.new {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	align-items: center;
+	margin: 1.5em 0;
+}
+
+.new input {
+	flex: 1;
+}
+
+.new .messages {
+	flex-basis: 100%;
+	margin: 0;
+	color: #c62828;
+}
+
+[aria-invalid='true'] {
+	border-color: #c62828;
+}
+
+.summary {
+	color: var(--antilia-theme-muted, #5b6475);
+}
+
+.list {
+	padding: 0;
+	list-style: none;
+}
+
+.list li {
+	border-bottom: 1px solid var(--antilia-theme-border, #e3e7ef);
+}
+
+.task {
+	display: flex;
+	gap: 0.75em;
+	align-items: baseline;
+	padding: 0.6em 0.2em;
+}
+
+.task .toggle {
+	width: 1.1em;
+	height: 1.1em;
+	border: 2px solid var(--antilia-theme-accent, #2f5bd3);
+	border-radius: 50%;
+	align-self: center;
+}
+
+.task .toggle[aria-pressed='true'] {
+	background: var(--antilia-theme-accent, #2f5bd3);
+}
+
+.task .text {
+	flex: 1;
+}
+
+.task.done .text {
+	text-decoration: line-through;
+	color: var(--antilia-theme-muted, #5b6475);
+}
+
+.task .by {
+	font-size: 0.85em;
+	color: var(--antilia-theme-muted, #5b6475);
+}
+
+.task .remove {
+	font-size: 0.85em;
+}

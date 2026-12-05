@@ -350,6 +350,7 @@ dependencies = [
  "people",
  "serde",
  "serde_json",
+ "tasks",
  "tokio",
 ]
 
@@ -3744,6 +3745,21 @@ name = "target-tuple"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "876fef147edbcbddc8ac5cbbba92c7b86519e314e86638596c09673b2ed01e7f"
+
+[[package]]
+name = "tasks"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "bails-widgets",
+ "favicon",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "tendril"
