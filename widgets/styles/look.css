@@ -5,12 +5,34 @@
  * which is dark when the browser prefers dark colors (bails_widgets::Look writes them). Outside a look the widgets take
  * the colors their style sheets fall back to.
  *
+ * The element under a look takes its page's background and its text color too, so a page whose <body> is under a look
+ * follows it, light or dark, with no colors of its own; and the page's canvas and scroll bars take the scheme of the
+ * look of its <body>.
+ *
  * The colors are those of Advanced Widgets' themes default and dark (ui-components, antilia-theme.css, v11.0.0-RC12,
  * Apache License 2.0), which name the properties. The build adds the browser's dark look from the dark one.
  */
 
 .antilia-theme {
 	color-scheme: var(--antilia-theme-color-scheme, normal);
+}
+
+/* The background around the content and the text, which weigh nothing (:where): a page's own rules for them win. */
+:where(.antilia-theme) {
+	background-color: var(--antilia-theme-page);
+	color: var(--antilia-theme-text);
+}
+
+:root:has(> body.antilia-theme-light) {
+	color-scheme: light;
+}
+
+:root:has(> body.antilia-theme-dark) {
+	color-scheme: dark;
+}
+
+:root:has(> body.antilia-theme-browser) {
+	color-scheme: light dark;
 }
 
 .antilia-theme-light,

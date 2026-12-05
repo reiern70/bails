@@ -23,6 +23,11 @@ use crate::assets;
 ///
 /// The colors are those of Advanced Widgets' themes `default` and `dark`, in the style sheet [`Look::style`], which
 /// every widget of this crate loads. Outside a look the widgets take the colors their style sheets fall back to.
+///
+/// The element under a look takes the look's colors too: the background around the content
+/// (`--antilia-theme-page`) and the text (`--antilia-theme-text`). A page whose `<body>` is under a look so follows
+/// it, light or dark, with no colors of its own, and the browser draws its canvas and its scroll bars in the look's
+/// scheme. The page's own rules for its background and its text win over the look's, which weigh nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Look {
@@ -77,5 +82,28 @@ mod tests {
             css.contains("prefers-color-scheme:dark") || css.contains("prefers-color-scheme: dark"),
             "{css}"
         );
+    }
+
+    #[test]
+    fn the_style_sheet_gives_the_element_under_a_look_its_background_and_text() {
+        let css = std::str::from_utf8(Look::style().bytes()).unwrap();
+
+        assert!(
+            css.contains(
+                ":where(.antilia-theme){background-color:var(--antilia-theme-page);color:var(--antilia-theme-text)}"
+            ),
+            "{css}"
+        );
+        for (look, scheme) in [
+            (Look::Light, "light"),
+            (Look::Dark, "dark"),
+            (Look::Browser, "light dark"),
+        ] {
+            let class = look.classes().split(' ').next_back().unwrap();
+            assert!(
+                css.contains(&format!(":root:has(>body.{class}){{color-scheme:{scheme}}}")),
+                "{class}: {css}"
+            );
+        }
     }
 }

@@ -13,7 +13,8 @@ page, is [`crates/bails-widgets`](../crates/bails-widgets/).
 - `src/widgets/<widget>.ts`: a widget's module, which defines how it starts: `clipboard.ts`, the copy-to-clipboard
   button; `data-table.ts`, the data table; `dialog.ts`, the dialog the server opens and closes, which fires `close`
   when the user closes it; `notifications.ts`, the notifications, with `antilia.notifications.show`.
-- `styles/look.css`: the looks, light, dark and the browser's, with the values of Advanced Widgets' themes.
+- `styles/look.css`: the looks, light, dark and the browser's, with the values of Advanced Widgets' themes: the
+  widgets' colors, and the background and the text of the element under a look, such as the page's `<body>`.
 - `styles/<widget>.css`: what a widget adds to `@antilia/core`'s style sheets in a Bails page, built after them (the
   `own` entries of `WIDGETS`): `clipboard.css`, the check mark in place of a copy button's label; `tabs.css`, the tabs
   written as links.
