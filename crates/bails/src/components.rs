@@ -15,6 +15,7 @@ use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
     TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
 };
+use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::html::escape_owned;
@@ -783,6 +784,32 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_downloaded(handler)
     }
 
+    /// Asks the browser what it tells of itself, its time zone, languages and screen, as Wicket's
+    /// `AjaxClientInfoBehavior` (#186): once the page shows the component's element, when it loads or when an Ajax
+    /// answer adds it, the client sends the event [`CLIENT_INFO_EVENT`] from it by Ajax, without the veil. The server
+    /// keeps what it brings in the session, a [`ClientInfo`](crate::client_info::ClientInfo) in place of the one before,
+    /// and runs `handler`, which reads it with [`EventContext::client_info`] and [adds](EventContext::add) the
+    /// components that show it; every request of the session reads it from then on. What is kept, and what is not
+    /// trusted: see [`client_info`](crate::client_info).
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Label};
+    /// # #[derive(Default)]
+    /// # struct Visit;
+    /// let zone = Label::new(|_: &Visit| "").on_client_info(|_: &mut Visit, cx| cx.add("zone"));
+    /// ```
+    ///
+    /// It asks each time the element comes into the page, at every load of a page that shows it, and each answer
+    /// replaces what the session kept, so the window's size is the latest. Without the client nothing is sent, and
+    /// the session keeps none. The component must write an element of its own.
+    fn on_client_info<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_client_info(handler)
+    }
+
     /// Runs `handler` when a download the component's handler ordered failed (#179, [`EventContext::download`]), with
     /// how it failed: the status of its answer and its text, which come back from the browser (see
     /// [`DownloadFailure`]). Nothing was saved. The client sends the event [`DOWNLOAD_FAILED_EVENT`] from the
@@ -1027,6 +1054,20 @@ impl<S, C> Decorated<S, C> {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(handler), false)
+    }
+
+    /// Asks the browser what it tells of itself, which the session keeps before `handler` runs: see
+    /// [`ComponentExt::on_client_info`].
+    pub fn on_client_info<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let run = move |state: &mut S, cx: &mut EventContext<'_>| {
+            cx.keep_client_info();
+            handler(state, cx);
+        };
+        self.handler(Cow::Borrowed(CLIENT_INFO_EVENT), Box::new(run), false)
     }
 
     /// Runs `handler` when a download the component ordered failed: see [`ComponentExt::on_download_failed`].

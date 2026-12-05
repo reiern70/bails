@@ -730,6 +730,17 @@ impl Tester {
         })
     }
 
+    /// The functions the last step's Ajax answer calls before it applies its updates (#186,
+    /// [`EventContext::prepend_call`](bails::EventContext::prepend_call)), in order. Empty when there are none, or the
+    /// last step sent no event by Ajax or left the page.
+    pub fn prepended(&self) -> Vec<Call> {
+        self.ajax
+            .as_ref()
+            .filter(|ajax| ajax.redirect.is_none() && !ajax.reload)
+            .map(|ajax| ajax.prepend.clone())
+            .unwrap_or_default()
+    }
+
     /// The file the last step downloaded without leaving the page (#179), as the browser got it; or, when the download
     /// failed, its status and its text, as the client tells the component that ordered it. `None` when the last step
     /// downloaded nothing.

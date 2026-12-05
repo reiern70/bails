@@ -7,9 +7,11 @@
 //!   which the handler reads typed, as a [`Zone`], to say when the reminder goes. It is the user's input: one that is no
 //!   time zone fails the call as a bad request.
 //!
-//!
 //! The workshop's clock renders itself again every second, by a timer: each tick is an Ajax call of its own, which
 //! shows no veil, waits while the browser hides the page, and keeps the visitor's session alive while it shows it.
+//!
+//! Under it the page says what the visitor's browser told of itself as the page loaded, its time zone, languages,
+//! window and screen, which the session keeps for the visit's other requests.
 //!
 //! The sign-up form checks what the visitor types as they go, without taking it: once they stopped typing, the form's
 //! fields go by Ajax and the form shows what it refuses, while the field keeps the focus and what was typed. Its
@@ -17,7 +19,7 @@
 //! left as the visitor types it, by its own Ajax behavior.
 //!
 //! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time; the
-//! clock shows the time the page loaded; the form checks what was typed when it is sent.
+//! clock shows the time the page loaded; the browser tells nothing; the form checks what was typed when it is sent.
 //!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
@@ -27,6 +29,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::Asset;
+use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Length};
 use bails::{
@@ -93,6 +96,8 @@ pub struct Workshop {
     pub afternoon: u32,
     /// What the last reservation said.
     pub said: Option<String>,
+    /// What the visitor's browser told of itself.
+    pub browser: Option<String>,
     /// What the visitor told about themselves.
     pub signup: Signup,
 }
@@ -116,6 +121,7 @@ impl Default for Workshop {
             morning: SEATS,
             afternoon: SEATS,
             said: None,
+            browser: None,
             signup: Signup::default(),
         }
     }
@@ -182,6 +188,17 @@ impl Page for WorkshopPage {
             page: Body(page_view::Page {
                 clock: Label::new(|_: &Workshop| clock(SystemTime::now()))
                     .self_updating(Timer::every(Duration::from_secs(1))),
+                // What the browser tells of itself as the page loads.
+                browser: Label::new(|workshop: &Workshop| {
+                    workshop
+                        .browser
+                        .clone()
+                        .unwrap_or_else(|| "Your browser has told nothing of itself yet.".into())
+                })
+                .on_client_info(|workshop: &mut Workshop, cx| {
+                    workshop.browser = cx.client_info().map(|client| browser(&client));
+                    cx.add("page:browser");
+                }),
                 morning: Container::new(page_view::page::Morning {
                     left: seats_left(Session::Morning),
                     reserve: reserve(Session::Morning),
@@ -239,6 +256,33 @@ fn strings(all: &[&str]) -> Vec<String> {
 pub fn clock(now: SystemTime) -> String {
     let seconds = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % 86_400;
     format!("{:02}:{:02}:{:02} UTC", seconds / 3600, seconds / 60 % 60, seconds % 60)
+}
+
+/// What `client` says of the visitor's browser, in a sentence.
+pub fn browser(client: &ClientInfo) -> String {
+    let mut parts = Vec::new();
+    if let Some(zone) = client.time_zone() {
+        parts.push(format!("the time zone {zone}"));
+    }
+    match client.languages() {
+        [] => {}
+        [one] => parts.push(format!("the language {one}")),
+        [all @ .., last] => parts.push(format!("the languages {} and {last}", all.join(", "))),
+    }
+    if let Some(window) = client.window() {
+        parts.push(format!("a window of {} × {}", window.width, window.height));
+    }
+    if let Some(screen) = client.screen() {
+        parts.push(format!("a screen of {} × {}", screen.width, screen.height));
+    }
+    if let Some(dark) = client.dark() {
+        parts.push(if dark { "a dark scheme" } else { "a light scheme" }.to_owned());
+    }
+    if parts.is_empty() {
+        "Your browser told nothing of itself.".to_owned()
+    } else {
+        format!("Your browser told of {}.", parts.join(", "))
+    }
 }
 
 /// The seats `session` has left.

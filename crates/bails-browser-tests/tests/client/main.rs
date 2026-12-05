@@ -12,7 +12,8 @@
 //! orders, in each of their modes and without the client (#179), the Content Security Policy every page runs under,
 //! which the browser fails a test for breaking (#183), the attributes of an element's Ajax calls: a debounce, a
 //! channel, a child selector, parameters and an indicator, timers, and a form that checks its input as the user types
-//! (#186), with groups of radio buttons and check boxes (#211).
+//! (#186), with groups of radio buttons and check boxes (#211), what the browser tells of itself, and the calls an
+//! answer makes before its updates (#186).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -20,6 +21,7 @@
 mod attributes;
 mod board;
 mod calls;
+mod client_info;
 mod crud_panel;
 mod csp;
 mod data_table;

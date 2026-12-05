@@ -11,6 +11,9 @@ import {
 	CALL_LISTENERS_ATTRIBUTE,
 	CHILD_FIELD,
 	CALLS_META,
+	CLIENT_INFO_EVENT,
+	CLIENT_INFO_LANGUAGES,
+	ClientInfoField,
 	COOKIE_FIELD,
 	COOKIE_PATH,
 	DATA_FIELD,
@@ -351,6 +354,11 @@ export class Client {
 	#stopped = false;
 	/** The timers of the page's elements (#186). */
 	readonly #timers = new Map<Element, Ticking>();
+	/**
+	 * The elements that sent what the browser tells of itself (#186), by id, or themselves when they have none: each
+	 * sends it once while the page is shown, so an answer that renders it again does not make it send again.
+	 */
+	readonly #informed = new Set<string | Element>();
 	/** The events a throttle holds (#186), by the id they are held under. */
 	readonly #held = new Map<string, { request: Request; timer: ReturnType<typeof setTimeout> }>();
 	/** When each form control was last changed by the user, by the count of changes. */
@@ -400,6 +408,7 @@ export class Client {
 				this.#busy.stop();
 				this.#subscribe();
 				this.#syncTimers();
+				this.#sendClientInfo();
 			}
 		};
 		// The connection closes when the page goes, and opens again if the browser shows it again from its cache; its
@@ -434,6 +443,7 @@ export class Client {
 				this.#pageCalls();
 				this.#subscribe();
 				this.#syncTimers();
+				this.#sendClientInfo();
 			}
 		};
 		if (this.#document.readyState === 'loading') {
@@ -719,6 +729,26 @@ export class Client {
 		const request = requestOf(url, element, TIMER_EVENT, [], { quiet: true });
 		request.ticking = ticking;
 		this.#take(request);
+	}
+
+	/**
+	 * Sends the event `client-info` of each element of the page with its attribute that has not sent it yet (#186),
+	 * with what the browser tells of itself, as the other events but without the veil.
+	 */
+	#sendClientInfo(): void {
+		if (this.#stopped || this.#leaving) {
+			return;
+		}
+		const attribute = EVENT_ATTRIBUTE_PREFIX + CLIENT_INFO_EVENT;
+		for (const element of this.#document.querySelectorAll(`[${attribute}]`)) {
+			const url = element.getAttribute(attribute);
+			const key = element.id || element;
+			if (!url || this.#informed.has(key)) {
+				continue;
+			}
+			this.#informed.add(key);
+			this.#take(requestOf(url, element, CLIENT_INFO_EVENT, clientInfo(this.#environment.window), { quiet: true }));
+		}
 	}
 
 	/** Stops every timer: the page goes away, or the client stops. */
@@ -1181,6 +1211,7 @@ export class Client {
 			}
 			this.#subscribe();
 			this.#syncTimers();
+			this.#sendClientInfo();
 			this.#next();
 		}
 	}
@@ -1317,6 +1348,7 @@ export class Client {
 			this.#controller = null;
 			this.#subscribe();
 			this.#syncTimers();
+			this.#sendClientInfo();
 			this.#next();
 		}
 	}
@@ -1480,6 +1512,10 @@ export class Client {
 		if (signal.aborted) {
 			return;
 		}
+		// What the answer calls first sees the page as it was, the elements the updates replace still in it (#186).
+		for (const call of list<Call>(answer.prepend)) {
+			this.#call(call);
+		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
@@ -1615,6 +1651,45 @@ export class Client {
 			console.error(`Bails: the function "${name}" failed`, error);
 		}
 	}
+}
+
+/** What the browser tells of itself (#186), as the fields of the event `client-info`; what it does not tell is left out. */
+function clientInfo(window: Window): Array<[string, string]> {
+	const fields: Array<[string, string]> = [];
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (typeof zone === 'string' && zone !== '') {
+			fields.push([ClientInfoField.timeZone, zone]);
+		}
+	} catch {
+		// A browser without the time zone's name sends its offset alone.
+	}
+	fields.push([ClientInfoField.utcOffset, String(-new Date().getTimezoneOffset())]);
+	const navigator = window.navigator;
+	const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
+	for (const language of languages.slice(0, CLIENT_INFO_LANGUAGES)) {
+		if (language) {
+			fields.push([ClientInfoField.language, language]);
+		}
+	}
+	const sides = (width: number | undefined, height: number | undefined, names: [string, string]): void => {
+		if (Number.isFinite(width) && Number.isFinite(height)) {
+			fields.push([names[0], String(Math.round(width!))], [names[1], String(Math.round(height!))]);
+		}
+	};
+	sides(window.screen?.width, window.screen?.height, [ClientInfoField.screenWidth, ClientInfoField.screenHeight]);
+	sides(window.innerWidth, window.innerHeight, [ClientInfoField.windowWidth, ClientInfoField.windowHeight]);
+	if (Number.isFinite(window.devicePixelRatio)) {
+		fields.push([ClientInfoField.pixelRatio, String(window.devicePixelRatio)]);
+	}
+	if (typeof window.matchMedia === 'function') {
+		fields.push(
+			[ClientInfoField.dark, String(window.matchMedia('(prefers-color-scheme: dark)').matches)],
+			[ClientInfoField.reducedMotion, String(window.matchMedia('(prefers-reduced-motion: reduce)').matches)]
+		);
+	}
+	fields.push([ClientInfoField.touch, String((navigator.maxTouchPoints ?? 0) > 0)]);
+	return fields;
 }
 
 /** The fields of `fields`, in order, a list's values under its name; refuses the client's own fields. */

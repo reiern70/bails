@@ -293,6 +293,16 @@ impl Push {
         self
     }
 
+    /// The same push, which also calls the function the page's scripts registered under `name`, with `args`, before it
+    /// applies its updates (#186), as [`EventContext::prepend_call`](crate::EventContext::prepend_call) does.
+    pub fn prepend_call(mut self, name: impl Into<String>, args: Vec<serde_json::Value>) -> Self {
+        self.answer.prepend.push(Call {
+            name: name.into(),
+            args,
+        });
+        self
+    }
+
     /// The same push, which also brings `message` to the page's scripts, `Bails.onMessage`.
     pub fn message(mut self, message: serde_json::Value) -> Self {
         self.messages.push(message);
@@ -532,6 +542,7 @@ mod tests {
     fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
         let push = Push::new()
             .call("notify", vec![json!("Saved.")])
+            .prepend_call("remember", vec![])
             .message(json!({ "tableId": "people", "typeId": "reload" }))
             .fire("people", json!({ "added": "Bob" }))
             .fire("count", serde_json::Value::Null);
@@ -540,6 +551,7 @@ mod tests {
             serde_json::to_value(&push).unwrap(),
             json!({
                 "v": 1,
+                "prepend": [{ "name": "remember" }],
                 "calls": [{ "name": "notify", "args": ["Saved."] }],
                 "messages": [{ "tableId": "people", "typeId": "reload" }],
                 "fire": [{ "topic": "people", "data": { "added": "Bob" } }, { "topic": "count" }]

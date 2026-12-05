@@ -82,6 +82,9 @@
 //!   conversion, validation, and the [`FeedbackPanel`] that shows the messages.
 //! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
 //!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
+//! - [`client_info`]: what the browser tells of itself, its time zone, languages and screen, a
+//!   [`ClientInfo`](client_info::ClientInfo) kept in the session once a page asks with
+//!   [`ComponentExt::on_client_info`] (#186).
 //! - [`current`]: the request being answered, read from code that is given no context, as Wicket's
 //!   `RequestCycle.get()` and `Session.get()`: its language, its session, what it reached (#187).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
@@ -111,6 +114,7 @@ pub mod announce;
 pub mod app;
 pub mod asset;
 pub mod body;
+pub mod client_info;
 pub mod component;
 pub mod components;
 pub mod current;

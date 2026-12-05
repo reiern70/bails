@@ -74,7 +74,10 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   (`.dynamic_params`, `Bails.parameters`), read typed by the handler (`cx.param::<T>`), whose bad value fails the call
   with a 400 (`cx.fail`); a busy indicator per component in place of the veil (`.indicator`), shown by the `workshop`
   example; timers (`.on_timer(Timer::every(…).when(…), …)`, `.self_updating(…)`), one tick at a time, without the
-  veil, waiting while the page is hidden, as the `workshop` example's clock; set per component
+  veil, waiting while the page is hidden, as the `workshop` example's clock; what the browser tells of itself, its
+  time zone, languages, screen and window, sent once the page shows an element that asks (`.on_client_info`) and kept
+  in the session, typed and bounded (`cx.client_info()`); calls of the page's functions made before an answer's
+  updates (`cx.prepend_call`), as Wicket's `prependJavaScript`; set per component
   (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.

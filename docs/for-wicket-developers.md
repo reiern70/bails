@@ -38,6 +38,8 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `OnChangeAjaxBehavior`, `AjaxFormValidatingBehavior` | `ComponentExt::on_change`, `Form::validating` |
+| `AjaxClientInfoBehavior`, `WebClientInfo` | `ComponentExt::on_client_info`, `bails::client_info::ClientInfo` |
+| `appendJavaScript`, `prependJavaScript` | `EventContext::call`, `EventContext::prepend_call`, of functions the page's scripts registered |
 | `RadioChoice`, `CheckBoxMultipleChoice`, `AjaxFormChoiceComponentUpdatingBehavior` | `RadioChoice`, `CheckBoxMultipleChoice`, with `on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
@@ -692,9 +694,16 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   adds the component stops it. Each tick waits for the last one's answer, shows no veil, and waits while the browser
   hides the page; none is shorter than 100 ms.
 - `target.focusComponent(c)` is `cx.focus("path")`.
-- `target.appendJavaScript("…")` has no equivalent on purpose: the server never sends code, so pages keep a strict
-  Content Security Policy. `cx.call("name", args)` calls a function the page's own script registered with
-  `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)).
+- `target.appendJavaScript("…")` and `prependJavaScript("…")` have no equivalent that takes a string, on purpose: the
+  server never sends code, so pages keep a strict Content Security Policy. `cx.call("name", args)` calls a function
+  the page's own script registered with `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)) once
+  the answer is applied, and `cx.prepend_call("name", args)` before its updates, while the elements they replace are
+  still in the page (#186).
+- `AjaxClientInfoBehavior` is `.on_client_info(|state, cx| …)` (#186): the page sends what the browser tells of
+  itself once it shows the element, and the session keeps it, a `ClientInfo`, which `cx.client_info()` reads in any
+  handler and `PageContext::client_info()` as a page starts or renders: the time zone, the languages, the screen and
+  the window, the pixel ratio, the colour scheme, reduced motion and touch, each checked and bounded, since a script
+  can send anything. The user agent is the request's header; there is no `BrowserInfoPage`.
 - Wicket's application-wide Ajax listeners (`getAjaxRequestTargetListeners()`, each an
   `AjaxRequestTarget.IListener`) are the application's `AjaxRequestListener`s, with `on_before_respond` and
   `on_after_respond`; a closure is one:

@@ -104,6 +104,10 @@ the browser download without leaving the page (#179). The names are constants in
   for each choice: its `<input type="radio">` or `<input type="checkbox">` of the id `<the element's id>.<n>`, under
   the field's name, and its `<label for>`. A required group of radio buttons has `aria-required="true"`, and a refused
   group `aria-invalid="true"` and the class `bails-invalid`.
+- An element whose component asks what the browser tells of itself (#186, `ComponentExt::on_client_info`) has
+  `data-bails-on-client-info="<url>"`. The client sends that event once the page shows the element, when the page loads
+  or an answer adds it, without the veil, by Ajax, or over the page's socket once it opened; once while the page is
+  shown, so an answer that renders the element again does not send it again. The browser's own events never send it.
 - A form inside another form is a `<div>` with `data-bails-on-submit` in the outer `<form>` (#142), as HTML has no form
   inside a form. A submit with one of its buttons goes to it, with the fields of the whole `<form>`, which are named
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
@@ -181,6 +185,13 @@ the browser download without leaving the page (#179). The names are constants in
   - a call whose `f` is `true` (#186): the fields of the form its element is in, or is, as a submit sends them but
     without its files and button, in place of those above.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
+  - `client-info` (#186): what the browser tells of itself, each field left out when the browser does not tell it:
+    `time-zone`, the IANA name of `Intl.DateTimeFormat().resolvedOptions().timeZone`; `utc-offset`, the minutes east of
+    UTC, `-new Date().getTimezoneOffset()`; `language`, once for each of the first 8 of `navigator.languages`;
+    `screen-width` and `screen-height`, `screen`'s; `window-width` and `window-height`, `innerWidth` and
+    `innerHeight`; `pixel-ratio`, `devicePixelRatio`; `dark` and `reduced-motion`, `true` or `false`, whether the user
+    prefers a dark colour scheme and reduced motion; and `touch`, whether `navigator.maxTouchPoints` is more than 0.
+    The server keeps each that fits, in the session, and leaves the others out (`bails::client_info`).
   - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
     the status of the download's answer, `0` for none, and `text`, the failure's text.
   - an event an element took through its child selector (#186): `bails-child`, the child's `id`, after its own fields.
@@ -238,6 +249,9 @@ the browser download without leaving the page (#179). The names are constants in
   them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes
   them, with the page's nonce, and waits until each has loaded, or failed to, before it goes on. It skips an item of a
   kind it does not know.
+- `prepend` (array of `{ "name", "args" }`): before the updates are applied, once the `head` items have loaded, call
+  these functions in order, as `calls` (#186, `EventContext::prepend_call`), while the elements the updates replace
+  are still in the page: what a list was scrolled to, an animation that starts before an element goes.
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
@@ -250,8 +264,8 @@ the browser download without leaving the page (#179). The names are constants in
   URL, without leaving the page (#179); see [Downloads](#downloads).
 
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
-items to load; then `updates`, `focus` and `calls`, so the components find their scripts and style sheets; then
-`download`.
+items to load; then `prepend`, `updates`, `focus` and `calls`, so the components find their scripts and style sheets;
+then `download`.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
 behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
@@ -485,7 +499,8 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 - `u`: the URL the call posts to.
 - `e`: the event's name: `click`, `submit`, a script's, `push`.
 - `c`: the id of the element that sends the event; empty when it has none.
-- `f`: the id of the form a submit sends; absent for another event.
+- `f`: the id of the form a submit sends, or whose fields a call with the attribute `f` sends (#186); absent for
+  another event.
 - `ep`: the fields the call sends after the page's tokens, read when the event happened, as `{ name, value }` objects:
   a form's, a control's, a script's. A listener adds to them, or changes them, up to the precondition; from
   `beforeSend` on, the body is written. A value is text, a number or a boolean, or a file; `null` and `undefined` send
@@ -566,7 +581,21 @@ call whose element names a listener that no script registered logs it, and goes 
 | `setSerializeForm`, a call that sends its form; `attrs.f` | `AjaxAttributes::form_fields()`; `attrs.f`, the form's id for the listeners, as a submit's. The form's files stay out: a submit alone sends them |
 | `AjaxFormChoiceComponentUpdatingBehavior` | `on_update` or `on_change` on a `RadioChoice` or a `CheckBoxMultipleChoice`: the client sends every box of the group that is checked |
 | `RadioChoice`, `CheckBoxMultipleChoice` | the same names, with a `ChoiceRenderer`, as `DropDownChoice`; each box has its `<label for>` |
+| `target.prependJavaScript("…")` | `EventContext::prepend_call(name, args)`, `AjaxAnswerContext::prepend_call`, `Push::prepend_call`: the answer's `prepend`, calls of functions the page's scripts registered, made before the updates; never a string of script |
+| `target.appendJavaScript("…")`, `target.getHeaderResponse().render(OnDomReadyHeaderItem…)` | `EventContext::call(name, args)`, `AjaxAnswerContext::call`, `Push::call`: the answer's `calls`, made after the updates and the focus |
+| `AjaxClientInfoBehavior`, its `onClientInfo(target, clientInfo)` | `ComponentExt::on_client_info(handler)`, with `EventContext::client_info()`: the client sends the event `client-info` once the page shows the element, without the veil |
+| `WebClientInfo`, `ClientProperties`, `Session.getClientInfo()` | `bails::client_info::ClientInfo`, typed and bounded, in the session; `EventContext::client_info()`, `PageContext::client_info()`. The user agent is the request's `User-Agent`; Bails adds the languages, the window, the colour scheme, reduced motion and touch |
+| `setGatherExtendedBrowserInfo(true)`, `BrowserInfoPage` | none: no page stands between the browser and the first one asked for; a page that needs the client's information asks by Ajax |
 | `AbortWithHttpErrorCodeException(400)` from a handler | `EventContext::fail(error)`: the answer is the error's, a `400` for one of kind `BadRequest`, as `param` gives for a parameter that is no `T` |
+| `AjaxLink`, `AjaxFallbackLink` | `Link`: its click goes by Ajax, and without the client the browser follows its `href` |
+| `AjaxButton`, `AjaxFallbackButton`, `AjaxSubmitLink`, `AjaxFormSubmitBehavior` | a `Button` in a `Form`: the form's submit goes by Ajax, with `Form::on_submit` and `Form::on_error`; without the client the browser posts the form |
+| `AjaxFormComponentUpdatingBehavior`, its `onUpdate` and `onError` | `ComponentExt::on_update(event, handler)` and `on_update_error(handler)` |
+| `AbstractDefaultAjaxBehavior`, its `getCallbackUrl()` and `respond(target)` | `ComponentExt::on(event, handler)`: the element's `data-bails-on-<event>` holds the URL, and a script sends an event the browser does not have with `Bails.fire(element, event, fields)` |
+| `setMultipart(true)`; `attrs.mp` | none needed: a submit whose form has a field that takes files goes as `multipart/form-data`, by itself |
+| `attrs.sc`, the component that submitted | the button's name and value among the fields, as the browser sends them, which the form finds its button by |
+| `setWicketAjaxResponse(false)`; `attrs.wr` | none: every event's answer is the JSON above, and a `Resource` answers anything else, at a URL of its own |
+| `AjaxNewWindowNotifyingBehavior` | none yet: a page opened in a second tab is #180 |
+| `AjaxPreventSubmitBehavior` | none: the page's script stops the Enter key in the field, as the behavior's own script does |
 | `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
 | `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
 | `setAsynchronous(false)`; `attrs.async` | none: a synchronous request freezes the page until its answer, and browsers deprecate it. A call that must come before the next one already does: the queue sends one at a time |
@@ -908,6 +937,8 @@ These send events only through the client, and do nothing without it:
 - Timers (#186): without the client no tick goes, and the page shows what it rendered until it is loaded again.
 - A validating form and `on_change` (#186): without the client nothing is checked or taken as the user types; the form
   checks the input when it is submitted. A group of choices (#211) is sent with its form, as the browser sends it.
+- What the browser tells of itself (#186): without the client nothing is sent, and the session keeps nothing; a page
+  reads `None`. The calls of `prepend`, as those of `calls`, are made by the client alone.
 - The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
   the browser's default actions are its own, an element's child selector takes nothing, no parameter of `ep` or `dep`
   goes, so `EventContext::param` gives `None` and a handler does without, and no indicator shows: the browser shows

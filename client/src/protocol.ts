@@ -45,6 +45,30 @@ export const TIMER_EVENT = 'timer';
 /** The attribute of an element whose component has a timer (#186): its interval, in milliseconds. */
 export const TIMER_ATTRIBUTE = 'data-bails-timer';
 
+/**
+ * The event of an element whose component asks what the browser tells of itself (#186): sent once the page shows the
+ * element, with the fields of {@link ClientInfoField}.
+ */
+export const CLIENT_INFO_EVENT = 'client-info';
+
+/** The fields of the event `client-info` (#186), each what the browser tells of itself. */
+export const ClientInfoField = {
+	timeZone: 'time-zone',
+	utcOffset: 'utc-offset',
+	language: 'language',
+	screenWidth: 'screen-width',
+	screenHeight: 'screen-height',
+	windowWidth: 'window-width',
+	windowHeight: 'window-height',
+	pixelRatio: 'pixel-ratio',
+	dark: 'dark',
+	reducedMotion: 'reduced-motion',
+	touch: 'touch',
+} as const;
+
+/** The most languages the event `client-info` sends (#186), the first preferred first. */
+export const CLIENT_INFO_LANGUAGES = 8;
+
 /** The shortest interval of a timer (#186), in milliseconds: the client starts none shorter. */
 export const SHORTEST_TIMER_INTERVAL = 100;
 
@@ -154,6 +178,8 @@ export interface Answer {
 	/** The page's push mark (#139), which a page without one takes. */
 	mark?: string;
 	head?: HeadItem[];
+	/** The functions to call before the updates are applied (#186). */
+	prepend?: Call[];
 	updates?: Update[];
 	focus?: string;
 	calls?: Call[];
