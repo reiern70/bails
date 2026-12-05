@@ -1,0 +1,5 @@
+error: enclosure_unknown_attribute.html:1:32: <bails:enclosure> takes only `child`, not `class`
+ --> tests/ui/enclosure_unknown_attribute.rs:1:19
+  |
+1 | #[bails::template("enclosure_unknown_attribute.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

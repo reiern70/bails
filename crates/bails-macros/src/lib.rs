@@ -119,6 +119,23 @@ use proc_macro::TokenStream;
 /// level of their own. Its `<bails:message>`s are the template's texts, looked up as for a panel of that template,
 /// after the path from the fragment's component, and it brings the template's `<bails:head>`. A layout's fragments are
 /// the layout's struct's, not those of the templates that extend it.
+///
+/// # Enclosures
+///
+/// An enclosure is markup around a component, rendered only while the component is visible, as Wicket's
+/// `<wicket:enclosure>` (#158). `<bails:enclosure child="…">` writes no element of its own; `bails:enclosure="…"` on an
+/// element without a `bails:id` shows the element with its contents:
+///
+/// ```html
+/// <dl><bails:enclosure child="phone"><dt>Phone</dt><dd bails:id="phone"></dd></bails:enclosure></dl>
+/// <p bails:enclosure="email">The email: <a bails:id="email"></a></p>
+/// ```
+///
+/// Its child is a `bails:id` inside it, or a path through ids, `address:city`; without one, the single id inside it.
+/// Its ids belong to the level around it, so its components are fields of the template's struct, and their paths do not
+/// name it. A child that is not there, an enclosure with no id or several and no child, and `bails:enclosure` on an
+/// element with a `bails:id` do not compile. The element of the attribute form carries an id, so an Ajax update of the
+/// child alone shows or hides it; `<bails:enclosure>` has none, so the update renders the closest component around it.
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();

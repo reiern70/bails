@@ -1,10 +1,10 @@
 //! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, the
-//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), and its
-//! `<bails:fragment>`s (#157).
+//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), its
+//! `<bails:fragment>`s (#157) and its enclosures (#158).
 
 use std::rc::Rc;
 
-use crate::html::{self, Element, Error, Node};
+use crate::html::{self, Attribute, Element, Error, Node};
 
 /// A template file, as read.
 #[derive(Debug)]
@@ -59,11 +59,28 @@ pub struct Slot {
     pub column: usize,
 }
 
+/// A `<bails:enclosure child="…">`, or an element with `bails:enclosure="…"` (#158): markup around a component, which
+/// renders only while the component is visible.
+#[derive(Debug)]
+pub struct Enclosure {
+    /// The path of the component it shows with, from the level it is at: an id inside it, or a path through ids.
+    pub child: Vec<String>,
+    /// The element that holds `bails:enclosure`, which it writes; `None` for a `<bails:enclosure>`, which writes none.
+    pub element: Option<SlotElement>,
+    /// What it holds, whose ids belong to the level around it.
+    pub body: Vec<Piece>,
+    pub label: Rc<str>,
+    pub line: usize,
+    pub column: usize,
+}
+
 /// A piece of a body.
 #[derive(Debug)]
 pub enum Piece {
     Text(String),
     Slot(Slot),
+    /// An enclosure (#158), whose ids belong to the level around it.
+    Enclosure(Enclosure),
     /// A `<bails:message key="…">`: the text `key`, where the element starts.
     Message {
         key: String,
@@ -94,12 +111,9 @@ pub enum Kind {
 }
 
 impl Slot {
-    /// The nested slots, in order.
-    pub fn children(&self) -> impl Iterator<Item = &Slot> {
-        self.body.iter().filter_map(|piece| match piece {
-            Piece::Slot(slot) => Some(slot),
-            Piece::Text(_) | Piece::Message { .. } | Piece::Child | Piece::Nonce => None,
-        })
+    /// The nested slots, in order, those inside its enclosures too (#158).
+    pub fn children(&self) -> std::vec::IntoIter<&Slot> {
+        slots(&self.body).into_iter()
     }
 
     /// Whether this slot, or one nested in it, holds a `<bails:message>`.
@@ -118,8 +132,26 @@ pub fn has_messages(body: &[Piece]) -> bool {
     body.iter().any(|piece| match piece {
         Piece::Message { .. } => true,
         Piece::Slot(slot) => slot.has_messages(),
+        Piece::Enclosure(enclosure) => has_messages(&enclosure.body),
         Piece::Text(_) | Piece::Child | Piece::Nonce => false,
     })
+}
+
+/// The slots of `body`, in order, those inside its enclosures too: the ids at one level (#158).
+pub fn slots(body: &[Piece]) -> Vec<&Slot> {
+    let mut found = Vec::new();
+    add_slots(body, &mut found);
+    found
+}
+
+fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
+    for piece in body {
+        match piece {
+            Piece::Slot(slot) => found.push(slot),
+            Piece::Enclosure(enclosure) => add_slots(&enclosure.body, found),
+            Piece::Text(_) | Piece::Message { .. } | Piece::Child | Piece::Nonce => {}
+        }
+    }
 }
 
 const ID: &str = "bails:id";
@@ -130,6 +162,7 @@ const EXTEND: &str = "bails:extend";
 const CHILD: &str = "bails:child";
 const HEAD: &str = "bails:head";
 const FRAGMENT: &str = "bails:fragment";
+const ENCLOSURE: &str = "bails:enclosure";
 
 /// The elements of a file that say what its template is.
 #[derive(Default)]
@@ -182,6 +215,7 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
         depth: 0,
         child: None,
         in_fragment: false,
+        enclosures: 0,
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
@@ -272,6 +306,13 @@ fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'
             Some("a <bails:message>")
         } else if element.attributes.iter().any(|a| a.name.eq_ignore_ascii_case(ID)) {
             Some("an element with a bails:id")
+        } else if element.is(ENCLOSURE)
+            || element
+                .attributes
+                .iter()
+                .any(|a| a.name.eq_ignore_ascii_case(ENCLOSURE))
+        {
+            Some("an enclosure")
         } else {
             inside
         };
@@ -314,6 +355,8 @@ struct Reader<'s> {
     child: Option<usize>,
     /// Whether the nodes being read are inside a `<bails:fragment>` (#157).
     in_fragment: bool,
+    /// How many enclosures are around the nodes being read (#158).
+    enclosures: usize,
 }
 
 impl Reader<'_> {
@@ -349,16 +392,24 @@ impl Reader<'_> {
         if element.is(CHILD) {
             return self.child(element, out);
         }
+        if element.is(ENCLOSURE) {
+            return self.enclosure(element, None, out, siblings);
+        }
         let mut id = None;
+        let mut enclosure = None;
         for attribute in &element.attributes {
             if !is_bails(&attribute.name) {
+                continue;
+            }
+            if attribute.name.eq_ignore_ascii_case(ENCLOSURE) {
+                enclosure = Some(attribute);
                 continue;
             }
             if !attribute.name.eq_ignore_ascii_case(ID) {
                 return Err(Error {
                     offset: attribute.offset,
                     message: format!(
-                        "unknown attribute `{}`: the only `bails:` attribute is bails:id",
+                        "unknown attribute `{}`: the `bails:` attributes are bails:id and bails:enclosure",
                         attribute.name
                     ),
                 });
@@ -385,7 +436,7 @@ impl Reader<'_> {
             } else {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-                     <bails:extend>, <bails:child>, <bails:head> and <bails:fragment>",
+                     <bails:extend>, <bails:child>, <bails:head>, <bails:fragment> and <bails:enclosure>",
                     element.name
                 )
             };
@@ -393,6 +444,18 @@ impl Reader<'_> {
                 offset: element.start,
                 message,
             });
+        }
+
+        if let Some(attribute) = enclosure {
+            if container || id.is_some() {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: "bails:enclosure goes on an element without a bails:id: it shows the element while the \
+                              component inside it is visible, and a component's own element shows with the component"
+                        .into(),
+                });
+            }
+            return self.enclosure(element, Some(attribute), out, siblings);
         }
 
         let Some(id) = id else {
@@ -439,20 +502,7 @@ impl Reader<'_> {
         } else {
             Kind::Normal
         };
-        let attributes = element
-            .attributes
-            .iter()
-            .map(|a| {
-                let value = a.value.as_ref().map(|v| {
-                    if a.single_quoted {
-                        v.replace('"', "&quot;")
-                    } else {
-                        v.clone()
-                    }
-                });
-                (a.name.clone(), value)
-            })
-            .collect();
+        let attributes = attributes(element);
 
         let mut body = Vec::new();
         self.depth += 1;
@@ -543,6 +593,14 @@ impl Reader<'_> {
                     .into(),
             });
         }
+        if self.enclosures > 0 {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:child/> cannot be inside an enclosure: an enclosure shows with a component it holds, \
+                          and the components of the templates that extend this one are not known here"
+                    .into(),
+            });
+        }
         if let Some(attribute) = element.attributes.first() {
             return Err(Error {
                 offset: attribute.offset,
@@ -567,6 +625,162 @@ impl Reader<'_> {
         }
         self.child = Some(element.start);
         out.push(Piece::Child);
+        Ok(())
+    }
+
+    /// Reads an enclosure (#158): a `<bails:enclosure child="…">`, or the element `attribute`, its `bails:enclosure="…"`,
+    /// is on. What it holds is at the level around it, whose ids met so far are `siblings`. Its child is the path it
+    /// names, or the single id at its level inside it. Each id of the path is checked here, down to an element whose
+    /// ids are not in this template, as a panel's or a fragment's slot: the rest of the path is checked as the
+    /// enclosure renders.
+    fn enclosure(
+        &mut self,
+        element: &Element,
+        attribute: Option<&Attribute>,
+        out: &mut Vec<Piece>,
+        siblings: &mut Vec<(String, usize)>,
+    ) -> Result<(), Error> {
+        // The path it names, and where.
+        let mut named = None;
+        match attribute {
+            Some(attribute) => {
+                if let Some(child) = element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case("child")) {
+                    return Err(Error {
+                        offset: child.offset,
+                        message: "an element with bails:enclosure names the component it shows with in its value, \
+                                  bails:enclosure=\"…\", not in `child`"
+                            .into(),
+                    });
+                }
+                if let Some(value) = attribute.value.as_deref().filter(|value| !value.is_empty()) {
+                    named = Some((value, attribute.offset));
+                }
+            }
+            None => {
+                for attribute in &element.attributes {
+                    if !attribute.name.eq_ignore_ascii_case("child") {
+                        return Err(Error {
+                            offset: attribute.offset,
+                            message: format!("<bails:enclosure> takes only `child`, not `{}`", attribute.name),
+                        });
+                    }
+                    named = Some((attribute.value.as_deref().unwrap_or(""), attribute.offset));
+                }
+            }
+        }
+        let named = named
+            .map(|(value, offset)| {
+                let path: Vec<String> = value.split(':').map(str::to_owned).collect();
+                if path.iter().all(|id| is_valid_id(id)) {
+                    Ok((path, offset))
+                } else {
+                    Err(Error {
+                        offset,
+                        message: format!(
+                            "the enclosure's child `{value}` must be a bails:id inside it, or a path through ids, as \
+                             `address:phone`"
+                        ),
+                    })
+                }
+            })
+            .transpose()?;
+        refuse_nonce(element)?;
+
+        let mut body = Vec::new();
+        self.enclosures += 1;
+        let read = self.pieces(&element.children, &mut body, siblings);
+        self.enclosures -= 1;
+        read?;
+
+        let inside = slots(&body);
+        let ids = || {
+            inside
+                .iter()
+                .map(|slot| format!("`{}`", slot.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let child = match named {
+            Some((path, offset)) => {
+                let Some(mut slot) = inside.iter().copied().find(|slot| slot.id == path[0]) else {
+                    let holds = if inside.is_empty() {
+                        "it holds none".to_owned()
+                    } else {
+                        format!("it holds {}", ids())
+                    };
+                    return Err(Error {
+                        offset,
+                        message: format!(
+                            "the enclosure's child `{}` is not a bails:id inside it, at its level: {holds}",
+                            path[0]
+                        ),
+                    });
+                };
+                for id in &path[1..] {
+                    if !slot.has_children() {
+                        // A slot the code fills: the rest is checked at render.
+                        break;
+                    }
+                    let Some(next) = slot.children().find(|nested| nested.id == *id) else {
+                        return Err(Error {
+                            offset,
+                            message: format!(
+                                "the enclosure's child `{}` is not there: `{}` at line {}, column {} holds no \
+                                 bails:id `{id}`",
+                                path.join(":"),
+                                slot.id,
+                                slot.line,
+                                slot.column
+                            ),
+                        });
+                    };
+                    slot = next;
+                }
+                path
+            }
+            None => match inside.as_slice() {
+                [only] => vec![only.id.clone()],
+                _ => {
+                    let how = if attribute.is_some() {
+                        "bails:enclosure=\"…\""
+                    } else {
+                        "child=\"…\""
+                    };
+                    let what = if inside.is_empty() {
+                        "it holds none".to_owned()
+                    } else {
+                        format!("it holds {}, so name one with {how}", ids())
+                    };
+                    return Err(Error {
+                        offset: element.start,
+                        message: format!(
+                            "an enclosure shows with the bails:id inside it, at its level, its child: {what}"
+                        ),
+                    });
+                }
+            },
+        };
+
+        let element_written = attribute.map(|_| SlotElement {
+            name: element.name.clone(),
+            attributes: attributes(element),
+            kind: if element.void {
+                Kind::Void
+            } else if element.self_closing {
+                Kind::SelfClosing
+            } else {
+                Kind::Normal
+            },
+        });
+        let (line, column) = html::line_column(self.source, element.start);
+        out.push(Piece::Enclosure(Enclosure {
+            child,
+            element: element_written,
+            body,
+            label: self.label.clone(),
+            line,
+            column,
+        }));
         Ok(())
     }
 
@@ -813,6 +1027,24 @@ fn unescape(value: &str) -> Option<String> {
     (!url.is_empty()).then_some(url)
 }
 
+/// The attributes of `element`, ready to be written between double quotes.
+fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
+    element
+        .attributes
+        .iter()
+        .map(|a| {
+            let value = a.value.as_ref().map(|v| {
+                if a.single_quoted {
+                    v.replace('"', "&quot;")
+                } else {
+                    v.clone()
+                }
+            });
+            (a.name.clone(), value)
+        })
+        .collect()
+}
+
 /// Where the first `bails:` element or attribute among `nodes` and what they hold starts.
 fn bails_markup(nodes: &[Node]) -> Option<usize> {
     nodes.iter().find_map(|node| match node {
@@ -878,6 +1110,17 @@ mod tests {
                 Piece::Message { key, line, column, .. } => format!("{{{key} at {line}:{column}}}"),
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
+                Piece::Enclosure(enclosure) => format!(
+                    "<{} {} at {}:{}>{}</>",
+                    enclosure
+                        .element
+                        .as_ref()
+                        .map_or("enclosure", |element| element.name.as_str()),
+                    enclosure.child.join(":"),
+                    enclosure.line,
+                    enclosure.column,
+                    pieces(&enclosure.body).join("|")
+                ),
             })
             .collect()
     }
@@ -997,7 +1240,7 @@ mod tests {
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-             <bails:extend>, <bails:child>, <bails:head> and <bails:fragment>"
+             <bails:extend>, <bails:child>, <bails:head>, <bails:fragment> and <bails:enclosure>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
@@ -1376,6 +1619,154 @@ mod tests {
         assert_eq!(
             refused("<bails:fragment name=\"a\"><b bails:id=\"x\"></b><i bails:id=\"x\"></i></bails:fragment>"),
             "bails:id `x` appears twice at the same level; the first is at line 1, column 26"
+        );
+    }
+
+    #[test]
+    fn an_enclosure_holds_ids_of_the_level_around_it_and_names_its_child() {
+        let template = read(concat!(
+            "<dl><bails:enclosure child=\"phone\"><dt>Phone</dt><dd bails:id=\"phone\"></dd></bails:enclosure>\n",
+            "<div class=\"row\" bails:enclosure><b bails:id=\"mail\"></b></div>\n",
+            "<p bails:enclosure=\"address:city\"><i bails:id=\"address\"><u bails:id=\"city\"></u></i></p>\n",
+            "<p bails:enclosure=\"slot:deep\"><i bails:id=\"slot\"></i><bails:enclosure><s bails:id=\"inner\"></s>",
+            "</bails:enclosure></p></dl>"
+        ))
+        .unwrap();
+
+        assert_eq!(
+            texts_and_ids(&template),
+            [
+                "<dl>",
+                "<enclosure phone at 1:5><dt>Phone</dt>|[phone]</>",
+                "\n",
+                "<div mail at 2:1>[mail]</>",
+                "\n",
+                "<p address:city at 3:1>[address]</>",
+                "\n",
+                // A path below a slot the code fills is checked at render.
+                "<p slot:deep at 4:1>[slot]|<enclosure inner at 4:55>[inner]</></>",
+                "</dl>"
+            ]
+        );
+        // The ids inside enclosures belong to the level around them.
+        let ids: Vec<&str> = template.children().map(|slot| slot.id.as_str()).collect();
+        assert_eq!(ids, ["phone", "mail", "address", "slot", "inner"]);
+        let Piece::Enclosure(row) = &template.body[3] else {
+            panic!("an enclosure");
+        };
+        let element = row.element.as_ref().unwrap();
+        assert_eq!(
+            element.attributes,
+            [("class".into(), Some("row".into())), ("bails:enclosure".into(), None)]
+        );
+        assert_eq!(element.kind, Kind::Normal);
+    }
+
+    #[test]
+    fn enclosures_nest_and_sit_inside_ids_and_fragments() {
+        let template = template(concat!(
+            "<form bails:id=\"form\"><bails:enclosure child=\"a\"><b bails:id=\"a\"></b>",
+            "<bails:enclosure child=\"c\"><i bails:id=\"c\"></i></bails:enclosure></bails:enclosure></form>",
+            "<bails:fragment name=\"f\"><p bails:enclosure><b bails:id=\"x\"><bails:message key=\"k\">K</bails:message>",
+            "</b></p></bails:fragment>"
+        ))
+        .unwrap();
+
+        let form = template.root.children().next().unwrap();
+        assert_eq!(
+            texts_and_ids(form),
+            ["<enclosure a at 1:23>[a]|<enclosure c at 1:70>[c]</></>"]
+        );
+        assert_eq!(texts_and_ids(&template.fragments[0].root), ["<p x at 1:185>[x]</>"]);
+        assert!(template.fragments[0].root.has_messages());
+    }
+
+    #[test]
+    fn bad_enclosures_are_refused() {
+        assert_eq!(
+            refused("<bails:enclosure child=\"b\"><i bails:id=\"a\"></i></bails:enclosure>"),
+            "the enclosure's child `b` is not a bails:id inside it, at its level: it holds `a`"
+        );
+        assert_eq!(
+            refused("<b bails:id=\"a\"></b><bails:enclosure child=\"a\"></bails:enclosure>"),
+            "the enclosure's child `a` is not a bails:id inside it, at its level: it holds none"
+        );
+        assert_eq!(
+            refused("<p bails:enclosure=\"a:c\"><i bails:id=\"a\"><b bails:id=\"b\"></b></i></p>"),
+            "the enclosure's child `a:c` is not there: `a` at line 1, column 26 holds no bails:id `c`"
+        );
+        assert_eq!(
+            refused("<bails:enclosure></bails:enclosure>"),
+            "an enclosure shows with the bails:id inside it, at its level, its child: it holds none"
+        );
+        assert_eq!(
+            refused("<div bails:enclosure><i bails:id=\"a\"></i><i bails:id=\"b\"></i></div>"),
+            "an enclosure shows with the bails:id inside it, at its level, its child: it holds `a`, `b`, so name \
+             one with bails:enclosure=\"…\""
+        );
+        assert_eq!(
+            refused("<bails:enclosure><i bails:id=\"a\"></i><i bails:id=\"b\"></i></bails:enclosure>"),
+            "an enclosure shows with the bails:id inside it, at its level, its child: it holds `a`, `b`, so name \
+             one with child=\"…\""
+        );
+        for bad in ["", "a:", "a::b", "9a", "a b"] {
+            assert!(
+                refused(&format!(
+                    "<bails:enclosure child=\"{bad}\"><i bails:id=\"a\"></i></bails:enclosure>"
+                ))
+                .starts_with(&format!("the enclosure's child `{bad}` must be a bails:id inside it")),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            refused("<p bails:id=\"p\" bails:enclosure=\"a\"><i bails:id=\"a\"></i></p>"),
+            "bails:enclosure goes on an element without a bails:id: it shows the element while the component \
+             inside it is visible, and a component's own element shows with the component"
+        );
+        assert!(
+            refused("<bails:container bails:id=\"p\" bails:enclosure></bails:container>")
+                .starts_with("bails:enclosure goes on an element without a bails:id")
+        );
+        assert_eq!(
+            refused("<p bails:enclosure child=\"a\"><i bails:id=\"a\"></i></p>"),
+            "an element with bails:enclosure names the component it shows with in its value, \
+             bails:enclosure=\"…\", not in `child`"
+        );
+        assert_eq!(
+            refused("<bails:enclosure class=\"x\"><i bails:id=\"a\"></i></bails:enclosure>"),
+            "<bails:enclosure> takes only `child`, not `class`"
+        );
+        assert_eq!(
+            refused("<bails:head><bails:enclosure></bails:enclosure></bails:head>"),
+            "a <bails:head> holds plain HTML and <bails:message>s, not <bails:enclosure>"
+        );
+        assert_eq!(
+            refused("<bails:head><p bails:enclosure></p></bails:head>"),
+            "a <bails:head> holds plain HTML and <bails:message>s, not `bails:enclosure`"
+        );
+        assert!(
+            refused("<bails:message key=\"k\"><bails:enclosure></bails:enclosure></bails:message>")
+                .starts_with("a <bails:message> is replaced by its text")
+        );
+        assert!(
+            refused("<bails:enclosure><bails:head></bails:head><i bails:id=\"a\"></i></bails:enclosure>")
+                .starts_with("a <bails:head> cannot be inside an enclosure")
+        );
+        assert!(
+            refused("<p bails:enclosure><bails:fragment name=\"f\"></bails:fragment><i bails:id=\"a\"></i></p>")
+                .starts_with("a <bails:fragment> cannot be inside an enclosure")
+        );
+        assert!(
+            refused("<bails:enclosure><i bails:id=\"a\"></i><bails:child/></bails:enclosure>")
+                .starts_with("<bails:child/> cannot be inside an enclosure")
+        );
+        assert_eq!(
+            refused("<i bails:id=\"a\"></i><bails:enclosure><i bails:id=\"a\"></i></bails:enclosure>"),
+            "bails:id `a` appears twice at the same level; the first is at line 1, column 1"
+        );
+        assert_eq!(
+            refused("<p bails:enclosur=\"a\"></p>"),
+            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id and bails:enclosure"
         );
     }
 }

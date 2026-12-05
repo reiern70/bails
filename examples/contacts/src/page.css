@@ -23,3 +23,10 @@ input {
 [aria-invalid='true'] {
 	border-color: #c62828;
 }
+
+/* The email of the contact «Show» chose, with its caption: there only while the contact is chosen (#158). */
+.chosen {
+	padding: 0.5em 0.8em;
+	border-left: 3px solid var(--antilia-theme-accent, #2f5bd3);
+	background: var(--antilia-theme-surface, #ffffff);
+}

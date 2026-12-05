@@ -110,6 +110,10 @@ the browser download without leaving the page (#179). The names are constants in
   deferred, so they run once the page is read, and find the client.
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
+- An element with `bails:enclosure` (#158), which shows while a component inside it is visible, has the id written in
+  its template, or `id="<markup id>~enclosure"`, its child's markup id followed by `~enclosure`, as in
+  `bails-page:email~enclosure`. While its child is hidden it renders `<template id="…" data-bails-placeholder>` with
+  that id. Ids hold `:` and `~`, so a script finds them with `document.getElementById`, or `CSS.escape` in a selector.
 - An element whose component subscribes the page to topics (#13) has `data-bails-push="<token> <token>"`, a token per
   topic, `<topic>~<page>~<signature>`: the topic, 1 to 200 ASCII letters, digits and `-_.:/@`; the page instance, as
   16 hexadecimal digits, followed by `k` when the store kept the page's session when it rendered; and a signature of
@@ -236,6 +240,11 @@ the others, in the order they were asked for. An answer that sends the browser t
 without the client, leaves it in the session, and the page the browser loads next holds it in its
 `<meta name="bails-calls">`. The page makes it once: loaded again, it holds no such calls. An answer that keeps the
 page also makes, first, the calls the session kept for the next page. A component the handler hid is updated to its placeholder. An
+update of a component inside an enclosure updates the enclosure's element instead, when it is the enclosure's child or
+inside it, so the enclosure shows or hides with it; an enclosure written as `<bails:enclosure>`, which has no element,
+updates the closest component around it, and at the page's own level the page itself, answered as below (in
+development, an error that names the enclosure's place in its template). An update of a component inside a hidden
+enclosure updates nothing. An
 event whose handler asks for none of that, or adds the page itself, is answered with `redirect` to the page's new
 version, which the browser loads whole, as it does without JavaScript; so is one whose handler sends the browser to
 another page, and one whose handler logged the user in or out, which gives the session a new id and the page new tokens,

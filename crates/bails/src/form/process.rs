@@ -3,6 +3,7 @@
 use std::future::ready;
 
 use super::{Field, FormHandler, FormPart, Level, ValidationError, default_message};
+use crate::component::shown;
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
 
@@ -302,7 +303,7 @@ fn collect<S>(
 ) -> Result<()> {
     component.for_each_child(markup, state, &mut |id, child| {
         let inner = child.component();
-        if !inner.is_visible(state) || !inner.is_enabled(state) {
+        if !inner.is_visible(state) || !inner.is_enabled(state) || !shown(component, markup, child.markup(), state) {
             return Ok(());
         }
         let (kind, is_form) = match inner.form_part() {

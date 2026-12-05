@@ -5,12 +5,20 @@
 //! A component renders alone as it renders within the whole page: the walk down to it finds the templates it sits in,
 //! for its texts (#11), whether a component around it is disabled, so that it writes no event URLs then, and the form
 //! it sits in, whose fields are named after their paths from it (#9). It shows the feedback of the event (#9).
+//!
+//! An enclosure (#158) comes and goes with its child: an update of the child, or of a component on the way to it,
+//! renders the enclosure in its place, the element it writes, or its placeholder while it is hidden, under the
+//! enclosure's `id`. A `<bails:enclosure>`, which writes no element, has the update render the component whose markup
+//! holds it.
+
+use std::sync::Mutex;
 
 use crate::ajax::{AjaxResponse, Call, Update};
 use crate::app::routes::Routes;
-use crate::component::unescape;
+use crate::component::{shows, unescape};
 use crate::event::Requested;
 use crate::form::{Feedback, FormPart};
+use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
     Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, PageContext,
@@ -105,37 +113,43 @@ impl Wanted {
         self.updates.iter().map(|target| &target.path)
     }
 
-    /// The answer, with the components rendered from `root` and `state`, as the page has them now.
+    /// The answer, with the components rendered from `root` and `state`, as the page has them now; `None` when the page
+    /// renders anew instead, as for an update of a `<bails:enclosure>` at the page's own level in production (#158).
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when a path names no component, unless it is lenient, or one
-    /// that writes no element of its own; the errors of rendering.
+    /// that writes no element of its own, and in development, one that a `<bails:enclosure>` at the page's own level
+    /// shows with; the errors of rendering.
     pub(crate) fn answer<S>(
         self,
         root: &dyn Component<S>,
         state: &S,
         rendering: &Rendering<'_>,
-    ) -> Result<AjaxResponse> {
+    ) -> Result<Option<AjaxResponse>> {
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
         for target in &self.updates {
-            if let Some((found, items)) = update(root, state, target, rendering)? {
-                updates.push(found);
-                for item in items {
-                    head.add(item);
+            match update(root, state, target, rendering)? {
+                Updated::Shown(found, items) => {
+                    updates.push(found);
+                    for item in items {
+                        head.add(item);
+                    }
                 }
+                Updated::Hidden => {}
+                Updated::Page => return Ok(None),
             }
         }
         let focus = match &self.focus {
             Some(target) => focus(root, state, target)?,
             None => None,
         };
-        Ok(AjaxResponse {
+        Ok(Some(AjaxResponse {
             head: head.into_items(),
             updates,
             focus,
             calls: self.calls,
             ..AjaxResponse::default()
-        })
+        }))
     }
 }
 
@@ -143,52 +157,111 @@ fn read(path: &str) -> Result<ComponentPath> {
     ComponentPath::parse(path).map_err(|error| Error::new(ErrorKind::Internal, format!("in the Ajax answer: {error}")))
 }
 
-/// The update of the component at `target`'s path, with the head items it and the components in it asked for (#60);
-/// `None` when the page does not show it, because a component around it is hidden, or has no component there and the
-/// target is lenient.
-fn update<S>(
-    root: &dyn Component<S>,
-    state: &S,
-    target: &Target,
-    rendering: &Rendering<'_>,
-) -> Result<Option<(Update, Vec<HeadItem>)>> {
+/// What the answer does for a component it updates.
+enum Updated {
+    /// Its update, with the head items it and the components in it asked for (#60).
+    Shown(Update, Vec<HeadItem>),
+    /// Nothing: the page does not show it, because a component or an enclosure around it is hidden, or has no
+    /// component there and the target is lenient.
+    Hidden,
+    /// The page renders anew (#158).
+    Page,
+}
+
+/// The update of the component at `target`'s path: of the enclosure that shows with it, or with one on the way to it,
+/// in its place (#158), or of the component that holds such a `<bails:enclosure>`.
+fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Rendering<'_>) -> Result<Updated> {
     let path = &target.path;
-    let parent = path.parent().unwrap_or_default();
-    let mut found = None;
-    walk(root, state, target, &mut |leaf| {
-        let Some(leaf) = leaf else {
-            return Ok(());
+    let mut found = Updated::Hidden;
+    let mut holder = None;
+    walk(root, state, target, true, &mut |reached| {
+        let base = |at: ComponentPath| {
+            RenderContext::new(at, rendering.mode, rendering.urls)
+                .with_texts(rendering.texts, rendering.language.clone())
+                .with_routes(rendering.routes)
+                .with_listeners(rendering.listeners)
+                .with_feedback(rendering.feedback)
+                .with_page(rendering.page)
         };
-        let cx = RenderContext::new(parent.clone(), rendering.mode, rendering.urls)
-            .with_texts(rendering.texts, rendering.language.clone())
-            .with_routes(rendering.routes)
-            .with_listeners(rendering.listeners)
-            .with_feedback(rendering.feedback)
-            .with_page(rendering.page)
-            .at_parent(leaf.scope, leaf.parent, leaf.enabled)
-            .in_form(leaf.form, leaf.inner_form);
-        let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
-        let id = id.ok_or_else(|| {
-            Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the component at `{path}` writes no element of its own, so Ajax cannot update it: update a \
-                     component around it, such as a Container"
-                ),
-            )
-        })?;
-        found = Some((Update { id, html }, head));
+        match reached {
+            Reached::Nowhere => {}
+            Reached::Leaf(leaf) => {
+                let cx = base(path.parent().unwrap_or_default())
+                    .at_parent(leaf.scope, leaf.parent, leaf.enabled)
+                    .in_form(leaf.form, leaf.inner_form);
+                let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
+                let id = id.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Internal,
+                        format!(
+                            "the component at `{path}` writes no element of its own, so Ajax cannot update it: update \
+                             a component around it, such as a Container"
+                        ),
+                    )
+                })?;
+                found = Updated::Shown(Update { id, html }, head);
+            }
+            Reached::Enclosure(leaf) => {
+                let cx = base(ancestor(path, leaf.at))
+                    .at_parent(leaf.scope, leaf.markup, leaf.enabled)
+                    .in_form(leaf.form, leaf.inner_form);
+                let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
+                found = Updated::Shown(Update { id, html }, head);
+            }
+            Reached::Holder { at, enclosure } => holder = Some((at, enclosure)),
+        }
         Ok(())
     })?;
-    Ok(found)
+    match holder {
+        None => Ok(found),
+        Some((0, enclosure)) => page_level(path, enclosure, rendering.mode),
+        Some((at, _)) => update(
+            root,
+            state,
+            &Target {
+                path: ancestor(path, at),
+                lenient: target.lenient,
+            },
+            rendering,
+        ),
+    }
+}
+
+/// The answer to an update of the component at `path`, which `enclosure`, a `<bails:enclosure>` at the page's own
+/// level, shows with (#158): there is no element around it to update. In development, an error that says so; in
+/// production, the page renders anew, with a warning the first time for each enclosure.
+fn page_level(path: &ComponentPath, enclosure: &'static Enclosure, mode: Mode) -> Result<Updated> {
+    let problem = format!(
+        "the Ajax answer updates `{path}`, which the <bails:enclosure> at {} shows with, but the enclosure is at the \
+         page's own level, with no element around it to update: put bails:enclosure=\"…\" on an element around what it \
+         holds instead",
+        enclosure.location()
+    );
+    if mode == Mode::Development {
+        return Err(Error::new(ErrorKind::Internal, problem));
+    }
+    static WARNED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut warned = WARNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !warned.contains(&enclosure.location()) {
+        warned.push(enclosure.location());
+        tracing::warn!("{problem}; the page renders anew");
+    }
+    Ok(Updated::Page)
+}
+
+/// The path of the component at depth `at` on `path`.
+fn ancestor(path: &ComponentPath, at: usize) -> ComponentPath {
+    path.ancestors()
+        .find(|ancestor| ancestor.depth() == at)
+        .unwrap_or_default()
 }
 
 /// The markup id of the element of the component at `target`'s path, to focus; `None` when the page does not show it.
 fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Option<String>> {
     let path = &target.path;
     let mut found = None;
-    walk(root, state, target, &mut |leaf| {
-        if let Some(leaf) = leaf
+    walk(root, state, target, false, &mut |reached| {
+        if let Reached::Leaf(leaf) = reached
             && leaf.component.is_visible(state)
         {
             let own = leaf
@@ -201,6 +274,39 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Optio
         Ok(())
     })?;
     Ok(found)
+}
+
+/// Where a walk to a component ends.
+enum Reached<'a, S> {
+    /// Nowhere the page shows: a component on the way is hidden, or an enclosure the component sits in, or one on the
+    /// way does (#158); or there is no component there and the target is lenient.
+    Nowhere,
+    /// The component.
+    Leaf(Leaf<'a, S>),
+    /// An enclosure with an element, which shows with the component, or with one on the way to it (#158).
+    Enclosure(EnclosureLeaf<'a, S>),
+    /// A `<bails:enclosure>`, which writes no element, shows with the component, or with one on the way to it
+    /// (#158): the component whose markup holds it is at depth `at`.
+    Holder { at: usize, enclosure: &'static Enclosure },
+}
+
+/// An enclosure at the end of a walk (#158), with what rendering it alone needs.
+struct EnclosureLeaf<'a, S> {
+    enclosure: &'static Enclosure,
+    /// The component whose markup holds it.
+    holder: &'a dyn Component<S>,
+    /// The markup of that component.
+    markup: &'a Markup,
+    /// The depth of that component.
+    at: usize,
+    /// Whether that component and the components around it are all enabled.
+    enabled: bool,
+    /// The templates the components in the enclosure sit in.
+    scope: Scope,
+    /// The depth of the outermost form around them.
+    form: Option<usize>,
+    /// The depth of the innermost form around them.
+    inner_form: Option<usize>,
 }
 
 /// The component at the end of a walk, with what rendering it alone needs.
@@ -221,8 +327,8 @@ struct Leaf<'a, S> {
 }
 
 /// Walks from the page's `root` down to the component at `target`'s path, which is not the root, and calls `found` with
-/// it, or with `None` when a component on the way is hidden, so the page does not show it, or when there is no
-/// component there and the target is lenient.
+/// where it ends: the component, or nowhere when the page does not show it. With `enclosing`, it ends at an enclosure
+/// on the way that shows with the component, or with one on the way to it (#158).
 ///
 /// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at the path and the target is not
 /// lenient.
@@ -230,7 +336,8 @@ fn walk<S>(
     root: &dyn Component<S>,
     state: &S,
     target: &Target,
-    found: &mut dyn FnMut(Option<Leaf<'_, S>>) -> Result<()>,
+    enclosing: bool,
+    found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
 ) -> Result<()> {
     let path = &target.path;
     let segments: Vec<&str> = path.segments().collect();
@@ -243,6 +350,7 @@ fn walk<S>(
     let way = Way {
         path,
         lenient: target.lenient,
+        enclosing,
         state,
         scope: Scope::default(),
         enabled: true,
@@ -258,6 +366,8 @@ struct Way<'p, S> {
     path: &'p ComponentPath,
     /// Whether a path that names no component leads nowhere, instead of being an error.
     lenient: bool,
+    /// Whether the walk ends at an enclosure that shows with the component it walks to (#158).
+    enclosing: bool,
     state: &'p S,
     scope: Scope,
     enabled: bool,
@@ -266,29 +376,29 @@ struct Way<'p, S> {
 }
 
 impl<S> Way<'_, S> {
-    /// Goes from `component`, at `markup`, down the segments of `rest`, which are not none.
+    /// Goes from `component`, at `markup`, down the segments of `here`, which are not none.
     fn down(
         mut self,
         component: &dyn Component<S>,
         markup: &Markup,
-        rest: &[&str],
-        found: &mut dyn FnMut(Option<Leaf<'_, S>>) -> Result<()>,
+        here: &[&str],
+        found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
     ) -> Result<()> {
         if !component.is_visible(self.state) {
-            return found(None);
+            return found(Reached::Nowhere);
         }
         self.enabled = self.enabled && component.is_enabled(self.state);
+        let depth = self.path.depth() - here.len();
         if let Some(FormPart::Form(_)) = component.form_part() {
-            let depth = self.path.depth() - rest.len();
             self.form.get_or_insert(depth);
             self.inner_form = Some(depth);
         }
-        let Some((id, rest)) = rest.split_first() else {
-            return found(None);
+        let Some((id, rest)) = here.split_first() else {
+            return found(Reached::Nowhere);
         };
         let Some(child) = component.child(markup, self.state, id) else {
             if self.lenient {
-                return found(None);
+                return found(Reached::Nowhere);
             }
             return Err(Error::new(
                 ErrorKind::Internal,
@@ -296,10 +406,42 @@ impl<S> Way<'_, S> {
             ));
         };
         self.scope.down(markup, child.markup());
+        // The enclosures the child sits in, the outermost first, unless it is an item of a repeater, which sits in its
+        // repeater's (#158).
+        let mut enclosures = Vec::new();
+        if !std::ptr::eq(markup, child.markup()) {
+            let mut enclosure = child.markup().enclosure();
+            while let Some(around) = enclosure {
+                enclosures.push(around);
+                enclosure = around.outer();
+            }
+        }
+        for enclosure in enclosures.into_iter().rev() {
+            if self.enclosing && enclosure.child().starts_with(here) {
+                // It shows with the component walked to, or with one on the way to it: it renders in its place.
+                if enclosure.element().is_none() {
+                    return found(Reached::Holder { at: depth, enclosure });
+                }
+                self.scope.pop();
+                return found(Reached::Enclosure(EnclosureLeaf {
+                    enclosure,
+                    holder: component,
+                    markup,
+                    at: depth,
+                    enabled: self.enabled,
+                    scope: self.scope,
+                    form: self.form,
+                    inner_form: self.inner_form,
+                }));
+            }
+            if !shows(component, markup, enclosure, self.state) {
+                return found(Reached::Nowhere);
+            }
+        }
         if rest.is_empty() {
             // The templates the child sits in, but not the child itself: rendering it goes down to it.
             self.scope.pop();
-            return found(Some(Leaf {
+            return found(Reached::Leaf(Leaf {
                 id,
                 component: child.component(),
                 markup: child.markup(),

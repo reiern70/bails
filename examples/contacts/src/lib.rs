@@ -11,6 +11,10 @@
 //! The notifications show what the handlers send, `cx.notify`, kept across a redirect when the browser has no client,
 //! and the page's feedback messages about the list, such as a contact removed.
 //!
+//! «Show», next to a contact with an email, shows the email under the list, with its caption and a link that hides it
+//! again, in an enclosure (#158): the paragraph shows while its child, the email's link, is visible. The handlers
+//! update the email's link alone, and the paragraph comes and goes with it.
+//!
 //! `main.rs` serves the application on Axum, and `tests/contacts.rs` drives it with the tester.
 
 use bails::asset::Asset;
@@ -53,6 +57,8 @@ pub struct Contacts {
     pub edit: DialogState,
     /// The dialog over it, which asks whether to add a name the book has.
     pub twice: DialogState,
+    /// The contact whose email the page shows under the list, if any.
+    pub chosen: Option<usize>,
 }
 
 impl Contacts {
@@ -97,16 +103,49 @@ impl Page for ContactsPage {
                         |index: usize| page_view::page::people::Rows {
                             name: Label::new(move |contacts: &Contacts| contacts.people[index].name.clone()),
                             email: Label::new(move |contacts: &Contacts| contacts.people[index].email.clone()),
+                            show: Link::new(move |contacts: &mut Contacts, cx| {
+                                contacts.chosen = Some(index);
+                                // The email's link alone: its enclosure, the paragraph, shows with it.
+                                cx.add("page:chosen");
+                            })
+                            .visible_when(move |contacts: &Contacts| !contacts.people[index].email.is_empty()),
                             remove: Link::new(move |contacts: &mut Contacts, cx| {
                                 if index < contacts.people.len() {
                                     let removed = contacts.people.remove(index);
                                     cx.success(format!("{} was removed.", removed.name));
+                                    contacts.chosen = match contacts.chosen {
+                                        Some(chosen) if chosen == index => None,
+                                        Some(chosen) if chosen > index => Some(chosen - 1),
+                                        chosen => chosen,
+                                    };
                                 }
                                 cx.add("page:people");
+                                cx.add("page:chosen");
                                 cx.add("page:notifications");
                             }),
                         },
                     ),
+                }),
+                whose: Label::new(|contacts: &Contacts| {
+                    chosen(contacts).map(|contact| contact.name.clone()).unwrap_or_default()
+                }),
+                chosen: Label::new(|contacts: &Contacts| {
+                    chosen(contacts)
+                        .map(|contact| contact.email.clone())
+                        .unwrap_or_default()
+                })
+                .set_attribute("href", |contacts: &Contacts| {
+                    format!(
+                        "mailto:{}",
+                        chosen(contacts)
+                            .map(|contact| contact.email.as_str())
+                            .unwrap_or_default()
+                    )
+                })
+                .visible_when(|contacts: &Contacts| chosen(contacts).is_some()),
+                hide: Link::new(|contacts: &mut Contacts, cx| {
+                    contacts.chosen = None;
+                    cx.add("page:chosen");
                 }),
                 add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, "page:edit")),
                 edit: Dialog::new(lens!(Contacts => edit))
@@ -145,6 +184,14 @@ impl Page for ContactsPage {
             }),
         })
     }
+}
+
+/// The contact whose email the page shows, when it has one.
+fn chosen(contacts: &Contacts) -> Option<&Contact> {
+    contacts
+        .chosen
+        .and_then(|index| contacts.people.get(index))
+        .filter(|contact| !contact.email.is_empty())
 }
 
 /// The page's `<body>`, which asks for the page's style sheet.

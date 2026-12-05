@@ -1,0 +1,5 @@
+error: enclosure_path_not_there.html:1:4: the enclosure's child `address:zip` is not there: `address` at line 1, column 34 holds no bails:id `zip`
+ --> tests/ui/enclosure_path_not_there.rs:1:19
+  |
+1 | #[bails::template("enclosure_path_not_there.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

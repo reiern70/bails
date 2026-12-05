@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Contact</title></head>
+<body>
+<h1 bails:id="title">Contact</h1>
+<dl class="phone" bails:enclosure="phone"><dt><bails:message key="phone">Phone</bails:message></dt><dd bails:id="phone">555</dd> <a bails:id="call">Call</a> <img bails:id="photo"></dl>
+<bails:enclosure child="mail"><p>Mail: <span bails:id="mail">ana@example.com</span></p></bails:enclosure>
+<div bails:id="address"><bails:enclosure child="city"><p>City: <span bails:id="city">Panama</span></p></bails:enclosure></div>
+<section bails:enclosure="card:note"><div bails:id="card"><i bails:id="note">Note</i></div><span bails:enclosure><b bails:id="badge">Badge</b></span></section>
+<form bails:id="form"><input bails:id="name"><p bails:enclosure="mobile"><input bails:id="mobile"> <input bails:id="extension"></p><button bails:id="save">Save</button></form>
+<a bails:id="phone_on">Phone on</a> <a bails:id="phone_off">Phone off</a> <a bails:id="mail_off">Mail off</a>
+<a bails:id="city_on">City on</a> <a bails:id="note_on">Note on</a> <a bails:id="badge_on">Badge on</a> <a bails:id="ping">Ping</a> <output bails:id="saved"></output>
+<bails:fragment name="tag"><p class="tag" bails:enclosure><b bails:id="tag">Tag</b></p></bails:fragment>
+</body>
+</html>

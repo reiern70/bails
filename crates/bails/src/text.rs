@@ -985,7 +985,13 @@ fn head_messages(markup: &'static Markup, found: &mut Vec<(String, &'static Mess
 /// The `<bails:message>`s of `markup` and of the markup nested in it, each with the path to the component whose markup
 /// holds it, its ids joined by `-`: the key's prefix in the template's bundle. `ids` holds the ids down to `markup`.
 fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Vec<(String, &'static Message)>) {
-    for node in markup.body() {
+    body_messages(markup.body(), ids, found);
+}
+
+/// The `<bails:message>`s of `body`, as [`messages`] finds them: those of its enclosures (#158) are the texts of the
+/// component whose markup holds them.
+fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut Vec<(String, &'static Message)>) {
+    for node in body {
         match node {
             Node::Message(message) => found.push((ids.join("-"), message)),
             Node::Child(child) => {
@@ -993,6 +999,7 @@ fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Ve
                 messages(child, ids, found);
                 ids.pop();
             }
+            Node::Enclosure(enclosure) => body_messages(enclosure.body(), ids, found),
             Node::Text(_) | Node::Nonce => {}
         }
     }

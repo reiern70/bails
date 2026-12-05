@@ -1,0 +1,5 @@
+error: enclosure_attribute_with_child.html:1:34: an element with bails:enclosure names the component it shows with in its value, bails:enclosure="…", not in `child`
+ --> tests/ui/enclosure_attribute_with_child.rs:1:19
+  |
+1 | #[bails::template("enclosure_attribute_with_child.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

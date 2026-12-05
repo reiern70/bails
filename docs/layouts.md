@@ -231,6 +231,52 @@ struct; a fragment whose struct is the one of an element with nested ids at the 
 element with a `bails:id`, inside a fragment, a `<bails:message>` or a `<bails:head>`; `<bails:child/>`,
 `<bails:head>`, `<bails:panel>` or `<bails:extend>` inside a fragment; a fragment without its `name`.
 
+## Enclosures
+
+Markup around a component that should show only while the component does, such as a caption and its value, is an
+enclosure (#158), as Wicket's `<wicket:enclosure>`. It has two forms. The element form writes no element of its own:
+
+```html
+<dl>
+  <bails:enclosure child="phone"><dt>Phone</dt><dd bails:id="phone"></dd></bails:enclosure>
+</dl>
+```
+
+The attribute form is an element without a `bails:id` that shows with its contents:
+
+```html
+<p class="chosen" bails:enclosure="email">The email: <a bails:id="email"></a></p>
+```
+
+The enclosure renders while its child is visible, and is left out, with all it holds, while it is not. Its child is
+named in `child`, or in the attribute's value; without one it is the single `bails:id` inside it. A path through ids
+names a component further down, `bails:enclosure="address:city"`, for an enclosure that shows with a component inside
+another. The child's `is_visible` is asked once for each render: the enclosure and the child use the same answer.
+
+The ids an enclosure holds are not a level of their own: they belong to the level around it, as if the enclosure were
+not there, so its components are fields of the template's struct, and their paths do not name it. Enclosures nest, and
+sit inside elements with a `bails:id` and inside fragments.
+
+An Ajax update of the child alone, `cx.add("email")`, shows or hides the enclosure too:
+
+- The attribute form's element carries an id, the one written in the template or the child's markup id followed by
+  `~enclosure` (`bails-page:email~enclosure`), and the update replaces the whole element. A hidden one leaves a
+  placeholder with its id, `<template id="…" data-bails-placeholder>`, for the update that shows it.
+- The element form writes no element to replace, so the update renders the closest component around it instead. At the
+  page's own level, where no component is around it, the update cannot be done: in Development the answer is an error
+  that names the enclosure's file, line and column; in Production the page renders anew, and a warning is logged once
+  for each enclosure. Use the attribute form there.
+
+A component inside a hidden enclosure is not rendered, so it is not on the page: an event, a resource request, a form
+field or an announcement crafted for it is refused, or reaches nothing, as for a component that is not visible.
+
+What does not compile, each with the file, line and column: an enclosure whose child is not a `bails:id` inside it, or
+whose path goes through an id that does not hold the next one; an enclosure without a child that holds no `bails:id`,
+or several; `bails:enclosure` on an element with a `bails:id`, whose own visibility already shows or hides it;
+`child` on an element with `bails:enclosure`, an attribute other than `child` on `<bails:enclosure>`;
+`<bails:child/>`, `<bails:head>` or a fragment inside an enclosure. A path that goes below a slot is checked when the
+page renders, since the slot's component is chosen then.
+
 ## Which one
 
 Inheritance is the shorter way for a page, and the one Wicket developers know: moving a Wicket page that extends a base

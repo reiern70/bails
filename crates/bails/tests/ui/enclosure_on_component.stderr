@@ -1,0 +1,5 @@
+error: enclosure_on_component.html:2:22: bails:enclosure goes on an element without a bails:id: it shows the element while the component inside it is visible, and a component's own element shows with the component
+ --> tests/ui/enclosure_on_component.rs:1:19
+  |
+1 | #[bails::template("enclosure_on_component.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

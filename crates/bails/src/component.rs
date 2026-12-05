@@ -22,7 +22,7 @@ use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 use crate::html::{escape, escape_owned};
 pub use crate::markup::Markup;
-use crate::markup::{ElementKind, HeadPart, Node};
+use crate::markup::{Element, ElementKind, Enclosure, HeadPart, Node};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
@@ -408,6 +408,54 @@ pub fn for_each_child_of<S>(
     Ok(())
 }
 
+/// Whether the page shows the child of `parent` whose markup is `child`, as far as enclosures say (#158): every
+/// enclosure it sits in shows, its child being there and visible. A walk of the components (an event's, a form's, an
+/// announcement's, a resource's, an Ajax answer's) leaves out what a hidden enclosure holds, as it leaves out what a
+/// hidden component holds; whether the child itself is visible is the walk's to ask.
+///
+/// An item of a repeater renders into its repeater's own markup, which sits in the enclosures the repeater does: they
+/// show, since the repeater does.
+pub(crate) fn shown<S>(parent: &dyn Component<S>, parent_markup: &Markup, child: &Markup, state: &S) -> bool {
+    if std::ptr::eq(parent_markup, child) {
+        return true;
+    }
+    let mut enclosure = child.enclosure();
+    while let Some(around) = enclosure {
+        if !shows(parent, parent_markup, around, state) {
+            return false;
+        }
+        enclosure = around.outer();
+    }
+    true
+}
+
+/// Whether `enclosure`, at the level of `parent`, whose markup is `markup`, shows: its child is there and visible, and
+/// so is every component on the way to it (#158).
+pub(crate) fn shows<S>(parent: &dyn Component<S>, markup: &Markup, enclosure: &Enclosure, state: &S) -> bool {
+    let Some((first, rest)) = enclosure.child().split_first() else {
+        return false;
+    };
+    parent
+        .child(markup, state, first)
+        .and_then(|child| path_shows(child, rest, state))
+        .unwrap_or(false)
+}
+
+/// Whether `child` is visible, and the components at `rest` below it; `None` when one of them is not there, below
+/// components that are visible.
+fn path_shows<S>(child: Child<'_, S>, rest: &[&str], state: &S) -> Option<bool> {
+    if !child.component().is_visible(state) {
+        return Some(false);
+    }
+    match rest.split_first() {
+        None => Some(true),
+        Some((id, rest)) => {
+            let next = child.component().child(child.markup(), state, id)?;
+            path_shows(next, rest, state)
+        }
+    }
+}
+
 /// A child component, with the markup it renders into; see [`Component::child`].
 pub struct Child<'a, S> {
     component: ChildComponent<'a, S>,
@@ -447,6 +495,44 @@ impl<'a, S> Child<'a, S> {
     /// The markup the component renders into.
     pub fn markup(&self) -> &'a Markup {
         self.markup
+    }
+}
+
+/// The children of a component that an enclosure holds, which [`RenderContext::render_enclosure_update`] renders
+/// alone (#158): asked of the component, as an Ajax answer's walk asks for them.
+struct Held<'a, S> {
+    children: Vec<(&'static str, Child<'a, S>)>,
+}
+
+impl<S> Default for Held<'_, S> {
+    fn default() -> Self {
+        Self { children: Vec::new() }
+    }
+}
+
+impl<'a, S> Held<'a, S> {
+    /// Asks `holder`, whose markup is `markup`, for the children whose ids are in `body`, inside its enclosures too.
+    fn collect(&mut self, body: &'static [Node], holder: &'a dyn Component<S>, markup: &'a Markup, state: &S) {
+        for node in body {
+            match node {
+                Node::Child(child) => {
+                    if let Some(found) = holder.child(markup, state, child.id()) {
+                        self.children.push((child.id(), found));
+                    }
+                }
+                Node::Enclosure(inner) => self.collect(inner.body(), holder, markup, state),
+                Node::Text(_) | Node::Message(_) | Node::Nonce => {}
+            }
+        }
+    }
+}
+
+impl<S> Children<S> for Held<'_, S> {
+    fn get(&self, id: &str) -> Option<&dyn Component<S>> {
+        self.children
+            .iter()
+            .find(|(held, _)| *held == id)
+            .map(|(_, child)| child.component())
     }
 }
 
@@ -560,6 +646,9 @@ pub struct RenderContext<'r> {
     ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
     /// The application's listeners, which change the Ajax attributes of every event (#186).
     listeners: &'r [Box<dyn AjaxRequestListener>],
+    /// The paths of the components on the way to the child of each enclosure being rendered (#158): it found them
+    /// visible, so they render without being asked again, and the enclosure shows exactly when they do.
+    enclosed: Vec<ComponentPath>,
 }
 
 /// A form being rendered (#124).
@@ -631,6 +720,7 @@ impl<'r> RenderContext<'r> {
             nonce: None,
             ajax: Vec::new(),
             listeners: &[],
+            enclosed: Vec::new(),
         }
     }
 
@@ -1068,7 +1158,8 @@ impl<'r> RenderContext<'r> {
         let address = address(markup);
         self.scope.push(address == self.markup);
         let parent = std::mem::replace(&mut self.markup, address);
-        let result = if component.is_visible(state) {
+        let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || component.is_visible(state);
+        let result = if visible {
             let enabled = self.enabled;
             self.enabled = enabled && component.is_enabled(state);
             if let Some(FormPart::Button(_)) = component.form_part()
@@ -1109,9 +1200,9 @@ impl<'r> RenderContext<'r> {
         }
         let result = if template {
             self.render_head(markup)
-                .and_then(|()| self.render_nodes(markup, children, state))
+                .and_then(|()| self.render_nodes(markup.body(), children, state))
         } else {
-            self.render_nodes(markup, children, state)
+            self.render_nodes(markup.body(), children, state)
         };
         if template {
             self.scope.leave(markup);
@@ -1155,6 +1246,15 @@ impl<'r> RenderContext<'r> {
                                     ),
                                 ));
                             }
+                            Node::Enclosure(enclosure) => {
+                                return Err(Error::new(
+                                    ErrorKind::Internal,
+                                    format!(
+                                        "a <bails:head> holds no enclosure, but one is at {}",
+                                        enclosure.location()
+                                    ),
+                                ));
+                            }
                         }
                     }
                     self.head.add_markup(location, out.into_string());
@@ -1164,8 +1264,8 @@ impl<'r> RenderContext<'r> {
         Ok(())
     }
 
-    fn render_nodes<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
-        for node in markup.body() {
+    fn render_nodes<S>(&mut self, body: &[Node], children: &dyn Children<S>, state: &S) -> Result<()> {
+        for node in body {
             match node {
                 Node::Text(text) => self.out.markup(text),
                 Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
@@ -1184,9 +1284,150 @@ impl<'r> RenderContext<'r> {
                     })?;
                     self.out.text(&text);
                 }
+                Node::Enclosure(enclosure) => {
+                    self.render_enclosure(enclosure, children, state, None)?;
+                }
             }
         }
         Ok(())
+    }
+
+    /// Renders `enclosure` (#158), whose ids are among `children`: while its child shows, its element, when it has
+    /// one, and what it holds; else nothing, or its element's placeholder. Gives the `id` of its element.
+    ///
+    /// `shows` is whether its child shows, when the caller found out already.
+    fn render_enclosure<S>(
+        &mut self,
+        enclosure: &Enclosure,
+        children: &dyn Children<S>,
+        state: &S,
+        shows: Option<bool>,
+    ) -> Result<Option<String>> {
+        let shows = match shows {
+            Some(shows) => shows,
+            None => self.enclosure_shows(enclosure, children, state)?,
+        };
+        let element = enclosure.element();
+        let id = element
+            .map(|element| self.enclosure_id(enclosure, element))
+            .transpose()?;
+        if !shows {
+            if let Some(id) = &id {
+                self.write_enclosure_placeholder(id);
+            }
+            return Ok(id);
+        }
+        let mark = self.enclosed.len();
+        let mut path = self.path.clone();
+        for segment in enclosure.child() {
+            path.push(segment)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", enclosure.location())))?;
+            self.enclosed.push(path.clone());
+        }
+        if let (Some(element), Some(id)) = (element, &id) {
+            self.write_enclosure_tag(element, id);
+        }
+        let result = self.render_nodes(enclosure.body(), children, state);
+        if let Some(element) = element
+            && element.kind() != ElementKind::Void
+        {
+            self.out.push_raw("</");
+            self.out.push_raw(element.name());
+            self.out.push_raw(">");
+        }
+        self.enclosed.truncate(mark);
+        result.map(|()| id)
+    }
+
+    /// Whether the child of `enclosure`, whose ids are among `children`, shows: it and the components on the way to
+    /// it are visible (#158). An error when one of them is not there.
+    fn enclosure_shows<S>(&self, enclosure: &Enclosure, children: &dyn Children<S>, state: &S) -> Result<bool> {
+        let missing = || {
+            Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the enclosure at {} shows with `{}`, but there is no component there",
+                    enclosure.location(),
+                    enclosure.child().join(":")
+                ),
+            )
+        };
+        let (first, rest) = enclosure.child().split_first().ok_or_else(missing)?;
+        let markup = enclosure.find(first).ok_or_else(missing)?;
+        let component = children.get(first).ok_or_else(missing)?;
+        path_shows(Child::borrowed(component, markup), rest, state).ok_or_else(missing)
+    }
+
+    /// The `id` of the element of `enclosure`: the template's, when it wrote one, else the markup id of its child's
+    /// path followed by `~enclosure`, `bails-person:phone~enclosure`, which no component's can be (#158).
+    fn enclosure_id(&self, enclosure: &Enclosure, element: &Element) -> Result<String> {
+        if let Some(id) = element.attribute("id") {
+            return Ok(unescape(id));
+        }
+        let mut path = self.path.clone();
+        for segment in enclosure.child() {
+            path.push(segment)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", enclosure.location())))?;
+        }
+        Ok([&path.markup_id(), ENCLOSURE_ID_SUFFIX].concat())
+    }
+
+    /// Writes the start tag of an enclosure's `element`, with its `id`.
+    fn write_enclosure_tag(&mut self, element: &Element, id: &str) {
+        self.out.push_raw("<");
+        self.out.push_raw(element.name());
+        let mut has_id = false;
+        for attribute in element.attributes() {
+            if self.mode != Mode::Development && is_bails(attribute.name()) {
+                continue;
+            }
+            has_id |= attribute.name().eq_ignore_ascii_case("id");
+            self.out.push_raw(" ");
+            self.out.push_raw(attribute.name());
+            if let Some(value) = attribute.value() {
+                self.out.push_raw("=\"");
+                self.out.push_raw(value);
+                self.out.push_raw("\"");
+            }
+        }
+        if !has_id {
+            self.out.push_raw(" id=\"");
+            self.out.text(id);
+            self.out.push_raw("\"");
+        }
+        self.out.push_raw(">");
+    }
+
+    /// Writes the placeholder of a hidden enclosure's element, whose `id` is `id`, which an Ajax answer can replace.
+    fn write_enclosure_placeholder(&mut self, id: &str) {
+        self.out.push_raw("<template id=\"");
+        self.out.text(id);
+        self.out.push_raw("\" data-bails-placeholder></template>");
+    }
+
+    /// Renders `enclosure`, held by the component at the context's path, `holder`, whose markup is `markup`, alone,
+    /// for an Ajax answer that updates its child (#158): its element, or its placeholder when it is hidden. Gives the
+    /// HTML, the `id` of its element, and the head items the components in it asked for (#60).
+    pub(crate) fn render_enclosure_update<S>(
+        mut self,
+        enclosure: &Enclosure,
+        holder: &dyn Component<S>,
+        markup: &Markup,
+        state: &S,
+    ) -> Result<(String, String, Vec<HeadItem>)> {
+        let mut held = Held::default();
+        held.collect(enclosure.body(), holder, markup, state);
+        let shows = shows(holder, markup, enclosure, state);
+        let id = self
+            .render_enclosure(enclosure, &held, state, Some(shows))?
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!("the enclosure at {} writes no element", enclosure.location()),
+                )
+            })?;
+        let head = std::mem::take(&mut self.head).into_items();
+        Ok((self.finish(), id, head))
     }
 
     /// Renders the element of `markup` with its body, the nested ids filled from `children`: what a component that
@@ -1439,6 +1680,10 @@ struct OpenTag {
     end: usize,
     enctype: bool,
 }
+
+/// What follows the markup id of an enclosure's child in the `id` of the enclosure's element (#158): no path holds a
+/// `~`, so it is no component's.
+pub(crate) const ENCLOSURE_ID_SUFFIX: &str = "~enclosure";
 
 /// The address of `markup`, to tell whether two components render into the same markup.
 fn address(markup: &Markup) -> usize {

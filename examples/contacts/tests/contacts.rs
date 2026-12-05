@@ -178,3 +178,48 @@ async fn without_javascript_the_pages_show_the_dialog_and_the_notification() {
         [json!({"type": "success", "body": "Grace Hopper was added."})]
     );
 }
+
+#[tokio::test]
+async fn a_contact_s_email_shows_under_the_list_with_its_caption_which_comes_and_goes_with_it() {
+    let mut tester = contacts().await;
+    tester
+        .assert_invisible("page:chosen")
+        .assert_invisible("page:hide")
+        .assert_not_contains("The email of");
+
+    tester.click("page:people:rows:0:show").await;
+    let answer = tester.ajax_answer().unwrap();
+    assert_eq!(answer.updates.len(), 1);
+    assert_eq!(
+        answer.updates[0].id, "bails-page:chosen~enclosure",
+        "the enclosure, in the place of the email's link"
+    );
+    tester
+        .assert_text("page:whose", "Ada Lovelace")
+        .assert_text("page:chosen", "ada@example.com")
+        .assert_attribute("page:chosen", "href", "mailto:ada@example.com")
+        .assert_contains("The email of");
+
+    tester.click("page:hide").await;
+    assert_eq!(
+        tester.ajax_answer().unwrap().updates[0].id,
+        "bails-page:chosen~enclosure"
+    );
+    tester
+        .assert_invisible("page:chosen")
+        .assert_invisible("page:whose")
+        .assert_not_contains("The email of");
+}
+
+#[tokio::test]
+async fn removing_the_chosen_contact_hides_its_email() {
+    let mut tester = contacts().await;
+    tester.click("page:people:rows:0:show").await;
+    tester.assert_visible("page:chosen");
+
+    tester.click("page:people:rows:0:remove").await;
+
+    tester
+        .assert_invisible("page:chosen")
+        .assert_not_contains("The email of");
+}

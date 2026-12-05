@@ -172,17 +172,11 @@ fn merge(path: &LitStr, chain: &mut [Read]) -> syn::Result<(Vec<Piece>, bool)> {
     let mut body = std::mem::take(&mut outermost.template.root.body);
     let mut layouts_have_ids = false;
     for read in extending.iter_mut().rev() {
-        layouts_have_ids = body.iter().any(|piece| matches!(piece, Piece::Slot(_)));
+        let layout_ids = template::slots(&body);
+        layouts_have_ids = !layout_ids.is_empty();
         let own = std::mem::take(&mut read.template.root.body);
-        for piece in &own {
-            let Piece::Slot(slot) = piece else {
-                continue;
-            };
-            let clash = body.iter().find_map(|piece| match piece {
-                Piece::Slot(other) if other.id == slot.id => Some(other),
-                _ => None,
-            });
-            if let Some(other) = clash {
+        for slot in template::slots(&own) {
+            if let Some(other) = layout_ids.iter().find(|other| other.id == slot.id) {
                 return Err(syn::Error::new(
                     path.span(),
                     format!(
@@ -308,6 +302,7 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         next: 0,
         template: format_ident!("TEMPLATE"),
         fragment: false,
+        enclosure: None,
     };
     let root_markup = statics.markup(&root);
     let head_items = statics.head(&head);
@@ -425,17 +420,25 @@ struct Statics {
     template: Ident,
     /// Whether the markup written is a fragment's, whose root is located at its `<bails:fragment>`.
     fragment: bool,
+    /// The `static` of the enclosure whose body is being written, which its ids sit in (#158).
+    enclosure: Option<Ident>,
 }
 
 impl Statics {
-    /// The nodes of `body`.
-    fn nodes(&mut self, body: &[Piece]) -> Vec<TokenStream> {
+    /// The nodes of `body`; adds the names of the `static`s of its ids, those inside its enclosures too, to `ids`.
+    fn nodes(&mut self, body: &[Piece], ids: &mut Vec<Ident>) -> Vec<TokenStream> {
         body.iter()
             .filter_map(|piece| match piece {
                 Piece::Text(text) => Some(quote!(::bails::markup::Node::Text(#text))),
                 Piece::Slot(child) => {
                     let child = self.markup(child);
-                    Some(quote!(::bails::markup::Node::Child(&#child)))
+                    let node = quote!(::bails::markup::Node::Child(&#child));
+                    ids.push(child);
+                    Some(node)
+                }
+                Piece::Enclosure(enclosure) => {
+                    let enclosure = self.enclosure(enclosure, ids);
+                    Some(quote!(::bails::markup::Node::Enclosure(&#enclosure)))
                 }
                 Piece::Message {
                     key,
@@ -455,7 +458,11 @@ impl Statics {
 
     /// Writes the markup of `slot` and of what it holds; gives the name of its `static`.
     fn markup(&mut self, slot: &Slot) -> Ident {
-        let nodes = self.nodes(&slot.body);
+        // The enclosure the slot sits in: its own ids are a level below, in none.
+        let enclosure = self.enclosure.take();
+        let mut ids = Vec::new();
+        let nodes = self.nodes(&slot.body, &mut ids);
+        self.enclosure = enclosure;
         let n = self.next;
         self.next += 1;
         let body = format_ident!("BODY_{n}");
@@ -463,7 +470,17 @@ impl Statics {
         let count = nodes.len();
         self.items
             .push(quote!(pub(super) static #body: [::bails::markup::Node; #count] = [#(#nodes),*];));
-        let template = &self.template;
+        let template = self.template.clone();
+        // A markup whose body holds enclosures lists its ids, which they hold too, so finding one stays a lookup.
+        let children = slot
+            .body
+            .iter()
+            .any(|piece| matches!(piece, Piece::Enclosure(_)))
+            .then(|| quote!(.with_children(&[#(&#ids),*])));
+        let in_enclosure = self
+            .enclosure
+            .as_ref()
+            .map(|enclosure| quote!(.in_enclosure(&#enclosure)));
         match &slot.element {
             None => {
                 let location = if self.fragment {
@@ -473,43 +490,77 @@ impl Statics {
                 };
                 self.items.push(quote! {
                     pub(super) static #markup: ::bails::Markup =
-                        ::bails::Markup::root(&#body, #location).of(&#template);
+                        ::bails::Markup::root(&#body, #location).of(&#template)#children;
                 });
             }
             Some(element) => {
                 let location = format!("{}:{}:{}", slot.label, slot.line, slot.column);
-                let attributes = format_ident!("ATTRIBUTES_{n}");
-                let values: Vec<TokenStream> = element
-                    .attributes
-                    .iter()
-                    .map(|(name, value)| {
-                        let value = match value {
-                            Some(value) => quote!(::core::option::Option::Some(#value)),
-                            None => quote!(::core::option::Option::None),
-                        };
-                        quote!(::bails::markup::Attribute::new(#name, #value))
-                    })
-                    .collect();
-                let count = values.len();
-                let kind = match element.kind {
-                    Kind::Normal => quote!(Normal),
-                    Kind::Void => quote!(Void),
-                    Kind::SelfClosing => quote!(SelfClosing),
-                    Kind::Container => quote!(Container),
-                };
-                let (id, name) = (&slot.id, &element.name);
+                let element = self.element(element, n);
+                let id = &slot.id;
                 self.items.push(quote! {
-                    pub(super) static #attributes: [::bails::markup::Attribute; #count] = [#(#values),*];
                     pub(super) static #markup: ::bails::Markup = ::bails::Markup::new(
                         #id,
-                        ::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind),
+                        #element,
                         &#body,
                         #location,
-                    ).of(&#template);
+                    ).of(&#template)#children #in_enclosure;
                 });
             }
         }
         markup
+    }
+
+    /// Writes the enclosure `enclosure` and what it holds (#158), adding the names of the `static`s of its ids to `ids`;
+    /// gives the name of its `static`.
+    fn enclosure(&mut self, enclosure: &template::Enclosure, ids: &mut Vec<Ident>) -> Ident {
+        let n = self.next;
+        self.next += 1;
+        let name = format_ident!("ENCLOSURE_{n}");
+        let outer = self.enclosure.replace(name.clone());
+        let nodes = self.nodes(&enclosure.body, ids);
+        self.enclosure = outer;
+        let body = format_ident!("BODY_{n}");
+        let count = nodes.len();
+        let location = format!("{}:{}:{}", enclosure.label, enclosure.line, enclosure.column);
+        let child = &enclosure.child;
+        let element = enclosure.element.as_ref().map(|element| {
+            let element = self.element(element, n);
+            quote!(.with_element(#element))
+        });
+        let within = self.enclosure.as_ref().map(|outer| quote!(.within(&#outer)));
+        self.items.push(quote! {
+            pub(super) static #body: [::bails::markup::Node; #count] = [#(#nodes),*];
+            pub(super) static #name: ::bails::markup::Enclosure =
+                ::bails::markup::Enclosure::new(&[#(#child),*], &#body, #location)#element #within;
+        });
+        name
+    }
+
+    /// The `Element` of `element`, writing the `static` of its attributes, numbered `n`.
+    fn element(&mut self, element: &template::SlotElement, n: usize) -> TokenStream {
+        let attributes = format_ident!("ATTRIBUTES_{n}");
+        let values: Vec<TokenStream> = element
+            .attributes
+            .iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    Some(value) => quote!(::core::option::Option::Some(#value)),
+                    None => quote!(::core::option::Option::None),
+                };
+                quote!(::bails::markup::Attribute::new(#name, #value))
+            })
+            .collect();
+        let count = values.len();
+        let kind = match element.kind {
+            Kind::Normal => quote!(Normal),
+            Kind::Void => quote!(Void),
+            Kind::SelfClosing => quote!(SelfClosing),
+            Kind::Container => quote!(Container),
+        };
+        let name = &element.name;
+        self.items
+            .push(quote!(pub(super) static #attributes: [::bails::markup::Attribute; #count] = [#(#values),*];));
+        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind))
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.
@@ -524,7 +575,8 @@ impl Statics {
                     line,
                     column,
                 } => {
-                    let nodes = self.nodes(body);
+                    // A head holds no ids.
+                    let nodes = self.nodes(body, &mut Vec::new());
                     let n = self.next;
                     self.next += 1;
                     let name = format_ident!("HEAD_{n}");

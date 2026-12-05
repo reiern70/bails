@@ -162,3 +162,30 @@ async fn a_dialog_open_shows_again_when_the_page_loads_and_a_contact_removed_is_
     notified(&tab, "Nobody was added.").await;
     browser.close().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_contact_s_email_and_its_caption_come_and_go_together_by_ajax() {
+    let server = Server::start(Router::new().bails(contacts::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+    let tab = contacts(&browser, &server).await;
+    tab.run("window.marker = 'kept'").await;
+    // An id with `:` and `~`, which the client finds as it is (#158).
+    const ENCLOSURE: &str = "document.getElementById('bails-page:chosen~enclosure')";
+    assert_eq!(tab.eval::<String>(&format!("{ENCLOSURE}.localName")).await, "template");
+
+    tab.click(&by_id("bails-page:people:rows:0:show")).await;
+    tab.wait_for(&format!("{ENCLOSURE}.localName === 'p'")).await;
+    let shown = tab.text(&by_id("bails-page:chosen~enclosure")).await;
+    assert!(shown.starts_with("The email of Ada Lovelace:"), "{shown}");
+    assert!(shown.contains("ada@example.com"), "{shown}");
+
+    tab.click(&by_id("bails-page:hide")).await;
+    tab.wait_for(&format!("{ENCLOSURE}.localName === 'template'")).await;
+    assert_eq!(
+        tab.eval::<String>("window.marker").await,
+        "kept",
+        "the page was not loaded again"
+    );
+    browser.close().await;
+}
