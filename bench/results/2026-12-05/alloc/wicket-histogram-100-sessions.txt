@@ -1,0 +1,30 @@
+1943047:
+ num     #instances         #bytes  class name (module)
+-------------------------------------------------------
+   1:        642000       30816000  org.apache.wicket.markup.html.basic.Label
+   2:        214000       15408000  bench.BigPage$3$1
+   3:        642000       15408000  org.apache.wicket.model.IModel$2
+   4:        218737       14106088  [Ljava.lang.Object; (java.base@21.0.13.1)
+   5:        214000       13696000  org.apache.wicket.markup.html.list.ListItem
+   6:        214107        8564280  org.apache.commons.collections4.map.AbstractLinkedMap$LinkEntry
+   7:        214488        5147712  java.util.ArrayList (java.base@21.0.13.1)
+   8:        214107        5138568  org.apache.wicket.ajax.markup.html.AjaxLink$1
+   9:        214000        5136000  org.apache.wicket.markup.html.list.ListItemModel
+  10:        214000        3424000  bench.BigPage$3$$Lambda/0x00007414e01c7450
+  11:         39854        2412960  [B (java.base@21.0.13.1)
+  12:           107        1754800  [Lorg.apache.commons.collections4.map.AbstractHashedMap$HashEntry;
+  13:         38429         922296  java.lang.String (java.base@21.0.13.1)
+  14:          4618         555776  java.lang.Class (java.base@21.0.13.1)
+  15:         16754         536128  java.util.HashMap$Node (java.base@21.0.13.1)
+  16:           813         471760  [C (java.base@21.0.13.1)
+  17:         11184         357888  java.util.concurrent.ConcurrentHashMap$Node (java.base@21.0.13.1)
+  18:          1989         175032  java.lang.reflect.Method (java.base@21.0.13.1)
+  19:           609         165944  [Ljava.util.HashMap$Node; (java.base@21.0.13.1)
+  20:          1614         139504  [I (java.base@21.0.13.1)
+  21:           387         112784  [Ljava.util.concurrent.ConcurrentHashMap$Node; (java.base@21.0.13.1)
+  22:          2102          84080  sun.util.locale.LocaleObjectCache$CacheEntry (java.base@21.0.13.1)
+  23:          1430          68640  java.lang.invoke.MemberName (java.base@21.0.13.1)
+  24:          2603          62472  org.apache.wicket.MetaDataEntry
+  25:            44          62376  [Ljava.nio.ByteBuffer; (java.base@21.0.13.1)
+  26:          1527          61080  java.lang.ref.SoftReference (java.base@21.0.13.1)
+  27:          3766          60256  java.lang.Object (java.base@21.0.13.1)

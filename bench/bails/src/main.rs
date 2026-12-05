@@ -1,0 +1,261 @@
+//! The big page of the benchmarks (#38), in Bails: 2,000 customers in a table, each row with its name, its city, the
+//! times it was clicked on this page and a link that adds one to them by Ajax, which updates that row's count alone. The
+//! rows are the row itself and four components, so the page renders 10,000 components; `ROWS` changes the number of
+//! rows. A link above the table reverses the rows' order by Ajax, which updates the whole table.
+//!
+//! The customers are the page's data, loaded for each request from memory and never stored, as a Wicket page reads
+//! them through a `LoadableDetachableModel`. The page's state, which is stored, holds the clicks alone.
+//!
+//! The application serves the page at `/big`, and the benchmark's own routes beside it, under `/bench/`: the times of
+//! the requests and the counts of the state store (`stats`, and `reset` to start them again), and the profiler
+//! (`profile/start`, `profile/stop?out=<file>`, with the feature `profile`). With the feature `alloc`, `stats` also
+//! counts the bytes the process allocated, and how many allocations.
+//!
+//! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default), `sealed`
+//! (signed), `sealed-encrypted`, or `file`, which writes each version of the state into a file of its own under
+//! `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages.
+
+#[cfg(feature = "alloc")]
+mod alloc;
+mod store;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::routing::{get, post};
+use bails::{
+    App, Component, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode, PageContext, Result,
+    SealedStore, SealingKey, template,
+};
+use bails_axum::RouterExt;
+use serde::{Deserialize, Serialize};
+
+use store::{Counting, FileStore, Stats};
+
+#[template("page.html")]
+struct PageView;
+
+/// A customer, as the table shows it.
+pub struct Customer {
+    /// Its id, from 1 on.
+    pub id: u32,
+    /// Its name.
+    pub name: String,
+    /// Its city.
+    pub city: &'static str,
+}
+
+/// The customers, in memory: the same rows as the Wicket application's.
+#[derive(Clone)]
+struct Customers(Arc<Vec<Customer>>);
+
+const CITIES: [&str; 10] = [
+    "Panama",
+    "Colon",
+    "David",
+    "Santiago",
+    "Chitre",
+    "Las Tablas",
+    "Penonome",
+    "Aguadulce",
+    "Boquete",
+    "Bocas",
+];
+
+/// `rows` customers, the same ones each time.
+fn customers(rows: u32) -> Vec<Customer> {
+    (1..=rows)
+        .map(|id| Customer {
+            id,
+            name: format!("Customer {id:05}"),
+            city: CITIES[(id as usize * 7) % CITIES.len()],
+        })
+        .collect()
+}
+
+/// What the page keeps between requests: the order of the rows, and how many times each customer was clicked, by its
+/// id; only those clicked.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Clicks {
+    /// Whether the rows go from the last customer to the first.
+    pub descending: bool,
+    /// The clicks, by the customer's id.
+    pub by_customer: BTreeMap<u32, u32>,
+}
+
+type View = Loaded<Clicks, Arc<Vec<Customer>>>;
+
+/// The page, at `/big`.
+struct BigPage;
+
+impl DataPage for BigPage {
+    type Params = ();
+    type State = Clicks;
+    type Data = Arc<Vec<Customer>>;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Clicks> {
+        Ok(Clicks::default())
+    }
+
+    async fn load(_clicks: &Clicks, cx: &PageContext<'_>) -> Result<Arc<Vec<Customer>>> {
+        let customers = cx.extension::<Customers>().expect("the application adds the customers");
+        Ok(Arc::clone(&customers.0))
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(PageView {
+            reverse: Link::new(|page: &mut View, cx| {
+                page.descending = !page.descending;
+                cx.add("table");
+            }),
+            table: Container::new(page_view::Table {
+                rows: ListView::new(
+                    |page: &View| {
+                        let rows = 0..page.data().len();
+                        if page.descending {
+                            rows.rev().collect()
+                        } else {
+                            rows.collect::<Vec<_>>()
+                        }
+                    },
+                    |index: usize| page_view::table::Rows {
+                        name: Label::new(move |page: &View| page.data()[index].name.clone()),
+                        city: Label::new(move |page: &View| page.data()[index].city),
+                        clicks: Label::new(move |page: &View| {
+                            let id = page.data()[index].id;
+                            page.by_customer.get(&id).copied().unwrap_or(0)
+                        }),
+                        click: Link::new(move |page: &mut View, cx| {
+                            let id = page.data()[index].id;
+                            *page.by_customer.entry(id).or_default() += 1;
+                            cx.add(format!("table:rows:{index}:clicks"));
+                        }),
+                    },
+                ),
+            }),
+        })
+    }
+}
+
+fn env(name: &str, default: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| default.to_owned())
+}
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let rows: u32 = env("ROWS", "2000").parse().expect("ROWS is a number");
+    let stats = Arc::new(Stats::default());
+    // A fixed key, so the sealed tokens have the same size from run to run; a real application keeps its key secret.
+    let key = || vec![SealingKey::new(1, [7; 32])];
+    let store_name = env("BENCH_STORE", "memory");
+    let builder = App::builder()
+        .mount::<BigPage>("/big")
+        .mode(Mode::Production)
+        .extension(Customers(Arc::new(customers(rows))))
+        // The sealed token of a page that was clicked often grows past the default; the memory store has room anyway.
+        .state_limit(1024 * 1024)
+        .state_ttl(Duration::from_secs(30 * 60));
+    let builder = match store_name.as_str() {
+        "memory" => builder.store(Counting::new(MemoryStore::new(), Arc::clone(&stats))),
+        "sealed" => builder.store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
+        "sealed-encrypted" => builder.store(Counting::new(SealedStore::encrypted(key()), Arc::clone(&stats))),
+        "file" => {
+            let dir = env("BENCH_FILE_DIR", "target/bench-file-store");
+            builder.store(Counting::new(
+                FileStore::new(dir.into(), Arc::clone(&stats))?,
+                Arc::clone(&stats),
+            ))
+        }
+        other => panic!("no such store: {other}"),
+    };
+    let app = builder.build();
+
+    let bench = Router::new()
+        .route("/bench/stats", get(store::stats))
+        .route("/bench/reset", post(store::reset))
+        .with_state(Arc::clone(&stats));
+    let router = profile::routes(bench)
+        .bails(app)
+        .layer(axum::middleware::from_fn_with_state(Arc::clone(&stats), store::timing));
+
+    let address = env("BENCH_ADDR", "127.0.0.1:8081");
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    println!(
+        "Bails on http://{}/big, {rows} rows, store {store_name}",
+        listener.local_addr()?
+    );
+    axum::serve(listener, router).await
+}
+
+#[cfg(feature = "profile")]
+mod profile {
+    //! The profiler: samples the process' stacks 999 times a second of CPU time between `start` and `stop`, and writes
+    //! them as folded stacks, which `inferno-flamegraph` draws.
+
+    use std::fmt::Write as _;
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::extract::Query;
+    use axum::routing::post;
+    use pprof::{ProfilerGuard, ProfilerGuardBuilder};
+    use serde::Deserialize;
+
+    static PROFILER: Mutex<Option<ProfilerGuard<'static>>> = Mutex::new(None);
+
+    #[derive(Deserialize)]
+    struct Out {
+        out: String,
+    }
+
+    pub fn routes<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+        router
+            .route(
+                "/bench/profile/start",
+                post(|| async {
+                    let guard = ProfilerGuardBuilder::default()
+                        .frequency(999)
+                        .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+                        .build()
+                        .expect("the profiler starts");
+                    *PROFILER.lock().unwrap() = Some(guard);
+                    "started\n"
+                }),
+            )
+            .route(
+                "/bench/profile/stop",
+                post(|Query(out): Query<Out>| async move {
+                    let Some(guard) = PROFILER.lock().unwrap().take() else {
+                        return "not started\n".to_owned();
+                    };
+                    let report = guard.report().build().expect("the profile reports");
+                    let mut folded = String::new();
+                    let mut samples = 0;
+                    for (frames, count) in &report.data {
+                        folded.push_str("bails");
+                        for frame in frames.frames.iter().rev() {
+                            for symbol in frame.iter().rev() {
+                                let _ = write!(folded, ";{symbol}");
+                            }
+                        }
+                        let _ = writeln!(folded, " {count}");
+                        samples += count;
+                    }
+                    let out = Arc::new(out.out);
+                    std::fs::write(out.as_str(), folded).expect("the profile is written");
+                    format!("{samples} samples in {out}\n")
+                }),
+            )
+    }
+}
+
+#[cfg(not(feature = "profile"))]
+mod profile {
+    use axum::Router;
+
+    pub fn routes<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+        router
+    }
+}
