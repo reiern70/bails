@@ -74,9 +74,14 @@ beforeEach(() => {
 	history.replaceState(null, '', '/counter');
 });
 
-afterEach(() => {
-	stop();
+afterEach(async () => {
 	vi.useRealTimers();
+	// Answers what the test left on its way, so that no timer of this client, such as the veil's, fires in a later test.
+	for (let next = 0; next < server.requests.length; next++) {
+		server.requests[next].answer(json({ v: 1 }));
+		await settle();
+	}
+	stop();
 	vi.restoreAllMocks();
 	document.body.innerHTML = '';
 	document.documentElement.className = '';
