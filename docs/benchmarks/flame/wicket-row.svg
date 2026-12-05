@@ -1,0 +1,3535 @@
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg version="1.1" width="1400" height="2046" onload="init(evt)" viewBox="0 0 1400 2046" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<!-- Flame graph stack visualization. See https://github.com/brendangregg/FlameGraph for latest version, and http://www.brendangregg.com/flamegraphs.html for examples. -->
+<!-- NOTES:  -->
+<defs>
+	<linearGradient id="background" y1="0" y2="1" x1="0" x2="0" >
+		<stop stop-color="#eeeeee" offset="5%" />
+		<stop stop-color="#eeeeb0" offset="95%" />
+	</linearGradient>
+</defs>
+<style type="text/css">
+	text { font-family:Verdana; font-size:12px; fill:rgb(0,0,0); }
+	#search, #ignorecase { opacity:0.1; cursor:pointer; }
+	#search:hover, #search.show, #ignorecase:hover, #ignorecase.show { opacity:1; }
+	#subtitle { text-anchor:middle; font-color:rgb(160,160,160); }
+	#title { text-anchor:middle; font-size:17px}
+	#unzoom { cursor:pointer; }
+	#frames > *:hover { stroke:black; stroke-width:0.5; cursor:pointer; }
+	.hide { display:none; }
+	.parent { opacity:0.5; }
+</style>
+<script type="text/ecmascript">
+<![CDATA[
+	"use strict";
+	var details, searchbtn, unzoombtn, matchedtxt, svg, searching, currentSearchTerm, ignorecase, ignorecaseBtn;
+	function init(evt) {
+		details = document.getElementById("details").firstChild;
+		searchbtn = document.getElementById("search");
+		ignorecaseBtn = document.getElementById("ignorecase");
+		unzoombtn = document.getElementById("unzoom");
+		matchedtxt = document.getElementById("matched");
+		svg = document.getElementsByTagName("svg")[0];
+		searching = 0;
+		currentSearchTerm = null;
+
+		// use GET parameters to restore a flamegraphs state.
+		var params = get_params();
+		if (params.x && params.y)
+			zoom(find_group(document.querySelector('[x="' + params.x + '"][y="' + params.y + '"]')));
+                if (params.s) search(params.s);
+	}
+
+	// event listeners
+	window.addEventListener("click", function(e) {
+		var target = find_group(e.target);
+		if (target) {
+			if (target.nodeName == "a") {
+				if (e.ctrlKey === false) return;
+				e.preventDefault();
+			}
+			if (target.classList.contains("parent")) unzoom(true);
+			zoom(target);
+			if (!document.querySelector('.parent')) {
+				// we have basically done a clearzoom so clear the url
+				var params = get_params();
+				if (params.x) delete params.x;
+				if (params.y) delete params.y;
+				history.replaceState(null, null, parse_params(params));
+				unzoombtn.classList.add("hide");
+				return;
+			}
+
+			// set parameters for zoom state
+			var el = target.querySelector("rect");
+			if (el && el.attributes && el.attributes.y && el.attributes._orig_x) {
+				var params = get_params()
+				params.x = el.attributes._orig_x.value;
+				params.y = el.attributes.y.value;
+				history.replaceState(null, null, parse_params(params));
+			}
+		}
+		else if (e.target.id == "unzoom") clearzoom();
+		else if (e.target.id == "search") search_prompt();
+		else if (e.target.id == "ignorecase") toggle_ignorecase();
+	}, false)
+
+	// mouse-over for info
+	// show
+	window.addEventListener("mouseover", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = "Function: " + g_to_text(target);
+	}, false)
+
+	// clear
+	window.addEventListener("mouseout", function(e) {
+		var target = find_group(e.target);
+		if (target) details.nodeValue = ' ';
+	}, false)
+
+	// ctrl-F for search
+	// ctrl-I to toggle case-sensitive search
+	window.addEventListener("keydown",function (e) {
+		if (e.keyCode === 114 || (e.ctrlKey && e.keyCode === 70)) {
+			e.preventDefault();
+			search_prompt();
+		}
+		else if (e.ctrlKey && e.keyCode === 73) {
+			e.preventDefault();
+			toggle_ignorecase();
+		}
+	}, false)
+
+	// functions
+	function get_params() {
+		var params = {};
+		var paramsarr = window.location.search.substr(1).split('&');
+		for (var i = 0; i < paramsarr.length; ++i) {
+			var tmp = paramsarr[i].split("=");
+			if (!tmp[0] || !tmp[1]) continue;
+			params[tmp[0]]  = decodeURIComponent(tmp[1]);
+		}
+		return params;
+	}
+	function parse_params(params) {
+		var uri = "?";
+		for (var key in params) {
+			uri += key + '=' + encodeURIComponent(params[key]) + '&';
+		}
+		if (uri.slice(-1) == "&")
+			uri = uri.substring(0, uri.length - 1);
+		if (uri == '?')
+			uri = window.location.href.split('?')[0];
+		return uri;
+	}
+	function find_child(node, selector) {
+		var children = node.querySelectorAll(selector);
+		if (children.length) return children[0];
+	}
+	function find_group(node) {
+		var parent = node.parentElement;
+		if (!parent) return;
+		if (parent.id == "frames") return node;
+		return find_group(parent);
+	}
+	function orig_save(e, attr, val) {
+		if (e.attributes["_orig_" + attr] != undefined) return;
+		if (e.attributes[attr] == undefined) return;
+		if (val == undefined) val = e.attributes[attr].value;
+		e.setAttribute("_orig_" + attr, val);
+	}
+	function orig_load(e, attr) {
+		if (e.attributes["_orig_"+attr] == undefined) return;
+		e.attributes[attr].value = e.attributes["_orig_" + attr].value;
+		e.removeAttribute("_orig_"+attr);
+	}
+	function g_to_text(e) {
+		var text = find_child(e, "title").firstChild.nodeValue;
+		return (text)
+	}
+	function g_to_func(e) {
+		var func = g_to_text(e);
+		// if there's any manipulation we want to do to the function
+		// name before it's searched, do it here before returning.
+		return (func);
+	}
+	function update_text(e) {
+		var r = find_child(e, "rect");
+		var t = find_child(e, "text");
+		var w = parseFloat(r.attributes.width.value) -3;
+		var txt = find_child(e, "title").textContent.replace(/\([^(]*\)$/,"");
+		t.attributes.x.value = parseFloat(r.attributes.x.value) + 3;
+
+		// Smaller than this size won't fit anything
+		if (w < 2 * 12 * 0.59) {
+			t.textContent = "";
+			return;
+		}
+
+		t.textContent = txt;
+		var sl = t.getSubStringLength(0, txt.length);
+		// check if only whitespace or if we can fit the entire string into width w
+		if (/^ *$/.test(txt) || sl < w)
+			return;
+
+		// this isn't perfect, but gives a good starting point
+		// and avoids calling getSubStringLength too often
+		var start = Math.floor((w/sl) * txt.length);
+		for (var x = start; x > 0; x = x-2) {
+			if (t.getSubStringLength(0, x + 2) <= w) {
+				t.textContent = txt.substring(0, x) + "..";
+				return;
+			}
+		}
+		t.textContent = "";
+	}
+
+	// zoom
+	function zoom_reset(e) {
+		if (e.attributes != undefined) {
+			orig_load(e, "x");
+			orig_load(e, "width");
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_reset(c[i]);
+		}
+	}
+	function zoom_child(e, x, ratio) {
+		if (e.attributes != undefined) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = (parseFloat(e.attributes.x.value) - x - 10) * ratio + 10;
+				if (e.tagName == "text")
+					e.attributes.x.value = find_child(e.parentNode, "rect[x]").attributes.x.value + 3;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseFloat(e.attributes.width.value) * ratio;
+			}
+		}
+
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_child(c[i], x - 10, ratio);
+		}
+	}
+	function zoom_parent(e) {
+		if (e.attributes) {
+			if (e.attributes.x != undefined) {
+				orig_save(e, "x");
+				e.attributes.x.value = 10;
+			}
+			if (e.attributes.width != undefined) {
+				orig_save(e, "width");
+				e.attributes.width.value = parseInt(svg.width.baseVal.value) - (10 * 2);
+			}
+		}
+		if (e.childNodes == undefined) return;
+		for (var i = 0, c = e.childNodes; i < c.length; i++) {
+			zoom_parent(c[i]);
+		}
+	}
+	function zoom(node) {
+		var attr = find_child(node, "rect").attributes;
+		var width = parseFloat(attr.width.value);
+		var xmin = parseFloat(attr.x.value);
+		var xmax = parseFloat(xmin + width);
+		var ymin = parseFloat(attr.y.value);
+		var ratio = (svg.width.baseVal.value - 2 * 10) / width;
+
+		// XXX: Workaround for JavaScript float issues (fix me)
+		var fudge = 0.0001;
+
+		unzoombtn.classList.remove("hide");
+
+		var el = document.getElementById("frames").children;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var a = find_child(e, "rect").attributes;
+			var ex = parseFloat(a.x.value);
+			var ew = parseFloat(a.width.value);
+			var upstack;
+			// Is it an ancestor
+			if (0 == 0) {
+				upstack = parseFloat(a.y.value) > ymin;
+			} else {
+				upstack = parseFloat(a.y.value) < ymin;
+			}
+			if (upstack) {
+				// Direct ancestor
+				if (ex <= xmin && (ex+ew+fudge) >= xmax) {
+					e.classList.add("parent");
+					zoom_parent(e);
+					update_text(e);
+				}
+				// not in current path
+				else
+					e.classList.add("hide");
+			}
+			// Children maybe
+			else {
+				// no common path
+				if (ex < xmin || ex + fudge >= xmax) {
+					e.classList.add("hide");
+				}
+				else {
+					zoom_child(e, xmin, ratio);
+					update_text(e);
+				}
+			}
+		}
+		search();
+	}
+	function unzoom(dont_update_text) {
+		unzoombtn.classList.add("hide");
+		var el = document.getElementById("frames").children;
+		for(var i = 0; i < el.length; i++) {
+			el[i].classList.remove("parent");
+			el[i].classList.remove("hide");
+			zoom_reset(el[i]);
+			if(!dont_update_text) update_text(el[i]);
+		}
+		search();
+	}
+	function clearzoom() {
+		unzoom();
+
+		// remove zoom state
+		var params = get_params();
+		if (params.x) delete params.x;
+		if (params.y) delete params.y;
+		history.replaceState(null, null, parse_params(params));
+	}
+
+	// search
+	function toggle_ignorecase() {
+		ignorecase = !ignorecase;
+		if (ignorecase) {
+			ignorecaseBtn.classList.add("show");
+		} else {
+			ignorecaseBtn.classList.remove("show");
+		}
+		reset_search();
+		search();
+	}
+	function reset_search() {
+		var el = document.querySelectorAll("#frames rect");
+		for (var i = 0; i < el.length; i++) {
+			orig_load(el[i], "fill")
+		}
+		var params = get_params();
+		delete params.s;
+		history.replaceState(null, null, parse_params(params));
+	}
+	function search_prompt() {
+		if (!searching) {
+			var term = prompt("Enter a search term (regexp " +
+			    "allowed, eg: ^ext4_)"
+			    + (ignorecase ? ", ignoring case" : "")
+			    + "\nPress Ctrl-i to toggle case sensitivity", "");
+			if (term != null) search(term);
+		} else {
+			reset_search();
+			searching = 0;
+			currentSearchTerm = null;
+			searchbtn.classList.remove("show");
+			searchbtn.firstChild.nodeValue = "Search"
+			matchedtxt.classList.add("hide");
+			matchedtxt.firstChild.nodeValue = ""
+		}
+	}
+	function search(term) {
+		if (term) currentSearchTerm = term;
+		if (currentSearchTerm === null) return;
+
+		var re = new RegExp(currentSearchTerm, ignorecase ? 'i' : '');
+		var el = document.getElementById("frames").children;
+		var matches = new Object();
+		var maxwidth = 0;
+		for (var i = 0; i < el.length; i++) {
+			var e = el[i];
+			var func = g_to_func(e);
+			var rect = find_child(e, "rect");
+			if (func == null || rect == null)
+				continue;
+
+			// Save max width. Only works as we have a root frame
+			var w = parseFloat(rect.attributes.width.value);
+			if (w > maxwidth)
+				maxwidth = w;
+
+			if (func.match(re)) {
+				// highlight
+				var x = parseFloat(rect.attributes.x.value);
+				orig_save(rect, "fill");
+				rect.attributes.fill.value = "rgb(230,0,230)";
+
+				// remember matches
+				if (matches[x] == undefined) {
+					matches[x] = w;
+				} else {
+					if (w > matches[x]) {
+						// overwrite with parent
+						matches[x] = w;
+					}
+				}
+				searching = 1;
+			}
+		}
+		if (!searching)
+			return;
+		var params = get_params();
+		params.s = currentSearchTerm;
+		history.replaceState(null, null, parse_params(params));
+
+		searchbtn.classList.add("show");
+		searchbtn.firstChild.nodeValue = "Reset Search";
+
+		// calculate percent matched, excluding vertical overlap
+		var count = 0;
+		var lastx = -1;
+		var lastw = 0;
+		var keys = Array();
+		for (k in matches) {
+			if (matches.hasOwnProperty(k))
+				keys.push(k);
+		}
+		// sort the matched frames by their x location
+		// ascending, then width descending
+		keys.sort(function(a, b){
+			return a - b;
+		});
+		// Step through frames saving only the biggest bottom-up frames
+		// thanks to the sort order. This relies on the tree property
+		// where children are always smaller than their parents.
+		var fudge = 0.0001;	// JavaScript floating point
+		for (var k in keys) {
+			var x = parseFloat(keys[k]);
+			var w = matches[keys[k]];
+			if (x >= lastx + lastw - fudge) {
+				count += w;
+				lastx = x;
+				lastw = w;
+			}
+		}
+		// display matched percent
+		matchedtxt.classList.remove("hide");
+		var pct = 100 * count / maxwidth;
+		if (pct != 100) pct = pct.toFixed(1)
+		matchedtxt.firstChild.nodeValue = "Matched: " + pct + "%";
+	}
+]]>
+</script>
+<rect x="0.0" y="0" width="1400.0" height="2046.0" fill="url(#background)"  />
+<text id="title" x="700.00" y="24" >Wicket: Ajax click on a row</text>
+<text id="subtitle" x="700.00" y="48" >CPU samples, 4 users, the 10,000-component page</text>
+<text id="details" x="10.00" y="2029" > </text>
+<text id="unzoom" x="10.00" y="24" class="hide">Reset Zoom</text>
+<text id="search" x="1290.00" y="24" >Search</text>
+<text id="ignorecase" x="1374.00" y="24" >ic</text>
+<text id="matched" x="1290.00" y="2029" > </text>
+<g id="frames">
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (14,290 samples, 52.79%)</title><rect x="416.2" y="445" width="728.6" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="419.19" y="455.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (14,074 samples, 52.00%)</title><rect x="425.8" y="365" width="717.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="428.83" y="375.5" >java/io/ObjectOutputStream.writeObject</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.toByteArray (201 samples, 0.74%)</title><rect x="1196.4" y="1245" width="10.3" height="15.0" fill="rgb(245,187,44)" rx="2" ry="2" />
+<text  x="1199.41" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (88 samples, 0.33%)</title><rect x="1011.5" y="125" width="4.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="1014.54" y="135.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (92 samples, 0.34%)</title><rect x="1342.0" y="1261" width="4.7" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1344.97" y="1271.5" ></text>
+</g>
+<g >
+<title>PredictedCallGenerator::generate (91 samples, 0.34%)</title><rect x="133.0" y="1661" width="4.7" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="136.03" y="1671.5" ></text>
+</g>
+<g >
+<title>Java_java_io_FileOutputStream_writeBytes (42 samples, 0.16%)</title><rect x="1261.0" y="957" width="2.1" height="15.0" fill="rgb(251,215,51)" rx="2" ry="2" />
+<text  x="1263.96" y="967.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter (23,777 samples, 87.84%)</title><rect x="159.4" y="1549" width="1212.3" height="15.0" fill="rgb(233,129,31)" rx="2" ry="2" />
+<text  x="162.44" y="1559.5" >org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (97 samples, 0.36%)</title><rect x="281.0" y="573" width="4.9" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="283.98" y="583.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/ChildFirstHeaderRenderStrategy.renderHeader (75 samples, 0.28%)</title><rect x="1364.4" y="1165" width="3.8" height="15.0" fill="rgb(236,146,35)" rx="2" ry="2" />
+<text  x="1367.35" y="1175.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (16,368 samples, 60.47%)</title><rect x="318.6" y="541" width="834.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="321.61" y="551.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (44 samples, 0.16%)</title><rect x="1022.1" y="93" width="2.3" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="1025.15" y="103.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/QueuedThreadPool.runJob (24,344 samples, 89.94%)</title><rect x="148.7" y="1917" width="1241.1" height="15.0" fill="rgb(220,69,16)" rx="2" ry="2" />
+<text  x="151.68" y="1927.5" >org/eclipse/jetty/util/thread/QueuedThreadPool.runJob</text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.onDetach (21,533 samples, 79.55%)</title><rect x="166.0" y="1469" width="1097.9" height="15.0" fill="rgb(205,3,0)" rx="2" ry="2" />
+<text  x="169.01" y="1479.5" >org/apache/wicket/request/cycle/RequestCycle.onDetach</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (105 samples, 0.39%)</title><rect x="1317.2" y="1261" width="5.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1320.19" y="1271.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (69 samples, 0.25%)</title><rect x="149.1" y="1149" width="3.5" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="152.09" y="1159.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (69 samples, 0.25%)</title><rect x="1069.8" y="141" width="3.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="1072.82" y="151.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.close (46 samples, 0.17%)</title><rect x="1206.7" y="1213" width="2.3" height="15.0" fill="rgb(245,185,44)" rx="2" ry="2" />
+<text  x="1209.66" y="1223.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeArray (87 samples, 0.32%)</title><rect x="1039.0" y="77" width="4.5" height="15.0" fill="rgb(208,16,3)" rx="2" ry="2" />
+<text  x="1042.02" y="87.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (6,623 samples, 24.47%)</title><rect x="755.8" y="269" width="337.6" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="758.75" y="279.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractLinkedMap$ValuesIterator.next (58 samples, 0.21%)</title><rect x="1279.3" y="1229" width="3.0" height="15.0" fill="rgb(216,55,13)" rx="2" ry="2" />
+<text  x="1282.31" y="1239.5" ></text>
+</g>
+<g >
+<title>OptoRuntime::new_array_C (64 samples, 0.24%)</title><rect x="1198.0" y="1213" width="3.3" height="15.0" fill="rgb(233,133,31)" rx="2" ry="2" />
+<text  x="1200.99" y="1223.5" ></text>
+</g>
+<g >
+<title>Matcher::match (144 samples, 0.53%)</title><rect x="12.1" y="1821" width="7.4" height="15.0" fill="rgb(249,203,48)" rx="2" ry="2" />
+<text  x="15.14" y="1831.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.processRequestCycle (89 samples, 0.33%)</title><rect x="148.7" y="1597" width="4.6" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="151.73" y="1607.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (18,528 samples, 68.45%)</title><rect x="240.4" y="765" width="944.6" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="243.40" y="775.5" >java/io/ObjectStreamClass.invokeWriteObject</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detachModels (71 samples, 0.26%)</title><rect x="174.2" y="1245" width="3.6" height="15.0" fill="rgb(209,22,5)" rx="2" ry="2" />
+<text  x="177.22" y="1255.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/RequestPageStore.detach (20,155 samples, 74.46%)</title><rect x="236.3" y="1325" width="1027.6" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="239.27" y="1335.5" >org/apache/wicket/pageStore/RequestPageStore.detach</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (396 samples, 1.46%)</title><rect x="778.8" y="253" width="20.2" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="781.80" y="263.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Application.get (106 samples, 0.39%)</title><rect x="177.8" y="1229" width="5.4" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="180.84" y="1239.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/UnixFileDispatcherImpl.pwrite (710 samples, 2.62%)</title><rect x="1220.7" y="1101" width="36.2" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="1223.73" y="1111.5" >sun..</text>
+</g>
+<g >
+<title>org/apache/wicket/page/PartialPageUpdate.detach (690 samples, 2.55%)</title><rect x="166.8" y="1405" width="35.2" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="169.78" y="1415.5" >or..</text>
+</g>
+<g >
+<title>java/util/ArrayList.writeObject (14,222 samples, 52.54%)</title><rect x="418.3" y="381" width="725.1" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="421.28" y="391.5" >java/util/ArrayList.writeObject</text>
+</g>
+<g >
+<title>java/util/ArrayList$Itr.next (44 samples, 0.16%)</title><rect x="1319.4" y="1229" width="2.2" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="1322.39" y="1239.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (70 samples, 0.26%)</title><rect x="1167.9" y="557" width="3.6" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1170.91" y="567.5" ></text>
+</g>
+<g >
+<title>ObjArrayAllocator::initialize (52 samples, 0.19%)</title><rect x="465.0" y="205" width="2.6" height="15.0" fill="rgb(245,188,44)" rx="2" ry="2" />
+<text  x="467.99" y="215.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/HttpStream$Wrapper.send (86 samples, 0.32%)</title><rect x="161.5" y="1309" width="4.4" height="15.0" fill="rgb(208,13,3)" rx="2" ry="2" />
+<text  x="164.53" y="1319.5" ></text>
+</g>
+<g >
+<title>Parse::Parse (66 samples, 0.24%)</title><rect x="138.0" y="1709" width="3.4" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="141.02" y="1719.5" ></text>
+</g>
+<g >
+<title>Parse::Parse (77 samples, 0.28%)</title><rect x="133.2" y="1629" width="3.9" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="136.18" y="1639.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (310 samples, 1.15%)</title><rect x="759.9" y="237" width="15.8" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="762.88" y="247.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.clear (43 samples, 0.16%)</title><rect x="1206.7" y="1181" width="2.2" height="15.0" fill="rgb(208,17,4)" rx="2" ry="2" />
+<text  x="1209.66" y="1191.5" ></text>
+</g>
+<g >
+<title>java/io/OutputStreamWriter.flushBuffer (48 samples, 0.18%)</title><rect x="1260.9" y="1133" width="2.4" height="15.0" fill="rgb(233,130,31)" rx="2" ry="2" />
+<text  x="1263.86" y="1143.5" ></text>
+</g>
+<g >
+<title>Parse::do_call (64 samples, 0.24%)</title><rect x="138.1" y="1661" width="3.2" height="15.0" fill="rgb(250,210,50)" rx="2" ry="2" />
+<text  x="141.07" y="1671.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ResponseWriter.write (46 samples, 0.17%)</title><rect x="1357.8" y="1293" width="2.3" height="15.0" fill="rgb(222,78,18)" rx="2" ry="2" />
+<text  x="1360.78" y="1303.5" ></text>
+</g>
+<g >
+<title>Parse::do_all_blocks (75 samples, 0.28%)</title><rect x="133.2" y="1613" width="3.8" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="136.18" y="1623.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (18,819 samples, 69.53%)</title><rect x="236.7" y="1213" width="959.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="239.68" y="1223.5" >java/io/ObjectOutputStream.writeObject</text>
+</g>
+<g >
+<title>PredictedCallGenerator::generate (50 samples, 0.18%)</title><rect x="138.7" y="1645" width="2.6" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="141.74" y="1655.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (5,652 samples, 20.88%)</title><rect x="802.7" y="237" width="288.1" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="805.66" y="247.5" >java/io/ObjectOutputStream.defaultWrit..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (17,046 samples, 62.98%)</title><rect x="292.5" y="573" width="869.0" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="295.45" y="583.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.loadFromCache (51 samples, 0.19%)</title><rect x="1149.6" y="461" width="2.6" height="15.0" fill="rgb(246,190,45)" rx="2" ry="2" />
+<text  x="1152.56" y="471.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractLinkedMap$LinkMapIterator.next (155 samples, 0.57%)</title><rect x="1176.8" y="621" width="7.9" height="15.0" fill="rgb(229,112,26)" rx="2" ry="2" />
+<text  x="1179.83" y="631.5" ></text>
+</g>
+<g >
+<title>jbyte_disjoint_arraycopy (78 samples, 0.29%)</title><rect x="458.6" y="285" width="3.9" height="15.0" fill="rgb(208,15,3)" rx="2" ry="2" />
+<text  x="461.56" y="295.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (49 samples, 0.18%)</title><rect x="422.0" y="333" width="2.5" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="425.01" y="343.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (68 samples, 0.25%)</title><rect x="921.2" y="141" width="3.5" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="924.25" y="151.5" ></text>
+</g>
+<g >
+<title>__pwrite64 (709 samples, 2.62%)</title><rect x="1220.8" y="1053" width="36.1" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="1223.78" y="1063.5" >__p..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (43 samples, 0.16%)</title><rect x="150.3" y="397" width="2.2" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="153.31" y="407.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/AbstractPersistentPageStore.addPage (952 samples, 3.52%)</title><rect x="1210.0" y="1229" width="48.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="1213.02" y="1239.5" >org/..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (108 samples, 0.40%)</title><rect x="309.2" y="509" width="5.5" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="312.23" y="519.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (71 samples, 0.26%)</title><rect x="1328.7" y="1261" width="3.6" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="1331.72" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteObject (77 samples, 0.28%)</title><rect x="421.4" y="365" width="3.9" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="424.39" y="375.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue.get (59 samples, 0.22%)</title><rect x="1076.0" y="173" width="3.0" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1078.99" y="183.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (164 samples, 0.61%)</title><rect x="1187.5" y="941" width="8.4" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="1190.49" y="951.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (92 samples, 0.34%)</title><rect x="1171.9" y="589" width="4.7" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1174.89" y="599.5" ></text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_loop_late_post_work (47 samples, 0.17%)</title><rect x="112.2" y="1773" width="2.4" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="115.22" y="1783.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (75 samples, 0.28%)</title><rect x="1364.4" y="1085" width="3.8" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1095.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (658 samples, 2.43%)</title><rect x="202.1" y="1309" width="33.5" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="205.06" y="1319.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (40 samples, 0.15%)</title><rect x="1190.8" y="909" width="2.0" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="1193.75" y="919.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (97 samples, 0.36%)</title><rect x="1068.5" y="173" width="4.9" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="1071.49" y="183.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.tryProduce (24,207 samples, 89.43%)</title><rect x="155.6" y="1869" width="1234.2" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="158.61" y="1879.5" >org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.tryProduce</text>
+</g>
+<g >
+<title>org/slf4j/helpers/AbstractLogger.warn (71 samples, 0.26%)</title><rect x="1259.9" y="1261" width="3.6" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="1262.89" y="1271.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (73 samples, 0.27%)</title><rect x="1364.5" y="1053" width="3.7" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.46" y="1063.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.writeBytes (44 samples, 0.16%)</title><rect x="1164.6" y="557" width="2.2" height="15.0" fill="rgb(211,29,7)" rx="2" ry="2" />
+<text  x="1167.60" y="567.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$HttpStreamOverHTTP1.send (86 samples, 0.32%)</title><rect x="161.5" y="1277" width="4.4" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="164.53" y="1287.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (1,250 samples, 4.62%)</title><rect x="689.0" y="269" width="63.7" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="692.01" y="279.5" >java/io..</text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/AjaxEnclosureListener.onBeforeRespond (468 samples, 1.73%)</title><rect x="1327.3" y="1373" width="23.9" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="1330.34" y="1383.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection$1.notify (75 samples, 0.28%)</title><rect x="149.1" y="1501" width="3.8" height="15.0" fill="rgb(207,11,2)" rx="2" ry="2" />
+<text  x="152.09" y="1511.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (18,529 samples, 68.46%)</title><rect x="240.3" y="781" width="944.7" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="243.35" y="791.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/handler/ContextResponse.write (106 samples, 0.39%)</title><rect x="1372.7" y="1581" width="5.4" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="1375.72" y="1591.5" ></text>
+</g>
+<g >
+<title>Parse::do_all_blocks (49 samples, 0.18%)</title><rect x="133.7" y="1517" width="2.5" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="136.74" y="1527.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/FillInterest.fillable (24,140 samples, 89.19%)</title><rect x="155.8" y="1789" width="1230.7" height="15.0" fill="rgb(250,208,49)" rx="2" ry="2" />
+<text  x="158.76" y="1799.5" >org/eclipse/jetty/io/FillInterest.fillable</text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.consumeTask (24,141 samples, 89.19%)</title><rect x="155.7" y="1853" width="1230.8" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="158.71" y="1863.5" >org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.consumeTask</text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentEventSender$ComponentEventVisitor.component (111 samples, 0.41%)</title><rect x="1285.2" y="1245" width="5.6" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="1288.18" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ResponseWriter.write (46 samples, 0.17%)</title><rect x="1357.8" y="1277" width="2.3" height="15.0" fill="rgb(222,78,18)" rx="2" ry="2" />
+<text  x="1360.78" y="1287.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.requireInitialized (58 samples, 0.21%)</title><rect x="1129.6" y="285" width="3.0" height="15.0" fill="rgb(227,101,24)" rx="2" ry="2" />
+<text  x="1132.62" y="295.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (323 samples, 1.19%)</title><rect x="1334.7" y="1277" width="16.5" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1337.73" y="1287.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/HttpStream$Wrapper.send (86 samples, 0.32%)</title><rect x="161.5" y="1293" width="4.4" height="15.0" fill="rgb(208,13,3)" rx="2" ry="2" />
+<text  x="164.53" y="1303.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (61 samples, 0.23%)</title><rect x="405.8" y="445" width="3.2" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="408.84" y="455.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (829 samples, 3.06%)</title><rect x="483.9" y="333" width="42.2" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="486.85" y="343.5" >jav..</text>
+</g>
+<g >
+<title>java/io/FileOutputStream.write (42 samples, 0.16%)</title><rect x="1261.0" y="989" width="2.1" height="15.0" fill="rgb(248,200,47)" rx="2" ry="2" />
+<text  x="1263.96" y="999.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (445 samples, 1.64%)</title><rect x="1304.6" y="1309" width="22.7" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1307.60" y="1319.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AjaxRequestHandler$1.onBeforeRespond (469 samples, 1.73%)</title><rect x="1327.3" y="1389" width="23.9" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1330.29" y="1399.5" >o..</text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (69 samples, 0.25%)</title><rect x="149.1" y="1085" width="3.5" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="152.09" y="1095.5" ></text>
+</g>
+<g >
+<title>sun/nio/cs/StreamEncoder.lockedFlushBuffer (48 samples, 0.18%)</title><rect x="1260.9" y="1101" width="2.4" height="15.0" fill="rgb(251,215,51)" rx="2" ry="2" />
+<text  x="1263.86" y="1111.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$SendCallback.process (84 samples, 0.31%)</title><rect x="161.6" y="1229" width="4.3" height="15.0" fill="rgb(247,193,46)" rx="2" ry="2" />
+<text  x="164.58" y="1239.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (18,528 samples, 68.45%)</title><rect x="240.4" y="717" width="944.6" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="243.40" y="727.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl</text>
+</g>
+<g >
+<title>org/apache/wicket/ThreadContext.get (104 samples, 0.38%)</title><rect x="177.9" y="1197" width="5.3" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="180.94" y="1207.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpChannelState$ChannelResponse.write (94 samples, 0.35%)</title><rect x="161.2" y="1341" width="4.8" height="15.0" fill="rgb(234,136,32)" rx="2" ry="2" />
+<text  x="164.22" y="1351.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,819 samples, 69.53%)</title><rect x="236.7" y="1197" width="959.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="239.68" y="1207.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>org/apache/wicket/ThreadContext.getApplication (71 samples, 0.26%)</title><rect x="212.5" y="1197" width="3.6" height="15.0" fill="rgb(222,80,19)" rx="2" ry="2" />
+<text  x="215.51" y="1207.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter (23,777 samples, 87.84%)</title><rect x="159.4" y="1565" width="1212.3" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="162.44" y="1575.5" >org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (156 samples, 0.58%)</title><rect x="917.6" y="189" width="8.0" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="920.63" y="199.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/html/WebPage.onRender (116 samples, 0.43%)</title><rect x="1362.3" y="1325" width="5.9" height="15.0" fill="rgb(234,136,32)" rx="2" ry="2" />
+<text  x="1365.32" y="1335.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AjaxRequestHandler.respond (1,836 samples, 6.78%)</title><rect x="1264.1" y="1421" width="93.6" height="15.0" fill="rgb(217,55,13)" rx="2" ry="2" />
+<text  x="1267.12" y="1431.5" >org/apache/..</text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_loop_early (42 samples, 0.16%)</title><rect x="108.9" y="1789" width="2.1" height="15.0" fill="rgb(222,80,19)" rx="2" ry="2" />
+<text  x="111.86" y="1799.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (69 samples, 0.25%)</title><rect x="149.1" y="941" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="951.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection.reversedNotify (75 samples, 0.28%)</title><rect x="149.1" y="1517" width="3.8" height="15.0" fill="rgb(231,123,29)" rx="2" ry="2" />
+<text  x="152.09" y="1527.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/SessionHandler.handle (89 samples, 0.33%)</title><rect x="148.7" y="1789" width="4.6" height="15.0" fill="rgb(223,84,20)" rx="2" ry="2" />
+<text  x="151.73" y="1799.5" ></text>
+</g>
+<g >
+<title>PhaseCFG::do_global_code_motion (184 samples, 0.68%)</title><rect x="19.9" y="1821" width="9.4" height="15.0" fill="rgb(236,147,35)" rx="2" ry="2" />
+<text  x="22.94" y="1831.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletChannel.dispatch (23,790 samples, 87.89%)</title><rect x="159.1" y="1645" width="1213.0" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="162.13" y="1655.5" >org/eclipse/jetty/ee11/servlet/ServletChannel.dispatch</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (84 samples, 0.31%)</title><rect x="249.5" y="573" width="4.3" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="252.53" y="583.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/session/AbstractSessionManager$SessionStreamWrapper.send (105 samples, 0.39%)</title><rect x="1372.8" y="1533" width="5.3" height="15.0" fill="rgb(218,59,14)" rx="2" ry="2" />
+<text  x="1375.77" y="1543.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (218 samples, 0.81%)</title><rect x="612.2" y="253" width="11.1" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="615.18" y="263.5" ></text>
+</g>
+<g >
+<title>WorkerThread::run (76 samples, 0.28%)</title><rect x="144.8" y="1917" width="3.8" height="15.0" fill="rgb(239,160,38)" rx="2" ry="2" />
+<text  x="147.75" y="1927.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentEventSender$ComponentEventVisitor.component (90 samples, 0.33%)</title><rect x="1286.2" y="1229" width="4.6" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="1289.25" y="1239.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.probeHomeLocation (51 samples, 0.19%)</title><rect x="1149.6" y="477" width="2.6" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="1152.56" y="487.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/IteratingCallback.processing (85 samples, 0.31%)</title><rect x="161.6" y="1245" width="4.3" height="15.0" fill="rgb(253,223,53)" rx="2" ry="2" />
+<text  x="164.58" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (144 samples, 0.53%)</title><rect x="858.2" y="189" width="7.3" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="861.18" y="199.5" ></text>
+</g>
+<g >
+<title>java/io/ClassCache.get (99 samples, 0.37%)</title><rect x="1074.2" y="189" width="5.0" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1077.20" y="199.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/HttpOutput.complete (111 samples, 0.41%)</title><rect x="1372.5" y="1629" width="5.6" height="15.0" fill="rgb(226,97,23)" rx="2" ry="2" />
+<text  x="1375.46" y="1639.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,347 samples, 67.78%)</title><rect x="241.2" y="605" width="935.4" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="244.16" y="615.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>org/apache/wicket/ThreadContext.getApplication (106 samples, 0.39%)</title><rect x="177.8" y="1213" width="5.4" height="15.0" fill="rgb(222,80,19)" rx="2" ry="2" />
+<text  x="180.84" y="1223.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractHashedMap.doWriteObject (18,524 samples, 68.44%)</title><rect x="240.5" y="637" width="944.4" height="15.0" fill="rgb(210,26,6)" rx="2" ry="2" />
+<text  x="243.45" y="647.5" >org/apache/commons/collections4/map/AbstractHashedMap.doWriteObject</text>
+</g>
+<g >
+<title>PhaseOutput::Output (58 samples, 0.21%)</title><rect x="81.0" y="1821" width="3.0" height="15.0" fill="rgb(215,47,11)" rx="2" ry="2" />
+<text  x="84.02" y="1831.5" ></text>
+</g>
+<g >
+<title>org/slf4j/helpers/AbstractLogger.handle_1ArgsCall (70 samples, 0.26%)</title><rect x="1259.9" y="1245" width="3.6" height="15.0" fill="rgb(209,22,5)" rx="2" ry="2" />
+<text  x="1262.94" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/SelectableChannelEndPoint$1.run (89 samples, 0.33%)</title><rect x="148.7" y="1901" width="4.6" height="15.0" fill="rgb(217,56,13)" rx="2" ry="2" />
+<text  x="151.73" y="1911.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (579 samples, 2.14%)</title><rect x="1017.9" y="141" width="29.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="1020.91" y="151.5" >ja..</text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (75 samples, 0.28%)</title><rect x="1364.4" y="1101" width="3.8" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1111.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.getApplication (106 samples, 0.39%)</title><rect x="177.8" y="1245" width="5.4" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="180.84" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass$FieldReflector.getObjFieldValues (342 samples, 1.26%)</title><rect x="1104.9" y="269" width="17.5" height="15.0" fill="rgb(250,209,50)" rx="2" ry="2" />
+<text  x="1107.95" y="279.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (221 samples, 0.82%)</title><rect x="1267.5" y="1245" width="11.3" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="1270.48" y="1255.5" ></text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_loop_late (87 samples, 0.32%)</title><rect x="99.9" y="1805" width="4.5" height="15.0" fill="rgb(241,166,39)" rx="2" ry="2" />
+<text  x="102.94" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (426 samples, 1.57%)</title><rect x="527.9" y="317" width="21.7" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="530.90" y="327.5" >j..</text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.getObjFieldValues (157 samples, 0.58%)</title><rect x="1056.1" y="157" width="8.0" height="15.0" fill="rgb(243,176,42)" rx="2" ry="2" />
+<text  x="1059.10" y="167.5" ></text>
+</g>
+<g >
+<title>writeBytes (42 samples, 0.16%)</title><rect x="1261.0" y="941" width="2.1" height="15.0" fill="rgb(225,94,22)" rx="2" ry="2" />
+<text  x="1263.96" y="951.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (18,764 samples, 69.32%)</title><rect x="239.3" y="1053" width="956.7" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="242.28" y="1063.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invoke</text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection.onDetach (75 samples, 0.28%)</title><rect x="149.1" y="1549" width="3.8" height="15.0" fill="rgb(250,207,49)" rx="2" ry="2" />
+<text  x="152.09" y="1559.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteThroughWriter.write (46 samples, 0.17%)</title><rect x="1357.8" y="1261" width="2.3" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1360.78" y="1271.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletChannel.dispatch (89 samples, 0.33%)</title><rect x="148.7" y="1741" width="4.6" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="151.73" y="1751.5" ></text>
+</g>
+<g >
+<title>bench/TimingSerializer.serialize (71 samples, 0.26%)</title><rect x="149.1" y="1373" width="3.6" height="15.0" fill="rgb(239,160,38)" rx="2" ry="2" />
+<text  x="152.09" y="1383.5" ></text>
+</g>
+<g >
+<title>PhaseLive::compute (126 samples, 0.47%)</title><rect x="74.6" y="1805" width="6.4" height="15.0" fill="rgb(227,105,25)" rx="2" ry="2" />
+<text  x="77.60" y="1815.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.loadFromCache (55 samples, 0.20%)</title><rect x="1139.0" y="269" width="2.8" height="15.0" fill="rgb(246,190,45)" rx="2" ry="2" />
+<text  x="1142.00" y="279.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/HeaderBufferingWebResponse.write (47 samples, 0.17%)</title><rect x="1357.7" y="1341" width="2.4" height="15.0" fill="rgb(241,167,39)" rx="2" ry="2" />
+<text  x="1360.73" y="1351.5" ></text>
+</g>
+<g >
+<title>Matcher::xform (105 samples, 0.39%)</title><rect x="14.1" y="1805" width="5.4" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="17.13" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.writeBlockHeader (51 samples, 0.19%)</title><rect x="446.8" y="301" width="2.6" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="449.84" y="311.5" ></text>
+</g>
+<g >
+<title>Parse::Parse (49 samples, 0.18%)</title><rect x="133.7" y="1533" width="2.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="136.74" y="1543.5" ></text>
+</g>
+<g >
+<title>java/util/ArrayList$Itr.next (41 samples, 0.15%)</title><rect x="1343.6" y="1229" width="2.0" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="1346.55" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (548 samples, 2.02%)</title><rect x="204.4" y="1261" width="27.9" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="207.35" y="1271.5" >o..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="1341" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1351.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/page/PageManager.detach (75 samples, 0.28%)</title><rect x="149.1" y="1437" width="3.8" height="15.0" fill="rgb(232,127,30)" rx="2" ry="2" />
+<text  x="152.09" y="1447.5" ></text>
+</g>
+<g >
+<title>java/util/HashMap.writeObject (208 samples, 0.77%)</title><rect x="1185.2" y="973" width="10.7" height="15.0" fill="rgb(219,65,15)" rx="2" ry="2" />
+<text  x="1188.25" y="983.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (50 samples, 0.18%)</title><rect x="356.1" y="493" width="2.5" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="359.08" y="503.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (69 samples, 0.25%)</title><rect x="149.1" y="1181" width="3.5" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="152.09" y="1191.5" ></text>
+</g>
+<g >
+<title>java/lang/ThreadLocal$ThreadLocalMap.getEntry (82 samples, 0.30%)</title><rect x="178.9" y="1149" width="4.2" height="15.0" fill="rgb(242,171,40)" rx="2" ry="2" />
+<text  x="181.91" y="1159.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (336 samples, 1.24%)</title><rect x="1310.2" y="1277" width="17.1" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1313.16" y="1287.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.run (24,207 samples, 89.43%)</title><rect x="155.6" y="1885" width="1234.2" height="15.0" fill="rgb(221,74,17)" rx="2" ry="2" />
+<text  x="158.61" y="1895.5" >org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.run</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (2,599 samples, 9.60%)</title><rect x="933.8" y="173" width="132.5" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="936.84" y="183.5" >java/io/ObjectOu..</text>
+</g>
+<g >
+<title>TypeArrayKlass::allocate_common (64 samples, 0.24%)</title><rect x="1198.0" y="1197" width="3.3" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="1200.99" y="1207.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler.handle (23,914 samples, 88.35%)</title><rect x="158.9" y="1677" width="1219.2" height="15.0" fill="rgb(216,55,13)" rx="2" ry="2" />
+<text  x="161.88" y="1687.5" >org/eclipse/jetty/ee11/servlet/ServletHandler.handle</text>
+</g>
+<g >
+<title>org/apache/wicket/serialize/java/JavaSerializer.serialize (71 samples, 0.26%)</title><rect x="149.1" y="1357" width="3.6" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="152.09" y="1367.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/DiskPageStore$DiskData.savePage (938 samples, 3.47%)</title><rect x="1210.7" y="1197" width="47.9" height="15.0" fill="rgb(227,105,25)" rx="2" ry="2" />
+<text  x="1213.74" y="1207.5" >org/..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (18,537 samples, 68.49%)</title><rect x="239.9" y="829" width="945.1" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="242.94" y="839.5" >java/io/ObjectOutputStream.defaultWriteFields</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (690 samples, 2.55%)</title><rect x="166.8" y="1389" width="35.2" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="169.78" y="1399.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.setBlockDataMode (124 samples, 0.46%)</title><rect x="388.9" y="493" width="6.3" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="391.87" y="503.5" ></text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (69 samples, 0.25%)</title><rect x="149.1" y="845" width="3.5" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="152.09" y="855.5" ></text>
+</g>
+<g >
+<title>sun/nio/cs/StreamEncoder.implFlushBuffer (47 samples, 0.17%)</title><rect x="1260.9" y="1085" width="2.4" height="15.0" fill="rgb(242,171,40)" rx="2" ry="2" />
+<text  x="1263.86" y="1095.5" ></text>
+</g>
+<g >
+<title>java/io/RandomAccessFile.open0 (58 samples, 0.21%)</title><rect x="1211.1" y="1117" width="3.0" height="15.0" fill="rgb(248,198,47)" rx="2" ry="2" />
+<text  x="1214.10" y="1127.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (18,550 samples, 68.53%)</title><rect x="239.3" y="925" width="945.8" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="242.33" y="935.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (558 samples, 2.06%)</title><rect x="170.1" y="1277" width="28.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="173.14" y="1287.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentEventSender.dispatchToComponent (85 samples, 0.31%)</title><rect x="1286.5" y="1213" width="4.3" height="15.0" fill="rgb(239,158,37)" rx="2" ry="2" />
+<text  x="1289.50" y="1223.5" ></text>
+</g>
+<g >
+<title>Java_sun_nio_ch_SocketDispatcher_writev0 (74 samples, 0.27%)</title><rect x="162.0" y="1037" width="3.8" height="15.0" fill="rgb(221,76,18)" rx="2" ry="2" />
+<text  x="165.04" y="1047.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (9,263 samples, 34.22%)</title><rect x="630.6" y="285" width="472.3" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="633.58" y="295.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>handleOpen (54 samples, 0.20%)</title><rect x="1211.3" y="1085" width="2.8" height="15.0" fill="rgb(211,30,7)" rx="2" ry="2" />
+<text  x="1214.30" y="1095.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/page/PartialPageUpdate.writeTo (1,011 samples, 3.74%)</title><rect x="1304.1" y="1405" width="51.6" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="1307.14" y="1415.5" >org/a..</text>
+</g>
+<g >
+<title>org/slf4j/simple/SimpleLogger.handleNormalizedLoggingCall (70 samples, 0.26%)</title><rect x="1259.9" y="1229" width="3.6" height="15.0" fill="rgb(244,181,43)" rx="2" ry="2" />
+<text  x="1262.94" y="1239.5" ></text>
+</g>
+<g >
+<title>PredictedCallGenerator::generate (61 samples, 0.23%)</title><rect x="133.7" y="1565" width="3.1" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="136.69" y="1575.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/page/PartialPageUpdate.writeComponents (83 samples, 0.31%)</title><rect x="1351.2" y="1389" width="4.2" height="15.0" fill="rgb(209,20,4)" rx="2" ry="2" />
+<text  x="1354.20" y="1399.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (69 samples, 0.25%)</title><rect x="149.1" y="925" width="3.5" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="152.09" y="935.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/IteratingCallback.processing (105 samples, 0.39%)</title><rect x="1372.8" y="1453" width="5.3" height="15.0" fill="rgb(253,223,53)" rx="2" ry="2" />
+<text  x="1375.77" y="1463.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (69 samples, 0.25%)</title><rect x="149.1" y="765" width="3.5" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="152.09" y="775.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (143 samples, 0.53%)</title><rect x="623.3" y="269" width="7.3" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="626.29" y="279.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (69 samples, 0.25%)</title><rect x="1069.8" y="157" width="3.5" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="1072.82" y="167.5" ></text>
+</g>
+<g >
+<title>jdk/internal/misc/ScopedMemoryAccess.copyMemoryInternal (93 samples, 0.34%)</title><rect x="1215.8" y="1069" width="4.8" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="1218.84" y="1079.5" ></text>
+</g>
+<g >
+<title>PhaseCFG::schedule_late (45 samples, 0.17%)</title><rect x="21.2" y="1789" width="2.3" height="15.0" fill="rgb(211,30,7)" rx="2" ry="2" />
+<text  x="24.17" y="1799.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeArray (266 samples, 0.98%)</title><rect x="1002.7" y="141" width="13.5" height="15.0" fill="rgb(208,16,3)" rx="2" ry="2" />
+<text  x="1005.67" y="151.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (5,079 samples, 18.76%)</title><rect x="820.3" y="221" width="258.9" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="823.30" y="231.5" >java/io/ObjectOutputStream.writeOb..</text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.processRequest (89 samples, 0.33%)</title><rect x="148.7" y="1613" width="4.6" height="15.0" fill="rgb(211,28,6)" rx="2" ry="2" />
+<text  x="151.73" y="1623.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (772 samples, 2.85%)</title><rect x="1264.7" y="1277" width="39.3" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1267.68" y="1287.5" >org..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (386 samples, 1.43%)</title><rect x="610.9" y="285" width="19.7" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="613.90" y="295.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (110 samples, 0.41%)</title><rect x="309.1" y="525" width="5.6" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="312.13" y="535.5" ></text>
+</g>
+<g >
+<title>java/lang/System.identityHashCode (40 samples, 0.15%)</title><rect x="968.2" y="109" width="2.0" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="971.20" y="119.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/SerializingPageStore.addPage (75 samples, 0.28%)</title><rect x="149.1" y="1389" width="3.8" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="152.09" y="1399.5" ></text>
+</g>
+<g >
+<title>java/nio/ByteBuffer.put (94 samples, 0.35%)</title><rect x="1215.8" y="1117" width="4.8" height="15.0" fill="rgb(225,95,22)" rx="2" ry="2" />
+<text  x="1218.79" y="1127.5" ></text>
+</g>
+<g >
+<title>PhaseChaitin::Simplify (51 samples, 0.19%)</title><rect x="34.1" y="1805" width="2.6" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="37.06" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (61 samples, 0.23%)</title><rect x="775.7" y="237" width="3.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="778.69" y="247.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/BufferedWebResponse.lambda$write$7 (48 samples, 0.18%)</title><rect x="1357.7" y="1357" width="2.5" height="15.0" fill="rgb(221,76,18)" rx="2" ry="2" />
+<text  x="1360.73" y="1367.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpChannelState$HandlerInvoker.run (24,021 samples, 88.75%)</title><rect x="157.4" y="1741" width="1224.7" height="15.0" fill="rgb(214,44,10)" rx="2" ry="2" />
+<text  x="160.40" y="1751.5" >org/eclipse/jetty/server/internal/HttpChannelState$HandlerInvoker.run</text>
+</g>
+<g >
+<title>java/lang/System.identityHashCode (61 samples, 0.23%)</title><rect x="999.6" y="93" width="3.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="1002.56" y="103.5" ></text>
+</g>
+<g >
+<title>PhaseIterGVN::transform_old (165 samples, 0.61%)</title><rect x="118.5" y="1805" width="8.4" height="15.0" fill="rgb(219,64,15)" rx="2" ry="2" />
+<text  x="121.50" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (18,546 samples, 68.52%)</title><rect x="239.5" y="893" width="945.6" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="242.53" y="903.5" >java/io/ObjectOutputStream.defaultWriteFields</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$FillableCallback.succeeded (89 samples, 0.33%)</title><rect x="148.7" y="1869" width="4.6" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="151.73" y="1879.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection.reversedNotify (20,155 samples, 74.46%)</title><rect x="236.3" y="1421" width="1027.6" height="15.0" fill="rgb(231,123,29)" rx="2" ry="2" />
+<text  x="239.27" y="1431.5" >org/apache/wicket/util/listener/ListenerCollection.reversedNotify</text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (78 samples, 0.29%)</title><rect x="1052.0" y="141" width="3.9" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1054.97" y="151.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (688 samples, 2.54%)</title><rect x="166.8" y="1325" width="35.1" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="169.78" y="1335.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (53 samples, 0.20%)</title><rect x="967.5" y="125" width="2.7" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="970.54" y="135.5" ></text>
+</g>
+<g >
+<title>java/io/ClassCache.get (50 samples, 0.18%)</title><rect x="1053.4" y="125" width="2.5" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1056.40" y="135.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (18,797 samples, 69.45%)</title><rect x="237.6" y="1117" width="958.4" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="240.60" y="1127.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (425 samples, 1.57%)</title><rect x="1282.4" y="1261" width="21.6" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1285.37" y="1271.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/BufferedWebResponse.writeTo (48 samples, 0.18%)</title><rect x="1357.7" y="1405" width="2.5" height="15.0" fill="rgb(216,52,12)" rx="2" ry="2" />
+<text  x="1360.73" y="1415.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (18,538 samples, 68.49%)</title><rect x="239.9" y="845" width="945.1" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="242.89" y="855.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (105 samples, 0.39%)</title><rect x="919.4" y="157" width="5.3" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="922.36" y="167.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletApiResponse.flushBuffer (95 samples, 0.35%)</title><rect x="161.2" y="1453" width="4.8" height="15.0" fill="rgb(247,196,47)" rx="2" ry="2" />
+<text  x="164.17" y="1463.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (65 samples, 0.24%)</title><rect x="149.2" y="653" width="3.4" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="152.24" y="663.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54216000.invoke (210 samples, 0.78%)</title><rect x="1185.2" y="1005" width="10.7" height="15.0" fill="rgb(228,108,26)" rx="2" ry="2" />
+<text  x="1188.19" y="1015.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (88 samples, 0.33%)</title><rect x="1327.8" y="1277" width="4.5" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1330.85" y="1287.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify (75 samples, 0.28%)</title><rect x="149.1" y="1485" width="3.8" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="152.09" y="1495.5" ></text>
+</g>
+<g >
+<title>sun/nio/cs/StreamEncoder.flushBuffer (48 samples, 0.18%)</title><rect x="1260.9" y="1117" width="2.4" height="15.0" fill="rgb(239,156,37)" rx="2" ry="2" />
+<text  x="1263.86" y="1127.5" ></text>
+</g>
+<g >
+<title>java/io/PrintStream.implWriteln (57 samples, 0.21%)</title><rect x="1260.4" y="1149" width="3.0" height="15.0" fill="rgb(226,99,23)" rx="2" ry="2" />
+<text  x="1263.45" y="1159.5" ></text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (18,528 samples, 68.45%)</title><rect x="240.4" y="749" width="944.6" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="243.40" y="759.5" >java/lang/reflect/Method.invoke</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (689 samples, 2.55%)</title><rect x="166.8" y="1357" width="35.1" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="169.78" y="1367.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (54 samples, 0.20%)</title><rect x="939.0" y="125" width="2.7" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="941.99" y="135.5" ></text>
+</g>
+<g >
+<title>Compile::Compile (2,579 samples, 9.53%)</title><rect x="11.6" y="1853" width="131.5" height="15.0" fill="rgb(252,218,52)" rx="2" ry="2" />
+<text  x="14.58" y="1863.5" >Compile::Compile</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.getBehaviors (61 samples, 0.23%)</title><rect x="1287.2" y="1181" width="3.1" height="15.0" fill="rgb(217,58,14)" rx="2" ry="2" />
+<text  x="1290.22" y="1191.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (69 samples, 0.25%)</title><rect x="149.1" y="861" width="3.5" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="152.09" y="871.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (58 samples, 0.21%)</title><rect x="149.5" y="493" width="3.0" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="152.54" y="503.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (115 samples, 0.42%)</title><rect x="926.4" y="173" width="5.9" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="929.40" y="183.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeString (199 samples, 0.74%)</title><rect x="1161.7" y="589" width="10.2" height="15.0" fill="rgb(233,130,31)" rx="2" ry="2" />
+<text  x="1164.74" y="599.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (60 samples, 0.22%)</title><rect x="1324.2" y="1261" width="3.1" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1327.23" y="1271.5" ></text>
+</g>
+<g >
+<title>_new_array_Java (64 samples, 0.24%)</title><rect x="1198.0" y="1229" width="3.3" height="15.0" fill="rgb(239,158,37)" rx="2" ry="2" />
+<text  x="1200.99" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.processRequest (23,773 samples, 87.83%)</title><rect x="159.6" y="1517" width="1212.1" height="15.0" fill="rgb(211,28,6)" rx="2" ry="2" />
+<text  x="162.64" y="1527.5" >org/apache/wicket/protocol/http/WicketFilter.processRequest</text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.getObjFieldValues (67 samples, 0.25%)</title><rect x="1154.1" y="541" width="3.5" height="15.0" fill="rgb(243,176,42)" rx="2" ry="2" />
+<text  x="1157.15" y="551.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (91 samples, 0.34%)</title><rect x="1296.2" y="1245" width="4.7" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1299.24" y="1255.5" ></text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (69 samples, 0.25%)</title><rect x="149.1" y="1165" width="3.5" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="152.09" y="1175.5" ></text>
+</g>
+<g >
+<title>Parse::Parse (254 samples, 0.94%)</title><rect x="129.4" y="1821" width="13.0" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="132.41" y="1831.5" ></text>
+</g>
+<g >
+<title>Parse::do_call (243 samples, 0.90%)</title><rect x="129.5" y="1773" width="12.4" height="15.0" fill="rgb(250,210,50)" rx="2" ry="2" />
+<text  x="132.51" y="1783.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/core/request/handler/PageProvider$Provision.detach (659 samples, 2.43%)</title><rect x="202.1" y="1389" width="33.6" height="15.0" fill="rgb(214,44,10)" rx="2" ry="2" />
+<text  x="205.06" y="1399.5" >or..</text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_and_optimize (198 samples, 0.73%)</title><rect x="97.1" y="1821" width="10.1" height="15.0" fill="rgb(248,198,47)" rx="2" ry="2" />
+<text  x="100.08" y="1831.5" ></text>
+</g>
+<g >
+<title>PredictedCallGenerator::generate (73 samples, 0.27%)</title><rect x="138.0" y="1741" width="3.7" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="141.02" y="1751.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.setBlockDataMode (103 samples, 0.38%)</title><rect x="248.6" y="589" width="5.2" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="251.56" y="599.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (658 samples, 2.43%)</title><rect x="202.1" y="1341" width="33.5" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="205.06" y="1351.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (18,804 samples, 69.47%)</title><rect x="237.4" y="1165" width="958.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="240.44" y="1175.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (209 samples, 0.77%)</title><rect x="1185.2" y="989" width="10.7" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="1188.19" y="999.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/SocketChannelEndPoint.flush (75 samples, 0.28%)</title><rect x="162.0" y="1149" width="3.9" height="15.0" fill="rgb(243,177,42)" rx="2" ry="2" />
+<text  x="165.04" y="1159.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.write (75 samples, 0.28%)</title><rect x="162.0" y="1197" width="3.9" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="165.04" y="1207.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (253 samples, 0.93%)</title><rect x="373.2" y="493" width="12.9" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="376.21" y="503.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (164 samples, 0.61%)</title><rect x="1187.5" y="925" width="8.4" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="1190.49" y="935.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketDispatcher.writev0 (74 samples, 0.27%)</title><rect x="162.0" y="1053" width="3.8" height="15.0" fill="rgb(225,94,22)" rx="2" ry="2" />
+<text  x="165.04" y="1063.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (348 samples, 1.29%)</title><rect x="340.9" y="509" width="17.7" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="343.89" y="519.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Application.get (71 samples, 0.26%)</title><rect x="212.5" y="1213" width="3.6" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="215.51" y="1223.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detachModel (67 samples, 0.25%)</title><rect x="174.4" y="1229" width="3.4" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="177.43" y="1239.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="1053" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1063.5" ></text>
+</g>
+<g >
+<title>fileOpen (58 samples, 0.21%)</title><rect x="1211.1" y="1101" width="3.0" height="15.0" fill="rgb(229,112,26)" rx="2" ry="2" />
+<text  x="1214.10" y="1111.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (18,820 samples, 69.53%)</title><rect x="236.6" y="1245" width="959.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="239.63" y="1255.5" >java/io/ObjectOutputStream.writeObject</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (114 samples, 0.42%)</title><rect x="389.4" y="477" width="5.8" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="392.38" y="487.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke (69 samples, 0.25%)</title><rect x="149.1" y="1101" width="3.5" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="152.09" y="1111.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/LinkedMap.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="749" width="3.5" height="15.0" fill="rgb(249,205,49)" rx="2" ry="2" />
+<text  x="152.09" y="759.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/QueuedThreadPool$Runner.doRunJob (24,344 samples, 89.94%)</title><rect x="148.7" y="1933" width="1241.1" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="151.68" y="1943.5" >org/eclipse/jetty/util/thread/QueuedThreadPool$Runner.doRunJob</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$MappedServlet.handle (89 samples, 0.33%)</title><rect x="148.7" y="1725" width="4.6" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="151.73" y="1735.5" ></text>
+</g>
+<g >
+<title>java/util/ArrayList.writeObject (18,553 samples, 68.54%)</title><rect x="239.3" y="973" width="945.9" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="242.28" y="983.5" >java/util/ArrayList.writeObject</text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (58 samples, 0.21%)</title><rect x="149.5" y="573" width="3.0" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="152.54" y="583.5" ></text>
+</g>
+<g >
+<title>PhaseLive::add_liveout (51 samples, 0.19%)</title><rect x="78.4" y="1789" width="2.6" height="15.0" fill="rgb(224,89,21)" rx="2" ry="2" />
+<text  x="81.42" y="1799.5" ></text>
+</g>
+<g >
+<title>java/io/RandomAccessFile.&lt;init&gt; (63 samples, 0.23%)</title><rect x="1210.9" y="1149" width="3.2" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="1213.89" y="1159.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.visitChildren (778 samples, 2.87%)</title><rect x="1264.4" y="1357" width="39.6" height="15.0" fill="rgb(234,135,32)" rx="2" ry="2" />
+<text  x="1267.37" y="1367.5" >org..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (516 samples, 1.91%)</title><rect x="1021.1" y="125" width="26.3" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="1024.13" y="135.5" >j..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/http/HttpParser.parseFields (48 samples, 0.18%)</title><rect x="1383.6" y="1709" width="2.4" height="15.0" fill="rgb(234,135,32)" rx="2" ry="2" />
+<text  x="1386.58" y="1719.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteReplace (131 samples, 0.48%)</title><rect x="1066.8" y="205" width="6.6" height="15.0" fill="rgb(233,132,31)" rx="2" ry="2" />
+<text  x="1069.76" y="215.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (14,866 samples, 54.92%)</title><rect x="387.0" y="509" width="758.0" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="390.03" y="519.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (76 samples, 0.28%)</title><rect x="314.7" y="525" width="3.9" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="317.73" y="535.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection.reversedNotifyIgnoringExceptions (75 samples, 0.28%)</title><rect x="149.1" y="1533" width="3.8" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="152.09" y="1543.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.probeHomeLocation (53 samples, 0.20%)</title><rect x="1099.1" y="221" width="2.7" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="1102.13" y="231.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (292 samples, 1.08%)</title><rect x="532.7" y="285" width="14.9" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="535.75" y="295.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (106 samples, 0.39%)</title><rect x="1290.8" y="1245" width="5.4" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1293.83" y="1255.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (18,528 samples, 68.45%)</title><rect x="240.4" y="733" width="944.6" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="243.40" y="743.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invoke</text>
+</g>
+<g >
+<title>java/io/RandomAccessFile.&lt;init&gt; (63 samples, 0.23%)</title><rect x="1210.9" y="1165" width="3.2" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="1213.89" y="1175.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/core/request/handler/PageProvider.detach (660 samples, 2.44%)</title><rect x="202.0" y="1405" width="33.7" height="15.0" fill="rgb(206,8,1)" rx="2" ry="2" />
+<text  x="205.01" y="1415.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (44 samples, 0.16%)</title><rect x="1307.9" y="1261" width="2.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1310.91" y="1271.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (48 samples, 0.18%)</title><rect x="422.1" y="317" width="2.4" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="425.06" y="327.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (690 samples, 2.55%)</title><rect x="166.8" y="1373" width="35.2" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="169.78" y="1383.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/IOUtils.close (46 samples, 0.17%)</title><rect x="1206.7" y="1245" width="2.3" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="1209.66" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (10,860 samples, 40.12%)</title><rect x="575.7" y="301" width="553.7" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="578.67" y="311.5" >java/io/ObjectOutputStream.defaultWriteFields</text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentState.getBehaviors (43 samples, 0.16%)</title><rect x="1288.1" y="1165" width="2.2" height="15.0" fill="rgb(253,224,53)" rx="2" ry="2" />
+<text  x="1291.13" y="1175.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (232 samples, 0.86%)</title><rect x="611.5" y="269" width="11.8" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="614.47" y="279.5" ></text>
+</g>
+<g >
+<title>jbyte_disjoint_arraycopy (44 samples, 0.16%)</title><rect x="1215.8" y="1037" width="2.3" height="15.0" fill="rgb(208,15,3)" rx="2" ry="2" />
+<text  x="1218.84" y="1047.5" ></text>
+</g>
+<g >
+<title>ObjArrayAllocator::initialize (64 samples, 0.24%)</title><rect x="1198.0" y="1165" width="3.3" height="15.0" fill="rgb(245,188,44)" rx="2" ry="2" />
+<text  x="1200.99" y="1175.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.doFilter (23,773 samples, 87.83%)</title><rect x="159.6" y="1533" width="1212.1" height="15.0" fill="rgb(249,203,48)" rx="2" ry="2" />
+<text  x="162.64" y="1543.5" >org/apache/wicket/protocol/http/WicketFilter.doFilter</text>
+</g>
+<g >
+<title>java/io/PrintStream.write (44 samples, 0.16%)</title><rect x="1260.9" y="1053" width="2.2" height="15.0" fill="rgb(231,123,29)" rx="2" ry="2" />
+<text  x="1263.86" y="1063.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/SerializingPageStore.addPage (20,146 samples, 74.43%)</title><rect x="236.5" y="1293" width="1027.2" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="239.52" y="1303.5" >org/apache/wicket/pageStore/SerializingPageStore.addPage</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (610 samples, 2.25%)</title><rect x="202.1" y="1277" width="31.1" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="205.11" y="1287.5" >or..</text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (128 samples, 0.47%)</title><rect x="1066.9" y="189" width="6.5" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="1069.91" y="199.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (567 samples, 2.09%)</title><rect x="836.6" y="205" width="28.9" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="839.61" y="215.5" >ja..</text>
+</g>
+<g >
+<title>org/apache/wicket/ThreadContext.get (70 samples, 0.26%)</title><rect x="212.6" y="1181" width="3.5" height="15.0" fill="rgb(236,146,34)" rx="2" ry="2" />
+<text  x="215.56" y="1191.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/AbstractEndPoint.write (94 samples, 0.35%)</title><rect x="1372.8" y="1421" width="4.8" height="15.0" fill="rgb(226,99,23)" rx="2" ry="2" />
+<text  x="1375.82" y="1431.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (72 samples, 0.27%)</title><rect x="1003.1" y="125" width="3.6" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="1006.08" y="135.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AjaxEventBehavior.renderHead (65 samples, 0.24%)</title><rect x="1364.5" y="1005" width="3.3" height="15.0" fill="rgb(227,102,24)" rx="2" ry="2" />
+<text  x="1367.46" y="1015.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletContextResponse.write (94 samples, 0.35%)</title><rect x="161.2" y="1389" width="4.8" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="164.22" y="1399.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.onDetach (82 samples, 0.30%)</title><rect x="148.7" y="1565" width="4.2" height="15.0" fill="rgb(205,3,0)" rx="2" ry="2" />
+<text  x="151.73" y="1575.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (11,039 samples, 40.78%)</title><rect x="570.0" y="317" width="562.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="572.96" y="327.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>OptoRuntime::new_array_C (59 samples, 0.22%)</title><rect x="464.7" y="253" width="3.0" height="15.0" fill="rgb(233,133,31)" rx="2" ry="2" />
+<text  x="467.68" y="263.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (2,619 samples, 9.68%)</title><rect x="933.1" y="189" width="133.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="936.13" y="199.5" >java/io/ObjectOu..</text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (14,289 samples, 52.79%)</title><rect x="416.2" y="429" width="728.6" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="419.25" y="439.5" >java/lang/invoke/Invokers$Holder.invokeExact_MT</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/HttpStream$Wrapper.send (105 samples, 0.39%)</title><rect x="1372.8" y="1517" width="5.3" height="15.0" fill="rgb(208,13,3)" rx="2" ry="2" />
+<text  x="1375.77" y="1527.5" ></text>
+</g>
+<g >
+<title>java/util/ArrayList.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="1069" width="3.5" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="152.09" y="1079.5" ></text>
+</g>
+<g >
+<title>thread_native_entry (2,703 samples, 9.99%)</title><rect x="10.8" y="1949" width="137.8" height="15.0" fill="rgb(243,177,42)" rx="2" ry="2" />
+<text  x="13.82" y="1959.5" >thread_native_entry</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (57 samples, 0.21%)</title><rect x="149.6" y="461" width="2.9" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.60" y="471.5" ></text>
+</g>
+<g >
+<title>sun/nio/cs/StreamEncoder.writeBytes (47 samples, 0.17%)</title><rect x="1260.9" y="1069" width="2.4" height="15.0" fill="rgb(217,55,13)" rx="2" ry="2" />
+<text  x="1263.86" y="1079.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (18,528 samples, 68.45%)</title><rect x="240.4" y="701" width="944.6" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="243.40" y="711.5" >java/lang/invoke/Invokers$Holder.invokeExact_MT</text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractHashedMap.doWriteObject (69 samples, 0.25%)</title><rect x="149.1" y="733" width="3.5" height="15.0" fill="rgb(210,26,6)" rx="2" ry="2" />
+<text  x="152.09" y="743.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentEventSender.send (782 samples, 2.89%)</title><rect x="1264.2" y="1389" width="39.8" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="1267.17" y="1399.5" >org..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (774 samples, 2.86%)</title><rect x="1264.6" y="1293" width="39.4" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1267.58" y="1303.5" >org..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (399 samples, 1.47%)</title><rect x="549.6" y="317" width="20.4" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="552.62" y="327.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (235 samples, 0.87%)</title><rect x="359.9" y="509" width="12.0" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="362.91" y="519.5" ></text>
+</g>
+<g >
+<title>java/io/PrintStream.println (57 samples, 0.21%)</title><rect x="1260.4" y="1181" width="3.0" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1263.45" y="1191.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (447 samples, 1.65%)</title><rect x="1304.5" y="1341" width="22.8" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1307.50" y="1351.5" >o..</text>
+</g>
+<g >
+<title>PhaseChaitin::gather_lrg_masks (106 samples, 0.39%)</title><rect x="56.8" y="1805" width="5.4" height="15.0" fill="rgb(219,65,15)" rx="2" ry="2" />
+<text  x="59.75" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/BufferedWebResponse$$Lambda.0x00007b4a541d6a70.accept (48 samples, 0.18%)</title><rect x="1357.7" y="1373" width="2.5" height="15.0" fill="rgb(232,127,30)" rx="2" ry="2" />
+<text  x="1360.73" y="1383.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (466 samples, 1.72%)</title><rect x="1327.4" y="1341" width="23.8" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1330.44" y="1351.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (111 samples, 0.41%)</title><rect x="189.5" y="1261" width="5.6" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="192.47" y="1271.5" ></text>
+</g>
+<g >
+<title>jdk/internal/misc/Unsafe.copyMemory (93 samples, 0.34%)</title><rect x="1215.8" y="1053" width="4.8" height="15.0" fill="rgb(215,48,11)" rx="2" ry="2" />
+<text  x="1218.84" y="1063.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (78 samples, 0.29%)</title><rect x="228.2" y="1229" width="4.0" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="231.21" y="1239.5" ></text>
+</g>
+<g >
+<title>C2Compiler::compile_method (2,580 samples, 9.53%)</title><rect x="11.5" y="1869" width="131.6" height="15.0" fill="rgb(248,202,48)" rx="2" ry="2" />
+<text  x="14.53" y="1879.5" >C2Compiler::comp..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (612 samples, 2.26%)</title><rect x="971.5" y="141" width="31.2" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="974.47" y="151.5" >ja..</text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify (20,155 samples, 74.46%)</title><rect x="236.3" y="1389" width="1027.6" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="239.27" y="1399.5" >org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify</text>
+</g>
+<g >
+<title>org/apache/wicket/request/handler/render/WebPageRenderer.renderPage (131 samples, 0.48%)</title><rect x="1361.6" y="1389" width="6.6" height="15.0" fill="rgb(239,160,38)" rx="2" ry="2" />
+<text  x="1364.55" y="1399.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.setBlockDataMode (576 samples, 2.13%)</title><rect x="438.3" y="333" width="29.4" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="441.32" y="343.5" >ja..</text>
+</g>
+<g >
+<title>java/lang/ClassValue.get (77 samples, 0.28%)</title><rect x="1139.0" y="301" width="3.9" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1142.00" y="311.5" ></text>
+</g>
+<g >
+<title>start_thread (2,703 samples, 9.99%)</title><rect x="10.8" y="1965" width="137.8" height="15.0" fill="rgb(212,34,8)" rx="2" ry="2" />
+<text  x="13.82" y="1975.5" >start_thread</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.urlForListener (43 samples, 0.16%)</title><rect x="1365.0" y="925" width="2.2" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="1367.97" y="935.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="701" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="711.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (550 samples, 2.03%)</title><rect x="439.6" y="317" width="28.1" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="442.65" y="327.5" >j..</text>
+</g>
+<g >
+<title>org/apache/wicket/serialize/java/JavaSerializer.serialize (19,072 samples, 70.46%)</title><rect x="236.6" y="1261" width="972.4" height="15.0" fill="rgb(226,98,23)" rx="2" ry="2" />
+<text  x="239.63" y="1271.5" >org/apache/wicket/serialize/java/JavaSerializer.serialize</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (91 samples, 0.34%)</title><rect x="998.0" y="109" width="4.7" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="1001.03" y="119.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.probeHomeLocation (55 samples, 0.20%)</title><rect x="1139.0" y="285" width="2.8" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="1142.00" y="295.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (11,908 samples, 43.99%)</title><rect x="526.1" y="333" width="607.1" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="529.12" y="343.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (109 samples, 0.40%)</title><rect x="1025.5" y="77" width="5.5" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="1028.46" y="87.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/handler/ContextHandler.handle (23,972 samples, 88.57%)</title><rect x="157.8" y="1709" width="1222.2" height="15.0" fill="rgb(223,87,20)" rx="2" ry="2" />
+<text  x="160.80" y="1719.5" >org/eclipse/jetty/server/handler/ContextHandler.handle</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpChannelState$HandlerInvoker.run (89 samples, 0.33%)</title><rect x="148.7" y="1837" width="4.6" height="15.0" fill="rgb(214,44,10)" rx="2" ry="2" />
+<text  x="151.73" y="1847.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="1309" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1319.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (838 samples, 3.10%)</title><rect x="1215.7" y="1149" width="42.8" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="1218.73" y="1159.5" >sun/..</text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_loop_late (71 samples, 0.26%)</title><rect x="111.0" y="1789" width="3.6" height="15.0" fill="rgb(241,166,39)" rx="2" ry="2" />
+<text  x="114.00" y="1799.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeHandle (55 samples, 0.20%)</title><rect x="752.7" y="269" width="2.8" height="15.0" fill="rgb(211,28,6)" rx="2" ry="2" />
+<text  x="755.74" y="279.5" ></text>
+</g>
+<g >
+<title>PhaseChaitin::Split (149 samples, 0.55%)</title><rect x="36.7" y="1805" width="7.6" height="15.0" fill="rgb(220,73,17)" rx="2" ry="2" />
+<text  x="39.66" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (229 samples, 0.85%)</title><rect x="1267.1" y="1261" width="11.7" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1270.08" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.getObjFieldValues (186 samples, 0.69%)</title><rect x="1080.0" y="221" width="9.5" height="15.0" fill="rgb(243,176,42)" rx="2" ry="2" />
+<text  x="1083.01" y="231.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1709" width="4.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="151.73" y="1719.5" ></text>
+</g>
+<g >
+<title>Compile::Code_Gen (1,488 samples, 5.50%)</title><rect x="12.0" y="1837" width="75.9" height="15.0" fill="rgb(224,90,21)" rx="2" ry="2" />
+<text  x="14.99" y="1847.5" >Compile:..</text>
+</g>
+<g >
+<title>CompileBroker::compiler_thread_loop (2,603 samples, 9.62%)</title><rect x="11.5" y="1901" width="132.7" height="15.0" fill="rgb(234,133,31)" rx="2" ry="2" />
+<text  x="14.48" y="1911.5" >CompileBroker::c..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1693" width="4.6" height="15.0" fill="rgb(233,129,31)" rx="2" ry="2" />
+<text  x="151.73" y="1703.5" ></text>
+</g>
+<g >
+<title>Parse::Parse (118 samples, 0.44%)</title><rect x="132.0" y="1725" width="6.0" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="135.01" y="1735.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketDispatcher.writev (74 samples, 0.27%)</title><rect x="162.0" y="1069" width="3.8" height="15.0" fill="rgb(235,140,33)" rx="2" ry="2" />
+<text  x="165.04" y="1079.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractLinkedMap$LinkIterator.nextEntry (144 samples, 0.53%)</title><rect x="1177.4" y="605" width="7.3" height="15.0" fill="rgb(253,221,52)" rx="2" ry="2" />
+<text  x="1180.39" y="615.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (60 samples, 0.22%)</title><rect x="1003.3" y="109" width="3.1" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1006.33" y="119.5" ></text>
+</g>
+<g >
+<title>Java_sun_nio_ch_SocketDispatcher_writev0 (87 samples, 0.32%)</title><rect x="1372.8" y="1245" width="4.5" height="15.0" fill="rgb(221,76,18)" rx="2" ry="2" />
+<text  x="1375.82" y="1255.5" ></text>
+</g>
+<g >
+<title>Compile::Optimize (803 samples, 2.97%)</title><rect x="87.9" y="1837" width="40.9" height="15.0" fill="rgb(223,86,20)" rx="2" ry="2" />
+<text  x="90.85" y="1847.5" >Com..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/SessionHandler.handle (23,949 samples, 88.48%)</title><rect x="158.8" y="1693" width="1221.1" height="15.0" fill="rgb(223,84,20)" rx="2" ry="2" />
+<text  x="161.82" y="1703.5" >org/eclipse/jetty/ee11/servlet/SessionHandler.handle</text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.detach (21,536 samples, 79.57%)</title><rect x="166.0" y="1485" width="1098.0" height="15.0" fill="rgb(226,100,23)" rx="2" ry="2" />
+<text  x="169.01" y="1495.5" >org/apache/wicket/request/cycle/RequestCycle.detach</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (69 samples, 0.25%)</title><rect x="149.1" y="1005" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1015.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler.handle (89 samples, 0.33%)</title><rect x="148.7" y="1773" width="4.6" height="15.0" fill="rgb(216,55,13)" rx="2" ry="2" />
+<text  x="151.73" y="1783.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/serialize/java/JavaSerializer$SerializationCheckerObjectOutputStream.close (46 samples, 0.17%)</title><rect x="1206.7" y="1229" width="2.3" height="15.0" fill="rgb(226,97,23)" rx="2" ry="2" />
+<text  x="1209.66" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (688 samples, 2.54%)</title><rect x="166.8" y="1309" width="35.1" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="169.78" y="1319.5" >or..</text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54215000.invoke (18,527 samples, 68.45%)</title><rect x="240.4" y="685" width="944.6" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="243.40" y="695.5" >java/lang/invoke/LambdaForm$MH.0x00007b4a54215000.invoke</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (446 samples, 1.65%)</title><rect x="1304.5" y="1325" width="22.8" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1307.55" y="1335.5" >o..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$MappedServlet.handle (23,789 samples, 87.89%)</title><rect x="159.2" y="1629" width="1212.9" height="15.0" fill="rgb(228,106,25)" rx="2" ry="2" />
+<text  x="162.18" y="1639.5" >org/eclipse/jetty/ee11/servlet/ServletHandler$MappedServlet.handle</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (377 samples, 1.39%)</title><rect x="170.2" y="1261" width="19.3" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="173.24" y="1271.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/html/internal/HtmlHeaderContainer.onComponentTagBody (79 samples, 0.29%)</title><rect x="1364.2" y="1181" width="4.0" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1367.15" y="1191.5" ></text>
+</g>
+<g >
+<title>ConnectionGraph::compute_escape (51 samples, 0.19%)</title><rect x="90.4" y="1805" width="2.6" height="15.0" fill="rgb(235,142,34)" rx="2" ry="2" />
+<text  x="93.40" y="1815.5" ></text>
+</g>
+<g >
+<title>java/util/Arrays.fill (43 samples, 0.16%)</title><rect x="1206.7" y="1165" width="2.2" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="1209.66" y="1175.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (69 samples, 0.25%)</title><rect x="149.1" y="829" width="3.5" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="152.09" y="839.5" ></text>
+</g>
+<g >
+<title>java/lang/Thread.runWith (24,346 samples, 89.95%)</title><rect x="148.6" y="1965" width="1241.3" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="151.63" y="1975.5" >java/lang/Thread.runWith</text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AjaxRequestHandler.detach (690 samples, 2.55%)</title><rect x="166.8" y="1421" width="35.2" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="169.78" y="1431.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (41 samples, 0.15%)</title><rect x="1169.4" y="525" width="2.1" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="1172.39" y="535.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (410 samples, 1.51%)</title><rect x="337.7" y="525" width="20.9" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="340.73" y="535.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (18,534 samples, 68.47%)</title><rect x="240.1" y="797" width="944.9" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="243.09" y="807.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_loop_late_post_work (65 samples, 0.24%)</title><rect x="101.1" y="1789" width="3.3" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="104.06" y="1799.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/http/HttpParser.parseNext (56 samples, 0.21%)</title><rect x="1383.6" y="1725" width="2.8" height="15.0" fill="rgb(223,83,19)" rx="2" ry="2" />
+<text  x="1386.58" y="1735.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.flush (93 samples, 0.34%)</title><rect x="1372.8" y="1373" width="4.8" height="15.0" fill="rgb(218,62,14)" rx="2" ry="2" />
+<text  x="1375.82" y="1383.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/behavior/AbstractAjaxBehavior.getCallbackUrl (43 samples, 0.16%)</title><rect x="1365.0" y="941" width="2.2" height="15.0" fill="rgb(214,44,10)" rx="2" ry="2" />
+<text  x="1367.97" y="951.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (14,329 samples, 52.94%)</title><rect x="414.3" y="493" width="730.6" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="417.31" y="503.5" >java/io/ObjectStreamClass.invokeWriteObject</text>
+</g>
+<g >
+<title>java/nio/channels/SocketChannel.write (74 samples, 0.27%)</title><rect x="162.0" y="1133" width="3.8" height="15.0" fill="rgb(223,86,20)" rx="2" ry="2" />
+<text  x="165.04" y="1143.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (341 samples, 1.26%)</title><rect x="204.6" y="1245" width="17.3" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="207.56" y="1255.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/ChildFirstHeaderRenderStrategy.renderChildHeaders (75 samples, 0.28%)</title><rect x="1364.4" y="1149" width="3.8" height="15.0" fill="rgb(217,57,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1159.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (92 samples, 0.34%)</title><rect x="1342.0" y="1245" width="4.7" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1344.97" y="1255.5" ></text>
+</g>
+<g >
+<title>java/util/HashMap.internalWriteEntries (208 samples, 0.77%)</title><rect x="1185.2" y="957" width="10.7" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1188.25" y="967.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection.onDetach (20,155 samples, 74.46%)</title><rect x="236.3" y="1453" width="1027.6" height="15.0" fill="rgb(250,207,49)" rx="2" ry="2" />
+<text  x="239.27" y="1463.5" >org/apache/wicket/request/cycle/RequestCycleListenerCollection.onDetach</text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/ChildFirstHeaderRenderStrategy$1.component (73 samples, 0.27%)</title><rect x="1364.5" y="1037" width="3.7" height="15.0" fill="rgb(226,101,24)" rx="2" ry="2" />
+<text  x="1367.46" y="1047.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.needNewBuffer (101 samples, 0.37%)</title><rect x="462.5" y="285" width="5.2" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="465.54" y="295.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (109 samples, 0.40%)</title><rect x="403.7" y="477" width="5.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="406.65" y="487.5" ></text>
+</g>
+<g >
+<title>JavaThread::thread_main_inner (2,605 samples, 9.62%)</title><rect x="11.5" y="1917" width="132.8" height="15.0" fill="rgb(226,100,23)" rx="2" ry="2" />
+<text  x="14.48" y="1927.5" >JavaThread::thre..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (513 samples, 1.90%)</title><rect x="1021.2" y="109" width="26.1" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="1024.18" y="119.5" >j..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/HttpOutput.channelWrite (106 samples, 0.39%)</title><rect x="1372.7" y="1613" width="5.4" height="15.0" fill="rgb(224,89,21)" rx="2" ry="2" />
+<text  x="1375.72" y="1623.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (69 samples, 0.25%)</title><rect x="149.1" y="1213" width="3.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.09" y="1223.5" ></text>
+</g>
+<g >
+<title>ConnectionGraph::do_analysis (52 samples, 0.19%)</title><rect x="90.4" y="1821" width="2.6" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="93.35" y="1831.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (50 samples, 0.18%)</title><rect x="866.2" y="173" width="2.5" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="869.18" y="183.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/core/request/handler/BufferedResponseRequestHandler.respond (48 samples, 0.18%)</title><rect x="1357.7" y="1421" width="2.5" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="1360.73" y="1431.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (121 samples, 0.45%)</title><rect x="918.5" y="173" width="6.2" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="921.55" y="183.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletContextResponse.completeOutput (111 samples, 0.41%)</title><rect x="1372.5" y="1645" width="5.6" height="15.0" fill="rgb(218,61,14)" rx="2" ry="2" />
+<text  x="1375.46" y="1655.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/FileChannelImpl.write (852 samples, 3.15%)</title><rect x="1215.1" y="1181" width="43.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="1218.12" y="1191.5" >sun/..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/Server.handle (23,972 samples, 88.57%)</title><rect x="157.8" y="1725" width="1222.2" height="15.0" fill="rgb(214,43,10)" rx="2" ry="2" />
+<text  x="160.80" y="1735.5" >org/eclipse/jetty/server/Server.handle</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (105 samples, 0.39%)</title><rect x="1317.2" y="1245" width="5.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1320.19" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/SelectableChannelEndPoint$1.run (24,141 samples, 89.19%)</title><rect x="155.7" y="1805" width="1230.8" height="15.0" fill="rgb(217,56,13)" rx="2" ry="2" />
+<text  x="158.71" y="1815.5" >org/eclipse/jetty/io/SelectableChannelEndPoint$1.run</text>
+</g>
+<g >
+<title>bench/TimedDiskStore.addPage (969 samples, 3.58%)</title><rect x="1210.0" y="1261" width="49.4" height="15.0" fill="rgb(208,18,4)" rx="2" ry="2" />
+<text  x="1213.02" y="1271.5" >benc..</text>
+</g>
+<g >
+<title>org/slf4j/simple/SimpleLogger.write (60 samples, 0.22%)</title><rect x="1260.4" y="1197" width="3.1" height="15.0" fill="rgb(212,34,8)" rx="2" ry="2" />
+<text  x="1263.45" y="1207.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/Server.handle (89 samples, 0.33%)</title><rect x="148.7" y="1821" width="4.6" height="15.0" fill="rgb(214,43,10)" rx="2" ry="2" />
+<text  x="151.73" y="1831.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (69 samples, 0.25%)</title><rect x="149.1" y="1261" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (18,764 samples, 69.32%)</title><rect x="239.3" y="1085" width="956.7" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="242.28" y="1095.5" >java/io/ObjectStreamClass.invokeWriteObject</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (641 samples, 2.37%)</title><rect x="656.3" y="269" width="32.7" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="659.33" y="279.5" >ja..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (17,286 samples, 63.86%)</title><rect x="280.4" y="589" width="881.3" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="283.42" y="599.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detachModel (77 samples, 0.28%)</title><rect x="208.6" y="1213" width="3.9" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="211.58" y="1223.5" ></text>
+</g>
+<g >
+<title>bench/TimingSerializer.serialize (19,093 samples, 70.54%)</title><rect x="236.5" y="1277" width="973.5" height="15.0" fill="rgb(239,160,38)" rx="2" ry="2" />
+<text  x="239.52" y="1287.5" >bench/TimingSerializer.serialize</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (157 samples, 0.58%)</title><rect x="1031.0" y="77" width="8.0" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="1034.02" y="87.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (765 samples, 2.83%)</title><rect x="487.1" y="317" width="39.0" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="490.11" y="327.5" >jav..</text>
+</g>
+<g >
+<title>java/lang/ClassValue.get (44 samples, 0.16%)</title><rect x="1174.2" y="557" width="2.2" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1177.18" y="567.5" ></text>
+</g>
+<g >
+<title>PhaseIdealLoop::split_if_with_blocks (45 samples, 0.17%)</title><rect x="104.8" y="1805" width="2.3" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="107.78" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.processRequest (2,104 samples, 7.77%)</title><rect x="1264.0" y="1485" width="107.3" height="15.0" fill="rgb(245,184,44)" rx="2" ry="2" />
+<text  x="1267.02" y="1495.5" >org/apache/wi..</text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/BufferedWebResponse$Action.invoke (48 samples, 0.18%)</title><rect x="1357.7" y="1389" width="2.5" height="15.0" fill="rgb(252,217,52)" rx="2" ry="2" />
+<text  x="1360.73" y="1399.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (139 samples, 0.51%)</title><rect x="1146.0" y="525" width="7.1" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1149.04" y="535.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/ManagedSelector.nioSelect (49 samples, 0.18%)</title><rect x="1386.6" y="1789" width="2.5" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1389.64" y="1799.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/IteratingCallback.iterate (105 samples, 0.39%)</title><rect x="1372.8" y="1469" width="5.3" height="15.0" fill="rgb(217,57,13)" rx="2" ry="2" />
+<text  x="1375.77" y="1479.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (577 samples, 2.13%)</title><rect x="973.3" y="125" width="29.4" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="976.25" y="135.5" >ja..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (57 samples, 0.21%)</title><rect x="149.6" y="445" width="2.9" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.60" y="455.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (123 samples, 0.45%)</title><rect x="221.9" y="1245" width="6.3" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="224.94" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/AbstractEndPoint.write (75 samples, 0.28%)</title><rect x="162.0" y="1213" width="3.9" height="15.0" fill="rgb(226,99,23)" rx="2" ry="2" />
+<text  x="165.04" y="1223.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeHandle (41 samples, 0.15%)</title><rect x="796.8" y="237" width="2.1" height="15.0" fill="rgb(211,28,6)" rx="2" ry="2" />
+<text  x="799.79" y="247.5" ></text>
+</g>
+<g >
+<title>writev (74 samples, 0.27%)</title><rect x="162.0" y="1021" width="3.8" height="15.0" fill="rgb(216,50,12)" rx="2" ry="2" />
+<text  x="165.04" y="1031.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (87 samples, 0.32%)</title><rect x="1372.8" y="1309" width="4.5" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="1375.82" y="1319.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (61 samples, 0.23%)</title><rect x="149.4" y="621" width="3.1" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.39" y="631.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Application$2.onDetach (20,155 samples, 74.46%)</title><rect x="236.3" y="1357" width="1027.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="239.27" y="1367.5" >org/apache/wicket/Application$2.onDetach</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (98 samples, 0.36%)</title><rect x="747.7" y="237" width="5.0" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="750.75" y="247.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (58 samples, 0.21%)</title><rect x="149.5" y="525" width="3.0" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="152.54" y="535.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/DelegatingPageStore.addPage (952 samples, 3.52%)</title><rect x="1210.0" y="1245" width="48.6" height="15.0" fill="rgb(233,132,31)" rx="2" ry="2" />
+<text  x="1213.02" y="1255.5" >org/..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (778 samples, 2.87%)</title><rect x="1264.4" y="1309" width="39.6" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1267.37" y="1319.5" >org..</text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AbstractDefaultAjaxBehavior.renderAjaxAttributes (51 samples, 0.19%)</title><rect x="1364.6" y="957" width="2.6" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="1367.56" y="967.5" ></text>
+</g>
+<g >
+<title>java/lang/ThreadLocal.get (68 samples, 0.25%)</title><rect x="212.7" y="1149" width="3.4" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="215.66" y="1159.5" ></text>
+</g>
+<g >
+<title>bench/Main$Timing.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1677" width="4.6" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="151.73" y="1687.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.getUTFLength (50 samples, 0.18%)</title><rect x="1161.9" y="573" width="2.5" height="15.0" fill="rgb(247,196,47)" rx="2" ry="2" />
+<text  x="1164.89" y="583.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (101 samples, 0.37%)</title><rect x="365.3" y="461" width="5.1" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="368.26" y="471.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.internalRender (115 samples, 0.42%)</title><rect x="1362.3" y="1245" width="5.9" height="15.0" fill="rgb(209,20,4)" rx="2" ry="2" />
+<text  x="1365.32" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1645" width="4.6" height="15.0" fill="rgb(233,129,31)" rx="2" ry="2" />
+<text  x="151.73" y="1655.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (15,422 samples, 56.98%)</title><rect x="359.2" y="525" width="786.3" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="362.24" y="535.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.writeUTF (48 samples, 0.18%)</title><rect x="1164.5" y="573" width="2.5" height="15.0" fill="rgb(220,70,16)" rx="2" ry="2" />
+<text  x="1167.55" y="583.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (329 samples, 1.22%)</title><rect x="263.6" y="573" width="16.8" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="266.65" y="583.5" ></text>
+</g>
+<g >
+<title>Parse::do_one_block (49 samples, 0.18%)</title><rect x="133.7" y="1501" width="2.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="136.74" y="1511.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (58 samples, 0.21%)</title><rect x="398.9" y="461" width="2.9" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="401.86" y="471.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (69 samples, 0.25%)</title><rect x="149.1" y="717" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="727.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (271 samples, 1.00%)</title><rect x="761.8" y="221" width="13.8" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="764.82" y="231.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/handler/render/WebPageRenderer.respond (131 samples, 0.48%)</title><rect x="1361.6" y="1405" width="6.6" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="1364.55" y="1415.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (194 samples, 0.72%)</title><rect x="1133.5" y="333" width="9.9" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1136.50" y="343.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (69 samples, 0.25%)</title><rect x="149.1" y="1133" width="3.5" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="152.09" y="1143.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/servlet/ServletWebResponse.write (47 samples, 0.17%)</title><rect x="1357.7" y="1325" width="2.4" height="15.0" fill="rgb(229,113,27)" rx="2" ry="2" />
+<text  x="1360.73" y="1335.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/CachingPageStore.addPage (75 samples, 0.28%)</title><rect x="149.1" y="1405" width="3.8" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="152.09" y="1415.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass$FieldReflector.getObjFieldValues (186 samples, 0.69%)</title><rect x="1080.0" y="205" width="9.5" height="15.0" fill="rgb(250,209,50)" rx="2" ry="2" />
+<text  x="1083.01" y="215.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/ManagedSelector$SelectorProducer.select (51 samples, 0.19%)</title><rect x="1386.6" y="1821" width="2.6" height="15.0" fill="rgb(228,109,26)" rx="2" ry="2" />
+<text  x="1389.64" y="1831.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.visitChildren (447 samples, 1.65%)</title><rect x="1304.5" y="1357" width="22.8" height="15.0" fill="rgb(234,135,32)" rx="2" ry="2" />
+<text  x="1307.50" y="1367.5" >o..</text>
+</g>
+<g >
+<title>PhaseChaitin::build_ifg_physical (223 samples, 0.82%)</title><rect x="44.3" y="1805" width="11.3" height="15.0" fill="rgb(253,221,52)" rx="2" ry="2" />
+<text  x="47.26" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (66 samples, 0.24%)</title><rect x="149.2" y="669" width="3.4" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.19" y="679.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (87 samples, 0.32%)</title><rect x="223.8" y="1229" width="4.4" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="226.78" y="1239.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamField.isUnshared (43 samples, 0.16%)</title><rect x="1127.2" y="285" width="2.2" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="1130.17" y="295.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (48 samples, 0.18%)</title><rect x="399.4" y="445" width="2.4" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="402.37" y="455.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Application$2.onDetach (75 samples, 0.28%)</title><rect x="149.1" y="1453" width="3.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1463.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (341 samples, 1.26%)</title><rect x="395.4" y="493" width="17.4" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="398.39" y="503.5" ></text>
+</g>
+<g >
+<title>Java_sun_nio_ch_UnixFileDispatcherImpl_pwrite0 (710 samples, 2.62%)</title><rect x="1220.7" y="1069" width="36.2" height="15.0" fill="rgb(205,2,0)" rx="2" ry="2" />
+<text  x="1223.73" y="1079.5" >Jav..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (425 samples, 1.57%)</title><rect x="757.1" y="253" width="21.7" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="760.13" y="263.5" >j..</text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/HeaderBufferingWebResponse.flush (98 samples, 0.36%)</title><rect x="161.0" y="1485" width="5.0" height="15.0" fill="rgb(249,204,48)" rx="2" ry="2" />
+<text  x="164.02" y="1495.5" ></text>
+</g>
+<g >
+<title>java/nio/channels/SocketChannel.write (87 samples, 0.32%)</title><rect x="1372.8" y="1341" width="4.5" height="15.0" fill="rgb(223,86,20)" rx="2" ry="2" />
+<text  x="1375.82" y="1351.5" ></text>
+</g>
+<g >
+<title>G1EvacuateRegionsBaseTask::work (50 samples, 0.18%)</title><rect x="146.0" y="1901" width="2.6" height="15.0" fill="rgb(219,65,15)" rx="2" ry="2" />
+<text  x="149.03" y="1911.5" ></text>
+</g>
+<g >
+<title>__memset_avx2_unaligned_erms (64 samples, 0.24%)</title><rect x="1198.0" y="1149" width="3.3" height="15.0" fill="rgb(223,84,20)" rx="2" ry="2" />
+<text  x="1200.99" y="1159.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (69 samples, 0.25%)</title><rect x="149.1" y="1021" width="3.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.09" y="1031.5" ></text>
+</g>
+<g >
+<title>PredictedCallGenerator::generate (196 samples, 0.72%)</title><rect x="131.8" y="1757" width="10.0" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="134.80" y="1767.5" ></text>
+</g>
+<g >
+<title>PhaseChaitin::post_allocate_copy_removal (117 samples, 0.43%)</title><rect x="63.0" y="1805" width="5.9" height="15.0" fill="rgb(216,54,12)" rx="2" ry="2" />
+<text  x="65.97" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (44 samples, 0.16%)</title><rect x="1332.3" y="1277" width="2.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1335.34" y="1287.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (14,226 samples, 52.56%)</title><rect x="418.1" y="397" width="725.3" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="421.08" y="407.5" >java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (99 samples, 0.37%)</title><rect x="398.6" y="477" width="5.1" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="401.60" y="487.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (73 samples, 0.27%)</title><rect x="281.8" y="541" width="3.7" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="284.80" y="551.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (181 samples, 0.67%)</title><rect x="1093.6" y="269" width="9.3" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1096.63" y="279.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54207800.invoke (52 samples, 0.19%)</title><rect x="1070.1" y="125" width="2.6" height="15.0" fill="rgb(227,101,24)" rx="2" ry="2" />
+<text  x="1073.07" y="135.5" ></text>
+</g>
+<g >
+<title>Parse::do_call (71 samples, 0.26%)</title><rect x="133.2" y="1581" width="3.6" height="15.0" fill="rgb(250,210,50)" rx="2" ry="2" />
+<text  x="136.18" y="1591.5" ></text>
+</g>
+<g >
+<title>ParseGenerator::generate (66 samples, 0.24%)</title><rect x="138.0" y="1725" width="3.4" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="141.02" y="1735.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/RequestHandlerExecutor.execute (2,043 samples, 7.55%)</title><rect x="1264.1" y="1453" width="104.1" height="15.0" fill="rgb(247,195,46)" rx="2" ry="2" />
+<text  x="1267.07" y="1463.5" >org/apache/w..</text>
+</g>
+<g >
+<title>Parse::do_all_blocks (66 samples, 0.24%)</title><rect x="138.0" y="1693" width="3.4" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="141.02" y="1703.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass$FieldReflector.getObjFieldValues (157 samples, 0.58%)</title><rect x="1056.1" y="141" width="8.0" height="15.0" fill="rgb(250,209,50)" rx="2" ry="2" />
+<text  x="1059.10" y="151.5" ></text>
+</g>
+<g >
+<title>_new_array_Java (59 samples, 0.22%)</title><rect x="464.7" y="269" width="3.0" height="15.0" fill="rgb(239,158,37)" rx="2" ry="2" />
+<text  x="467.68" y="279.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/FileChannelImpl.writeInternal (852 samples, 3.15%)</title><rect x="1215.1" y="1165" width="43.5" height="15.0" fill="rgb(208,16,3)" rx="2" ry="2" />
+<text  x="1218.12" y="1175.5" >sun/..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/IteratingCallback.iterate (85 samples, 0.31%)</title><rect x="161.6" y="1261" width="4.3" height="15.0" fill="rgb(217,57,13)" rx="2" ry="2" />
+<text  x="164.58" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,553 samples, 68.54%)</title><rect x="239.3" y="941" width="945.9" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="242.28" y="951.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (66 samples, 0.24%)</title><rect x="149.2" y="685" width="3.4" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.19" y="695.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="1293" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="1303.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (65 samples, 0.24%)</title><rect x="1304.6" y="1277" width="3.3" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1307.60" y="1287.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/servlet/ServletWebResponse.flush (95 samples, 0.35%)</title><rect x="161.2" y="1469" width="4.8" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="164.17" y="1479.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (2,214 samples, 8.18%)</title><rect x="943.1" y="157" width="112.8" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="946.07" y="167.5" >java/io/Objec..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (46 samples, 0.17%)</title><rect x="283.2" y="525" width="2.3" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="286.18" y="535.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (344 samples, 1.27%)</title><rect x="551.4" y="301" width="17.5" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="554.35" y="311.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.write (75 samples, 0.28%)</title><rect x="162.0" y="1181" width="3.9" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="165.04" y="1191.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.visitChildren (467 samples, 1.73%)</title><rect x="1327.4" y="1357" width="23.8" height="15.0" fill="rgb(234,135,32)" rx="2" ry="2" />
+<text  x="1330.39" y="1367.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (689 samples, 2.55%)</title><rect x="166.8" y="1341" width="35.1" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="169.78" y="1351.5" >or..</text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass$FieldReflector.getPrimFieldValues (91 samples, 0.34%)</title><rect x="1122.5" y="269" width="4.7" height="15.0" fill="rgb(243,175,41)" rx="2" ry="2" />
+<text  x="1125.53" y="279.5" ></text>
+</g>
+<g >
+<title>writev (87 samples, 0.32%)</title><rect x="1372.8" y="1229" width="4.5" height="15.0" fill="rgb(216,50,12)" rx="2" ry="2" />
+<text  x="1375.82" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.getBehaviors (61 samples, 0.23%)</title><rect x="1287.2" y="1197" width="3.1" height="15.0" fill="rgb(217,58,14)" rx="2" ry="2" />
+<text  x="1290.22" y="1207.5" ></text>
+</g>
+<g >
+<title>jbyte_disjoint_arraycopy (103 samples, 0.38%)</title><rect x="1201.3" y="1229" width="5.2" height="15.0" fill="rgb(208,15,3)" rx="2" ry="2" />
+<text  x="1204.26" y="1239.5" ></text>
+</g>
+<g >
+<title>Thread::call_run (2,703 samples, 9.99%)</title><rect x="10.8" y="1933" width="137.8" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="13.82" y="1943.5" >Thread::call_run</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (44 samples, 0.16%)</title><rect x="1332.3" y="1261" width="2.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1335.34" y="1271.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter (23,787 samples, 87.88%)</title><rect x="159.2" y="1613" width="1212.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="162.23" y="1623.5" >org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter</text>
+</g>
+<g >
+<title>sun/nio/ch/EPollSelectorImpl.doSelect (49 samples, 0.18%)</title><rect x="1386.6" y="1741" width="2.5" height="15.0" fill="rgb(235,140,33)" rx="2" ry="2" />
+<text  x="1389.64" y="1751.5" ></text>
+</g>
+<g >
+<title>MemAllocator::allocate (64 samples, 0.24%)</title><rect x="1198.0" y="1181" width="3.3" height="15.0" fill="rgb(252,216,51)" rx="2" ry="2" />
+<text  x="1200.99" y="1191.5" ></text>
+</g>
+<g >
+<title>java/nio/ByteBuffer.putBuffer (93 samples, 0.34%)</title><rect x="1215.8" y="1101" width="4.8" height="15.0" fill="rgb(236,146,35)" rx="2" ry="2" />
+<text  x="1218.84" y="1111.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (69 samples, 0.25%)</title><rect x="149.1" y="877" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="887.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (69 samples, 0.25%)</title><rect x="149.1" y="1277" width="3.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.09" y="1287.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (744 samples, 2.75%)</title><rect x="876.7" y="189" width="37.9" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="879.69" y="199.5" >jav..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteThroughWriter$Utf8Writer.append (46 samples, 0.17%)</title><rect x="1357.8" y="1245" width="2.3" height="15.0" fill="rgb(229,114,27)" rx="2" ry="2" />
+<text  x="1360.78" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (14,071 samples, 51.99%)</title><rect x="426.0" y="349" width="717.4" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="428.98" y="359.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (659 samples, 2.43%)</title><rect x="202.1" y="1357" width="33.6" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="205.06" y="1367.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (69 samples, 0.25%)</title><rect x="1278.8" y="1245" width="3.5" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1281.75" y="1255.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketChannelImpl.write (87 samples, 0.32%)</title><rect x="1372.8" y="1325" width="4.5" height="15.0" fill="rgb(208,16,3)" rx="2" ry="2" />
+<text  x="1375.82" y="1335.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketDispatcher.writev (87 samples, 0.32%)</title><rect x="1372.8" y="1277" width="4.5" height="15.0" fill="rgb(235,140,33)" rx="2" ry="2" />
+<text  x="1375.82" y="1287.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.produceTask (53 samples, 0.20%)</title><rect x="1386.5" y="1853" width="2.7" height="15.0" fill="rgb(249,206,49)" rx="2" ry="2" />
+<text  x="1389.53" y="1863.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.detach (82 samples, 0.30%)</title><rect x="148.7" y="1581" width="4.2" height="15.0" fill="rgb(226,100,23)" rx="2" ry="2" />
+<text  x="151.73" y="1591.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$FillableCallback.succeeded (24,137 samples, 89.18%)</title><rect x="155.9" y="1773" width="1230.6" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="158.87" y="1783.5" >org/eclipse/jetty/server/internal/HttpConnection$FillableCallback.succeeded</text>
+</g>
+<g >
+<title>java/io/ClassCache.get (142 samples, 0.52%)</title><rect x="1095.6" y="253" width="7.3" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1098.61" y="263.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (645 samples, 2.38%)</title><rect x="166.8" y="1293" width="32.9" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="169.78" y="1303.5" >or..</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.render (116 samples, 0.43%)</title><rect x="1362.3" y="1357" width="5.9" height="15.0" fill="rgb(214,45,10)" rx="2" ry="2" />
+<text  x="1365.32" y="1367.5" ></text>
+</g>
+<g >
+<title>bench/Main$Timing.doFilter (23,784 samples, 87.87%)</title><rect x="159.2" y="1581" width="1212.6" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="162.23" y="1591.5" >bench/Main$Timing.doFilter</text>
+</g>
+<g >
+<title>java/io/PrintWriter.append (47 samples, 0.17%)</title><rect x="1357.7" y="1309" width="2.4" height="15.0" fill="rgb(224,89,21)" rx="2" ry="2" />
+<text  x="1360.73" y="1319.5" ></text>
+</g>
+<g >
+<title>PhaseIdealLoop::optimize (216 samples, 0.80%)</title><rect x="107.2" y="1821" width="11.0" height="15.0" fill="rgb(219,67,16)" rx="2" ry="2" />
+<text  x="110.18" y="1831.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (55 samples, 0.20%)</title><rect x="1003.6" y="93" width="2.8" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="1006.59" y="103.5" ></text>
+</g>
+<g >
+<title>java/io/ClassCache.get (105 samples, 0.39%)</title><rect x="1147.8" y="509" width="5.3" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1150.77" y="519.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.getApplication (71 samples, 0.26%)</title><rect x="212.5" y="1229" width="3.6" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="215.51" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/html/panel/DefaultMarkupSourcingStrategy.onComponentTagBody (115 samples, 0.42%)</title><rect x="1362.3" y="1197" width="5.9" height="15.0" fill="rgb(235,142,34)" rx="2" ry="2" />
+<text  x="1365.32" y="1207.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection.onFillable (89 samples, 0.33%)</title><rect x="148.7" y="1853" width="4.6" height="15.0" fill="rgb(211,29,7)" rx="2" ry="2" />
+<text  x="151.73" y="1863.5" ></text>
+</g>
+<g >
+<title>java/lang/Thread.run (24,346 samples, 89.95%)</title><rect x="148.6" y="1981" width="1241.3" height="15.0" fill="rgb(229,114,27)" rx="2" ry="2" />
+<text  x="151.63" y="1991.5" >java/lang/Thread.run</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (64 samples, 0.24%)</title><rect x="405.7" y="461" width="3.3" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="408.69" y="471.5" ></text>
+</g>
+<g >
+<title>java/util/ArrayList.writeObject (58 samples, 0.21%)</title><rect x="149.5" y="477" width="3.0" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="152.54" y="487.5" ></text>
+</g>
+<g >
+<title>ParseGenerator::generate (77 samples, 0.28%)</title><rect x="133.2" y="1645" width="3.9" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="136.18" y="1655.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection.parseRequestBuffer (56 samples, 0.21%)</title><rect x="1383.6" y="1741" width="2.8" height="15.0" fill="rgb(241,167,39)" rx="2" ry="2" />
+<text  x="1386.58" y="1751.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (63 samples, 0.23%)</title><rect x="149.3" y="637" width="3.3" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.34" y="647.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (54 samples, 0.20%)</title><rect x="1305.2" y="1261" width="2.7" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="1308.16" y="1271.5" ></text>
+</g>
+<g >
+<title>java/lang/ThreadLocal.get (91 samples, 0.34%)</title><rect x="178.6" y="1181" width="4.6" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="181.61" y="1191.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (62 samples, 0.23%)</title><rect x="1348.0" y="1261" width="3.2" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1351.04" y="1271.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54215000.invoke (69 samples, 0.25%)</title><rect x="149.1" y="781" width="3.5" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="152.09" y="791.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1629" width="4.6" height="15.0" fill="rgb(249,203,48)" rx="2" ry="2" />
+<text  x="151.73" y="1639.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (18,360 samples, 67.83%)</title><rect x="240.5" y="621" width="936.1" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="243.50" y="631.5" >java/io/ObjectOutputStream.writeObject</text>
+</g>
+<g >
+<title>PhaseCCP::analyze (58 samples, 0.21%)</title><rect x="93.0" y="1821" width="3.0" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="96.00" y="1831.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.getObjFieldValues (342 samples, 1.26%)</title><rect x="1104.9" y="285" width="17.5" height="15.0" fill="rgb(243,176,42)" rx="2" ry="2" />
+<text  x="1107.95" y="295.5" ></text>
+</g>
+<g >
+<title>TypeArrayKlass::allocate_common (59 samples, 0.22%)</title><rect x="464.7" y="237" width="3.0" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="467.68" y="247.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (183 samples, 0.68%)</title><rect x="361.1" y="493" width="9.3" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="364.08" y="503.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="973" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="983.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection.onFillable (24,137 samples, 89.18%)</title><rect x="155.9" y="1757" width="1230.6" height="15.0" fill="rgb(211,29,7)" rx="2" ry="2" />
+<text  x="158.87" y="1767.5" >org/eclipse/jetty/server/internal/HttpConnection.onFillable</text>
+</g>
+<g >
+<title>java/lang/ThreadLocal.get (68 samples, 0.25%)</title><rect x="212.7" y="1165" width="3.4" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="215.66" y="1175.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/ReservedThreadExecutor$ReservedThread.run (24,253 samples, 89.60%)</title><rect x="153.3" y="1901" width="1236.5" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="156.32" y="1911.5" >org/eclipse/jetty/util/thread/ReservedThreadExecutor$ReservedThread.run</text>
+</g>
+<g >
+<title>java/io/ClassCache.processQueue (40 samples, 0.15%)</title><rect x="1137.0" y="301" width="2.0" height="15.0" fill="rgb(253,220,52)" rx="2" ry="2" />
+<text  x="1139.96" y="311.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Page.renderPage (131 samples, 0.48%)</title><rect x="1361.6" y="1373" width="6.6" height="15.0" fill="rgb(209,22,5)" rx="2" ry="2" />
+<text  x="1364.55" y="1383.5" ></text>
+</g>
+<g >
+<title>java/io/PrintStream.implWrite (44 samples, 0.16%)</title><rect x="1260.9" y="1037" width="2.2" height="15.0" fill="rgb(234,137,32)" rx="2" ry="2" />
+<text  x="1263.86" y="1047.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue.get (68 samples, 0.25%)</title><rect x="1099.1" y="237" width="3.5" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1102.13" y="247.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (48 samples, 0.18%)</title><rect x="1192.8" y="909" width="2.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="1195.84" y="919.5" ></text>
+</g>
+<g >
+<title>java/io/BufferedOutputStream.write (43 samples, 0.16%)</title><rect x="1260.9" y="1021" width="2.2" height="15.0" fill="rgb(241,169,40)" rx="2" ry="2" />
+<text  x="1263.91" y="1031.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (42 samples, 0.16%)</title><rect x="1339.8" y="1245" width="2.2" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="1342.83" y="1255.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.writeFromNativeBuffer (712 samples, 2.63%)</title><rect x="1220.6" y="1117" width="36.3" height="15.0" fill="rgb(215,50,12)" rx="2" ry="2" />
+<text  x="1223.63" y="1127.5" >sun..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletChannel.handle (23,910 samples, 88.34%)</title><rect x="159.1" y="1661" width="1219.0" height="15.0" fill="rgb(249,203,48)" rx="2" ry="2" />
+<text  x="162.08" y="1671.5" >org/eclipse/jetty/ee11/servlet/ServletChannel.handle</text>
+</g>
+<g >
+<title>Parse::do_one_block (117 samples, 0.43%)</title><rect x="132.0" y="1693" width="6.0" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="135.01" y="1703.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (69 samples, 0.25%)</title><rect x="1278.8" y="1261" width="3.5" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1281.75" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (51 samples, 0.19%)</title><rect x="1012.1" y="109" width="2.6" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="1015.05" y="119.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/ManagedSelector$SelectorProducer.produce (53 samples, 0.20%)</title><rect x="1386.5" y="1837" width="2.7" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="1389.53" y="1847.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/HttpOutput.flush (95 samples, 0.35%)</title><rect x="161.2" y="1437" width="4.8" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="164.17" y="1447.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/AbstractLinkedMap$LinkIterator.nextEntry (54 samples, 0.20%)</title><rect x="1279.5" y="1213" width="2.8" height="15.0" fill="rgb(253,221,52)" rx="2" ry="2" />
+<text  x="1282.52" y="1223.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (74 samples, 0.27%)</title><rect x="162.0" y="1085" width="3.8" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="165.04" y="1095.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (75 samples, 0.28%)</title><rect x="1364.4" y="1069" width="3.8" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1079.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (5,769 samples, 21.31%)</title><rect x="799.0" y="253" width="294.1" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="801.99" y="263.5" >java/io/ObjectOutputStream.writeSerialD..</text>
+</g>
+<g >
+<title>PhaseChaitin::add_input_to_liveout (45 samples, 0.17%)</title><rect x="47.9" y="1789" width="2.3" height="15.0" fill="rgb(249,204,48)" rx="2" ry="2" />
+<text  x="50.93" y="1799.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/handler/ContextHandler.handle (89 samples, 0.33%)</title><rect x="148.7" y="1805" width="4.6" height="15.0" fill="rgb(223,87,20)" rx="2" ry="2" />
+<text  x="151.73" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.internalRenderComponent (115 samples, 0.42%)</title><rect x="1362.3" y="1213" width="5.9" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="1365.32" y="1223.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (306 samples, 1.13%)</title><rect x="781.2" y="237" width="15.6" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="784.19" y="247.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue$ClassValueMap.loadFromCache (53 samples, 0.20%)</title><rect x="1099.1" y="205" width="2.7" height="15.0" fill="rgb(246,190,45)" rx="2" ry="2" />
+<text  x="1102.13" y="215.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AjaxRequestHandler$1.onAfterRespond (451 samples, 1.67%)</title><rect x="1304.3" y="1389" width="23.0" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="1307.29" y="1399.5" >o..</text>
+</g>
+<g >
+<title>Parse::do_call (110 samples, 0.41%)</title><rect x="132.1" y="1677" width="5.6" height="15.0" fill="rgb(250,210,50)" rx="2" ry="2" />
+<text  x="135.11" y="1687.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/serialize/java/JavaSerializer$SerializationCheckerObjectOutputStream.writeObjectOverride (18,820 samples, 69.53%)</title><rect x="236.6" y="1229" width="959.6" height="15.0" fill="rgb(246,190,45)" rx="2" ry="2" />
+<text  x="239.63" y="1239.5" >org/apache/wicket/serialize/java/JavaSerializer$SerializationCheckerObjectOutputStream.writeObjectOverride</text>
+</g>
+<g >
+<title>org/apache/wicket/Component.internalRender (116 samples, 0.43%)</title><rect x="1362.3" y="1341" width="5.9" height="15.0" fill="rgb(209,20,4)" rx="2" ry="2" />
+<text  x="1365.32" y="1351.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketChannelImpl.write (74 samples, 0.27%)</title><rect x="162.0" y="1117" width="3.8" height="15.0" fill="rgb(208,16,3)" rx="2" ry="2" />
+<text  x="165.04" y="1127.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (838 samples, 3.10%)</title><rect x="1215.7" y="1133" width="42.8" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="1218.73" y="1143.5" >sun/..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (658 samples, 2.43%)</title><rect x="202.1" y="1325" width="33.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="205.06" y="1335.5" >or..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/Response$Wrapper.write (94 samples, 0.35%)</title><rect x="161.2" y="1357" width="4.8" height="15.0" fill="rgb(245,186,44)" rx="2" ry="2" />
+<text  x="164.22" y="1367.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (109 samples, 0.40%)</title><rect x="1336.4" y="1261" width="5.6" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1339.42" y="1271.5" ></text>
+</g>
+<g >
+<title>Parse::do_one_block (75 samples, 0.28%)</title><rect x="133.2" y="1597" width="3.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="136.18" y="1607.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (41 samples, 0.15%)</title><rect x="866.5" y="157" width="2.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="869.54" y="167.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (369 samples, 1.36%)</title><rect x="507.3" y="301" width="18.8" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="510.30" y="311.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (150 samples, 0.55%)</title><rect x="253.8" y="589" width="7.7" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="256.81" y="599.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (64 samples, 0.24%)</title><rect x="195.1" y="1245" width="3.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="198.13" y="1255.5" ></text>
+</g>
+<g >
+<title>PhaseOutput::fill_buffer (50 samples, 0.18%)</title><rect x="84.0" y="1821" width="2.6" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="87.03" y="1831.5" ></text>
+</g>
+<g >
+<title>org/apache/commons/collections4/map/LinkedMap.writeObject (18,524 samples, 68.44%)</title><rect x="240.5" y="653" width="944.4" height="15.0" fill="rgb(249,205,49)" rx="2" ry="2" />
+<text  x="243.45" y="663.5" >org/apache/commons/collections4/map/LinkedMap.writeObject</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter (23,785 samples, 87.87%)</title><rect x="159.2" y="1597" width="1212.7" height="15.0" fill="rgb(233,129,31)" rx="2" ry="2" />
+<text  x="162.23" y="1607.5" >org/eclipse/jetty/ee11/servlet/FilterHolder.doFilter</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (143 samples, 0.53%)</title><rect x="1031.7" y="61" width="7.3" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="1034.73" y="71.5" ></text>
+</g>
+<g >
+<title>java/io/FileOutputStream.writeBytes (42 samples, 0.16%)</title><rect x="1261.0" y="973" width="2.1" height="15.0" fill="rgb(245,187,44)" rx="2" ry="2" />
+<text  x="1263.96" y="983.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass$FieldReflector.getObjFieldValues (67 samples, 0.25%)</title><rect x="1154.1" y="525" width="3.5" height="15.0" fill="rgb(250,209,50)" rx="2" ry="2" />
+<text  x="1157.15" y="535.5" ></text>
+</g>
+<g >
+<title>all (27,067 samples, 100%)</title><rect x="10.0" y="1997" width="1380.0" height="15.0" fill="rgb(213,39,9)" rx="2" ry="2" />
+<text  x="13.00" y="2007.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.detachChildren (657 samples, 2.43%)</title><rect x="202.1" y="1293" width="33.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="205.11" y="1303.5" >or..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletHandler$Chain.doFilter (89 samples, 0.33%)</title><rect x="148.7" y="1661" width="4.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="151.73" y="1671.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.internalRenderHead (73 samples, 0.27%)</title><rect x="1364.5" y="1021" width="3.7" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="1367.46" y="1031.5" ></text>
+</g>
+<g >
+<title>Parse::do_all_blocks (253 samples, 0.93%)</title><rect x="129.5" y="1805" width="12.9" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="132.46" y="1815.5" ></text>
+</g>
+<g >
+<title>org/slf4j/simple/SimpleLogger.innerHandleNormalizedLoggingCall (68 samples, 0.25%)</title><rect x="1260.0" y="1213" width="3.5" height="15.0" fill="rgb(212,35,8)" rx="2" ry="2" />
+<text  x="1263.04" y="1223.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.renderAll (115 samples, 0.42%)</title><rect x="1362.3" y="1293" width="5.9" height="15.0" fill="rgb(221,77,18)" rx="2" ry="2" />
+<text  x="1365.32" y="1303.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (370 samples, 1.37%)</title><rect x="261.6" y="589" width="18.8" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="264.56" y="599.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.hasNext (103 samples, 0.38%)</title><rect x="1311.9" y="1261" width="5.3" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="1314.94" y="1271.5" ></text>
+</g>
+<g >
+<title>Parse::do_call (42 samples, 0.16%)</title><rect x="133.8" y="1485" width="2.1" height="15.0" fill="rgb(250,210,50)" rx="2" ry="2" />
+<text  x="136.79" y="1495.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (64 samples, 0.24%)</title><rect x="195.1" y="1261" width="3.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="198.13" y="1271.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (69 samples, 0.25%)</title><rect x="149.1" y="1117" width="3.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="152.09" y="1127.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/HttpOutput.channelWrite (94 samples, 0.35%)</title><rect x="161.2" y="1421" width="4.8" height="15.0" fill="rgb(224,89,21)" rx="2" ry="2" />
+<text  x="164.22" y="1431.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.assign (75 samples, 0.28%)</title><rect x="865.5" y="205" width="3.8" height="15.0" fill="rgb(221,75,17)" rx="2" ry="2" />
+<text  x="868.52" y="215.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify (75 samples, 0.28%)</title><rect x="149.1" y="1469" width="3.8" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="152.09" y="1479.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (297 samples, 1.10%)</title><rect x="371.9" y="509" width="15.1" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="374.89" y="519.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (44 samples, 0.16%)</title><rect x="1307.9" y="1277" width="2.3" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1310.91" y="1287.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detachModels (82 samples, 0.30%)</title><rect x="208.3" y="1229" width="4.2" height="15.0" fill="rgb(209,22,5)" rx="2" ry="2" />
+<text  x="211.33" y="1239.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/WicketFilter.processRequestCycle (23,738 samples, 87.70%)</title><rect x="161.0" y="1501" width="1210.3" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="164.02" y="1511.5" >org/apache/wicket/protocol/http/WicketFilter.processRequestCycle</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (466 samples, 1.72%)</title><rect x="1327.4" y="1325" width="23.8" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1330.44" y="1335.5" >o..</text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (58 samples, 0.21%)</title><rect x="149.5" y="541" width="3.0" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="152.54" y="551.5" ></text>
+</g>
+<g >
+<title>java/io/BufferedOutputStream.implWrite (43 samples, 0.16%)</title><rect x="1260.9" y="1005" width="2.2" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="1263.91" y="1015.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (79 samples, 0.29%)</title><rect x="910.6" y="173" width="4.0" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="913.59" y="183.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (80 samples, 0.30%)</title><rect x="391.1" y="461" width="4.1" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="394.11" y="471.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/DiskPageStore.addPersistedPage (938 samples, 3.47%)</title><rect x="1210.7" y="1213" width="47.9" height="15.0" fill="rgb(252,216,51)" rx="2" ry="2" />
+<text  x="1213.74" y="1223.5" >org/..</text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (91 samples, 0.34%)</title><rect x="1296.2" y="1229" width="4.7" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="1299.24" y="1239.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/handler/ContextResponse.write (94 samples, 0.35%)</title><rect x="161.2" y="1373" width="4.8" height="15.0" fill="rgb(207,9,2)" rx="2" ry="2" />
+<text  x="164.22" y="1383.5" ></text>
+</g>
+<g >
+<title>java/io/PrintStream.writeln (57 samples, 0.21%)</title><rect x="1260.4" y="1165" width="3.0" height="15.0" fill="rgb(223,85,20)" rx="2" ry="2" />
+<text  x="1263.45" y="1175.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (69 samples, 0.25%)</title><rect x="149.1" y="1197" width="3.5" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.09" y="1207.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SocketDispatcher.writev0 (87 samples, 0.32%)</title><rect x="1372.8" y="1261" width="4.5" height="15.0" fill="rgb(225,94,22)" rx="2" ry="2" />
+<text  x="1375.82" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeString (58 samples, 0.21%)</title><rect x="1047.4" y="141" width="3.0" height="15.0" fill="rgb(233,130,31)" rx="2" ry="2" />
+<text  x="1050.43" y="151.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.next (78 samples, 0.29%)</title><rect x="228.2" y="1245" width="4.0" height="15.0" fill="rgb(238,152,36)" rx="2" ry="2" />
+<text  x="231.21" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (84 samples, 0.31%)</title><rect x="938.8" y="157" width="4.3" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="941.79" y="167.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/RequestHandlerExecutor.detach (1,366 samples, 5.05%)</title><rect x="166.6" y="1453" width="69.7" height="15.0" fill="rgb(238,156,37)" rx="2" ry="2" />
+<text  x="169.62" y="1463.5" >org/apa..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpChannelState$ChannelResponse.write (106 samples, 0.39%)</title><rect x="1372.7" y="1549" width="5.4" height="15.0" fill="rgb(234,136,32)" rx="2" ry="2" />
+<text  x="1375.72" y="1559.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (43 samples, 0.16%)</title><rect x="150.3" y="413" width="2.2" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="153.31" y="423.5" ></text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (14,324 samples, 52.92%)</title><rect x="414.6" y="477" width="730.3" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="417.56" y="487.5" >java/lang/reflect/Method.invoke</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (69 samples, 0.25%)</title><rect x="149.1" y="957" width="3.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.09" y="967.5" ></text>
+</g>
+<g >
+<title>JVM_IHashCode (88 samples, 0.33%)</title><rect x="861.0" y="157" width="4.5" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="863.98" y="167.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,801 samples, 69.46%)</title><rect x="237.5" y="1133" width="958.6" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="240.54" y="1143.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (174 samples, 0.64%)</title><rect x="766.8" y="205" width="8.8" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="769.76" y="215.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="1037" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="1047.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.detach (659 samples, 2.43%)</title><rect x="202.1" y="1373" width="33.6" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="205.06" y="1383.5" >or..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.flush (75 samples, 0.28%)</title><rect x="162.0" y="1165" width="3.9" height="15.0" fill="rgb(218,62,14)" rx="2" ry="2" />
+<text  x="165.04" y="1175.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.invokeWriteObject (58 samples, 0.21%)</title><rect x="149.5" y="589" width="3.0" height="15.0" fill="rgb(236,143,34)" rx="2" ry="2" />
+<text  x="152.54" y="599.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.write (94 samples, 0.35%)</title><rect x="1372.8" y="1405" width="4.8" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="1375.82" y="1415.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection$1.notify (20,155 samples, 74.46%)</title><rect x="236.3" y="1405" width="1027.6" height="15.0" fill="rgb(207,11,2)" rx="2" ry="2" />
+<text  x="239.27" y="1415.5" >org/apache/wicket/util/listener/ListenerCollection$1.notify</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (402 samples, 1.49%)</title><rect x="1024.4" y="93" width="20.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="1027.39" y="103.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="909" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="919.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/UnixFileDispatcherImpl.pwrite0 (710 samples, 2.62%)</title><rect x="1220.7" y="1085" width="36.2" height="15.0" fill="rgb(209,20,4)" rx="2" ry="2" />
+<text  x="1223.73" y="1095.5" >sun..</text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/CachingPageStore.addPage (20,150 samples, 74.44%)</title><rect x="236.3" y="1309" width="1027.4" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="239.32" y="1319.5" >org/apache/wicket/pageStore/CachingPageStore.addPage</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (120 samples, 0.44%)</title><rect x="274.3" y="557" width="6.1" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="277.30" y="567.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SelectorImpl.lockAndDoSelect (49 samples, 0.18%)</title><rect x="1386.6" y="1757" width="2.5" height="15.0" fill="rgb(245,184,44)" rx="2" ry="2" />
+<text  x="1389.64" y="1767.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.getPrimFieldValues (91 samples, 0.34%)</title><rect x="1122.5" y="285" width="4.7" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="1125.53" y="295.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer$1MarkupChildIterator.refreshInternalIteratorIfNeeded (71 samples, 0.26%)</title><rect x="191.5" y="1245" width="3.6" height="15.0" fill="rgb(246,189,45)" rx="2" ry="2" />
+<text  x="194.51" y="1255.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.clear (46 samples, 0.17%)</title><rect x="1206.7" y="1197" width="2.3" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="1209.66" y="1207.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (317 samples, 1.17%)</title><rect x="467.7" y="333" width="16.2" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="470.69" y="343.5" ></text>
+</g>
+<g >
+<title>java/io/RandomAccessFile.open (58 samples, 0.21%)</title><rect x="1211.1" y="1133" width="3.0" height="15.0" fill="rgb(208,14,3)" rx="2" ry="2" />
+<text  x="1214.10" y="1143.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (61 samples, 0.23%)</title><rect x="1168.4" y="541" width="3.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="1171.37" y="551.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (69 samples, 0.25%)</title><rect x="865.6" y="189" width="3.5" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="868.62" y="199.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.renderNext (115 samples, 0.42%)</title><rect x="1362.3" y="1277" width="5.9" height="15.0" fill="rgb(206,6,1)" rx="2" ry="2" />
+<text  x="1365.32" y="1287.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.drain (57 samples, 0.21%)</title><rect x="938.8" y="141" width="2.9" height="15.0" fill="rgb(251,213,51)" rx="2" ry="2" />
+<text  x="941.84" y="151.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (18,553 samples, 68.54%)</title><rect x="239.3" y="989" width="945.9" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="242.28" y="999.5" >java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial</text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.execute (2,055 samples, 7.59%)</title><rect x="1264.1" y="1469" width="104.7" height="15.0" fill="rgb(235,139,33)" rx="2" ry="2" />
+<text  x="1267.07" y="1479.5" >org/apache/w..</text>
+</g>
+<g >
+<title>__GI___open64 (52 samples, 0.19%)</title><rect x="1211.3" y="1069" width="2.7" height="15.0" fill="rgb(226,99,23)" rx="2" ry="2" />
+<text  x="1214.30" y="1079.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.hasWriteObjectMethod (58 samples, 0.21%)</title><rect x="1129.6" y="301" width="3.0" height="15.0" fill="rgb(222,81,19)" rx="2" ry="2" />
+<text  x="1132.62" y="311.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (87 samples, 0.32%)</title><rect x="1372.8" y="1293" width="4.5" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="1375.82" y="1303.5" ></text>
+</g>
+<g >
+<title>Parse::do_one_block (250 samples, 0.92%)</title><rect x="129.5" y="1789" width="12.8" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="132.51" y="1799.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke (18,553 samples, 68.54%)</title><rect x="239.3" y="1005" width="945.9" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="242.28" y="1015.5" >java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke</text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$SendCallback.process (99 samples, 0.37%)</title><rect x="1372.8" y="1437" width="5.0" height="15.0" fill="rgb(247,193,46)" rx="2" ry="2" />
+<text  x="1375.77" y="1447.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/protocol/http/MultipartFormComponentListener.onAfterRespond (448 samples, 1.66%)</title><rect x="1304.4" y="1373" width="22.9" height="15.0" fill="rgb(245,187,44)" rx="2" ry="2" />
+<text  x="1307.45" y="1383.5" >o..</text>
+</g>
+<g >
+<title>jdk/internal/misc/ScopedMemoryAccess.copyMemory (93 samples, 0.34%)</title><rect x="1215.8" y="1085" width="4.8" height="15.0" fill="rgb(215,46,11)" rx="2" ry="2" />
+<text  x="1218.84" y="1095.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/serialize/java/JavaSerializer$SerializationCheckerObjectOutputStream.writeObjectOverride (69 samples, 0.25%)</title><rect x="149.1" y="1325" width="3.5" height="15.0" fill="rgb(246,190,45)" rx="2" ry="2" />
+<text  x="152.09" y="1335.5" ></text>
+</g>
+<g >
+<title>MemAllocator::allocate (59 samples, 0.22%)</title><rect x="464.7" y="221" width="3.0" height="15.0" fill="rgb(252,216,51)" rx="2" ry="2" />
+<text  x="467.68" y="231.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (445 samples, 1.64%)</title><rect x="1304.6" y="1293" width="22.7" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1307.60" y="1303.5" >o..</text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/AsynchronousPageStore.addPage (1,050 samples, 3.88%)</title><rect x="1210.0" y="1277" width="53.5" height="15.0" fill="rgb(225,92,22)" rx="2" ry="2" />
+<text  x="1212.97" y="1287.5" >org/a..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.assign (96 samples, 0.35%)</title><rect x="1167.0" y="573" width="4.9" height="15.0" fill="rgb(244,183,43)" rx="2" ry="2" />
+<text  x="1169.99" y="583.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletChannel.handle (89 samples, 0.33%)</title><rect x="148.7" y="1757" width="4.6" height="15.0" fill="rgb(249,203,48)" rx="2" ry="2" />
+<text  x="151.73" y="1767.5" ></text>
+</g>
+<g >
+<title>java/lang/ThreadLocal.get (90 samples, 0.33%)</title><rect x="178.7" y="1165" width="4.5" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="181.66" y="1175.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/SocketChannelEndPoint.flush (93 samples, 0.34%)</title><rect x="1372.8" y="1357" width="4.8" height="15.0" fill="rgb(243,177,42)" rx="2" ry="2" />
+<text  x="1375.82" y="1367.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,536 samples, 68.48%)</title><rect x="240.0" y="813" width="945.0" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="242.99" y="823.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (18,804 samples, 69.47%)</title><rect x="237.4" y="1149" width="958.8" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="240.44" y="1159.5" >java/io/ObjectOutputStream.defaultWriteFields</text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/RequestPageStore.detach (75 samples, 0.28%)</title><rect x="149.1" y="1421" width="3.8" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="152.09" y="1431.5" ></text>
+</g>
+<g >
+<title>CompileBroker::invoke_compiler_on_method (2,599 samples, 9.60%)</title><rect x="11.5" y="1885" width="132.5" height="15.0" fill="rgb(228,105,25)" rx="2" ry="2" />
+<text  x="14.48" y="1895.5" >CompileBroker::i..</text>
+</g>
+<g >
+<title>org/apache/wicket/page/PageManager.detach (20,155 samples, 74.46%)</title><rect x="236.3" y="1341" width="1027.6" height="15.0" fill="rgb(232,127,30)" rx="2" ry="2" />
+<text  x="239.27" y="1351.5" >org/apache/wicket/page/PageManager.detach</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (2,940 samples, 10.86%)</title><rect x="916.9" y="205" width="149.9" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="919.86" y="215.5" >java/io/ObjectOutpu..</text>
+</g>
+<g >
+<title>__GI___clone3 (2,703 samples, 9.99%)</title><rect x="10.8" y="1981" width="137.8" height="15.0" fill="rgb(218,60,14)" rx="2" ry="2" />
+<text  x="13.82" y="1991.5" >__GI___clone3</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (358 samples, 1.32%)</title><rect x="449.4" y="301" width="18.3" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="452.44" y="311.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/WriteFlusher.write (94 samples, 0.35%)</title><rect x="1372.8" y="1389" width="4.8" height="15.0" fill="rgb(210,24,5)" rx="2" ry="2" />
+<text  x="1375.82" y="1399.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (59 samples, 0.22%)</title><rect x="250.8" y="557" width="3.0" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="253.80" y="567.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (18,764 samples, 69.32%)</title><rect x="239.3" y="1037" width="956.7" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="242.28" y="1047.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl</text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AbstractDefaultAjaxBehavior.getCallbackScript (53 samples, 0.20%)</title><rect x="1364.5" y="989" width="2.7" height="15.0" fill="rgb(219,66,15)" rx="2" ry="2" />
+<text  x="1367.46" y="999.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.epcRunTask (24,141 samples, 89.19%)</title><rect x="155.7" y="1837" width="1230.8" height="15.0" fill="rgb(209,18,4)" rx="2" ry="2" />
+<text  x="158.71" y="1847.5" >org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.epcRunTask</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growEntries (40 samples, 0.15%)</title><rect x="757.8" y="237" width="2.1" height="15.0" fill="rgb(208,14,3)" rx="2" ry="2" />
+<text  x="760.84" y="247.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/session/AbstractSessionManager$SessionStreamWrapper.send (87 samples, 0.32%)</title><rect x="161.5" y="1325" width="4.5" height="15.0" fill="rgb(218,59,14)" rx="2" ry="2" />
+<text  x="164.53" y="1335.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (778 samples, 2.87%)</title><rect x="1264.4" y="1341" width="39.6" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1267.37" y="1351.5" >org..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/io/ByteArrayOutputStream.write (46 samples, 0.17%)</title><rect x="447.1" y="285" width="2.3" height="15.0" fill="rgb(237,150,35)" rx="2" ry="2" />
+<text  x="450.09" y="295.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject (18,553 samples, 68.54%)</title><rect x="239.3" y="957" width="945.9" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="242.28" y="967.5" >java/io/ObjectOutputStream.writeObject</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (465 samples, 1.72%)</title><rect x="1327.5" y="1309" width="23.7" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1330.49" y="1319.5" >o..</text>
+</g>
+<g >
+<title>PhaseChaitin::elide_copy (63 samples, 0.23%)</title><rect x="65.3" y="1789" width="3.2" height="15.0" fill="rgb(253,223,53)" rx="2" ry="2" />
+<text  x="68.27" y="1799.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/QueuedThreadPool$Runner.run (24,346 samples, 89.95%)</title><rect x="148.6" y="1949" width="1241.3" height="15.0" fill="rgb(220,70,16)" rx="2" ry="2" />
+<text  x="151.63" y="1959.5" >org/eclipse/jetty/util/thread/QueuedThreadPool$Runner.run</text>
+</g>
+<g >
+<title>org/apache/wicket/core/request/handler/ListenerRequestHandler.detach (673 samples, 2.49%)</title><rect x="202.0" y="1421" width="34.3" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="204.96" y="1431.5" >or..</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/HttpOutput.channelWrite (94 samples, 0.35%)</title><rect x="161.2" y="1405" width="4.8" height="15.0" fill="rgb(224,89,21)" rx="2" ry="2" />
+<text  x="164.22" y="1415.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (128 samples, 0.47%)</title><rect x="285.9" y="573" width="6.6" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="288.93" y="583.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/ManagedSelector.select (49 samples, 0.18%)</title><rect x="1386.6" y="1805" width="2.5" height="15.0" fill="rgb(243,174,41)" rx="2" ry="2" />
+<text  x="1389.64" y="1815.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/SelectorImpl.select (49 samples, 0.18%)</title><rect x="1386.6" y="1773" width="2.5" height="15.0" fill="rgb(216,53,12)" rx="2" ry="2" />
+<text  x="1389.64" y="1783.5" ></text>
+</g>
+<g >
+<title>PhaseCFG::global_code_motion (174 samples, 0.64%)</title><rect x="20.5" y="1805" width="8.8" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="23.45" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify (20,155 samples, 74.46%)</title><rect x="236.3" y="1373" width="1027.6" height="15.0" fill="rgb(248,201,48)" rx="2" ry="2" />
+<text  x="239.27" y="1383.5" >org/apache/wicket/request/cycle/RequestCycleListenerCollection$3.notify</text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (69 samples, 0.25%)</title><rect x="149.1" y="797" width="3.5" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="152.09" y="807.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (82 samples, 0.30%)</title><rect x="281.3" y="557" width="4.2" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="284.34" y="567.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (18,539 samples, 68.49%)</title><rect x="239.8" y="861" width="945.2" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="242.84" y="871.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (464 samples, 1.71%)</title><rect x="1327.5" y="1293" width="23.7" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1330.54" y="1303.5" >o..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (18,787 samples, 69.41%)</title><rect x="238.1" y="1101" width="957.9" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="241.11" y="1111.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (50 samples, 0.18%)</title><rect x="1301.5" y="1245" width="2.5" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1304.49" y="1255.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.render (115 samples, 0.42%)</title><rect x="1362.3" y="1261" width="5.9" height="15.0" fill="rgb(214,45,10)" rx="2" ry="2" />
+<text  x="1365.32" y="1271.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (69 samples, 0.25%)</title><rect x="149.1" y="1229" width="3.5" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="152.09" y="1239.5" ></text>
+</g>
+<g >
+<title>java/lang/ClassValue.get (68 samples, 0.25%)</title><rect x="1149.6" y="493" width="3.4" height="15.0" fill="rgb(210,25,6)" rx="2" ry="2" />
+<text  x="1152.56" y="503.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (46 samples, 0.17%)</title><rect x="150.2" y="429" width="2.3" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="153.16" y="439.5" ></text>
+</g>
+<g >
+<title>Parse::do_one_block (65 samples, 0.24%)</title><rect x="138.1" y="1677" width="3.3" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="141.07" y="1687.5" ></text>
+</g>
+<g >
+<title>__memset_avx2_unaligned_erms (51 samples, 0.19%)</title><rect x="465.0" y="189" width="2.6" height="15.0" fill="rgb(223,84,20)" rx="2" ry="2" />
+<text  x="468.04" y="199.5" ></text>
+</g>
+<g >
+<title>sun/nio/ch/IOUtil.write (74 samples, 0.27%)</title><rect x="162.0" y="1101" width="3.8" height="15.0" fill="rgb(237,149,35)" rx="2" ry="2" />
+<text  x="165.04" y="1111.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (83 samples, 0.31%)</title><rect x="1007.1" y="109" width="4.2" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="1010.11" y="119.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invokeImpl (69 samples, 0.25%)</title><rect x="149.1" y="813" width="3.5" height="15.0" fill="rgb(207,12,2)" rx="2" ry="2" />
+<text  x="152.09" y="823.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ajax/AbstractDefaultAjaxBehavior.renderAjaxAttributes (52 samples, 0.19%)</title><rect x="1364.5" y="973" width="2.7" height="15.0" fill="rgb(237,148,35)" rx="2" ry="2" />
+<text  x="1367.51" y="983.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeHandle (43 samples, 0.16%)</title><rect x="914.6" y="205" width="2.2" height="15.0" fill="rgb(211,28,6)" rx="2" ry="2" />
+<text  x="917.62" y="215.5" ></text>
+</g>
+<g >
+<title>java/lang/reflect/Method.invoke (18,764 samples, 69.32%)</title><rect x="239.3" y="1069" width="956.7" height="15.0" fill="rgb(222,79,19)" rx="2" ry="2" />
+<text  x="242.28" y="1079.5" >java/lang/reflect/Method.invoke</text>
+</g>
+<g >
+<title>PhaseChaitin::Select (62 samples, 0.23%)</title><rect x="30.9" y="1805" width="3.2" height="15.0" fill="rgb(228,107,25)" rx="2" ry="2" />
+<text  x="33.90" y="1815.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (69 samples, 0.25%)</title><rect x="149.1" y="1245" width="3.5" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="152.09" y="1255.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/io/FillInterest.fillable (89 samples, 0.33%)</title><rect x="148.7" y="1885" width="4.6" height="15.0" fill="rgb(250,208,49)" rx="2" ry="2" />
+<text  x="151.73" y="1895.5" ></text>
+</g>
+<g >
+<title>java/io/ClassCache.get (86 samples, 0.32%)</title><rect x="1172.2" y="573" width="4.4" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1175.19" y="583.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle$HandlerExecutor.respond (2,043 samples, 7.55%)</title><rect x="1264.1" y="1437" width="104.1" height="15.0" fill="rgb(244,182,43)" rx="2" ry="2" />
+<text  x="1267.07" y="1447.5" >org/apache/w..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.hash (196 samples, 0.72%)</title><rect x="537.6" y="269" width="10.0" height="15.0" fill="rgb(248,199,47)" rx="2" ry="2" />
+<text  x="540.64" y="279.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle$HandlerExecutor.detach (1,365 samples, 5.04%)</title><rect x="166.7" y="1437" width="69.6" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="169.68" y="1447.5" >org/apa..</text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (58 samples, 0.21%)</title><rect x="149.5" y="557" width="3.0" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="152.54" y="567.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/Response$Wrapper.write (106 samples, 0.39%)</title><rect x="1372.7" y="1565" width="5.4" height="15.0" fill="rgb(245,186,44)" rx="2" ry="2" />
+<text  x="1375.72" y="1575.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (68 samples, 0.25%)</title><rect x="421.6" y="349" width="3.5" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="424.65" y="359.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (1,075 samples, 3.97%)</title><rect x="697.9" y="253" width="54.8" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="700.94" y="263.5" >java/..</text>
+</g>
+<g >
+<title>Parse::do_all_blocks (117 samples, 0.43%)</title><rect x="132.0" y="1709" width="6.0" height="15.0" fill="rgb(205,1,0)" rx="2" ry="2" />
+<text  x="135.01" y="1719.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.growSpine (340 samples, 1.26%)</title><rect x="530.3" y="301" width="17.3" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="533.30" y="311.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/MarkupContainer.onRender (115 samples, 0.42%)</title><rect x="1362.3" y="1229" width="5.9" height="15.0" fill="rgb(216,51,12)" rx="2" ry="2" />
+<text  x="1365.32" y="1239.5" ></text>
+</g>
+<g >
+<title>ParseGenerator::generate (254 samples, 0.94%)</title><rect x="129.4" y="1837" width="13.0" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="132.41" y="1847.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/pageStore/DiskPageStore$DiskData.getFileChannel (67 samples, 0.25%)</title><rect x="1210.8" y="1181" width="3.5" height="15.0" fill="rgb(222,82,19)" rx="2" ry="2" />
+<text  x="1213.84" y="1191.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (403 samples, 1.49%)</title><rect x="949.7" y="141" width="20.5" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="952.70" y="151.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial (18,524 samples, 68.44%)</title><rect x="240.5" y="669" width="944.4" height="15.0" fill="rgb(251,212,50)" rx="2" ry="2" />
+<text  x="243.45" y="679.5" >java/lang/invoke/LambdaForm$DMH.0x00007b4a54149800.invokeSpecial</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeObject0 (18,543 samples, 68.51%)</title><rect x="239.7" y="877" width="945.4" height="15.0" fill="rgb(230,115,27)" rx="2" ry="2" />
+<text  x="242.69" y="887.5" >java/io/ObjectOutputStream.writeObject0</text>
+</g>
+<g >
+<title>PhaseIterGVN::optimize (166 samples, 0.61%)</title><rect x="118.4" y="1821" width="8.5" height="15.0" fill="rgb(234,136,32)" rx="2" ry="2" />
+<text  x="121.44" y="1831.5" ></text>
+</g>
+<g >
+<title>java/util/ArrayList$Itr.next (53 samples, 0.20%)</title><rect x="1297.7" y="1213" width="2.7" height="15.0" fill="rgb(237,151,36)" rx="2" ry="2" />
+<text  x="1300.67" y="1223.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke (14,260 samples, 52.68%)</title><rect x="416.5" y="413" width="727.0" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="419.50" y="423.5" >java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke</text>
+</g>
+<g >
+<title>java/io/ClassCache.get (162 samples, 0.60%)</title><rect x="1135.1" y="317" width="8.3" height="15.0" fill="rgb(230,116,27)" rx="2" ry="2" />
+<text  x="1138.13" y="327.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/HttpStream$Wrapper.send (105 samples, 0.39%)</title><rect x="1372.8" y="1501" width="5.3" height="15.0" fill="rgb(208,13,3)" rx="2" ry="2" />
+<text  x="1375.77" y="1511.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (18,819 samples, 69.53%)</title><rect x="236.7" y="1181" width="959.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="239.68" y="1191.5" >java/io/ObjectOutputStream.writeOrdinaryObject</text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (75 samples, 0.28%)</title><rect x="1364.4" y="1133" width="3.8" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1143.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (69 samples, 0.25%)</title><rect x="149.1" y="989" width="3.5" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="152.09" y="999.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (18,546 samples, 68.52%)</title><rect x="239.5" y="909" width="945.6" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="242.53" y="919.5" >java/io/ObjectOutputStream.writeSerialData</text>
+</g>
+<g >
+<title>PhaseIdealLoop::build_and_optimize (185 samples, 0.68%)</title><rect x="107.2" y="1805" width="9.4" height="15.0" fill="rgb(248,198,47)" rx="2" ry="2" />
+<text  x="110.18" y="1815.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Component.send (783 samples, 2.89%)</title><rect x="1264.2" y="1405" width="39.9" height="15.0" fill="rgb(247,194,46)" rx="2" ry="2" />
+<text  x="1267.17" y="1415.5" >org..</text>
+</g>
+<g >
+<title>org/apache/wicket/markup/renderStrategy/DeepChildFirstVisitor.visit (75 samples, 0.28%)</title><rect x="1364.4" y="1117" width="3.8" height="15.0" fill="rgb(217,58,13)" rx="2" ry="2" />
+<text  x="1367.35" y="1127.5" ></text>
+</g>
+<g >
+<title>PhaseChaitin::Register_Allocate (1,010 samples, 3.73%)</title><rect x="29.5" y="1821" width="51.5" height="15.0" fill="rgb(235,138,33)" rx="2" ry="2" />
+<text  x="32.53" y="1831.5" >Phase..</text>
+</g>
+<g >
+<title>java/lang/System.identityHashCode (109 samples, 0.40%)</title><rect x="860.0" y="173" width="5.5" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="862.96" y="183.5" ></text>
+</g>
+<g >
+<title>JVM_IHashCode (45 samples, 0.17%)</title><rect x="1000.4" y="77" width="2.3" height="15.0" fill="rgb(242,172,41)" rx="2" ry="2" />
+<text  x="1003.38" y="87.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$BlockDataOutputStream.write (191 samples, 0.71%)</title><rect x="308.9" y="541" width="9.7" height="15.0" fill="rgb(214,42,10)" rx="2" ry="2" />
+<text  x="311.87" y="551.5" ></text>
+</g>
+<g >
+<title>PhaseChaitin::interfere_with_live (73 samples, 0.27%)</title><rect x="50.8" y="1789" width="3.7" height="15.0" fill="rgb(242,171,41)" rx="2" ry="2" />
+<text  x="53.79" y="1799.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (109 samples, 0.40%)</title><rect x="286.6" y="557" width="5.5" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="289.59" y="567.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/Page.onRender (115 samples, 0.42%)</title><rect x="1362.3" y="1309" width="5.9" height="15.0" fill="rgb(250,207,49)" rx="2" ry="2" />
+<text  x="1365.32" y="1319.5" ></text>
+</g>
+<g >
+<title>java/lang/ThreadLocal$ThreadLocalMap.getEntry (58 samples, 0.21%)</title><rect x="213.0" y="1133" width="2.9" height="15.0" fill="rgb(242,171,40)" rx="2" ry="2" />
+<text  x="215.97" y="1143.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/page/PartialPageUpdate.writeComponent (68 samples, 0.25%)</title><rect x="1351.9" y="1373" width="3.5" height="15.0" fill="rgb(252,217,52)" rx="2" ry="2" />
+<text  x="1354.91" y="1383.5" ></text>
+</g>
+<g >
+<title>jdk/internal/reflect/DirectMethodHandleAccessor.invoke (14,313 samples, 52.88%)</title><rect x="415.1" y="461" width="729.8" height="15.0" fill="rgb(254,228,54)" rx="2" ry="2" />
+<text  x="418.12" y="471.5" >jdk/internal/reflect/DirectMethodHandleAccessor.invoke</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (94 samples, 0.35%)</title><rect x="1006.7" y="125" width="4.8" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="1009.75" y="135.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$ReplaceTable.lookup (888 samples, 3.28%)</title><rect x="869.3" y="205" width="45.3" height="15.0" fill="rgb(235,141,33)" rx="2" ry="2" />
+<text  x="872.35" y="215.5" >java..</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.insert (160 samples, 0.59%)</title><rect x="362.3" y="477" width="8.1" height="15.0" fill="rgb(241,167,40)" rx="2" ry="2" />
+<text  x="365.25" y="487.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectStreamClass.lookup (114 samples, 0.42%)</title><rect x="1073.4" y="205" width="5.8" height="15.0" fill="rgb(243,178,42)" rx="2" ry="2" />
+<text  x="1076.44" y="215.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.defaultWriteFields (16,973 samples, 62.71%)</title><rect x="295.2" y="557" width="865.4" height="15.0" fill="rgb(210,23,5)" rx="2" ry="2" />
+<text  x="298.21" y="567.5" >java/io/ObjectOutputStream.defaultWriteFields</text>
+</g>
+<g >
+<title>ParseGenerator::generate (49 samples, 0.18%)</title><rect x="133.7" y="1549" width="2.5" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="136.74" y="1559.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/ComponentEventSender.breadth (781 samples, 2.89%)</title><rect x="1264.2" y="1373" width="39.8" height="15.0" fill="rgb(228,110,26)" rx="2" ry="2" />
+<text  x="1267.22" y="1383.5" >org..</text>
+</g>
+<g >
+<title>ParseGenerator::generate (118 samples, 0.44%)</title><rect x="132.0" y="1741" width="6.0" height="15.0" fill="rgb(253,222,53)" rx="2" ry="2" />
+<text  x="135.01" y="1751.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/Invokers$Holder.invokeExact_MT (18,764 samples, 69.32%)</title><rect x="239.3" y="1021" width="956.7" height="15.0" fill="rgb(209,21,5)" rx="2" ry="2" />
+<text  x="242.28" y="1031.5" >java/lang/invoke/Invokers$Holder.invokeExact_MT</text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeSerialData (60 samples, 0.22%)</title><rect x="149.4" y="605" width="3.1" height="15.0" fill="rgb(240,161,38)" rx="2" ry="2" />
+<text  x="152.44" y="615.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeOrdinaryObject (69 samples, 0.25%)</title><rect x="149.1" y="893" width="3.5" height="15.0" fill="rgb(213,40,9)" rx="2" ry="2" />
+<text  x="152.09" y="903.5" ></text>
+</g>
+<g >
+<title>org/eclipse/jetty/server/internal/HttpConnection$HttpStreamOverHTTP1.send (105 samples, 0.39%)</title><rect x="1372.8" y="1485" width="5.3" height="15.0" fill="rgb(252,219,52)" rx="2" ry="2" />
+<text  x="1375.77" y="1495.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream$HandleTable.lookup (191 samples, 0.71%)</title><rect x="328.0" y="525" width="9.7" height="15.0" fill="rgb(209,19,4)" rx="2" ry="2" />
+<text  x="330.99" y="535.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/request/cycle/RequestCycle.urlFor (40 samples, 0.15%)</title><rect x="1365.1" y="909" width="2.1" height="15.0" fill="rgb(216,55,13)" rx="2" ry="2" />
+<text  x="1368.12" y="919.5" ></text>
+</g>
+<g >
+<title>java/lang/invoke/LambdaForm$MH.0x00007b4a54207400.invoke (58 samples, 0.21%)</title><rect x="149.5" y="509" width="3.0" height="15.0" fill="rgb(252,220,52)" rx="2" ry="2" />
+<text  x="152.54" y="519.5" ></text>
+</g>
+<g >
+<title>java/io/ObjectOutputStream.writeClassDesc (148 samples, 0.55%)</title><rect x="925.6" y="189" width="7.5" height="15.0" fill="rgb(242,173,41)" rx="2" ry="2" />
+<text  x="928.58" y="199.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/util/visit/Visits.visitChildren (778 samples, 2.87%)</title><rect x="1264.4" y="1325" width="39.6" height="15.0" fill="rgb(232,128,30)" rx="2" ry="2" />
+<text  x="1267.37" y="1335.5" >org..</text>
+</g>
+<g >
+<title>org/apache/wicket/util/listener/ListenerCollection.reversedNotifyIgnoringExceptions (20,155 samples, 74.46%)</title><rect x="236.3" y="1437" width="1027.6" height="15.0" fill="rgb(242,170,40)" rx="2" ry="2" />
+<text  x="239.27" y="1447.5" >org/apache/wicket/util/listener/ListenerCollection.reversedNotifyIgnoringExceptions</text>
+</g>
+<g >
+<title>org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.runTask (24,141 samples, 89.19%)</title><rect x="155.7" y="1821" width="1230.8" height="15.0" fill="rgb(217,59,14)" rx="2" ry="2" />
+<text  x="158.71" y="1831.5" >org/eclipse/jetty/util/thread/strategy/AdaptiveExecutionStrategy.runTask</text>
+</g>
+<g >
+<title>org/eclipse/jetty/ee11/servlet/ServletContextResponse.write (106 samples, 0.39%)</title><rect x="1372.7" y="1597" width="5.4" height="15.0" fill="rgb(213,38,9)" rx="2" ry="2" />
+<text  x="1375.72" y="1607.5" ></text>
+</g>
+<g >
+<title>org/apache/wicket/core/request/handler/RenderPageRequestHandler.respond (131 samples, 0.48%)</title><rect x="1361.6" y="1421" width="6.6" height="15.0" fill="rgb(234,134,32)" rx="2" ry="2" />
+<text  x="1364.55" y="1431.5" ></text>
+</g>
+</g>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="318" viewBox="0 0 760 318" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<rect width="760" height="318" fill="#ffffff" rx="8"/>
+<text x="20.0" y="28.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600" style="font-variant-numeric: tabular-nums">Server CPU time per request (ms)</text>
+<text x="20.0" y="48.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Lower is better. All the server's threads: Wicket's collector, JIT and disk writer included.</text>
+<rect x="600" y="19" width="10" height="10" rx="2" fill="#257de0"/>
+<text x="615.0" y="28.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Bails</text>
+<rect x="670" y="19" width="10" height="10" rx="2" fill="#f47230"/>
+<text x="685.0" y="28.0" font-size="12" fill="#666666" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Wicket</text>
+<text x="158.0" y="99.0" font-size="12" fill="#191919" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">First GET</text>
+<path d="M170.0,78.0 h56.2 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-56.2 z" fill="#257de0"><title>Bails: 4.55 ms</title></path>
+<text x="236.2" y="90.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">4.55 ms</text>
+<path d="M170.0,96.0 h424.6 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-424.6 z" fill="#f47230"><title>Wicket: 32.4 ms</title></path>
+<text x="604.6" y="108.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">32.4 ms</text>
+<text x="158.0" y="153.0" font-size="12" fill="#191919" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">Ajax: one row</text>
+<path d="M170.0,132.0 h1.6 a1.5507621734444124,1.5507621734444124 0 0 1 1.5507621734444124,1.5507621734444124 v12.9 a1.5507621734444124,1.5507621734444124 0 0 1 -1.5507621734444124,1.5507621734444124 h-1.6 z" fill="#257de0"><title>Bails: 0.23 ms</title></path>
+<text x="179.1" y="144.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">0.23 ms</text>
+<path d="M170.0,150.0 h123.0 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-123.0 z" fill="#f47230"><title>Wicket: 9.62 ms</title></path>
+<text x="303.0" y="162.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">9.62 ms</text>
+<text x="158.0" y="207.0" font-size="12" fill="#191919" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">Ajax: whole list</text>
+<path d="M170.0,186.0 h57.2 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-57.2 z" fill="#257de0"><title>Bails: 4.63 ms</title></path>
+<text x="237.2" y="198.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">4.63 ms</text>
+<path d="M170.0,204.0 h496.0 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-496.0 z" fill="#f47230"><title>Wicket: 37.8 ms</title></path>
+<text x="676.0" y="216.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">37.8 ms</text>
+<text x="158.0" y="261.0" font-size="12" fill="#191919" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">GET after an action</text>
+<path d="M170.0,240.0 h49.9 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-49.9 z" fill="#257de0"><title>Bails: 4.08 ms</title></path>
+<text x="229.9" y="252.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">4.08 ms</text>
+<path d="M170.0,258.0 h430.8 a4,4 0 0 1 4,4 v8.0 a4,4 0 0 1 -4,4 h-430.8 z" fill="#f47230"><title>Wicket: 32.9 ms</title></path>
+<text x="610.8" y="270.0" font-size="11" fill="#191919" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">32.9 ms</text>
+<line x1="170.0" y1="72.0" x2="170.0" y2="280.0" stroke="#c2c2c2" stroke-width="1"/>
+</svg>

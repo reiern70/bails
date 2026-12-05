@@ -1,0 +1,342 @@
+# Benchmarks: Bails and Wicket
+
+How fast and how light is a page in Bails next to the same page in [Apache Wicket](https://wicket.apache.org), and where
+does each spend its time? This is the first part of [#38](https://github.com/reiern70/bails/issues/38): one big page,
+written in both, measured on the same machine. The rest of #38 (the showcase's pages, a database, a variant on Spring
+Boot, open-model load at fixed rates) comes later and builds on what is here.
+
+Everything is in [`bench/`](../bench/): both applications, the driver, and one script that builds them, runs it all and
+writes the results. The numbers below are from one machine, shared with other work while they were taken; each run
+says how much of the machine the rest used.
+
+## The page
+
+2,000 customers in a table. Each row is the row itself and four components: the customer's name, its city, how many
+times it was clicked on this page, and a link that adds one to that count by Ajax. That makes 10,000 components, plus
+the page, the table's container and a link above it that reverses the rows' order by Ajax. The customers are in memory,
+the same rows on both sides; the page keeps only its state: the order, and the clicks by customer id.
+
+- **Bails** ([`bench/bails`](../bench/bails/src/main.rs)): a `DataPage` whose data, the customers, is loaded for each
+  request and never stored, a `ListView` of rows, `Label`s and `Link`s. A release build on Axum, in production mode,
+  with the default memory store; the sealed store too where said.
+- **Wicket** ([`bench/wicket`](../bench/wicket/src/main/java/bench/BigPage.java)): Wicket 11.0.0 on Jetty 12.1 (ee11),
+  Java 21, without Spring, in deployment mode, with Wicket's default page manager: the page kept in the session for the
+  next request, serialized with the default `JavaSerializer` at the end of each request, and written to disk by
+  `DiskPageStore` in a thread of its own. Written as a careful Wicket developer would: the customers come through a
+  `LoadableDetachableModel`, so they are never serialized with the page; the labels' models are the list item's model
+  mapped to a property (`item.getModel().map(Customer::name)`), so they keep no copies; `AjaxLink`s, so the page is
+  stateful, as any page with Ajax is. The `ListView` keeps Wicket's default, `reuseItems` off. The serializer and the
+  disk store are only wrapped, to time them.
+
+## The flows
+
+Each flow is a closed loop of users, each with its own session (cookie) and connection, as a browser follows the
+page:
+
+- **First GET**: a fresh visit to `/big`, a new page instance each time. Wicket answers it with a redirect to the page's
+  instance (`/big` → `/big?0`), which renders the page and keeps the output in a buffer, and the browser's second
+  request fetches it: both are counted, as a user waits for both, and the render alone is given too.
+- **Ajax, one row**: a click on a random row's link, which updates that row's count alone.
+- **Ajax, whole list**: a click on the link that reverses the order, which updates the whole table, 2,000 rows.
+- **GET after an action**: the page again from its stored state, as the `GET` after post/redirect/get: Bails' version
+  URL (`?s=<token>`), Wicket's page instance (`?0`).
+
+For each: the latencies the driver saw (p50, p95, p99), the server's own time per request (from when it had the
+request to when its answer was ready: a servlet filter in front of Wicket, a middleware in front of Bails), the time of
+the state's load and save within it, the throughput, and the server's CPU time per request (all its threads, from
+`/proc/<pid>/stat`, so Wicket's collector, JIT and disk-writing thread are counted).
+
+## Fairness
+
+- One machine, no TLS, no proxy. The server runs on 4 CPUs, the driver on 4 others, each on a physical core of its
+  own, the sibling hardware threads left free. The machine was shared with other builds, so before each run
+  [`bench/cpus.py`](../bench/cpus.py) samples, for 3 seconds and with the servers idle, how busy each CPU is from
+  `/proc/stat`, waits until the rest of the machine keeps fewer than 6 of its 16 CPUs busy, and pins the server and the
+  driver (`taskset`) to the least busy cores at that moment. Each run records its CPUs, the CPUs busy elsewhere during
+  it, and the 1-minute load. The load average is not the gate: it counts the benchmark's own previous run.
+- Each flow is warmed up first (8 seconds, the JIT included), and the warm-up is not counted. Wicket's heap is fixed
+  (`-Xms4g -Xmx4g`, G1, the default collector). Bails is a release build (`cargo build --release`, with line tables for
+  the flame graphs, which do not change the code).
+- Three runs of 15 seconds per flow and number of users; the tables give the median, and the lowest and the highest in
+  brackets.
+
+## The machine
+
+AMD Ryzen 7 5800H (8 cores, 16 hardware threads), 31 GB, Linux 6.8. Rust 1.100.1. Java: Temurin 21.0.13.1, G1. Bails
+at `7bbfc2f`, Wicket 11.0.0, Jetty 12.1.14. The results of the run quoted here, with every number, are in
+[`bench/results/2026-12-05/`](../bench/results/2026-12-05/summary.md).
+
+## In short
+
+| One user, server time p50 (p99) | Bails | Wicket | Wicket ÷ Bails |
+|---|---:|---:|---:|
+| First GET, 10,000 components | 4.26 ms (6.40) | 28.11 ms (33.41) | 6.6× |
+| Ajax: one row | 0.18 ms (0.25) | 9.07 ms (10.31) | 50× |
+| Ajax: whole list, 2,000 rows | 4.38 ms (4.78) | 34.77 ms (43.21) | 7.9× |
+| GET after an action | 3.88 ms (4.14) | 31.47 ms (44.01) | 8.1× |
+| Server CPU per first GET | 4.55 ms | 32.44 ms | 7.1× |
+| State kept per page | 9 B to 5.9 KB | 621 to 680 KB | 100× or more |
+| Memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB heap in use) | 275× |
+| Startup to the first answer | 16 ms | 1,501 ms | 94× |
+| The page's HTML, gzipped | 43.4 KB | 31.0 KB | 0.7× |
+
+What the issue guessed, against what was measured: CPU per request 3 to 10 times lower (measured 7 to 8 times for the
+renders, 42 times for the Ajax click on a row); memory per session 10 to 100 times smaller (measured about 100 times
+for the state, and none at all on the server with the sealed store); startup in milliseconds instead of seconds
+(16 ms against 1.5 s). The one figure against Bails: its HTML is larger, 659 KB against 412 KB, 43 KB against 31 KB
+gzipped (see [The page's HTML](#the-pages-html) and [#140](https://github.com/reiern70/bails/issues/140)).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/server-time-dark.svg">
+  <img alt="Server time per request, p50, one user: first GET Bails 4.26 ms, Wicket 28.11 ms; Ajax one row 0.18 ms and 9.07 ms; Ajax whole list 4.38 ms and 34.77 ms; GET after an action 3.88 ms and 31.47 ms" src="benchmarks/server-time-light.svg">
+</picture>
+
+## Render and re-render
+
+Server time per request in ms, p50, p95 and p99, the median of 3 runs; the server's CPU time per request; the time of
+the state's load and save within each request; the throughput. With 1 user, then 4.
+
+| 1 user | Server | p50 | p95 | p99 | CPU / req | State load + save | Req/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| First GET | Bails, memory store | 4.26 | 4.51 | 6.40 | 4.55 | 0.011 | 178 |
+| | Bails, sealed store | 3.99 | 4.41 | 6.80 | 4.28 | 0.005 | 185 |
+| | Wicket | 28.11 | 28.87 | 33.41 | 32.44 | 6.56 | 32 |
+| Ajax: one row | Bails, memory store | 0.18 | 0.22 | 0.25 | 0.23 | 0.008 | 3,524 |
+| | Bails, sealed store | 0.22 | 0.27 | 0.33 | 0.29 | 0.022 | 2,783 |
+| | Wicket | 9.07 | 9.82 | 10.31 | 9.62 | 7.32 | 105 |
+| Ajax: whole list | Bails, memory store | 4.38 | 4.60 | 4.78 | 4.63 | 0.010 | 154 |
+| | Bails, sealed store | 4.38 | 4.55 | 4.75 | 4.62 | 0.009 | 152 |
+| | Wicket | 34.77 | 37.10 | 43.21 | 37.85 | 7.32 | 27 |
+| GET after an action | Bails, memory store | 3.88 | 4.07 | 4.14 | 4.08 | 0.004 | 196 |
+| | Bails, sealed store | 3.89 | 4.10 | 4.20 | 4.10 | 0.005 | 196 |
+| | Wicket | 31.47 | 36.60 | 44.01 | 32.91 | 7.10 | 30 |
+
+| 4 users | Server | p50 | p95 | p99 | CPU / req | State load + save | Req/s |
+|---|---|---:|---:|---:|---:|---:|---:|
+| First GET | Bails, memory store | 4.63 | 7.86 | 9.32 | 5.22 | 0.012 | 563 |
+| | Wicket | 33.74 | 52.23 | 62.77 | 37.95 | 8.69 | 100 |
+| Ajax: one row | Bails, memory store | 0.20 | 0.33 | 0.38 | 0.27 | 0.010 | 9,981 |
+| | Wicket | 10.44 | 16.43 | 24.24 | 11.04 | 9.07 | 337 |
+| Ajax: whole list | Bails, memory store | 4.77 | 5.06 | 5.29 | 5.02 | 0.011 | 572 |
+| | Wicket | 43.55 | 70.25 | 80.21 | 45.51 | 9.79 | 82 |
+| GET after an action | Bails, memory store | 4.29 | 4.54 | 4.66 | 4.62 | 0.004 | 648 |
+| | Wicket | 39.55 | 71.31 | 77.49 | 43.96 | 9.94 | 85 |
+
+The spread of the three runs, the latencies the driver saw and the sealed store with 4 users are in the
+[summary](../bench/results/2026-12-05/summary.md#latency); no group's p50 varied by more than 15% between its runs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/cpu-dark.svg">
+  <img alt="Server CPU time per request, one user: first GET Bails 4.55 ms, Wicket 32.44 ms; Ajax one row 0.23 ms and 9.62 ms; Ajax whole list 4.63 ms and 37.85 ms; GET after an action 4.08 ms and 32.91 ms" src="benchmarks/cpu-light.svg">
+</picture>
+
+**The state against the markup.** In Bails the state's load and save takes 4 to 22 µs of a request, so its time is
+the markup: building the tree and rendering it. In Wicket, serializing the page takes 6.6 to 7.3 ms of each request
+with one user (9 to 10 ms with four), whatever the request does, as Wicket serializes the whole page at its end; the
+rest, the event and the render, is about 21.6 ms for the first GET, 1.8 ms for the Ajax click on a row, 27.5 ms for
+the whole list and 24.4 ms for the GET after an action. So Bails renders the 10,000 components 5 to 6 times faster
+than Wicket, and on an Ajax click that updates one cell, where Wicket's time is almost all serializing the page, 50
+times faster.
+
+**Wicket's first GET** is two requests: `/big`, which creates the page, renders it into a buffer, answers with a
+redirect to the page's instance (`/big?0`) and serializes the page, and `/big?0`, which fetches the buffer (1.76 ms on
+the server). The browser waits for both: 30.67 ms at p50 on the driver's side against Bails' 5.51 ms. The first
+request alone, without the redirect, takes 21.17 ms on the driver's side, as Wicket sends the redirect before it
+serializes the page; the server-side time above, 28.11 ms, includes the serializing.
+
+**With more users** Wicket's tail grows faster than Bails': with 4 users its p99 is 62 to 80 ms against 5 to 9 ms. The
+flame graphs below show no time of Wicket's collector in the request threads, but G1's pauses were not measured in
+this part (JFR, later in #38).
+
+## Scaling
+
+A closed loop of 1, 4, 16 and 64 users, each with its session and its connection, against the server on 4 cores. One
+run each; a run during which the rest of the machine kept more than 6 CPUs busy was done again.
+
+| Flow | Server | Users | Req/s | Client p50 | Client p99 | Server p99 | CPU / req |
+|---|---|---:|---:|---:|---:|---:|---:|
+| First GET | Bails | 1 | 194 | 5.10 | 6.04 | 4.27 | 4.15 |
+| | | 4 | 665 | 5.80 | 8.42 | 4.68 | 4.49 |
+| | | 16 | 828 | 19.46 | 32.58 | 5.16 | 4.83 |
+| | | 64 | 828 | 77.66 | 137.99 | 5.15 | 4.83 |
+| | Wicket | 1 | 30 | 32.23 | 46.54 | 43.35 | 36.91 |
+| | | 4 | 103 | 36.35 | 67.91 | 62.61 | 37.18 |
+| | | 16 | 95 | 161.24 | 306.67 | 288.22 | 41.62 |
+| | | 64 | 98 | 613.96 | 1,402.02 | 1,204.32 | 40.57 |
+| Ajax: one row | Bails | 1 | 3,562 | 0.27 | 0.38 | 0.25 | 0.24 |
+| | | 4 | 12,082 | 0.31 | 0.60 | 0.34 | 0.24 |
+| | | 16 | 17,583 | 0.91 | 1.58 | 0.24 | 0.22 |
+| | | 64 | 18,574 | 3.29 | 7.05 | 0.24 | 0.21 |
+| | Wicket | 1 | 107 | 9.26 | 10.19 | 9.93 | 9.68 |
+| | | 4 | 347 | 10.57 | 20.70 | 19.82 | 10.96 |
+| | | 16 | 363 | 43.37 | 79.66 | 67.48 | 10.98 |
+| | | 64 | 368 | 152.53 | 553.53 | 525.84 | 10.81 |
+
+On 4 cores, Bails serves the 10,000-component page about 830 times a second and the Ajax click about 18,500 times a
+second; Wicket about 100 and 370 times. Past 4 users both are saturated and the users queue: the client's latency grows
+with them, the server's own time does not for Bails (p99 about 5 ms on the page, 0.24 ms on the click) and does for
+Wicket (p99 1.2 s and 0.5 s with 64 users). With the server's p99 under 50 ms, the limit #38 names, Bails gives its
+highest throughput at every count of users measured; Wicket keeps it only with 1 user on the page and up to 4 on the
+click.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/scaling-dark.svg">
+  <img alt="Throughput as users grow: first GET, Bails 194, 665, 828, 828 req/s and Wicket 30, 103, 95, 98 at 1, 4, 16, 64 users; Ajax one row, Bails 3,562, 12,082, 17,583, 18,574 and Wicket 107, 347, 363, 368" src="benchmarks/scaling-light.svg">
+</picture>
+
+## State per page
+
+What the store keeps for each version of the page: the bytes, and the time to save them.
+
+| | Bails | Wicket |
+|---|---:|---:|
+| State of a fresh page | 9 B (`postcard`) | 621 KB (`JavaSerializer`) |
+| After clicks on ~1,500 of the 2,000 rows | 5,883 B | 680 KB |
+| Token in the page, memory store | 24 to 26 B | the page id, `?0` |
+| Token in the page, sealed store (signed) | 128 B fresh, 7,960 B with the 5.9 KB state | – |
+| Save, per request | 4.7 to 5.4 µs (memory), 10.8 to 11.2 µs (sealed) | 6.9 to 10.0 ms to serialize |
+| Written to disk | – | 621 to 680 KB in 263 to 366 µs, after the answer |
+
+Wicket's page is the component tree: 10,000 components, their models, the Ajax behaviors, the list's items; the
+customers are not in it, as they come through a `LoadableDetachableModel`. Bails' is the order and the clicks.
+
+"Serialized to disk", on each side: Wicket's own chain, `SerializingPageStore` and `JavaSerializer` in the request,
+then `AsynchronousPageStore` and `DiskPageStore` in a thread of their own, timed where they run. Bails has no disk store
+of its own: its state goes into memory, into the page (sealed), into a SQL database or into Redis. The benchmark has a
+file store too ([`bench/bails/src/store.rs`](../bench/bails/src/store.rs), `BENCH_STORE=file`), which writes each
+version into a file of its own, as Wicket writes its pages; writing 9 bytes to 5.9 KB takes what a small file write
+takes, and it was not measured further.
+
+## Memory
+
+Resident memory of the server (RSS), in MB, at rest and with sessions each holding the page after one Ajax click.
+
+| | At rest | 100 sessions | 1,000 sessions |
+|---|---:|---:|---:|
+| Bails, memory store | 5 | 11 | 14 |
+| Bails, sealed store | 5 | 13 | 13 |
+| Wicket, heap fixed at 4 GB | 216 | 2,803 | 3,851 |
+
+Wicket's heap is fixed, so its RSS follows its collector more than its need. After a full collection, its heap held
+116 MB with 100 sessions and 1,066 MB with 1,000: about 1 MB for each session, the page Wicket keeps in the session
+for the next request, as a live object. Its disk store held 62 MB and 620 MB, 621 KB for each session. Bails' memory
+store holds 9 to 26 bytes of state per page and its token; with the sealed store, the server holds no state at all,
+only the sessions.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="benchmarks/memory-dark.svg">
+  <img alt="Resident memory: at rest Bails 5 MB, Wicket 216 MB; 100 sessions 11 MB and 2,803 MB; 1,000 sessions 14 MB and 3,851 MB" src="benchmarks/memory-light.svg">
+</picture>
+
+## Allocations
+
+The bytes the server allocated per request, with one user, after the warm-up. Bails' are counted by a global
+allocator in a build of its own (the counting costs, so the other numbers come from the build without it); Wicket's by
+HotSpot's count of the bytes its threads allocated, the collector's and the disk writer's included.
+
+| | Bails | Bails, allocations | Wicket | Wicket ÷ Bails |
+|---|---:|---:|---:|---:|
+| First GET | 5.2 MB | 105,902 | 38.7 MB | 7.5× |
+| Ajax: one row | 102 KB | 2,469 | 5.0 MB | 49× |
+| Ajax: whole list | 5.6 MB | 105,938 | 41.1 MB | 7.4× |
+| GET after an action | 5.2 MB | 105,898 | 40.6 MB | 7.8× |
+
+Bails makes about 53 allocations for each row it renders: a `String` for each label's text, the row's components,
+its path and its id, which the fixes of [#141](https://github.com/reiern70/bails/issues/141) and
+[#140](https://github.com/reiern70/bails/issues/140) should lower. Wicket's are the page's serialized bytes, the
+component tree rebuilt for each render, and the markup. Where Wicket allocates:
+[first GET](benchmarks/flame/wicket-new-alloc.svg), [Ajax click on a row](benchmarks/flame/wicket-row-alloc.svg)
+(async-profiler, `-e alloc`).
+
+What a page Wicket keeps in the session is made of, from the heap's class histogram with 100 sessions (107 pages):
+per page, 6,000 `Label`s (288 KB), 6,000 lambda models (144 KB), 2,000 `ListItem`s (128 KB), the rows' `AjaxLink`s
+and their behaviors, and the list item models, about 1.1 MB in all; the full histogram is in
+[the results](../bench/results/2026-12-05/summary.md#allocations).
+
+## Startup
+
+From the start of the process to the page's first answer, 3 runs: Bails 16 ms (11 to 16), 5 MB of RSS; Wicket
+1,501 ms (1,494 to 1,862), 245 MB.
+
+## Where the time goes
+
+Flame graphs of the server, sampled on its CPU time while 4 users ran each flow for 15 seconds after the warm-up:
+Bails with `pprof` (999 samples a second of CPU time, `SIGPROF`), Wicket with async-profiler (`itimer`, every
+millisecond of CPU time, `-XX:+DebugNonSafepoints`). Both sample CPU time, as `perf` was not open to the benchmark
+(`perf_event_paranoid` 4). Click a frame to zoom in.
+
+| | Bails | Wicket |
+|---|---|---|
+| First GET | [flame graph](benchmarks/flame/bails-new.svg) | [flame graph](benchmarks/flame/wicket-new.svg) |
+| Ajax: one row | [flame graph](benchmarks/flame/bails-row.svg) | [flame graph](benchmarks/flame/wicket-row.svg) |
+| Ajax: whole list | [flame graph](benchmarks/flame/bails-list.svg) | [flame graph](benchmarks/flame/wicket-list.svg) |
+
+- **Wicket, first GET and whole list:** about 61% of the samples render the page. Half of that, about 30% of all, writes
+  the Ajax binding of each link into the page's head (`renderHead`: `Wicket.Ajax.ajax({...})` for each of the 2,001
+  links). About 22% serializes the page, 4 to 6% builds the list's items again (`ListView.onPopulate`, as
+  `reuseItems` is off), 4 to 5% is the JIT compiler.
+- **Wicket, Ajax click on a row:** about 71% serializes the page, to update one cell; 5% detaches the components; 10% is
+  the JIT compiler; 3% writes the page to disk.
+- **Bails, first GET and whole list:** nearly all of it renders. HTML escaping takes 34 to 40% of the samples: it
+  escapes the text character by character, decoding UTF-8 as it goes (`escape_into`). Growing the output buffer as it
+  fills takes about 10% more. Both are cheap to fix: [#141](https://github.com/reiern70/bails/issues/141).
+- **Bails, Ajax click on a row:** the state store is 2%; the rest is the request: reading it, building the tree,
+  finding the row and rendering one cell, and writing the answer.
+
+## The page's HTML
+
+The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs.
+
+| | Bails | Wicket |
+|---|---:|---:|
+| Bytes | 658,612 | 411,698 |
+| Gzipped (level 6) | 43,405 | 31,032 |
+| `id` attributes | 310,486 | 47,958 |
+| `data-bails-on-click` attributes | 112,933 | – |
+| `href` attributes | 82,918 | 18,009 |
+| Inline `<script>` | – | 193,079 |
+| The rest: tags and texts | 152,067 | 152,078 |
+
+```html
+<!-- A row in Bails -->
+<tr id="bails-table:rows:0"><td id="bails-table:rows:0:name">Customer 00001</td><td id="bails-table:rows:0:city">Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?e=table:rows:0:click.click" data-bails-on-click="/big?e=table:rows:0:click.click" id="bails-table:rows:0:click">+1</a></td></tr>
+<!-- The same row in Wicket -->
+<tr><td>Customer 00001</td><td>Aguadulce</td><td id="id1776">0</td><td><a href="#" id="idfa4">+1</a></td></tr>
+```
+
+```js
+// And, in Wicket's page head, for each row's link:
+Wicket.Ajax.ajax({"u":"./big?1-1.0-table-rows-0-click","c":"idfa4","e":"click","pd":true});;
+```
+
+Bails writes an `id` with the component's full path on every component's element, so Ajax can update any of them:
+47% of the page. Wicket writes one only where `setOutputMarkupId` asks for it. And Bails' links carry their event's URL
+twice, in `href` and in `data-bails-on-click`. Wicket instead writes a script per link, 47% of its page, which a strict
+Content Security Policy allows only with its nonce. Writing the ids only where they are needed, and each URL once, is
+[#140](https://github.com/reiern70/bails/issues/140).
+
+## What this part does not cover yet
+
+- A database: the data is in memory on both sides. With a real query in each request, the difference a user notices
+  shrinks by the query's time; the CPU and memory per request do not.
+- Wicket on Spring Boot, and Bails' SQL and Redis stores.
+- An open-model load at fixed request rates, and the highest rate that keeps p99 under 50 ms; the closed loop here
+  shows where each saturates, but it misses the slow answers an open load counts.
+- Wicket's garbage-collection pauses (JFR) and how they move its p99.
+- Form submits, the data table with paging, sorting and filtering, and the other pages of the showcase (#33).
+- Several machines, and the container image's size.
+
+## Running it again
+
+```sh
+bench/run.sh                     # everything: build, pages, startup, latency, scaling, memory, profile
+bench/run.sh build latency       # some steps only
+SERVERS="bails-memory wicket" RUNS=3 USERS="1 4" bench/run.sh latency
+```
+
+It needs Rust, Java 21 (`JAVA_HOME`) and Maven, and for the flame graphs
+[async-profiler](https://github.com/async-profiler/async-profiler) (`ASYNC_PROFILER`, the directory of its release)
+and [`flamegraph.pl`](https://github.com/brendangregg/FlameGraph) (`FLAMEGRAPH`). The results go into
+`bench/results/<date>/`, one JSON file per run and their summary, `summary.md`. The benchmarks are a Cargo workspace of
+their own, outside Bails' own, so `cargo test --workspace` and CI never build or run them. To compare a later Bails,
+check it out and run the same command: the Bails side builds against the Bails of the checkout.

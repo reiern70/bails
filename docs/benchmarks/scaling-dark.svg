@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="330" viewBox="0 0 760 330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" role="img">
+<rect width="760" height="330" fill="#191919" rx="8"/>
+<text x="20.0" y="28.0" font-size="15" fill="#efefef" text-anchor="start" font-weight="600" style="font-variant-numeric: tabular-nums">Throughput as the users grow (requests per second)</text>
+<text x="20.0" y="48.0" font-size="12" fill="#9c9c9c" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Higher is better. A closed loop of users, each with its own session; the server on 4 cores.</text>
+<rect x="600" y="19" width="10" height="10" rx="2" fill="#338ced"/>
+<text x="615.0" y="28.0" font-size="12" fill="#9c9c9c" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Bails</text>
+<rect x="670" y="19" width="10" height="10" rx="2" fill="#e76624"/>
+<text x="685.0" y="28.0" font-size="12" fill="#9c9c9c" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">Wicket</text>
+<text x="50.0" y="74.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" style="font-variant-numeric: tabular-nums">First GET</text>
+<line x1="92.0" y1="282.0" x2="340.0" y2="282.0" stroke="#474747" stroke-width="1"/>
+<text x="84.0" y="286.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">0</text>
+<line x1="92.0" y1="192.0" x2="340.0" y2="192.0" stroke="#303030" stroke-width="1"/>
+<text x="84.0" y="196.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">500</text>
+<line x1="92.0" y1="102.0" x2="340.0" y2="102.0" stroke="#303030" stroke-width="1"/>
+<text x="84.0" y="106.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">1,000</text>
+<text x="92.0" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">1</text>
+<text x="174.7" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">4</text>
+<text x="257.3" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">16</text>
+<text x="340.0" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">64</text>
+<text x="216.0" y="314.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">users</text>
+<polyline points="92.0,247.0 174.7,162.4 257.3,133.0 340.0,133.0" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="92.0" cy="247.0" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 1 users: 194 req/s</title></circle>
+<circle cx="174.7" cy="162.4" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 4 users: 665 req/s</title></circle>
+<circle cx="257.3" cy="133.0" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 16 users: 828 req/s</title></circle>
+<circle cx="340.0" cy="133.0" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 64 users: 828 req/s</title></circle>
+<text x="348.0" y="137.0" font-size="11" fill="#efefef" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">828</text>
+<polyline points="92.0,276.6 174.7,263.5 257.3,264.8 340.0,264.4" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="92.0" cy="276.6" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 1 users: 30 req/s</title></circle>
+<circle cx="174.7" cy="263.5" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 4 users: 103 req/s</title></circle>
+<circle cx="257.3" cy="264.8" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 16 users: 95 req/s</title></circle>
+<circle cx="340.0" cy="264.4" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 64 users: 98 req/s</title></circle>
+<text x="348.0" y="268.4" font-size="11" fill="#efefef" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">98</text>
+<text x="420.0" y="74.0" font-size="13" fill="#efefef" text-anchor="start" font-weight="600" style="font-variant-numeric: tabular-nums">Ajax: one row</text>
+<line x1="462.0" y1="282.0" x2="710.0" y2="282.0" stroke="#474747" stroke-width="1"/>
+<text x="454.0" y="286.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">0</text>
+<line x1="462.0" y1="192.0" x2="710.0" y2="192.0" stroke="#303030" stroke-width="1"/>
+<text x="454.0" y="196.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">10,000</text>
+<line x1="462.0" y1="102.0" x2="710.0" y2="102.0" stroke="#303030" stroke-width="1"/>
+<text x="454.0" y="106.0" font-size="10" fill="#9c9c9c" text-anchor="end" font-weight="normal" style="font-variant-numeric: tabular-nums">20,000</text>
+<text x="462.0" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">1</text>
+<text x="544.7" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">4</text>
+<text x="627.3" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">16</text>
+<text x="710.0" y="298.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">64</text>
+<text x="586.0" y="314.0" font-size="11" fill="#9c9c9c" text-anchor="middle" font-weight="normal" style="font-variant-numeric: tabular-nums">users</text>
+<polyline points="462.0,249.9 544.7,173.3 627.3,123.8 710.0,114.8" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="462.0" cy="249.9" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 1 users: 3,562 req/s</title></circle>
+<circle cx="544.7" cy="173.3" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 4 users: 12,082 req/s</title></circle>
+<circle cx="627.3" cy="123.8" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 16 users: 17,583 req/s</title></circle>
+<circle cx="710.0" cy="114.8" r="4" fill="#338ced" stroke="#191919" stroke-width="2"><title>Bails, 64 users: 18,574 req/s</title></circle>
+<text x="718.0" y="118.8" font-size="11" fill="#efefef" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">18,574</text>
+<polyline points="462.0,281.0 544.7,278.9 627.3,278.7 710.0,278.7" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="462.0" cy="281.0" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 1 users: 107 req/s</title></circle>
+<circle cx="544.7" cy="278.9" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 4 users: 347 req/s</title></circle>
+<circle cx="627.3" cy="278.7" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 16 users: 363 req/s</title></circle>
+<circle cx="710.0" cy="278.7" r="4" fill="#e76624" stroke="#191919" stroke-width="2"><title>Wicket, 64 users: 368 req/s</title></circle>
+<text x="718.0" y="282.7" font-size="11" fill="#efefef" text-anchor="start" font-weight="normal" style="font-variant-numeric: tabular-nums">368</text>
+</svg>

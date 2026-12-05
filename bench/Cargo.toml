@@ -1,0 +1,15 @@
+# The benchmarks of #38: the Bails application and the driver, a workspace of their own, outside Bails' own, so its
+# builds, tests and CI never run them. `run.sh` builds and runs them; `docs/benchmarks.md` says how.
+[workspace]
+resolver = "3"
+members = ["bails", "driver"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# A release build, as Bails is deployed, with line tables kept for the flame graphs; they do not change the code.
+[profile.release]
+debug = "line-tables-only"
