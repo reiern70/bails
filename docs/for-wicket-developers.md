@@ -43,6 +43,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
+| The page lock, the render count, `StalePageException` | A render's id in its events' state token, spent once by the server (#176) |
 
 ## The application
 
@@ -1141,6 +1142,13 @@ says how Bails names them, and how inheritance maps to Rust.
   memory, sealed into the page itself so the server keeps nothing, in a SQL database or in Redis) and named by the
   token in the URL. With the sealed, SQL or Redis store, several servers serve a page's versions without sticky
   sessions.
+- **The page lock.** Wicket lets one request at a time use a page, and refuses a request from a render that is no
+  longer the page's (the render count, `StalePageException`). Bails holds no lock (#176): each render of a page has an
+  id, signed for the session, which its events bring, and the server spends it before the handler runs. The first
+  event of a render runs, and its version never overwrites another's, two tabs or the back button included; a double
+  submit runs no handler and goes where the first went, or, when the first takes longer than
+  `AppBuilder::stale_wait`, to a copy of the page with a warning. The memory, SQL and Redis stores keep the spent
+  renders for every server; with the sealed store each server keeps its own (#198).
 - **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
   state they are given, and handlers reach other components by path, `cx.add("book")`.
 - **Markup read at runtime.** Templates are read at compile time, so a template's mistake is a build error, and a

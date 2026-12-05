@@ -29,6 +29,16 @@
 //! default. Axum's [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) limits only Axum's extractors, so it does not
 //! apply to the application.
 //!
+//! # Events
+//!
+//! Each request that may send an event to a page, a `POST` or a link's `GET` with its event in the query, runs on a
+//! task of its own, in the request's tracing span, with a [`Detach`] in its extensions (#176). Until the application
+//! detaches it, which it does once the page's render was checked and spent, a dropped connection cancels it, as any
+//! request. After, when the browser stops waiting for it, as it does when the user sends a form again before its
+//! answer came, the event runs to its end and its version is saved, so the second request finds it rather than waiting
+//! for it in vain; a timeout layer answers such a request when its time is up, but its event still runs to its end. At
+//! most [`detached_events`](bails::AppBuilder::detached_events) run so at once.
+//!
 //! # Under a prefix
 //!
 //! Bails writes the URLs of its links, forms and redirects from the paths its pages are mounted at, so the application
@@ -81,11 +91,14 @@ use std::task::{Context, Poll};
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{FromRequestParts, Request};
+use bails::app::Detach;
 use bails::push::Timer;
 use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
 use http::StatusCode;
+use tokio::task::AbortHandle;
 use tower_service::Service;
+use tracing::{Instrument, Span};
 
 /// Mounts a Bails application in a router.
 pub trait RouterExt {
@@ -131,8 +144,58 @@ impl Service<Request> for WithTimer {
             let app = self.app.clone();
             return Box::pin(async move { Ok(upgrade(app, request).await) });
         }
-        self.app.call(request)
+        if !sends_event(&request) {
+            return self.app.call(request);
+        }
+        // An event runs on a task of its own, in the request's span, which the connection cancels until the application
+        // detached it: then it runs to its end, also when the browser stops waiting for it, as it does when the user
+        // clicks again, and the second request finds the version it makes (#176).
+        let detach = Detach::new();
+        request.extensions_mut().insert(detach.clone());
+        let task = tokio::spawn(self.app.call(request).instrument(Span::current()));
+        let guard = Attached {
+            task: task.abort_handle(),
+            detach,
+        };
+        Box::pin(async move {
+            let answer = task.await;
+            drop(guard);
+            Ok(match answer {
+                Ok(Ok(response)) => response,
+                Ok(Err(never)) => match never {},
+                // The application catches its panics itself (#156): the task ended as the runtime shuts down.
+                Err(_) => {
+                    let mut response = http::Response::new(Body::empty());
+                    *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                    response
+                }
+            })
+        })
     }
+}
+
+/// Cancels the task of a request whose answer is no longer awaited, as when its connection dropped, unless the
+/// application detached it (#176).
+struct Attached {
+    task: AbortHandle,
+    detach: Detach,
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if !self.detach.is_detached() {
+            self.task.abort();
+        }
+    }
+}
+
+/// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).
+fn sends_event(request: &Request) -> bool {
+    request.method() == http::Method::POST
+        || request
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|pair| pair.starts_with("e=")))
 }
 
 /// Answers a request for a page's socket: the application checks it, with [`Upgrades`] when Axum can upgrade it, and

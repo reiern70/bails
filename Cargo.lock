@@ -330,6 +330,7 @@ dependencies = [
  "tower-http",
  "tower-service",
  "tracing",
+ "tracing-core",
 ]
 
 [[package]]

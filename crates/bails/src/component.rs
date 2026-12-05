@@ -396,6 +396,13 @@ pub trait EventUrls: Send + Sync {
         None
     }
 
+    /// The state token the events of the render being made bring (#176): the version's, with the render's id, signed
+    /// for the session, which the server spends at the render's first event, so it counts once. The version's by
+    /// default.
+    fn event_state_token(&self) -> Option<&str> {
+        self.state_token()
+    }
+
     /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
     /// gives ([`Page::params`](crate::Page::params)), or else the one it was opened with. Empty by default, outside a
     /// page, as in tests of components: a link to it with a query of its own, `?tab=billing`, reads as one to the page
@@ -860,6 +867,12 @@ impl<'r> RenderContext<'r> {
     /// in tests of components.
     pub fn state_token(&self) -> Option<&str> {
         self.urls.state_token()
+    }
+
+    /// The state token the events of the render being made bring (#176), which the forms write for a post without
+    /// the client.
+    pub(crate) fn event_state_token(&self) -> Option<&str> {
+        self.urls.event_state_token()
     }
 
     /// The session's request token, which a form writes for a post without the client (#131); `None` outside a page.

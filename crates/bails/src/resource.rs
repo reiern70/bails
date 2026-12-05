@@ -91,7 +91,7 @@ use crate::{
 pub const TOKEN_HEADER: &str = "Bails-Token";
 
 /// The response header that brings the token of the page's next version to the client, after a `POST` to a
-/// component's resource changed the page's state (#27): `Bails-State: <state token>`.
+/// component's resource changed the page's state (#27): `Bails-State: <state token>`, with a new render's id (#176).
 pub const STATE_HEADER: &str = "Bails-State";
 
 /// What a browser keeps a resource for when its URL changes with its content: a year, without asking again.

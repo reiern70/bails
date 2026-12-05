@@ -1150,6 +1150,8 @@ async fn a_key_none_of_the_tables_columns_sorts_by_is_refused_and_reaches_no_pro
     // Without the client: the same actions posted as forms, which a browser without it could be made to send.
     tester.start::<BothPage>(()).await;
     for key in UNKNOWN_KEYS {
+        // Each from a render of its own: a refused event spends its page's render too (#176).
+        tester.reload().await;
         let status = post_action(&mut tester, &db, "browser", &format!("_bails-sort:{key}")).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "`{key}`");
     }

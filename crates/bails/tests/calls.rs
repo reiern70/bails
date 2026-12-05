@@ -201,7 +201,7 @@ async fn a_component_reads_the_token_of_the_version_it_renders() {
     let version = |tester: &Tester| tester.element("version").unwrap().text().to_owned();
     let first = version(&tester);
     assert_eq!(
-        tester.html().matches(&format!("content=\"{first}\"")).count(),
+        tester.html().matches(&format!("content=\"{first}~")).count(),
         1,
         "the token of the page's state: {first}"
     );

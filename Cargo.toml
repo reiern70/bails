@@ -72,6 +72,8 @@ tower = "0.5"
 tower-http = "0.6"
 tower-service = "0.3"
 tracing = "0.1"
+# The current span of the tests' own subscriber, which `tracing` does not re-export (#176).
+tracing-core = { version = "0.1", default-features = false }
 trybuild = "1"
 unic-langid = "0.9"
 

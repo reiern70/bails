@@ -198,6 +198,40 @@ pub mod stores;
 /// The host the tester's requests are sent to: their `Host` header.
 pub const HOST_NAME: &str = "bails.test";
 
+/// `text` without the renders' ids that the state tokens of a page's events carry (#176), `<state token>~<render>`:
+/// two renders of one version of a page differ in them alone, so a test that compares them, or reads the version a
+/// page's events bring, takes them out. A link's key, `~` and 22 characters, stays.
+///
+/// ```
+/// let page = "<meta name=\"bails-state\" content=\"7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ\">";
+/// assert_eq!(bails_test::without_renders(page), "<meta name=\"bails-state\" content=\"7.3\">");
+/// assert_eq!(bails_test::without_renders("?e=more.click~sPb6bKo8RUBExhZQ45bkjw"), "?e=more.click~sPb6bKo8RUBExhZQ45bkjw");
+/// ```
+pub fn without_renders(text: &str) -> String {
+    const RENDER: usize = 32;
+    let url_safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    let mut at = 0;
+    while let Some(found) = text[at..].find('~') {
+        let tilde = at + found;
+        let end = tilde + 1 + RENDER;
+        let render = end <= bytes.len()
+            && bytes[tilde + 1..end].iter().all(|&byte| url_safe(byte))
+            && bytes.get(end).is_none_or(|&byte| !url_safe(byte));
+        if render {
+            out.push_str(&text[from..tilde]);
+            from = end;
+            at = end;
+        } else {
+            at = tilde + 1;
+        }
+    }
+    out.push_str(&text[from..]);
+    out
+}
+
 /// The origin of the tester's events: their `Origin` header, the host's own.
 const ORIGIN_URL: &str = "http://bails.test";
 

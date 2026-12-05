@@ -694,6 +694,12 @@ impl SessionCell {
         crate::app::security::LinkKeys::new(&self.secret, &session, instance)
     }
 
+    /// The keys of the session's renders (#176).
+    pub(crate) fn render_keys(&self) -> crate::app::security::RenderKeys {
+        let session = SessionKey(crate::app::security::session_key(&self.secret, self.lock().id()));
+        crate::app::security::RenderKeys::new(&self.secret, &session)
+    }
+
     /// The grant that lets the file field whose control is named `control`, on the page `instance`, bring files
     /// within `limits` (#177).
     pub(crate) fn file_grant(&self, instance: InstanceId, control: &str, limits: &str) -> String {

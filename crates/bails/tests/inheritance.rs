@@ -117,7 +117,8 @@ fn links_without_keys(html: &str) -> String {
             out.push_str("href=\"");
         }
         let (url, rest) = part.split_at(part.find('"').unwrap_or(0));
-        match (url.find("?s="), url.find("&amp;e="), url.find('~')) {
+        let key = url.find("&amp;e=").and_then(|e| url[e..].find('~').map(|key| e + key));
+        match (url.find("?s="), url.find("&amp;e="), key) {
             (Some(s), Some(e), Some(key)) if at > 0 => {
                 out.push_str(&url[..s]);
                 out.push_str("?s=…");

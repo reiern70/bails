@@ -1,7 +1,8 @@
 //! Server push (#13) in a browser: the page connects for what the server pushes, a push updates it and gives its
 //! messages to the page's scripts, the topics it fires run the handlers of the components subscribed to them, by Ajax,
 //! and the page connects anew for its new session after a logout. A page that loads again gets what was pushed while
-//! it loaded, or loads again when the server no longer keeps it (#139).
+//! it loaded, or loads again when the server no longer keeps it (#139). A push that comes while a click is on its way
+//! sends its topic's event after the click's answer, from the version the click made, with its render (#176).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,6 +56,10 @@ impl Page for NotesPage {
                 );
                 // The page stays as it is: the push updates it, as every other page.
                 cx.keep_page();
+            }),
+            bump: Link::new(|notes: &mut Notes, cx| {
+                notes.count += 10;
+                cx.add("notes");
             }),
             logout: Link::new(|_: &mut Notes, cx| cx.end_session()),
             // It adds no component: the page loads its new version (#139).
@@ -134,6 +139,41 @@ async fn after_a_logout_the_page_connects_for_its_new_session() {
         .send(Audience::topic("notes"), Push::new().message(json!("again")));
     tab.wait_for("window.got.length === 1 && window.got[0] === 'again'")
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_push_that_comes_while_a_click_is_on_its_way_sends_its_event_from_the_version_the_click_made() {
+    let (app, server, browser) = open().await;
+    let tab = page(&browser, &server).await;
+    server.wait_for_connections(1).await;
+
+    server.hold();
+    tab.click("#bails-bump").await;
+    server.wait_for_ajax(1).await;
+    app.pusher().send(
+        Audience::topic("notes"),
+        Push::new().fire("notes", json!({ "from": "Bo" })),
+    );
+    // The push comes over the page's connection, which the server does not hold, and waits in the client's queue.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    server.open();
+
+    tab.wait_for("document.getElementById('bails-notes:count').textContent === '11'")
+        .await;
+    let sent = server.wait_for_answers(2).await;
+    assert_eq!(sent.len(), 2, "{sent:#?}");
+    let (click, push) = (&sent[0], &sent[1]);
+    assert_eq!(click.event().as_deref(), Some("bump.click"));
+    assert_eq!(push.event().as_deref(), Some("notes.push"));
+    assert_eq!(
+        push.field("bails-state"),
+        click.answered("state"),
+        "the topic's event comes from the version the click made, with its render"
+    );
+    assert_ne!(push.field("bails-state"), click.field("bails-state"));
+    assert!(sent.iter().all(|exchange| exchange.answered("reload").is_none()));
     browser.close().await;
 }
 

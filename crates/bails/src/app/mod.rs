@@ -11,13 +11,14 @@
 //! The query parameters `s`, `e` and `r` are Bails' own, so a page's parameters cannot be named so:
 //!
 //! - `s` holds the token of a stored version of the page's state: `/customers/42?s=7f3a.4`. Such a URL shows that
-//!   version again, so reloading and the back button show what the user saw.
+//!   version again, so reloading and the back button show what the user saw. The page's events bring it with the id of
+//!   the page's render, `7f3a.4~<render>` (see [Renders](#renders)).
 //! - `e` names a component and an event: `/customers/42?e=form:save.submit`. Events come by `POST`, from the
 //!   page's own site (`Origin`), with the session's request token (`bails-token`) and the token of the page's state
 //!   (`bails-state`) in the form body: the client's requests, and a form's post without it, whose hidden fields hold
-//!   the tokens. The handler changes the state, which is stored as the page's next version, and the answer sends the
+//!   the tokens. The handler changes the state, which is stored as a new version of the page, and the answer sends the
 //!   browser there with a `303` (post/redirect/get), or to the page the handler chose. A link's click comes by `GET`
-//!   too, without the client (#131): `/customers/42?s=7f3a.4&e=next.click~<key>`, the URL of its `href`, whose key, made
+//!   too, without the client (#131): `/customers/42?s=7f3a.4~<render>&e=next.click~<key>`, the URL of its `href`, whose key, made
 //!   for the session, the page and the event, stands for the request token, from the page's own site and never from a
 //!   prefetch. `docs/ajax-protocol.md` says how pages work without the client.
 //! - `r` names a component and one of its resources (#27): `/customers/42?s=7f3a.4&r=orders.rows`, the URL that
@@ -26,8 +27,42 @@
 //!   must bring the page's session, and the component and its parents must be visible and enabled. By `GET` it reads
 //!   the version of the state that `s` names and changes nothing. By `POST`, as an upload, it comes from the page's
 //!   own site with the session's request token, as an event does (in the `Bails-Token` header or the form's
-//!   `bails-token`); the state it changes is stored as the page's next version, whose token the answer carries in the
-//!   `Bails-State` header. It makes no session, and its errors are answered as a mounted resource's.
+//!   `bails-token`); the state it changes is stored as a new version of the page, whose token, with a new render's
+//!   id, the answer carries in the `Bails-State` header. It makes no session, and its errors are answered as a mounted
+//!   resource's.
+//!
+//! # Renders
+//!
+//! Each render of a page has an id (#176), random, signed for the session with the application's secret, which the
+//! page's events bring with the version's token: the page's `bails-state`, its forms' hidden fields, its links' `s`
+//! and each Ajax answer's `state`. The address bar and the resources' URLs hold the version's token alone. Before an
+//! event's handler runs, once the id, the request token or the link's key, and the event's component were checked, the
+//! application spends the render, with the [store](crate::StateStore::spend) or, for a store that does not spend
+//! renders, as a [`SealedStore`](crate::SealedStore), in this server's memory:
+//!
+//! - The render's first event runs, and its version takes a number higher than every one of the page's, so the
+//!   versions two renders of one version make, after the back button or in two tabs, never overwrite each other.
+//! - A later event of the render, a double submit, a link followed twice, an Ajax event sent again, runs no handler: it
+//!   waits for what the first made, for up to the [stale wait](AppBuilder::stale_wait), and the browser goes there, or
+//!   to where the first's handler sent it, another site included. Should the first take longer, the browser goes to a
+//!   copy of the page as it was, with a warning that the earlier request is still being processed (the text
+//!   `still-processing`, which the application's [texts](AppBuilder::texts) may give in each language). A link
+//!   followed again later, while its render is kept, goes where it went the first time; and without the client, the
+//!   next click on a page that stayed for a download (#179) goes to the version the download's event made.
+//! - A failed event runs again only when nothing of its handler was saved. Should the first fail before it saved its
+//!   version, in its handler or before it, with an error, a panic or a refused input, the page as it was is saved as
+//!   its version, marked as failed, which a later event of the render finds at once: it runs, as a try again, and its
+//!   version takes that one's place, so the page goes on after the error as before, by Ajax too. Only a submit with
+//!   files sent again, which stopped before its files, goes to the page as it was. Should the first fail after it saved
+//!   its version, as while its Ajax answer is made, its handler's work is done, its side effects too: the render stays
+//!   spent, and its next event goes to that version, which the browser loads whole.
+//! - A render's id that is missing, forged or of another session has expired (`410`, or `reload` to the client), as a
+//!   page whose session a login in another tab renewed.
+//!
+//! This guards against double submits, not against replays: the spent renders kept are bounded, a page's last 64 in
+//! the stores, and with a store that does not spend them, each session's last 16 and 10 000 in all, in each server's
+//! memory, where another server does not find them (#198). Requests from other sites are refused by the request token,
+//! the links' keys, the checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
 //!
 //! # Ajax
 //!
@@ -60,11 +95,11 @@
 //! text show the panic's message and location, escaped as any text; in production, never.
 //!
 //! Nothing of a request that panicked leaves the server but that answer: the page's state it changed is not stored,
-//! so the page goes on from the version it had, as after a refused event; the session it changed is not kept; and
-//! what its handler [pushed](crate::EventContext::push) is not sent. Only a panic while the Ajax answer of a page that
-//! stays is made, after its handler, comes after the new version was stored and its pushes were sent: in its data
-//! loaded again, in an Ajax request listener or in the components it renders. The page, which never gets that
-//! version's token, goes on from the one before.
+//! so the page goes on from the version it had, as after a refused event, and its next event runs (#176); the session
+//! it changed is not kept; and what its handler [pushed](crate::EventContext::push) is not sent. Only a panic while the
+//! Ajax answer of a page that stays is made, after its handler, comes after the new version was stored and its pushes
+//! were sent: in its data loaded again, in an Ajax request listener or in the components it renders. The page never
+//! gets that version's token, but its next event goes to that version (#176), which the browser loads whole.
 //!
 //! The panic is logged once, with `tracing::error!`: the page's type, the path it is mounted at, the component and
 //! the event or the resource, the panic's message and location, and its backtrace when `RUST_BACKTRACE` asks for one;
@@ -83,12 +118,14 @@
 
 pub(crate) mod client;
 mod csp_reports;
+mod detach;
 mod downloads;
 mod errors;
 mod multipart;
 mod pages;
 mod panics;
 pub(crate) mod push;
+mod renders;
 pub(crate) mod resources;
 pub(crate) mod routes;
 pub(crate) mod security;
@@ -99,6 +136,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -109,6 +147,7 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use tower_service::Service;
 
+pub use detach::Detach;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 use pages::PageType;
 use panics::Panic;
@@ -205,6 +244,8 @@ pub struct AppBuilder {
     secret: Option<[u8; 32]>,
     state_ttl: Duration,
     state_limit: usize,
+    stale_wait: Duration,
+    detached_events: usize,
     body_limit: usize,
     origins: Vec<String>,
     error_pages: Option<Box<dyn ErrorPages>>,
@@ -263,6 +304,8 @@ impl Default for AppBuilder {
             secret: None,
             state_ttl: Duration::from_secs(30 * 60),
             state_limit: 64 * 1024,
+            stale_wait: Duration::from_secs(10),
+            detached_events: 256,
             body_limit: 1024 * 1024,
             origins: Vec::new(),
             error_pages: None,
@@ -392,6 +435,34 @@ impl AppBuilder {
     /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error.
     pub fn state_limit(mut self, bytes: usize) -> Self {
         self.state_limit = bytes;
+        self
+    }
+
+    /// How long an event whose page's render was spent before (#176), a double submit, waits for the version the
+    /// render's first event makes, to send the browser there; 10 seconds by default. It holds no lock and no
+    /// connection to the store while it waits, and looks again after 10 milliseconds, then twice as long each time, up
+    /// to a quarter of a second. Should the first event take longer, the browser goes to a copy of the page as it was,
+    /// with a warning that the earlier request is still being processed, and the user may send the event again from
+    /// there: a shorter wait answers a double submit sooner, but more often with that copy, and the user may then do
+    /// twice what the first event is still doing.
+    ///
+    /// The wait needs the runtime's [`Timer`](crate::push::Timer), which the server's adapter gives (`bails-axum`
+    /// gives Tokio's); without one, the event looks once and goes to the copy at once.
+    pub fn stale_wait(mut self, wait: Duration) -> Self {
+        self.stale_wait = wait;
+        self
+    }
+
+    /// How many events may run at once detached from their connections (#176); 256 by default. A browser that sends a
+    /// form again drops the first request, and a server cancels what a dropped request does: an event that spent its
+    /// page's render would never save the version the second request waits for. So the server's adapter runs each
+    /// request that may send an event on a task of its own ([`Detach`]), and the application detaches the event once
+    /// its render's id was checked and the render spent: it runs to its end, also when its browser stopped waiting for
+    /// it. A detached event no longer stops when its connection drops, so their number is bounded: past it, an event
+    /// runs as any request, cancelled with its connection, and a double submit of it may wait the
+    /// [stale wait](Self::stale_wait) for nothing.
+    pub fn detached_events(mut self, count: usize) -> Self {
+        self.detached_events = count;
         self
     }
 
@@ -612,6 +683,14 @@ impl AppBuilder {
         });
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
+        let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
+        let renders = (!store.spends_renders()).then(|| {
+            tracing::info!(
+                "the state store does not spend renders (#176): this server keeps the spent renders in its memory, so \
+                 an event sent again to another server runs again"
+            );
+            renders::MemoryRenders::new()
+        });
         let delivered = Arc::downgrade(&hub);
         bus.listen(Arc::new(move |pushed| {
             if let Some(hub) = delivered.upgrade() {
@@ -624,11 +703,15 @@ impl AppBuilder {
                 hub,
                 push: self.push,
                 routes: self.routes,
-                store: self.store.unwrap_or_else(|| Box::new(MemoryStore::new())),
+                store,
+                renders,
                 mode: self.mode,
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
+                stale_wait: self.stale_wait,
+                detached_events: self.detached_events,
+                detached: Arc::new(AtomicUsize::new(0)),
                 body_limit: self.body_limit,
                 origins: self.origins,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
@@ -696,10 +779,17 @@ where
 pub(crate) struct Inner {
     pub(crate) routes: Routes,
     store: Box<dyn StateStore>,
+    /// The spent renders (#176), when the store does not keep them.
+    renders: Option<renders::MemoryRenders>,
     pub(crate) mode: Mode,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
+    stale_wait: Duration,
+    /// How many events may run detached from their connections at once (#176).
+    detached_events: usize,
+    /// How many run so.
+    detached: Arc<AtomicUsize>,
     body_limit: usize,
     origins: Vec<String>,
     error_pages: Box<dyn ErrorPages>,
@@ -748,6 +838,11 @@ pub(crate) struct Exchange {
     /// The page instance a download's ticket names (#179), whose state alone the component's resource it reads may be
     /// of.
     instance: Option<InstanceId>,
+    /// The version the request spent a render for (#176), until it saves what its event made: should it fail before,
+    /// the page as it was is saved as that version, marked as failed.
+    unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
+    /// The place for detached events the request holds, once its event was detached (#176).
+    detached: std::sync::Mutex<Option<detach::Place>>,
 }
 
 impl Exchange {
@@ -980,6 +1075,8 @@ impl Inner {
             language,
             resource,
             instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
         };
 
         let answered = match opened {
@@ -997,6 +1094,11 @@ impl Inner {
             }
             Err(error) => Err(error.into()),
         };
+        // An event that spent its render and failed before it saved its version leaves the page as it was there, marked
+        // as failed, so the render's next event, a double submit or the next click after the error, runs again (#176).
+        if answered.is_err() {
+            self.save_unsaved(&exchange).await;
+        }
         // An event that orders a download without the client is answered with the file (#179).
         let answered = match answered {
             Ok(mut response) => match response.extensions_mut().remove::<downloads::ScriptlessDownload>() {
@@ -1080,7 +1182,9 @@ impl Inner {
             None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
                 None => Ok(page.fresh(self, route, exchange, path_params, &query).await?),
                 Some(token) => {
-                    let token = StateToken::new(token);
+                    // The URL of a link that works without the client names a render (#176), which a page shown
+                    // again does not spend: it renders anew.
+                    let token = StateToken::new(security::without_render(token));
                     let stored = self.load(exchange, &token).await?;
                     Ok(page.show(self, route, exchange, stored, token).await?)
                 }
@@ -1100,7 +1204,7 @@ impl Inner {
     }
 
     /// A link's event, followed by a browser without the client (#131): a `GET` of the page's URL with the version of
-    /// its state in `s` and the event with its key in `e`, `?s=7f3a.4&e=more.click~<key>`. The key, made for the
+    /// its state and its render's id in `s` and the event with its key in `e`, `?s=7f3a.4~<render>&e=more.click~<key>`. The key, made for the
     /// session, the page instance and the event, stands for the request token, which never goes into a URL. The request must
     /// not come from another site, and no prefetch runs an event. The answer is the event's: a `303` to the page's new
     /// version, or to where the handler sends the browser.
@@ -1130,12 +1234,14 @@ impl Inner {
             .find(|(n, _)| n == STATE_PARAM)
             .map(|(_, value)| value.as_str())
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
-        let stored = self.load(exchange, &StateToken::new(token)).await?;
+        let (token, render) = self.open_render(exchange, token)?;
+        let stored = self.load(exchange, &token).await?;
         if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
             return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
         }
         let event = Event::new(name, query.iter().cloned().collect());
-        Ok(page.event(self, route, exchange, stored, path, event).await?)
+        let render = pages::EventRender::Unspent(render);
+        Ok(page.event(self, route, exchange, stored, path, event, render).await?)
     }
 
     async fn event<B>(
@@ -1164,6 +1270,7 @@ impl Inner {
             refused,
             files,
             instances,
+            spent,
         } = submitted;
         if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
@@ -1173,15 +1280,21 @@ impl Inner {
         if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
             return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
         }
-        let token = field(STATE_FIELD)
-            .or_else(|| {
-                query
-                    .iter()
-                    .find(|(n, _)| n == STATE_PARAM)
-                    .map(|(_, value)| value.as_str())
-            })
-            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
-        let stored = self.load(exchange, &StateToken::new(token)).await?;
+        let (stored, render) = match spent {
+            Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent)),
+            None => {
+                let token = field(STATE_FIELD)
+                    .or_else(|| {
+                        query
+                            .iter()
+                            .find(|(n, _)| n == STATE_PARAM)
+                            .map(|(_, value)| value.as_str())
+                    })
+                    .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+                let (token, render) = self.open_render(exchange, token)?;
+                (self.load(exchange, &token).await?, pages::EventRender::Unspent(render))
+            }
+        };
         if instances.iter().any(|instance| *instance != stored.key.instance) {
             return Err(Error::new(ErrorKind::Forbidden, "a file field's grant is of another page").into());
         }
@@ -1190,7 +1303,7 @@ impl Inner {
             .with_form(form.into_iter().collect())
             .with_refused_files(refused)
             .with_files(files);
-        Ok(page.event(self, route, exchange, stored, target, event).await?)
+        Ok(page.event(self, route, exchange, stored, target, event, render).await?)
     }
 
     /// The fields of a form body; none when the body is not a form.
@@ -1235,14 +1348,37 @@ impl Inner {
         Ok(collected.to_bytes())
     }
 
+    /// The version of the page's state that `token` names; the token of a render's events names its version too
+    /// (#176).
     async fn load(&self, exchange: &Exchange, token: &StateToken) -> Result<StoredState> {
         if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session"));
         }
+        let token = match security::without_render(token.as_str()) {
+            version if version.len() == token.as_str().len() => token.clone(),
+            version => StateToken::new(version),
+        };
         self.store
-            .load(&exchange.session_id(), token)
+            .load(&exchange.session_id(), &token)
             .await?
             .ok_or_else(|| Error::new(ErrorKind::Expired, "the page's state is gone"))
+    }
+
+    /// The version's state token and the render's id that the state token of an event, `token`, carries (#176),
+    /// checked before anything else of the event. A token without a render, or with one that is not the session's, is
+    /// refused as a page whose state is gone: the page of a session a login or a logout renewed in another tab, whose
+    /// renders are the old session's, reloads, and a forged render runs no event either.
+    pub(crate) fn open_render(&self, exchange: &Exchange, token: &str) -> Result<(StateToken, u64)> {
+        if exchange.new_session() {
+            return Err(Error::new(ErrorKind::Expired, "the request brought no session"));
+        }
+        match exchange.session.render_keys().open(token) {
+            Some((token, render)) => Ok((StateToken::new(token), render)),
+            None => Err(Error::new(
+                ErrorKind::Expired,
+                "the state token names no render of the session's, so the page's state is gone for it",
+            )),
+        }
     }
 
     pub(crate) async fn save(&self, key: &StateKey, state: Bytes) -> Result<StateToken> {

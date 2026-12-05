@@ -52,6 +52,8 @@ Dropped:
 - Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, in a SQL
   database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis, with an optional cache in the server's memory in front
   that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy.
+- No page lock: each render's events count once, by a signed render id the server spends before the handler runs, so
+  a double submit goes where the first went, and the versions that two tabs make never overwrite each other.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
   user chose, in a `SessionStore` of the same kinds: in memory, sealed into a cookie, in a SQL database or in Redis.
   It gets a new id at login, and ends at logout or after its idle and absolute timeouts.

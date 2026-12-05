@@ -140,6 +140,81 @@ impl LinkKeys {
     }
 }
 
+/// What separates a page's state token from its render (#176) in the state token of its events:
+/// `<state token>~<render>`. A state token never holds it: a store's is `<instance>.<version>`, and a sealed one is
+/// URL-safe base64.
+pub(crate) const RENDER_SEPARATOR: char = '~';
+
+/// The keys of the renders of the session of key `session` (#176).
+///
+/// Each render of a page, the whole page or the components an Ajax answer re-renders, has a random 64-bit id, which
+/// the state token of its events carries after the version's: `<state token>~<render>`, where `<render>` is the id, 8
+/// bytes, big-endian, then the first 16 bytes of an HMAC, keyed with the application's secret, of `bails render\0`,
+/// then the session's key, the state token and the id, the first two framed with their length as 8 bytes, big-endian,
+/// so no two inputs read alike; as 32 characters of URL-safe base64. The server spends the render at the first event
+/// that brings it, so a page's render counts once; the MAC keeps anyone from making a render of their own, to run an
+/// event again under a new one. It names no event, which a link's key does (#131), and no page instance, which the
+/// state token does.
+///
+/// As [`LinkKeys`] do, the keys feed what they share, the HMAC's key schedule, the marker and the session's key, once,
+/// and clone that state for each render. They live within the request.
+pub(crate) struct RenderKeys {
+    /// The HMAC, fed the marker and the session's key.
+    mac: HmacSha256,
+}
+
+impl RenderKeys {
+    pub(crate) fn new(secret: &[u8; 32], session: &SessionKey) -> Self {
+        let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        mac.update(b"bails render\0");
+        mac.update(&(session.as_str().len() as u64).to_be_bytes());
+        mac.update(session.as_str().as_bytes());
+        Self { mac }
+    }
+
+    /// The HMAC of the render `id` of the version of token `token`.
+    fn render_mac(&self, token: &str, id: u64) -> HmacSha256 {
+        let mut mac = self.mac.clone();
+        mac.update(&(token.len() as u64).to_be_bytes());
+        mac.update(token.as_bytes());
+        mac.update(&id.to_be_bytes());
+        mac
+    }
+
+    /// The state token of the events of the render `id` of the version of token `token`: `<token>~<render>`.
+    pub(crate) fn event_token(&self, token: &str, id: u64) -> String {
+        let mut bytes = [0; 24];
+        bytes[..8].copy_from_slice(&id.to_be_bytes());
+        bytes[8..].copy_from_slice(&self.render_mac(token, id).finalize().into_bytes()[..16]);
+        let mut out = String::with_capacity(token.len() + 33);
+        out.push_str(token);
+        out.push(RENDER_SEPARATOR);
+        URL_SAFE_NO_PAD.encode_string(bytes, &mut out);
+        out
+    }
+
+    /// The state token and the render's id that the state token of an event, `event_token`, carries; `None` when it
+    /// carries no render, or one whose MAC, compared in constant time, is not the session's for that token.
+    pub(crate) fn open<'t>(&self, event_token: &'t str) -> Option<(&'t str, u64)> {
+        let (token, render) = event_token.rsplit_once(RENDER_SEPARATOR)?;
+        if render.len() != 32 {
+            return None;
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(render).ok()?;
+        let id = u64::from_be_bytes(bytes.get(..8)?.try_into().ok()?);
+        self.render_mac(token, id)
+            .verify_truncated_left(bytes.get(8..)?)
+            .is_ok()
+            .then_some((token, id))
+    }
+}
+
+/// The state token without the render that the state token of an event carries (#176): what a request that spends
+/// no render, a resource's or a page's shown again, loads.
+pub(crate) fn without_render(token: &str) -> &str {
+    token.split_once(RENDER_SEPARATOR).map_or(token, |(token, _)| token)
+}
+
 /// The MAC of a file field's grant (#177): over the session's key, the page instance, as 16 hexadecimal digits, the
 /// name of the field's control and its limits, each framed with its length, so no two inputs read alike.
 fn file_grant_mac(
@@ -640,6 +715,73 @@ mod tests {
         assert_eq!(page, page_key(&secret, &session, instance));
         assert_ne!(page, page_key(&secret, &other, instance));
         assert_ne!(page, page_key(&secret, &session, InstanceId(1)));
+    }
+
+    #[test]
+    fn a_render_is_the_sessions_and_the_versions() {
+        let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let keys = RenderKeys::new(&secret, &session);
+
+        let token = keys.event_token("1f2e3d4c5b6a7980.4", 0xfedc_ba98_7654_3210);
+        let (version, render) = token.split_once('~').unwrap();
+        assert_eq!(version, "1f2e3d4c5b6a7980.4");
+        assert_eq!(render.len(), 32);
+        assert!(
+            render
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
+        assert_eq!(keys.open(&token), Some(("1f2e3d4c5b6a7980.4", 0xfedc_ba98_7654_3210)));
+        assert_eq!(without_render(&token), "1f2e3d4c5b6a7980.4");
+        assert_eq!(without_render("1f2e3d4c5b6a7980.4"), "1f2e3d4c5b6a7980.4");
+
+        assert_eq!(RenderKeys::new(&secret, &other).open(&token), None, "another session's");
+        assert_eq!(
+            RenderKeys::new(&[2; 32], &session).open(&token),
+            None,
+            "another secret's"
+        );
+        let moved = token.replacen(".4~", ".5~", 1);
+        assert_eq!(keys.open(&moved), None, "another version");
+        let mut bytes = URL_SAFE_NO_PAD.decode(render).unwrap();
+        bytes[7] ^= 1;
+        let forged = format!("{version}~{}", URL_SAFE_NO_PAD.encode(&bytes));
+        assert_eq!(keys.open(&forged), None, "another id");
+        for bad in [
+            "",
+            version,
+            &format!("{version}~"),
+            &format!("{version}~{}", &render[..31]),
+            &format!("{version}~{render}A"),
+            &format!("{version}~{}", "*".repeat(32)),
+        ] {
+            assert_eq!(keys.open(bad), None, "{bad}");
+        }
+        // The same render of the same version, and another for another id.
+        assert_eq!(keys.event_token(version, 0xfedc_ba98_7654_3210), token);
+        assert_ne!(keys.event_token(version, 1), token);
+    }
+
+    #[test]
+    fn a_render_is_an_hmac_of_its_framed_parts() {
+        let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let session = SessionKey::new(session_key(
+            &secret,
+            &SessionId::new("0123456789abcdef0123456789abcdef"),
+        ));
+        let mut mac = HmacSha256::new_from_slice(&secret).unwrap();
+        mac.update(b"bails render\0");
+        for part in [session.as_str(), "7.3"] {
+            mac.update(&(part.len() as u64).to_be_bytes());
+            mac.update(part.as_bytes());
+        }
+        mac.update(&42u64.to_be_bytes());
+        let mut bytes = 42u64.to_be_bytes().to_vec();
+        bytes.extend_from_slice(&mac.finalize().into_bytes()[..16]);
+        let expected = format!("7.3~{}", URL_SAFE_NO_PAD.encode(bytes));
+        assert_eq!(RenderKeys::new(&secret, &session).event_token("7.3", 42), expected);
     }
 
     /// A link's key as #131 made it, before #168 fed what a page's links share once: a new HMAC for each key.

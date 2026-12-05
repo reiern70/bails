@@ -110,7 +110,7 @@ pub struct AjaxResponse {
     #[serde(rename = "v")]
     pub version: u32,
 
-    /// The page's new state token, which the next request sends.
+    /// The page's new state token, with the id of the answer's render (#176), which the next request sends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
 

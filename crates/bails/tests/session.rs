@@ -351,10 +351,11 @@ async fn after_a_login_by_a_link_the_pages_links_have_the_new_sessions_keys() {
     let key = |href: &str| href.rsplit('~').next().unwrap().to_owned();
     assert_ne!(key(&visit), key(&old_visit), "the link's key is the new session's");
 
-    // The new session's link goes with its cookie, the next versions' too, and again later from its own version.
+    // The new session's link goes with its cookie, the next versions' too; followed again later, its render spent, it
+    // goes to what it made the first time, and counts no visit (#176).
     tester.click("visit").await.assert_text("visits", "1");
     tester.click("visit").await.assert_text("visits", "2");
-    tester.get(&visit).await.assert_text("visits", "3");
+    tester.get(&visit).await.assert_text("visits", "2");
 
     // The old id's cookie sends nothing, with either link, and the new one nothing with the old page's.
     let mut kept = Tester::new(tester.app().clone());
@@ -362,7 +363,7 @@ async fn after_a_login_by_a_link_the_pages_links_have_the_new_sessions_keys() {
     kept.get(&visit).await.assert_status(StatusCode::GONE);
     kept.get(&old_visit).await.assert_status(StatusCode::GONE);
     tester.get(&old_visit).await.assert_status(StatusCode::GONE);
-    tester.start::<HomePage>(()).await.assert_text("visits", "3");
+    tester.start::<HomePage>(()).await.assert_text("visits", "2");
 }
 
 #[tokio::test]
