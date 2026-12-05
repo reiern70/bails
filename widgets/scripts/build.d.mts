@@ -1,8 +1,8 @@
 /**
  * The widgets: each its module, src/widgets/<widget>.ts, the style sheets of @antilia/core it takes, and those of its
- * own, from styles/, after them.
+ * own, from styles/, after them; a widget the server draws alone, as the wizard, has no module (script: false).
  */
-export const WIDGETS: Array<{ name: string; styles: string[]; own?: string[] }>;
+export const WIDGETS: Array<{ name: string; styles: string[]; own?: string[]; script?: false }>;
 
 /** Where the files go. */
 export const ASSETS: string;

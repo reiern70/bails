@@ -133,3 +133,10 @@ antilia-upload-missing = Una subida no terminó o ya no está: elija su archivo 
 
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Todas las pestañas
+
+## The wizard (#65).
+
+# Its buttons: the step before, the step after, and the end, on the last step.
+antilia-wizard-previous = Anterior
+antilia-wizard-next = Siguiente
+antilia-wizard-finish = Finalizar

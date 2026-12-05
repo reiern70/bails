@@ -73,6 +73,9 @@
 //!   tus server and can resume after a break, and whose value is the finished uploads (#66).
 //! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
 //!   of lazy tabs rendered when they are first chosen (#65): `Tabs::new("tab", lens!(Settings => tab))`.
+//! - [`wizard`]: the wizard, a form whose steps, each a panel of the template, show one at a time: Next checks the
+//!   step shown alone, Previous keeps what the user typed without checking it, Finish checks every step and runs its
+//!   handler, the step and the input kept in the page state (#65): `Wizard::new(lens!(Signup => wizard))`.
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
@@ -131,6 +134,7 @@
 pub mod table;
 pub mod tabs;
 pub mod upload;
+pub mod wizard;
 
 /// Reads the table of the files that `widgets/scripts/build.mjs` writes into `assets/`: each its kind, its static and
 /// its file. The scripts of the widgets and their style sheets are served with a hash of their content in their URLs;
@@ -202,6 +206,7 @@ pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGro
 pub use look::Look;
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
 pub use tabs::Tabs;
+pub use wizard::Wizard;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
 pub const NAME_ATTRIBUTE: &str = "data-antilia";

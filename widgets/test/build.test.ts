@@ -22,8 +22,12 @@ describe('the build', () => {
 	test('makes a module and a style sheet of each widget, and the looks', async () => {
 		const files = await build();
 
-		for (const { name } of WIDGETS) {
-			expect(files.get(`${name}.js`)).toMatch(/^\/\* bails-widgets, built from widgets\//);
+		for (const { name, script } of WIDGETS) {
+			if (script === false) {
+				expect(files.get(`${name}.js`), name).toBeUndefined();
+			} else {
+				expect(files.get(`${name}.js`)).toMatch(/^\/\* bails-widgets, built from widgets\//);
+			}
 			expect(files.get(`${name}.css`)).toBeDefined();
 		}
 		expect(files.get('look.css')).toContain('.antilia-theme-browser');
@@ -36,7 +40,7 @@ describe('the build', () => {
 		const scripts = [...files.keys()].filter((file) => file.endsWith('.js'));
 		// The chunks are the code the widgets share, which their modules import: none is a dynamic import's.
 		const imported = new Set(
-			WIDGETS.flatMap(({ name }) =>
+			WIDGETS.filter(({ script }) => script !== false).flatMap(({ name }) =>
 				[...files.get(`${name}.js`)!.matchAll(/from"\.\/(chunk-[\w-]+\.js)"/g)].map((match) => match[1])
 			)
 		);

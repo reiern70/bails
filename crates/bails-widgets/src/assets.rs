@@ -31,4 +31,5 @@ assets! {
     script TABS_JS "tabs.js";
     style UPLOADER_CSS "uploader.css";
     script UPLOADER_JS "uploader.js";
+    style WIZARD_CSS "wizard.css";
 }
