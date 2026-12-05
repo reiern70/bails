@@ -201,7 +201,9 @@ fn open_cookies_at(secret: &[u8; 32], binding: &[u8; 32], sealed: &str, now: u64
     let (expires, rest) = payload.split_at(8);
     let (bound, cookies) = rest.split_at(32);
     let expires = u64::from_le_bytes(expires.try_into().ok()?);
-    if now >= expires || bound != binding.as_slice() {
+    // Compared in constant time, as every comparison of what is made from the secret.
+    let differs = bound.iter().zip(binding).fold(0, |differs, (a, b)| differs | (a ^ b));
+    if now >= expires || differs != 0 {
         return None;
     }
     let cookies = std::str::from_utf8(cookies).ok()?;
