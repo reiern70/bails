@@ -17,6 +17,7 @@
 use std::borrow::Cow;
 use std::future::ready;
 
+use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 use crate::html::{escape, escape_owned};
@@ -25,8 +26,9 @@ use crate::markup::{ElementKind, HeadPart, Node};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
-    Announcement, Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem,
-    HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceContext, Result, Texts,
+    AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind,
+    Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceContext,
+    Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -470,6 +472,10 @@ pub struct RenderContext<'r> {
     page: Option<PageContext<'r>>,
     /// The nonce of the answer's Content-Security-Policy (#183), when a whole page renders under one.
     nonce: Option<&'r str>,
+    /// The Ajax attributes of the events of the next element opened (#186), each event's in the order they came.
+    ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
+    /// The application's listeners, which change the Ajax attributes of every event (#186).
+    listeners: &'r [Box<dyn AjaxRequestListener>],
 }
 
 /// A form being rendered (#124).
@@ -539,6 +545,8 @@ impl<'r> RenderContext<'r> {
             shown: Vec::new(),
             page: None,
             nonce: None,
+            ajax: Vec::new(),
+            listeners: &[],
         }
     }
 
@@ -599,6 +607,12 @@ impl<'r> RenderContext<'r> {
         if let Some(nonce) = nonce {
             out.attribute("nonce", nonce);
         }
+    }
+
+    /// Has `listeners` change the Ajax attributes of every event of the elements rendered (#186), as the application does.
+    pub(crate) fn with_listeners(mut self, listeners: &'r [Box<dyn AjaxRequestListener>]) -> Self {
+        self.listeners = listeners;
+        self
     }
 
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
@@ -1124,6 +1138,15 @@ impl<'r> RenderContext<'r> {
         self.change(name.into(), ChangeKind::Remove, false);
     }
 
+    /// Sets the attributes of the Ajax calls of `event` of the next element opened (#186), over those set for it
+    /// before: each that `attributes` sets wins. The element gets them when it has the event's attribute, as a
+    /// component's [`set_attribute`](Self::set_attribute) of the [event's URL](Self::event_url) writes it, after the
+    /// application's listeners changed them
+    /// ([`AjaxRequestListener::update_ajax_attributes`]).
+    pub fn set_ajax_attributes(&mut self, event: impl Into<Cow<'static, str>>, attributes: AjaxAttributes) {
+        self.ajax.push((event.into(), attributes));
+    }
+
     /// A change of a behavior, applied after the component's own. Values are escaped here.
     pub(crate) fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind, behavior: bool) {
         self.changes.push(AttributeChange { name, kind, behavior });
@@ -1154,6 +1177,7 @@ impl<'r> RenderContext<'r> {
     fn write_open_tag_as(&mut self, markup: &Markup, name: Option<&str>) -> Option<OpenTag> {
         let mut changes = std::mem::take(&mut self.changes);
         changes.sort_by_key(|change| change.behavior);
+        let ajax = std::mem::take(&mut self.ajax);
         let element = markup.element().filter(|_| markup.has_tag())?;
         // Room for the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
         let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> =
@@ -1185,6 +1209,9 @@ impl<'r> RenderContext<'r> {
                 }
                 (ChangeKind::Remove, None) => {}
             }
+        }
+        if !(ajax.is_empty() && self.listeners.is_empty()) {
+            self.write_ajax_attributes(&mut attributes, &ajax);
         }
         if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((
@@ -1237,6 +1264,49 @@ impl<'r> RenderContext<'r> {
         let end = self.out.as_str().len();
         self.out.push_raw(">");
         Some(OpenTag { end, enctype })
+    }
+
+    /// Writes the element's [`AJAX_ATTRIBUTE`] (#186): for each event it sends, the attributes of its calls, `ajax`'s
+    /// then the listeners', when they are not the client's default.
+    fn write_ajax_attributes(
+        &self,
+        attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
+        ajax: &[(Cow<'static, str>, AjaxAttributes)],
+    ) {
+        let mut json = String::new();
+        for (name, _) in attributes.iter() {
+            let Some(event) = name
+                .get(..EVENT_ATTRIBUTE_PREFIX.len())
+                .filter(|prefix| prefix.eq_ignore_ascii_case(EVENT_ATTRIBUTE_PREFIX))
+                .map(|_| &name[EVENT_ATTRIBUTE_PREFIX.len()..])
+            else {
+                continue;
+            };
+            let mut call = AjaxAttributes::default();
+            for (_, own) in ajax.iter().filter(|(own, _)| own == event) {
+                call.merge(own);
+            }
+            let cx = AjaxAttributesContext {
+                path: &self.path,
+                event,
+                page: self.page.as_ref(),
+            };
+            for listener in self.listeners {
+                listener.update_ajax_attributes(&cx, &mut call);
+            }
+            if call.is_default() {
+                continue;
+            }
+            json.push(if json.is_empty() { '{' } else { ',' });
+            json.push_str(&serde_json::to_string(event).expect("a name is JSON"));
+            json.push(':');
+            json.push_str(&serde_json::to_string(&call).expect("Ajax attributes are JSON"));
+        }
+        attributes.retain(|(name, _)| !name.eq_ignore_ascii_case(AJAX_ATTRIBUTE));
+        if !json.is_empty() {
+            json.push('}');
+            attributes.push((Cow::Borrowed(AJAX_ATTRIBUTE), Some(Cow::Owned(escape_owned(json)))));
+        }
     }
 
     /// Writes the end tag of `markup`'s element; nothing for void elements, the root of a template or a

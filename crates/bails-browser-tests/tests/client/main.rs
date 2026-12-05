@@ -9,12 +9,14 @@
 //! itself (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and
 //! answers: the application's, the page's scripts' and its elements' (#152), a handler that panics (#156), the CRUD
 //! panel (#155), with the client, with the widgets' scripts blocked, and without JavaScript, the downloads a handler
-//! orders, in each of their modes and without the client (#179), and the Content Security Policy every page runs
-//! under, which the browser fails a test for breaking (#183).
+//! orders, in each of their modes and without the client (#179), the Content Security Policy every page runs under,
+//! which the browser fails a test for breaking (#183), and the attributes of an element's Ajax calls: a debounce, a
+//! channel and a child selector (#186).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
 
+mod attributes;
 mod board;
 mod calls;
 mod crud_panel;

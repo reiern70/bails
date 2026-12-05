@@ -16,10 +16,42 @@ the browser download without leaving the page (#179). The names are constants in
 - A link's `href` and a form's `action` and hidden token fields are for a browser without the client (see
   [Pages without the client](#pages-without-the-client)); the client keeps them at the page's version.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
-  Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `keydown`, `keyup`, `focusin` and
-  `focusout`. For an event it takes the closest element, from the event's target up, with that event's attribute; for
-  a `submit`, from the button that submitted the form, when the form holds it. It prevents the browser's default
-  action for `click` on links and buttons and for `submit` on forms.
+  Policy. It listens for `click`, `dblclick`, `change`, `input`, `submit`, `reset`, `keydown`, `keyup`, `focusin`,
+  `focusout`, `mousedown`, `mouseup`, `mouseover`, `mouseout`, `contextmenu`, `copy`, `cut` and `paste`, which bubble:
+  for one of those it takes the closest element, from the event's target up, with that event's attribute; for a
+  `submit`, from the button that submitted the form, when the form holds it. It listens, while they are captured, for
+  `focus`, `blur`, `mouseenter` and `mouseleave`, which do not bubble: for one of those it takes the event's target, when
+  it has the attribute (#186). It prevents the browser's default action for `click` on links and buttons and for
+  `submit` on forms. It does not listen for the browser's `select` and `close`, nor for any other event: scripts fire
+  events of those names, as the widgets' `select` of a tab and `close` of a dialog.
+- An element whose calls have attributes (#186) has `data-bails-ajax`: JSON of an object that holds, under each event's
+  name, those of the event's calls that are not at the client's default, with the short names of the call's `attrs`
+  (see [The page's scripts'](#the-pages-scripts)): data, never code.
+
+  ```html
+  <input name="q" data-bails-on-input="/search?e=q.input"
+         data-bails-ajax="{&quot;input&quot;:{&quot;ch&quot;:&quot;search|drop&quot;,&quot;tr&quot;:{&quot;d&quot;:300,&quot;p&quot;:true}}}">
+  ```
+
+  - `ch` (string): the call's channel, `<name>|<kind>`, the kind `queue`, `drop` or `active` (see [Request](#request)).
+  - `tr` (object `{ "id", "d", "p" }`): its throttle: the client holds the event for `d` milliseconds, and sends the
+    newest of those that came meanwhile under the same `id`, by default the element and its event; with `p`, each
+    event starts the delay again, a debounce.
+  - `pd` (boolean): the client prevents the browser's default action of the event, of any event.
+  - `sp` (string): how far the event goes once the element's call is queued: `bubble`, to the calls of the elements
+    around it with the event's attribute too, each after the one inside it, as long as theirs say `bubble` as well;
+    `stop`, the event stops at the document (`stopPropagation()`), so the window's listeners do not hear it;
+    `stop-immediate`, and the document's listeners added after the client's neither (`stopImmediatePropagation()`).
+    Without it, the call of the closest element alone goes, and the event goes on.
+  - `rt` (number): the milliseconds after which the call, with no answer, is an error, in place of the client's
+    `timeout`; `0` for no time limit. It bounds the call's download too.
+  - `sel` (string): a CSS selector: the element takes the events of the children inside it that match it, the
+    closest one from the event's target up, and of no other: the client sends the event with the field `bails-child`,
+    the child's `id`, empty for one without. An event of no child that matches goes on to the element around it with
+    the event's attribute. A selector the browser does not take matches nothing, which the client logs.
+
+  A component sets them with `ComponentExt::ajax_attributes(events, attributes)`, and the application's listeners
+  change them for every event of every page (see [The application's](#the-applications)).
 - A form inside another form is a `<div>` with `data-bails-on-submit` in the outer `<form>` (#142), as HTML has no form
   inside a form. A submit with one of its buttons goes to it, with the fields of the whole `<form>`, which are named
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
@@ -91,6 +123,7 @@ the browser download without leaving the page (#179). The names are constants in
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
     the status of the download's answer, `0` for none, and `text`, the failure's text.
+  - an event an element took through its child selector (#186): `bails-child`, the child's `id`, after its own fields.
   - other events: nothing more, as `downloaded`, which the client sends itself once a download came.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
@@ -98,6 +131,16 @@ the browser download without leaving the page (#179). The names are constants in
 - When the last request that waits is an `input` or `change` of an element, a newer one of the same element and event
   takes its place, so typing sends the last value only. A form's `submit` is dropped while another of the same form waits or is on its way: the guard
   against double submits.
+- A call's channel (#186), its `ch`, chooses which of its calls the client drops before they go, once the call's
+  `init` ran: in a `queue` channel, every call waits its turn, as without one; in a `drop` channel, a call takes the
+  place of the calls of its channel that wait, which are not sent; in an `active` channel, a call is not sent while
+  another of its channel waits or is on its way. A dropped call has its `done`. Every channel goes through the page's
+  one queue, with the calls of no channel: Wicket sends the calls of different channels at once, Bails does not, as
+  each request goes with the state token of the answer before it, so it acts on the version the page shows and a
+  render's events count once (#176).
+- A throttle (#186), its `tr`, holds an event before it joins the queue, and before its `init`: an event held that a
+  newer one replaces has no moment at all. The fields are read when an event happens, so the call sends what the last
+  one read. A script's event, `Bails.fire`, is held by its element's throttle and goes through its channel too.
 
 ## Answer
 
@@ -231,8 +274,9 @@ The page's own scripts reach the client as `window.Bails`:
   of the attribute `data-bails-on-<event>` of `element` or of the closest element around it that has one, with
   `fields` after the tokens. `fields` is an object whose values are text, numbers or booleans, or lists of them sent
   under the same name; `null` and `undefined` send nothing, and `bails-state` and `bails-token` are the client's own.
-  It returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
-  when the page is going away. A widget sends its events so (#23), as a data table its row actions (#62).
+  It returns whether the client took the event: not when no element has the attribute, as when the component is
+  disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
+  throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).
 - `Bails.register(name, fn)`: the function an answer's `calls`, or the page's, name `name`; it gets the call's `args`.
 - `Bails.Event`: the topics the client publishes, which the scripts subscribe to (see [Listeners](#listeners)).
 - `Bails.ajaxCallListener(name, listener)`: the handlers of the Ajax calls of the elements that name `name` (see
@@ -293,10 +337,12 @@ out of its answers, so one listener serves every page, as one that adds the feed
 the answer as it goes, and adds calls to it. The listeners run in the order they were added; one that panics behaves
 as a handler that panics (#156). The Rust documentation of `bails::listener` tells the rest.
 
-Wicket's listeners have a third method, `updateAjaxAttributes`, which changes the attributes of every Ajax call. Bails'
-calls have no attributes such a method could change yet: it comes with those that need it, such as throttling or
-channels. Until then, a page's script that subscribes to `/ajax/call/init` or `/ajax/call/before` sees, and adds to,
-every call.
+Its third method, `update_ajax_attributes`, as Wicket's `updateAjaxAttributes`, runs while a page renders, for each
+event of each element that sends one, whatever component writes it, and changes the attributes of its calls (#186):
+it sees the event, the component's path and the request, and the attributes the component set, after which it runs,
+so the last listener's word stands. The element gets the attributes that are not the client's default in
+`data-bails-ajax`, as above. It runs for every element of every page rendered and of every component an Ajax answer
+renders, so it is quick, and loads nothing.
 
 #### The page's scripts'
 
@@ -365,6 +411,9 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 - `element`: the element that sends the event.
 - `event`: the browser's event that made the call; absent for one a script fires, or a push.
 - `socket`: whether the call goes over the page's socket, known from `beforeSend` on.
+- `ch`, `tr`, `pd`, `sp`, `rt` and `sel`: the call's attributes (#186), from its element's `data-bails-ajax`, absent
+  at their defaults (see [Markup](#markup)). An `init` may change `ch`, which chooses what the channel drops after it,
+  and a listener `rt` up to `beforeSend`; the others it reads.
 
 Every call that has its `init` has its `done`, once: the call that went, whether it succeeded or failed; the call
 cancelled by a precondition; and the calls the queue dropped: a call superseded by a later one of the same control (an
@@ -414,7 +463,18 @@ call whose element names a listener that no script registered logs it, and goes 
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `onBeforeRespond(map, target)` | `on_before_respond(&self, cx)`, with `cx.updates()` and `cx.add(path)` |
 | `onAfterRespond(map, response)` | `on_after_respond(&self, cx, answer)`, with `answer.calls` |
-| `updateAjaxAttributes(behavior, attributes)` | none yet: see "The application's" |
+| `updateAjaxAttributes(behavior, attributes)` | `update_ajax_attributes(&self, cx, attributes)`, with `cx.event()` and `cx.path()` |
+| `AjaxRequestAttributes`, a behavior's `updateAjaxAttributes(attributes)` | `bails::ajax::AjaxAttributes`, `ComponentExt::ajax_attributes(events, attributes)`, and `RenderContext::set_ajax_attributes` for a component's own events |
+| `AjaxChannel(name, Type.QUEUE)`, `DROP`, `ACTIVE`; `attrs.ch` | `Channel::queue(name)`, `Channel::drop(name)`, `Channel::active(name)`; `attrs.ch`, `<name>\|<kind>`. All of a page's channels share its one queue: no two calls go at once (#176) |
+| `ThrottlingSettings(id, delay, postponeTimerOnUpdate)`; `attrs.tr` | `Throttle::new(delay).id(id).postponed()`, `AjaxAttributes::throttle(delay)` and `debounce(delay)`; `attrs.tr` |
+| `setPreventDefault(true)`; `attrs.pd` | `AjaxAttributes::prevent_default()`; `attrs.pd` |
+| `setEventPropagation(BUBBLE)`, `STOP`, `STOP_IMMEDIATE`; `attrs.sp` | `EventPropagation::Bubble`, `Stop`, `StopImmediate`, and `Closest`, Bails' default: the client listens on the document, so the closest element's call alone goes, and the event goes on; `attrs.sp` |
+| `setRequestTimeout(duration)`; `attrs.rt` | `AjaxAttributes::timeout(duration)`; `attrs.rt` |
+| `setChildSelector(selector)`; `attrs.sel` | `AjaxAttributes::child_selector(selector)`; `attrs.sel`, and the child's id in `EventContext::child()` |
+| `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
+| `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
+| `setAsynchronous(false)`; `attrs.async` | none: a synchronous request freezes the page until its answer, and browsers deprecate it. A call that must come before the next one already does: the queue sends one at a time |
+| `setDataType(type)`; `attrs.dt` | none: every answer is the JSON above |
 | `getAjaxRequestTargetListeners().add(listener)` | `AppBuilder::ajax_request_listener(listener)` |
 | `AjaxCallListener`, added to a behavior's attributes | `Bails.ajaxCallListener(name, { … })` in a script, and `ComponentExt::ajax_call_listener(name)` |
 | `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done`; and `progress`, Bails' own |
@@ -626,7 +686,9 @@ request's body, `application/x-www-form-urlencoded`, with the tokens first. The 
 `POST` with `Bails-Ajax: 1`: the same checks of the request token and the state, the same handler, the same answer,
 with the headers of the handshake and the cookies the socket knows. A submit whose form holds a file goes by Ajax, as
 multipart. While the server handles an event, the pushes keep coming; the page applies them in order with the answer,
-as it applies those of server-sent events with the answers of Ajax. A push that ends the connection while an event is
+as it applies those of server-sent events with the answers of Ajax. An element's Ajax attributes (#186) hold over the
+socket as they do by Ajax: the throttles, the channels and the child selectors act before the event goes, the same
+queue sends it, and its `rt` ends the wait for its answer frame. A push that ends the connection while an event is
 handled comes after its answer.
 
 The server closes the socket, with these codes, on a frame that is no event: one that is not JSON or not of this form,
@@ -747,6 +809,10 @@ These send events only through the client, and do nothing without it:
 - Pushes (#13) and the WebSocket (#14): their connections, the `push` events they fire, and the events the client
   sends over the socket.
 - Calls (`calls`, `bails-calls`), focus and the veil.
+- The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
+  the browser's default actions are its own, and an element's child selector takes nothing. A link's click or a
+  form's submit goes as the browser sends it, once, whatever its channel or throttle says; the page's own `<a>` inside
+  an element with a child selector is followed as any link.
 
 A page meant to work without the client offers each of those actions as a link or a form as well, as the server-side
 data table does (#32). A link or a form whose handler orders a download works without it: the answer is the file

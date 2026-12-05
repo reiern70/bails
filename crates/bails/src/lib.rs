@@ -151,7 +151,7 @@ pub use form::{
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
-pub use listener::{AjaxAnswerContext, AjaxRequestListener};
+pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};

@@ -201,6 +201,7 @@ pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
     path: ComponentPath,
+    event: &'r Event,
     params: &'r Params,
     texts: &'r Texts,
     language: Language,
@@ -250,14 +251,15 @@ impl<'r> EventContext<'r> {
         exchange: &'r Exchange,
         routes: &'r Routes,
         path: ComponentPath,
-        params: &'r Params,
+        event: &'r Event,
         texts: &'r Texts,
     ) -> Self {
         Self {
             parts: &exchange.parts,
             routes,
             path,
-            params,
+            event,
+            params: event.params(),
             texts,
             language: exchange.language.clone(),
             session: &exchange.session,
@@ -303,6 +305,24 @@ impl<'r> EventContext<'r> {
     /// the depth of the outermost one, which names the fields (#142).
     pub(crate) fn in_form(&mut self, depth: usize) -> usize {
         *self.form.get_or_insert(depth)
+    }
+
+    /// The name of the event: `click`, `submit`, `input`, a script's. A behavior that answers several events
+    /// ([`ComponentExt::on`](crate::ComponentExt::on), #186) tells by it which came.
+    pub fn event(&self) -> &'r str {
+        self.event.name()
+    }
+
+    /// The id of the child whose event the component's element took through its
+    /// [child selector](crate::ajax::AjaxAttributes::child_selector) (#186), as one behavior on a list takes the clicks
+    /// of its rows: the [`CHILD_FIELD`](crate::ajax::CHILD_FIELD) the client sends, empty for a child without an id.
+    /// `None` when the event brought none: without the client, or without a child selector.
+    ///
+    /// It comes from the browser, which could send any: take it as the user's input, and look the row up among those
+    /// the user may act on, as any parameter. A child that is a component has its
+    /// [markup id](ComponentPath::markup_id), `bails-` and its path.
+    pub fn child(&self) -> Option<&'r str> {
+        self.event.form().get(crate::ajax::CHILD_FIELD)
     }
 
     /// The request's parameters, its query's and its form body's, as the event brought them: a `change` or `input`

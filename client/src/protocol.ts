@@ -31,6 +31,41 @@ export const LINK_KEY_SEPARATOR = '~';
 export const CALL_LISTENERS_ATTRIBUTE = 'data-bails-call-listeners';
 
 /**
+ * The attribute of an element whose Ajax calls have attributes (#186): JSON of an object that holds, under each event's
+ * name, the {@link CallAttributes} of its calls that are not at the client's default.
+ */
+export const AJAX_ATTRIBUTE = 'data-bails-ajax';
+
+/** The field of a call that holds the id of the child an element's child selector matched (#186). */
+export const CHILD_FIELD = 'bails-child';
+
+/** How the client holds an element's events before it sends them (#186). */
+export interface Throttle {
+	/** The id the events are held under; absent for the element and its event. */
+	id?: string;
+	/** The milliseconds an event is held. */
+	d: number;
+	/** Whether each event starts the delay again: a debounce. */
+	p?: boolean;
+}
+
+/** The attributes of an element's Ajax calls of one event (#186), with the short names of a call's `attrs`. */
+export interface CallAttributes {
+	/** The channel, `<name>|<queue|drop|active>`; absent for the page's queue, in order. */
+	ch?: string;
+	/** The throttle; absent to send each event at once. */
+	tr?: Throttle;
+	/** Whether the client prevents the browser's default action of the event. */
+	pd?: boolean;
+	/** How far the event goes: `bubble`, `stop` or `stop-immediate`; absent for the closest element's call alone. */
+	sp?: string;
+	/** The milliseconds after which the call, with no answer, is an error, in place of the option; 0 for none. */
+	rt?: number;
+	/** The CSS selector of the children whose events the element takes. */
+	sel?: string;
+}
+
+/**
  * The attribute of a form's `<progress>` elements that show how much of the files of its Ajax submit went (#177): the
  * client shows them while the files go, and hides them again.
  */
