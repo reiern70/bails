@@ -6,17 +6,23 @@
 //! the form keeps the people whose name or city holds what the user typed; the rows' check boxes select them, kept in
 //! the page's state; a row's button greets its person. The footer tells how many people the search keeps.
 //!
-//! `main.rs` serves the application on Axum, and `tests/people.rs` drives it with the tester.
+//! The same people are at `/table` too, rendered on the server by Bails' own data table (#32), without a script of
+//! their own: [`server`].
+//!
+//! `main.rs` serves the application on Axum, and `tests/people.rs` and `tests/table.rs` drive it with the tester.
 
 use std::sync::LazyLock;
 
 use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::table::TableTextsExt;
 use bails::{
     App, Button, Component, Form, Keyed, Label, Link, Mode, Page, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
 use bails_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use serde::{Deserialize, Serialize};
+
+pub mod server;
 
 #[template("page.html")]
 struct PageView;
@@ -231,25 +237,29 @@ impl Page for PeoplePage {
     }
 }
 
-/// The texts of the page, those of its headers and buttons, in English.
+/// The texts of the pages, those of their headers, buttons and filter, in English.
 const TEXTS: &str = "
 name = Name
 city = City
 number = Number
 actions = Actions
 greet = Greet
+search = Name or city
 ";
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
+/// paths in the page. It serves the people at `/`, in the browser's table, and at `/table`, rendered on the server;
+/// the widgets' scripts and style sheets; and the texts of the widgets and of Bails' table with the pages'.
 pub fn app(mode: Mode) -> App {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
+        .table_texts(&["en"])
         .build()
         .expect("the texts read");
     App::builder()
         .mount::<PeoplePage>("/")
+        .mount::<server::TablePage>("/table")
         .widgets()
         .texts(texts)
         .mode(mode)

@@ -14,7 +14,8 @@ rest of the workspace's.
 - [`people`](people/): a thousand people in the data table of Advanced Widgets: the browser loads their rows as JSON
   a page at a time, its navigation turns the pages, its headers sort them by name or city, a form searches them, a
   row's button greets its person, the rows' check boxes select them, kept in the page's state, and the footer tells
-  how many the search keeps.
+  how many the search keeps. At `/table`, the same people rendered on the server by Bails' own data table: its
+  navigator, its headers and its filter row update the table alone by Ajax, or post without the client.
 - [`contacts`](contacts/): an address book whose contacts are added in a dialog of Advanced Widgets, opened and closed
   by the server and kept open in the page's state: its form refuses what it must by Ajax, in the dialog, which stays
   open; a name the book has opens a second dialog over the first; Escape, the close buttons, «Cancel» and «Back»

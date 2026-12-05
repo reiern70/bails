@@ -132,7 +132,9 @@ Axum router behind tower middleware, resources mounted beside the pages (files, 
 answered with `304` to a conditional `GET`), resources of a component, at URLs that answer from the page's state (a
 table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after
 Wicket's `LoadableDetachableModel`), data providers that read a table's rows a page at a time, sorted and filtered,
-for each request (`bails::data::DataProvider`), the headless tester (`bails-test`), which drives the application in
+for each request (`bails::data::DataProvider`), the data table rendered on the server from such a provider
+(`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
+post/redirect/get, the headless tester (`bails-test`), which drives the application in
 memory as a browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
 which sends the pages' events by Ajax and applies the answers, tested in a real browser, texts in [Fluent](https://projectfluent.org) bundles, the
 application's and each template's, one per language, looked up by component path in the language the user chose or the
@@ -165,7 +167,7 @@ Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from
 <http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
 The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
-them, the first widget of Advanced Widgets, a thousand people in its data table, contacts added in its dialogs, with
+them, the first widget of Advanced Widgets, a thousand people in its data table and in Bails' own, rendered on the server, contacts added in its dialogs, with
 notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, an account's settings in its
 tabs, with a wizard that invites to its team, and an album whose photos go to the server in pieces that pause and
 resume, show more, each with its tests:
