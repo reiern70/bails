@@ -21,14 +21,23 @@ export interface MorphContext {
 const ELEMENT_NODE = 1;
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
+/** The start of an update's HTML whose element is the page's <body>. */
+const BODY_START = /^\s*<body[\s/>]/i;
+
 /**
- * The element an update's HTML describes: the one at its top with the id, or else the first.
+ * The element an update's HTML describes: the one at its top with the id, or else the first. A <body>, which the
+ * parser drops from a template, is read as the body of a document of its own, with its attributes.
  *
  * @param html the element's outer HTML
  * @param id its markup id
  * @param document the page, whose parser reads it
  */
 export function parse(html: string, id: string, document: Document): Element | null {
+	if (BODY_START.test(html)) {
+		const page = document.implementation.createHTMLDocument('');
+		page.documentElement.innerHTML = html;
+		return page.body;
+	}
 	const template = document.createElement('template');
 	template.innerHTML = html;
 	const elements = Array.from(template.content.children);
