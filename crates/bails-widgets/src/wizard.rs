@@ -116,8 +116,8 @@ use std::collections::BTreeMap;
 
 use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator};
 use bails::{
-    BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Form, Head, Lens,
-    Markup, RenderContext, Result, Template, WithChildren,
+    Announcement, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Form,
+    Head, Lens, Markup, RenderContext, Result, Template, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -387,6 +387,10 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
         cx: &'b mut EventContext<'_>,
     ) -> BoxFuture<'b, Result<()>> {
         self.form.on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.form.on_announcement(announcement);
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

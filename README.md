@@ -159,6 +159,10 @@ What works:
   publishes the moments of every call, the elements an update adds and takes out, and the page's connection as topics
   with Wicket's names, which the page's scripts subscribe to (`Bails.Event.subscribe`), and runs the handlers of the
   Ajax call listeners an element names (`.ajax_call_listener(…)`).
+- **Announcements** between the components of a page, as Wicket's events: a handler announces a value of a type of
+  the application's (`cx.announce(Saved { … })`), and the components that listen for that type
+  (`.on_announce(|saved: &Saved, state, cx| …)`), the page's root and the application hear it in the same request,
+  in a fixed order, and update themselves, without either knowing the other.
 - **Resources** mounted beside the pages (files, downloads and JSON at URLs of their own, answered with `304` to a
   conditional `GET`), and resources of a component, at URLs that answer from the page's state (a table's rows as JSON,
   an export, an upload).

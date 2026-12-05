@@ -68,6 +68,9 @@
 //!   with headers that sort them, a navigator and a filter row, by Ajax or without JavaScript (#32).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
+//! - [`announce`]: announcements between the components of a page, as Wicket's events: a component announces a
+//!   payload of a type of the application's with [`EventContext::announce`], and those that listen for that type,
+//!   with [`ComponentExt::on_announce`], hear it in the same request and update themselves (#185).
 //! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
 //!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
@@ -97,6 +100,7 @@
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
 pub mod ajax;
+pub mod announce;
 pub mod app;
 pub mod asset;
 pub mod body;
@@ -130,6 +134,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 pub use ajax::AjaxResponse;
+pub use announce::{Announcement, Reach};
 pub use app::{App, AppBuilder, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use bails_macros::{lens, template};
 pub use body::Body;

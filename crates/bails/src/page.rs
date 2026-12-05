@@ -23,8 +23,8 @@ use crate::app::Exchange;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
-    Answer, BoxFuture, Child, Component, Event, EventContext, Head, Language, Lens, Markup, Model, Params,
-    RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
+    Announcement, Answer, BoxFuture, Child, Component, Event, EventContext, Head, Language, Lens, Markup, Model,
+    Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
 };
 
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
@@ -339,6 +339,13 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.on_event(event, &mut page.state, cx)
     }
 
+    fn on_announcement(&self, announcement: &mut Announcement<'_, Loaded<S, D>>) {
+        announcement.within(
+            |page: &mut Loaded<S, D>| Some(&mut page.state),
+            |inner| self.0.on_announcement(inner),
+        );
+    }
+
     fn on_resource<'a>(
         &'a self,
         name: &'a str,
@@ -459,6 +466,10 @@ impl<S> Component<S> for Held<'_, S> {
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         self.0.component().on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.0.component().on_announcement(announcement);
     }
 
     fn on_resource<'a>(

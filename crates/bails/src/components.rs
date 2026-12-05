@@ -5,6 +5,7 @@
 //! A panel, a reusable component with its own template, is a struct written by the `#[template]` macro (#2): see
 //! [`Template`](crate::Template).
 
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt::Display;
@@ -16,8 +17,9 @@ use crate::form::FormPart;
 use crate::html::escape_owned;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
-    Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error, ErrorKind, Event,
-    EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
+    ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml,
+    WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -664,6 +666,37 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_download_failed(handler)
     }
 
+    /// Runs `handler` when another component announces a payload of type `T` that reaches this one (#185,
+    /// [`announce`](crate::announce)), as Wicket's `onEvent`: in the same request, once the event's handler is done.
+    /// `handler` gets the payload, the state and the context, which acts for this component, as an Ajax behavior's
+    /// handler does: it changes the state and [adds](EventContext::add) the components to render again, itself among
+    /// them.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Container};
+    /// # struct Shop { saved: u32 }
+    /// struct Saved {
+    ///     name: String,
+    /// }
+    ///
+    /// let summary = Container::empty().on_announce(|_saved: &Saved, shop: &mut Shop, cx| {
+    ///     shop.saved += 1;
+    ///     cx.add(cx.path().clone());
+    /// });
+    /// ```
+    ///
+    /// While the component or one around it is hidden or disabled, it hears nothing. A second handler for the same `T`
+    /// replaces the first; handlers for other types, and the component's own listeners
+    /// ([`Component::on_announcement`]), stay.
+    fn on_announce<T, F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        T: Send + Sync + 'static,
+        F: Fn(&T, &mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_announce(handler)
+    }
+
     /// Answers requests for the resource `name` with `handler` (#27), at the URL [`RenderContext::resource_url`]
     /// writes for it: `handler` gets the request's parameters, the state and the request's context, and gives the
     /// answer, as [`Component::on_resource`] does. The component's other resources stay its own.
@@ -701,10 +734,16 @@ pub struct Decorated<S, C> {
     topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
     /// What runs when a download the component ordered failed (#179).
     download_failed: Option<Box<FailedHandler<S>>>,
+    /// The types of payloads the component hears, each with its handler (#185).
+    hears: Vec<(TypeId, Box<HearHandler<S>>)>,
 }
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
 type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync;
+
+/// What [`ComponentExt::on_announce`] runs when an announcement reaches the component: its handler, for the payloads of
+/// its type.
+type HearHandler<S> = dyn Fn(&mut Announcement<'_, S>) + Send + Sync;
 
 /// What [`ComponentExt::on_push`] runs when a push fires its topic.
 type PushHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync;
@@ -747,6 +786,7 @@ impl<S, C> Decorated<S, C> {
             resources: Vec::new(),
             topics: Vec::new(),
             download_failed: None,
+            hears: Vec::new(),
         }
     }
 
@@ -915,6 +955,28 @@ impl<S, C> Decorated<S, C> {
             Some((_, own)) => *own = handler.or(own.take()),
             None => self.topics.push((topic, handler)),
         }
+        self
+    }
+
+    /// Runs `handler` when an announcement of a `T` reaches the component, in place of a handler it had for `T`: see
+    /// [`ComponentExt::on_announce`].
+    pub fn on_announce<T, F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        T: Send + Sync + 'static,
+        F: Fn(&T, &mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let kind = TypeId::of::<T>();
+        self.hears.retain(|(other, _)| *other != kind);
+        self.hears.push((
+            kind,
+            Box::new(move |announcement: &mut Announcement<'_, S>| {
+                announcement.hear(|payload: &T, state: &mut S, cx: &mut EventContext<'_>| {
+                    handler(payload, state, cx);
+                    Ok(())
+                });
+            }),
+        ));
         self
     }
 
@@ -1092,6 +1154,13 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
                 Box::pin(ready(Ok(())))
             }
             None => self.inner.on_event(event, state, cx),
+        }
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+        for (_, hear) in &self.hears {
+            hear(announcement);
         }
     }
 

@@ -115,6 +115,7 @@ use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
+use crate::announce::AppListener;
 use crate::asset::{Asset, Assets};
 use crate::form::{FileParts, TempStore};
 use crate::headers::SecurityHeaders;
@@ -123,9 +124,9 @@ use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::{
-    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, InstanceId, Language,
-    MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionKey, SessionStore,
-    StateKey, StateStore, StateToken, StoredState, Texts,
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
+    InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
+    SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 use push::Hub;
 
@@ -219,6 +220,7 @@ pub struct AppBuilder {
     upload_memory_limit: usize,
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
+    hears: Vec<AppListener>,
     forward_panics: bool,
     security_headers: SecurityHeaders,
 }
@@ -276,6 +278,7 @@ impl Default for AppBuilder {
             upload_memory_limit: 64 * 1024,
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
+            hears: Vec::new(),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
         }
@@ -554,6 +557,31 @@ impl AppBuilder {
         self
     }
 
+    /// Runs `handler` when a component of any page announces a payload of type `T` to the whole page, or to the
+    /// components around it, as Wicket's `Application.onEvent` (#185, [`announce`](crate::announce)): after those
+    /// added before, and, for an announcement to the whole page, before its components hear it. The context acts for
+    /// the page's root; the application's listeners see no page's state.
+    ///
+    /// ```
+    /// use bails::App;
+    ///
+    /// struct Saved {
+    ///     id: u64,
+    /// }
+    ///
+    /// let app = App::builder()
+    ///     .on_announce(|saved: &Saved, _cx| tracing::info!(id = saved.id, "saved"))
+    ///     .build();
+    /// ```
+    pub fn on_announce<T, F>(mut self, handler: F) -> Self
+    where
+        T: Send + Sync + 'static,
+        F: Fn(&T, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.hears.push(AppListener::new(handler));
+        self
+    }
+
     /// Hands the panics the application answers with a `500` (#156) to the panic hook it found too, when `forward`:
     /// the hook of an error reporter, or Rust's own, which prints them. By default Bails logs each once, with
     /// `tracing::error!`, and the hook before it does not see it, so it is not printed twice. See
@@ -613,6 +641,7 @@ impl AppBuilder {
                     self.upload_memory_limit,
                 ),
                 ajax_listeners: self.ajax_listeners,
+                hears: self.hears,
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
                 sessions: Sessions {
@@ -683,6 +712,8 @@ pub(crate) struct Inner {
     push: PushOptions,
     /// The listeners of the Ajax answers (#152), in order.
     pub(crate) ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
+    /// The application's listeners of the announcements of the pages' components (#185), in order.
+    pub(crate) hears: Vec<AppListener>,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
     /// The security headers of every answer (#188).

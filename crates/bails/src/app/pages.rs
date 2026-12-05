@@ -188,6 +188,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &mut cx,
             )
             .await?;
+            // What the handler announced, its listeners hear (#185).
+            crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
             let redirect = cx.take_redirect();
             let kept_calls = cx.kept_calls();
             let requested = cx.take_requested().filter(|_| exchange.ajax);

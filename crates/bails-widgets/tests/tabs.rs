@@ -3,7 +3,7 @@
 //! page opened at that URL, or a tab's link followed without the client, shows the tab; hidden and unknown tabs; and
 //! lazy tabs, whose panel is rendered only once it is chosen, by Ajax. Driven with the tester (#8), as the widget drives
 //! the tabs in a browser: a click on a tab sends its key, and `load` when its panel is not in the page, to the tabs'
-//! `data-bails-on-select`.
+//! `data-bails-on-select`. Only the panel of the lazy tab chosen hears what the page announces (#185).
 
 use bails::{
     App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
@@ -97,6 +97,16 @@ struct Report {
 #[derive(Serialize, Deserialize)]
 struct Reports {
     report: String,
+    /// The panels that heard the page count (#185).
+    heard: Vec<String>,
+}
+
+/// What the page announces: count yourselves (#185).
+struct Count;
+
+/// A panel's listener, which notes that the panel heard.
+fn heard(panel: &'static str) -> impl Fn(&Count, &mut Reports, &mut bails::EventContext<'_>) + Send + Sync {
+    move |_, reports, _| reports.heard.push(panel.to_owned())
 }
 
 struct ReportsPage;
@@ -108,6 +118,7 @@ impl Page for ReportsPage {
     async fn init(params: Report, _cx: &PageContext<'_>) -> Result<Reports> {
         Ok(Reports {
             report: params.report.unwrap_or_else(|| "sales".into()),
+            heard: Vec::new(),
         })
     }
 
@@ -126,14 +137,22 @@ impl Page for ReportsPage {
                 .with_children(reports_view::Reports {
                     sales: Container::new(reports_view::reports::Sales {
                         total: Label::new(|_: &Reports| 1200),
-                    }),
+                    })
+                    .on_announce(heard("sales")),
                     stock: Container::new(reports_view::reports::Stock {
                         items: Label::new(|_: &Reports| 40),
-                    }),
+                    })
+                    .on_announce(heard("stock")),
                     staff: Container::new(reports_view::reports::Staff {
                         people: Label::new(|_: &Reports| 7),
-                    }),
+                    })
+                    .on_announce(heard("staff")),
                 }),
+            count: Link::new(|reports: &mut Reports, cx| {
+                reports.heard.clear();
+                cx.announce(Count);
+            }),
+            heard: Label::new(|reports: &Reports| reports.heard.join(" ")),
         })
     }
 }
@@ -513,4 +532,18 @@ async fn a_lazy_tab_opened_by_its_url_renders_its_panel() {
         .assert_no_attribute("reports:staff", "data-load");
     assert!(attribute(&tester, "reports:sales", "data-load").is_some());
     assert!(tester.element("reports:sales:total").is_none());
+}
+
+#[tokio::test]
+async fn only_the_panel_of_the_lazy_tab_chosen_hears_what_the_page_announces() {
+    let mut tester = reports().await;
+
+    tester.click("count").await;
+    tester.assert_text("heard", "sales");
+
+    tester
+        .fire_with("reports", "select", &[("tab", "staff"), ("from", "sales")])
+        .await;
+    tester.click("count").await;
+    tester.assert_text("heard", "staff");
 }

@@ -192,9 +192,9 @@ use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
 use bails::table::{self as core, TableRows, TableState};
 use bails::{
-    Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error, ErrorKind, Event,
-    EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, PageContext, Params, RenderContext,
-    ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
+    ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, PageContext, Params,
+    RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1235,6 +1235,10 @@ where
         }
     }
 
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        self.0.table.on_announcement(announcement);
+    }
+
     fn on_resource<'b>(
         &'b self,
         name: &'b str,
@@ -1557,6 +1561,10 @@ where
         })
     }
 
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        self.form.on_announcement(announcement);
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, T>> {
         Some(FormPart::Form(self))
     }
@@ -1665,6 +1673,13 @@ where
             Some(record) => self.panel.head(record, head),
             None => Ok(()),
         }
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        announcement.within(
+            |state| self.draft.get_mut(state),
+            |record| self.panel.on_announcement(record),
+        );
     }
 }
 
@@ -1776,6 +1791,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
             Some(record) => self.inner().head(record, head),
             None => Ok(()),
         }
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        announcement.within(
+            |state| self.draft.get_mut(state),
+            |record| self.inner().on_announcement(record),
+        );
     }
 
     fn form_part(&self) -> Option<FormPart<'_, T>> {
@@ -1916,6 +1938,10 @@ where
             let crud = ancestor(cx.path(), 2);
             self.crud.remove(state, cx, &crud).await
         })
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        self.form.on_announcement(announcement);
     }
 
     fn form_part(&self) -> Option<FormPart<'_, T>> {
