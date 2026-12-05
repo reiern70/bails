@@ -377,6 +377,43 @@ In the flame graphs of the first GET, writing the links' URLs went from 44% of t
 [before](../bench/results/2026-12-05-168/before/summary.md) and
 [after](../bench/results/2026-12-05-168/after/summary.md), taken with the same commands as #141's.
 
+## Each render's events count once (#176)
+
+Since [#176](https://github.com/reiern70/bails/issues/176), the state token a page's events bring carries the id of the
+render, signed for the session, and the store spends it before the handler runs: a double submit runs no handler. Each
+link's `s` is 33 bytes longer (`~` and the id), so the big page, with its 2,001 links, has 66 KB more HTML. Before
+the render is spent, the event's target is found, to check that it is there, visible and enabled, and then found
+again to run its handler.
+
+Before is `main` at `3200dbb`, after is #176 on it (`cacec57`): Bails with the memory store, one after the other on the
+same machine, with the settings above.
+
+| Server time p50 (p99), ms | 1 user, before | 1 user, after | 4 users, before | 4 users, after |
+|---|---:|---:|---:|---:|
+| First GET | 2.86 (3.23) | 3.21 (7.24) | 3.24 (4.75) | 3.50 (7.41) |
+| Ajax: one row | 0.19 (0.29) | 0.22 (0.42) | 0.20 (0.37) | 0.26 (0.56) |
+| Ajax: whole list | 3.44 (3.76) | 3.50 (3.99) | 3.67 (5.84) | 4.00 (10.09) |
+| GET after an action | 3.05 (6.04) | 3.22 (5.42) | 3.08 (5.26) | 3.43 (6.45) |
+
+| One user, per request | CPU, before | CPU, after | Allocations, before | Allocations, after | Bytes, before | Bytes, after |
+|---|---:|---:|---:|---:|---:|---:|
+| First GET | 3.14 ms | 3.63 ms | 52,094 | 52,097 | 4.2 MB | 4.5 MB |
+| Ajax: one row | 0.25 ms | 0.28 ms | 2,479 | 3,503 | 106 KB | 127 KB |
+| Ajax: whole list | 3.73 ms | 3.78 ms | 52,150 | 52,165 | 5.3 MB | 5.5 MB |
+| GET after an action | 3.48 ms | 3.59 ms | 52,090 | 52,093 | 4.0 MB | 4.3 MB |
+
+The allocations are exact. The click on a row makes 1,024 more, and allocates 21 KB more: a `ListView` makes a string
+for each row before the one it looks for, and the row is now looked for twice.
+[#237](https://github.com/reiern70/bails/issues/237) takes those strings away, from both searches. The pages and the
+whole list make 3 to 15 more allocations, and allocate 0.2 to 0.3 MB more, as their links are longer.
+
+The times p50 moved by 2% (the whole list, one user) to 30% (the click on a row, four users), and the CPU by 1% to 16%.
+But the rest of the machine was busier during the after runs: a median of 2.1 to 5.7 CPUs busy elsewhere, and a 1-minute
+load of 5 to 18, against 1.5 to 5.2 CPUs and 3 to 10 before. So much of those differences is noise. A first after run,
+under a load of 5 to 19, gave the same times within 0.15 ms. Every number is in the results,
+[before](../bench/results/2026-12-05-176/before/summary.md) and
+[after](../bench/results/2026-12-05-176/after/summary.md).
+
 ## The page's HTML
 
 The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs.

@@ -29,6 +29,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      # The benchmark (bench/) is a workspace of its own, not built here; its lock must still follow the crates' (#221).
+      - name: The benchmark's lock is up to date
+        run: cargo metadata --locked --format-version 1 --manifest-path bench/Cargo.toml > /dev/null
       # The core crates and the client never depend on antilia-widgets nor name Antilia (#225).
       - run: scripts/check-layers.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
