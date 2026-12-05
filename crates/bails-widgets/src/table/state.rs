@@ -1,74 +1,77 @@
 //! What a table keeps in its page's state.
 
 use std::fmt::Display;
+use std::ops::{Deref, DerefMut};
 use std::str::FromStr;
 
 use bails::data::Sort;
 use serde::{Deserialize, Serialize};
 
-/// What a table keeps in its page's state between requests: the page it shows, its sort, its filter, and the keys of
-/// its selected rows. Never its rows, which its provider reads for each request (#29).
+/// What a table keeps in its page's state between requests: the core's [`TableState`](bails::table::TableState), the
+/// page it shows, its sort and its filter, and the keys of its selected rows. Never its rows, which its provider reads
+/// for each request (#29).
 ///
 /// The page's state holds it, and the table reaches it through a lens: `lens!(Orders => table)`. Handlers change it,
-/// as a sortable header or a search form does: a new sort or filter starts over from the first page.
+/// as a sortable header or a search form does: a new sort or filter starts over from the first page. It is the core's
+/// state, which it dereferences to, with the selection: its page, its sort and its filter are the core's, with the same
+/// limits, such as [`page_shown`](bails::table::TableState::page_shown), and a lens reaches its filter as the core's,
+/// `lens!(Orders => table.filter)`.
+///
+/// So a page switches between the two tables without changing its state: Bails' own
+/// [`DataTable`](bails::table::DataTable) shows the same page, sort and filter from its [`table`](Self::table),
+/// `lens!(Orders => table.table)`, and an [`AntiliaTable`](super::AntiliaTable) takes the core's state as well, whose
+/// rows it does not select ([`AsTableState`]).
 ///
 /// The keys of the selected rows are kept as the browser shows them, in their `Display` form: `42`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableState<F = ()> {
-    page: u64,
-    sort: Option<Sort>,
-    filter: F,
+    /// The page shown, the sort and the filter, as the core's table keeps them.
+    pub table: bails::table::TableState<F>,
     selected: Vec<String>,
 }
 
 impl<F> TableState<F> {
     /// A table on its first page, in its provider's own order, with `filter` and no row selected.
     pub fn new(filter: F) -> Self {
-        Self {
-            page: 0,
-            sort: None,
-            filter,
-            selected: Vec::new(),
-        }
+        bails::table::TableState::new(filter).into()
     }
 
-    /// The page shown, counting from 0. It may be past the last page, when rows went since; the table then shows the
-    /// last one.
+    // The core's own, here as well, so that `shown.people.set_page(shown.people.page() + 1)` borrows as before.
+
+    /// The page asked for, counting from 0: [`bails::table::TableState::page`].
     pub fn page(&self) -> u64 {
-        self.page
+        self.table.page()
     }
 
-    /// Shows page `page`, counting from 0.
+    /// Shows page `page`, counting from 0: [`bails::table::TableState::set_page`].
     pub fn set_page(&mut self, page: u64) {
-        self.page = page;
+        self.table.set_page(page);
     }
 
-    /// The order of the rows; `None` for the provider's own.
+    /// The order of the rows; `None` for the provider's own: [`bails::table::TableState::sort`].
     pub fn sort(&self) -> Option<&Sort> {
-        self.sort.as_ref()
+        self.table.sort()
     }
 
-    /// Sorts the rows by `sort`, from the first page.
+    /// Sorts the rows by `sort`, from the first page: [`bails::table::TableState::set_sort`].
     pub fn set_sort(&mut self, sort: Option<Sort>) {
-        self.sort = sort;
-        self.page = 0;
+        self.table.set_sort(sort);
     }
 
-    /// Sorts the rows as a click on the header of the column sorted by `key` does: up by `key`, or the other way when
-    /// they are sorted by `key` already; from the first page.
+    /// Sorts the rows as a click on the header of the column sorted by `key` does, from the first page:
+    /// [`bails::table::TableState::sort_by`].
     pub fn sort_by(&mut self, key: &str) {
-        self.set_sort(Some(Sort::toggled(self.sort.as_ref(), key)));
+        self.table.sort_by(key);
     }
 
-    /// What keeps rows out.
+    /// What keeps rows out: [`bails::table::TableState::filter`].
     pub fn filter(&self) -> &F {
-        &self.filter
+        self.table.filter()
     }
 
-    /// Keeps the rows out that `filter` keeps out, from the first page.
+    /// Keeps the rows out that `filter` keeps out, from the first page: [`bails::table::TableState::set_filter`].
     pub fn set_filter(&mut self, filter: F) {
-        self.filter = filter;
-        self.page = 0;
+        self.table.set_filter(filter);
     }
 
     /// The keys of the selected rows, as the browser shows them, in the order they were selected.
@@ -104,6 +107,91 @@ impl<F> TableState<F> {
     /// Leaves every row unselected.
     pub fn clear_selection(&mut self) {
         self.selected.clear();
+    }
+}
+
+impl<F> From<bails::table::TableState<F>> for TableState<F> {
+    /// The core's state, with no row selected: a page that kept it for Bails' own table, which now shows an
+    /// [`AntiliaTable`](super::AntiliaTable) whose rows may be selected.
+    fn from(table: bails::table::TableState<F>) -> Self {
+        Self {
+            table,
+            selected: Vec::new(),
+        }
+    }
+}
+
+impl<F> Deref for TableState<F> {
+    type Target = bails::table::TableState<F>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.table
+    }
+}
+
+impl<F> DerefMut for TableState<F> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.table
+    }
+}
+
+/// What an [`AntiliaTable`](super::AntiliaTable) keeps what it shows in: a [`TableState`] of the widgets, or the core's
+/// [`bails::table::TableState`], which keeps no selection, so a page that shows Bails' own
+/// [`DataTable`](bails::table::DataTable) shows an `AntiliaTable` instead without changing its state.
+pub trait AsTableState: Send + Sync {
+    /// What keeps rows out.
+    type Filter;
+
+    /// The page shown, the sort and the filter.
+    fn table(&self) -> &bails::table::TableState<Self::Filter>;
+
+    /// The page shown, the sort and the filter, to change.
+    fn table_mut(&mut self) -> &mut bails::table::TableState<Self::Filter>;
+
+    /// The state with the selected rows; `None` when it keeps no selection.
+    fn selection(&self) -> Option<&TableState<Self::Filter>>;
+
+    /// The state with the selected rows, to change; `None` when it keeps no selection.
+    fn selection_mut(&mut self) -> Option<&mut TableState<Self::Filter>>;
+}
+
+impl<F: Send + Sync> AsTableState for TableState<F> {
+    type Filter = F;
+
+    fn table(&self) -> &bails::table::TableState<F> {
+        &self.table
+    }
+
+    fn table_mut(&mut self) -> &mut bails::table::TableState<F> {
+        &mut self.table
+    }
+
+    fn selection(&self) -> Option<&TableState<F>> {
+        Some(self)
+    }
+
+    fn selection_mut(&mut self) -> Option<&mut TableState<F>> {
+        Some(self)
+    }
+}
+
+impl<F: Send + Sync> AsTableState for bails::table::TableState<F> {
+    type Filter = F;
+
+    fn table(&self) -> &bails::table::TableState<F> {
+        self
+    }
+
+    fn table_mut(&mut self) -> &mut bails::table::TableState<F> {
+        self
+    }
+
+    fn selection(&self) -> Option<&TableState<F>> {
+        None
+    }
+
+    fn selection_mut(&mut self) -> Option<&mut TableState<F>> {
+        None
     }
 }
 
@@ -143,5 +231,40 @@ mod tests {
         assert!(!state.is_selected(&42));
         state.clear_selection();
         assert!(state.selected().is_empty());
+    }
+
+    #[test]
+    fn the_page_sort_and_filter_are_the_cores() {
+        let mut core = bails::table::TableState::new("Ana".to_owned());
+        core.sort_by("name");
+        core.set_page(4);
+
+        let mut state = TableState::from(core.clone());
+        assert_eq!(state.table, core);
+        assert!(state.selected().is_empty());
+        assert_eq!(state.page_shown(25, 10), 2, "the core's limits: the last page");
+
+        state.select(&7);
+        state.sort_by("name");
+        assert_eq!(state.table.sort(), Some(&Sort::descending("name")));
+        assert_eq!(state.table.page(), 0);
+        assert_eq!(state.selected(), ["7"], "the selection stays");
+
+        struct Shown {
+            people: TableState<String>,
+        }
+        let mut shown = Shown { people: state.clone() };
+        let filter = bails::lens!(Shown => people.filter);
+        assert!(
+            bails::Lens::set(&filter, &mut shown, "Eva".into()),
+            "a lens reaches the core's filter"
+        );
+        assert_eq!(shown.people.filter(), "Eva");
+
+        let kept: &dyn AsTableState<Filter = String> = &state;
+        assert!(kept.selection().is_some());
+        let kept: &dyn AsTableState<Filter = String> = &core;
+        assert!(kept.selection().is_none());
+        assert_eq!(kept.table().filter(), "Ana");
     }
 }

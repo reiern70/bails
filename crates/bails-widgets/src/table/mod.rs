@@ -2,8 +2,11 @@
 //! as JSON from the table's own resource, a page at a time, from a [`DataProvider`].
 //!
 //! An [`AntiliaTable`] keeps what it shows in the page's state, in a [`TableState`] it reaches through a lens: the
-//! page shown, the sort, the filter and the selected rows. Its rows are never stored: its provider reads them for
-//! each request, and only the page shown.
+//! page shown, the sort and the filter, as the core's [`bails::table::TableState`] keeps them, with its limits, and the
+//! selected rows. Its rows are never stored: its provider reads them for each request, and only the page shown. A page
+//! switches between it and Bails' own [`DataTable`](bails::table::DataTable) without changing its state (#135): the
+//! core's table shows the core's part of a [`TableState`], and an `AntiliaTable` whose rows are not selected keeps its
+//! state in the core's as well ([`AsTableState`]).
 //!
 //! # Columns
 //!
@@ -66,7 +69,8 @@
 //! table, the first `shown` rows, a field the browser sends): the selection, one row or many ([`Selection`]), is kept
 //! in the [`TableState`]. `_bails-first`, `_bails-previous`, `_bails-next` and `_bails-last`, the buttons of the
 //! navigation, show another page and load its rows; `_bails-sort:<key>`, a sortable column's header, sorts the rows
-//! by the column's key, up and then down, and renders the table again.
+//! by the column's key, up and then down, and renders the table again. The key is the one the browser sends, which
+//! the table passes on to its provider as it is, any key, until #151: the provider checks it against those it knows.
 //!
 //! # Texts
 //!
@@ -82,12 +86,14 @@ mod state;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::future::{Future, ready};
+use std::marker::PhantomData;
 use std::str::FromStr;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::asset::Asset;
 use bails::data::{DataProvider, Query};
 use bails::markup::Node;
+use bails::table::last_page;
 use bails::{
     Answer, Args, BoxFuture, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head,
     HtmlWriter, Keyed, Lens, Markup, PageContext, Params, RenderContext, ResourceContext, Result, TrustedHtml,
@@ -100,7 +106,7 @@ use crate::{Widget, assets};
 
 pub use column::{Column, Fields, Headers};
 pub use json::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
-pub use state::TableState;
+pub use state::{AsTableState, TableState};
 
 /// The table's resource that answers with its rows: `?r=<path>.rows`.
 pub const ROWS_RESOURCE: &str = "rows";
@@ -287,7 +293,7 @@ pub fn reload(cx: &mut EventContext<'_>, path: &str) {
 /// ```
 pub struct AntiliaTable<S, P: DataProvider, C = ()> {
     provider: P,
-    state: Box<dyn Lens<S, Target = TableState<P::Filter>>>,
+    state: Box<dyn Lens<S, Target = Kept<P::Filter>>>,
     columns: C,
     rows_per_page: u64,
     selection: Selection,
@@ -298,12 +304,16 @@ pub struct AntiliaTable<S, P: DataProvider, C = ()> {
 }
 
 impl<S: 'static, P: DataProvider> AntiliaTable<S, P> {
-    /// A table of the rows `provider` gives, which keeps what it shows in the [`TableState`] that `state` points at;
-    /// no columns yet, twenty rows a page, none selectable, and no actions.
-    pub fn new(provider: P, state: impl Lens<S, Target = TableState<P::Filter>> + 'static) -> Self {
+    /// A table of the rows `provider` gives, which keeps what it shows in the [`TableState`] that `state` points at,
+    /// or in the core's [`bails::table::TableState`], which keeps no selection ([`AsTableState`]); no columns yet,
+    /// twenty rows a page, none selectable, and no actions.
+    pub fn new<T>(provider: P, state: impl Lens<S, Target = T> + 'static) -> Self
+    where
+        T: AsTableState<Filter = P::Filter> + 'static,
+    {
         Self {
             provider,
-            state: Box::new(state),
+            state: Box::new(KeptIn(state, PhantomData)),
             columns: (),
             rows_per_page: ROWS_PER_PAGE,
             selection: Selection::None,
@@ -391,13 +401,19 @@ impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
     }
 
     /// The table's state in `state`; an internal error when the lens points at nothing.
-    fn table<'s>(&self, state: &'s S) -> Result<&'s TableState<P::Filter>> {
+    fn table<'s>(&self, state: &'s S) -> Result<&'s Kept<P::Filter>> {
         self.state.get(state).ok_or_else(missing_state)
     }
 
     /// The table's state in `state`, to change; an internal error when the lens points at nothing.
-    fn table_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut TableState<P::Filter>> {
+    fn table_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut Kept<P::Filter>> {
         self.state.get_mut(state).ok_or_else(missing_state)
+    }
+
+    /// The table's state with its selection, to change: an internal error when the lens points at nothing, or at a
+    /// state that keeps no selection.
+    fn selection_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut TableState<P::Filter>> {
+        self.table_mut(state)?.selection_mut().ok_or_else(no_selection)
     }
 
     /// The actions left out of `row` and disabled on it.
@@ -407,15 +423,40 @@ impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
             .map(|actions| actions(row))
             .unwrap_or_default()
     }
-
-    /// The last page of `count` rows, counting from 0.
-    fn last_page(&self, count: u64) -> u64 {
-        count.saturating_sub(1) / self.rows_per_page
-    }
 }
 
 fn missing_state() -> Error {
     Error::new(ErrorKind::Internal, "the lens of the table's state points at nothing")
+}
+
+fn no_selection() -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        "the table's rows may be selected, but it keeps its state in the core's `bails::table::TableState`, which \
+         keeps no selection: keep it in a `bails_widgets::table::TableState`",
+    )
+}
+
+/// What an [`AntiliaTable`] keeps its state in, whichever it is.
+type Kept<F> = dyn AsTableState<Filter = F> + 'static;
+
+/// The lens of an [`AntiliaTable`]'s state, `L`, to what it keeps the state in, `T`, whichever it is.
+struct KeptIn<L, T>(L, PhantomData<fn() -> T>);
+
+impl<S, L, T> Lens<S> for KeptIn<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: AsTableState + 'static,
+{
+    type Target = Kept<T::Filter>;
+
+    fn get<'s>(&self, state: &'s S) -> Option<&'s Self::Target> {
+        self.0.get(state).map(|kept| kept as &Self::Target)
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut Self::Target> {
+        self.0.get_mut(state).map(|kept| kept as &mut Self::Target)
+    }
 }
 
 impl<S, P: DataProvider, C> WithChildren for AntiliaTable<S, P, C> {
@@ -432,11 +473,12 @@ where
 {
     /// The answer of the resource `rows`: see the [module](self).
     async fn rows(&self, params: &Params, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
-        let table = self.table(state)?;
+        let kept = self.table(state)?;
+        let table = kept.table();
         let page_cx = cx.page_context();
         let per_page = self.rows_per_page;
         let count = self.provider.count(table.filter(), &page_cx).await?;
-        let page = table.page().min(self.last_page(count));
+        let page = table.page_shown(count, per_page);
         let first = if params.get("more") == Some("true") {
             match params.get("first") {
                 Some(first) => first
@@ -460,7 +502,7 @@ where
                 reasons.insert(action, reason);
             }
             data.push(DataTableRow {
-                selected: table.selected().contains(&key),
+                selected: kept.selection().is_some_and(|kept| kept.selected().contains(&key)),
                 key,
                 number,
                 data: row,
@@ -574,13 +616,13 @@ where
             return Ok(());
         }
         if !select {
-            self.table_mut(state)?.deselect(&key);
+            self.selection_mut(state)?.deselect(&key);
             return Ok(());
         }
         if self.provider.row(&key, cx).await?.is_none() {
             return Ok(());
         }
-        let table = self.table_mut(state)?;
+        let table = self.selection_mut(state)?;
         if self.selection == Selection::One {
             table.clear_selection();
         }
@@ -588,20 +630,23 @@ where
         Ok(())
     }
 
-    /// Selects the rows of the page, or leaves them unselected: of an infinite table, the first `shown` rows.
+    /// Selects the rows of the page shown, or leaves them unselected: of an infinite table, the first `shown` rows.
     async fn select_page(&self, select: bool, shown: Option<u64>, state: &mut S, cx: &PageContext<'_>) -> Result<()> {
         if self.selection != Selection::Many {
             return Ok(());
         }
-        let table = self.table(state)?;
+        let table = self.table(state)?.table();
         let query = if self.infinite {
             Query::new(0, shown.unwrap_or(self.rows_per_page), table.sort(), table.filter())
         } else {
-            let first = table.page().saturating_mul(self.rows_per_page);
+            let count = self.provider.count(table.filter(), cx).await?;
+            let first = table
+                .page_shown(count, self.rows_per_page)
+                .saturating_mul(self.rows_per_page);
             Query::new(first, self.rows_per_page, table.sort(), table.filter())
         };
         let rows = self.provider.rows(&query, cx).await?;
-        let table = self.table_mut(state)?;
+        let table = self.selection_mut(state)?;
         for row in &rows {
             if select {
                 table.select(&row.key());
@@ -614,26 +659,27 @@ where
 
     /// Shows the page `action` asks for, among the pages the rows the filter keeps fill, and loads its rows.
     async fn turn(&self, action: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        let table = self.table(state)?;
+        let table = self.table(state)?.table();
         let count = self.provider.count(table.filter(), &cx.page_context()).await?;
-        let last = self.last_page(count);
-        let page = table.page().min(last);
+        let last = last_page(count, self.rows_per_page);
+        let page = table.page_shown(count, self.rows_per_page);
         let page = match action {
             FIRST_PAGE_ACTION => 0,
             PREVIOUS_PAGE_ACTION => page.saturating_sub(1),
             NEXT_PAGE_ACTION => page.saturating_add(1).min(last),
             _ => last,
         };
-        self.table_mut(state)?.set_page(page);
+        self.table_mut(state)?.table_mut().set_page(page);
         let path = cx.path().as_str().to_owned();
         reload(cx, &path);
         Ok(())
     }
 
     /// Sorts the rows by `key`, a sortable column's, up and then down, from the first page, and renders the table
-    /// again with its headers telling so. A key the provider does not know leaves the rows in its own order.
+    /// again with its headers telling so. A key the provider does not know leaves the rows in its own order. The key
+    /// comes from the browser, unchecked until #151.
     fn sort(&self, key: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        self.table_mut(state)?.sort_by(key);
+        self.table_mut(state)?.table_mut().sort_by(key);
         let path = cx.path().as_str().to_owned();
         cx.add(path);
         Ok(())
@@ -710,7 +756,12 @@ where
 
     /// Writes the content of the table's element: its navigation and its headers, its empty body, which the browser
     /// fills, and its footer.
-    fn content(&self, cells: &[Cells<'_>], table: &TableState<P::Filter>, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn content(
+        &self,
+        cells: &[Cells<'_>],
+        table: &bails::table::TableState<P::Filter>,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
         let selectable = self.selection != Selection::None;
         let titles = [
             cx.text("antilia-table-first")?,
@@ -881,7 +932,11 @@ where
                 ),
             ));
         }
-        let table = self.table(state)?;
+        let kept = self.table(state)?;
+        if self.selection != Selection::None && kept.selection().is_none() {
+            return Err(no_selection());
+        }
+        let table = kept.table();
         let cells = self.cells(markup, cx)?;
         let options = self.options(id, &cells, cx)?;
         // The content is written apart first, as the version of the element is a hash of it too.
