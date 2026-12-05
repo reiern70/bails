@@ -1,0 +1,97 @@
+/*
+ * The looks of the widgets: the colors their style sheets read, light or dark, or the browser's choice. A page puts
+ * the classes of a look on an element, its <body> or any other, and the widgets inside it take its colors:
+ * `antilia-theme antilia-theme-light`, `antilia-theme antilia-theme-dark`, or `antilia-theme antilia-theme-browser`,
+ * which is dark when the browser prefers dark colors (bails_widgets::Look writes them). Outside a look the widgets take
+ * the colors their style sheets fall back to.
+ *
+ * The colors are those of Advanced Widgets' themes default and dark (ui-components, antilia-theme.css, v11.0.0-RC12,
+ * Apache License 2.0), which name the properties. The build adds the browser's dark look from the dark one.
+ */
+
+.antilia-theme {
+	color-scheme: var(--antilia-theme-color-scheme, normal);
+}
+
+.antilia-theme-light,
+.antilia-theme-browser {
+	--antilia-theme-primary: #c2410c;
+	--antilia-theme-primary-dark: #9a3412;
+	--antilia-theme-on-primary: #ffffff;
+	--antilia-theme-accent: #c2410c;
+	--antilia-theme-text: #2b1d12;
+	--antilia-theme-surface: #ffffff;
+	--antilia-theme-surface-alt: #fff4ea;
+	--antilia-theme-hover: #ffe3cc;
+	--antilia-theme-selected: #fff3b0;
+	--antilia-theme-highlight: #fff7ed;
+	--antilia-theme-toolbar: #fff8f1;
+	--antilia-theme-border: #f2b98d;
+	--antilia-theme-progress: #f97316;
+	--antilia-theme-progress-dark: #c2410c;
+	--antilia-theme-track: #ffedd5;
+	--antilia-theme-veil: rgba(255, 255, 255, 0.6);
+	--antilia-theme-color-scheme: light;
+	--antilia-theme-success: #2f855a;
+	--antilia-theme-error: #c53030;
+	--antilia-theme-warning: #d97706;
+	--antilia-theme-info: #2b6cb0;
+	--antilia-theme-page: #f4f2f2;
+	--antilia-theme-nav: #ffffff;
+	--antilia-theme-primary-soft: #f8eae4;
+	--antilia-theme-primary-text: #9a3412;
+	--antilia-theme-muted: #6b6159;
+	--antilia-theme-accent-hover: #8c2f09;
+	--antilia-theme-shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 1px 3px rgba(16, 24, 40, 0.06);
+	--antilia-theme-focus: rgba(194, 65, 12, 0.25);
+	--antilia-theme-primary-rgb: 194, 65, 12;
+	--antilia-theme-accent-rgb: 194, 65, 12;
+	--antilia-theme-accent-hover-rgb: 140, 47, 9;
+	--antilia-theme-text-rgb: 43, 29, 18;
+	--antilia-theme-surface-rgb: 255, 255, 255;
+	--antilia-theme-success-rgb: 47, 133, 90;
+	--antilia-theme-error-rgb: 197, 48, 48;
+	--antilia-theme-warning-rgb: 217, 119, 6;
+	--antilia-theme-info-rgb: 43, 108, 176;
+}
+
+.antilia-theme-dark {
+	--antilia-theme-primary: #34557a;
+	--antilia-theme-primary-dark: #24405f;
+	--antilia-theme-on-primary: #f1f4f8;
+	--antilia-theme-accent: #7cb7ff;
+	--antilia-theme-text: #e6eaf0;
+	--antilia-theme-surface: #1e242c;
+	--antilia-theme-surface-alt: #252c35;
+	--antilia-theme-hover: #313b47;
+	--antilia-theme-selected: #4a4325;
+	--antilia-theme-highlight: #2f3a2c;
+	--antilia-theme-toolbar: #262d36;
+	--antilia-theme-border: #3d4856;
+	--antilia-theme-progress: #4f9cf0;
+	--antilia-theme-progress-dark: #2f7ad0;
+	--antilia-theme-track: #333d4a;
+	--antilia-theme-veil: rgba(10, 14, 20, 0.6);
+	--antilia-theme-color-scheme: dark;
+	--antilia-theme-success: #51cf66;
+	--antilia-theme-error: #ff6b6b;
+	--antilia-theme-warning: #fcc419;
+	--antilia-theme-info: #7cb7ff;
+	--antilia-theme-page: #14181e;
+	--antilia-theme-nav: #191e24;
+	--antilia-theme-primary-soft: #2d3c4e;
+	--antilia-theme-primary-text: #aed2ff;
+	--antilia-theme-muted: #9a9fa6;
+	--antilia-theme-accent-hover: #aed2ff;
+	--antilia-theme-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.3);
+	--antilia-theme-focus: rgba(124, 183, 255, 0.35);
+	--antilia-theme-primary-rgb: 52, 85, 122;
+	--antilia-theme-accent-rgb: 124, 183, 255;
+	--antilia-theme-accent-hover-rgb: 174, 210, 255;
+	--antilia-theme-text-rgb: 230, 234, 240;
+	--antilia-theme-surface-rgb: 30, 36, 44;
+	--antilia-theme-success-rgb: 81, 207, 102;
+	--antilia-theme-error-rgb: 255, 107, 107;
+	--antilia-theme-warning-rgb: 252, 196, 25;
+	--antilia-theme-info-rgb: 124, 183, 255;
+}

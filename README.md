@@ -58,7 +58,8 @@ Dropped:
 - `bails-browser-tests`: the JavaScript client's tests in a real Chrome or Chromium, not published.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
-`crates/bails/assets/client.js`, so building Bails needs no Node.
+`crates/bails/assets/client.js`, so building Bails needs no Node. The same holds for the browser side of the widgets,
+in [`widgets/`](widgets/), whose build is committed in `crates/bails-widgets/assets/`.
 
 The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
 
@@ -93,6 +94,8 @@ npm run check   # types
 npm test        # its tests, and that the committed build is the build of the sources
 npm run build   # after a change to its sources
 ```
+
+And so does the browser side of the widgets, in `widgets/`, with the same commands.
 
 The client's tests in a browser need Chrome or Chromium, found on the `PATH` or at the path in `CHROME`, so the plain
 `cargo test --workspace` leaves them out (`#[ignore]`). They drive the client, headless, against Bails pages, the
@@ -140,12 +143,13 @@ cargo run -p bails-axum --example hello
 Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from the resource at
 <http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
-The [examples](examples/), a counter and a guestbook in English and Spanish with a form, show more, each with its
-tests:
+The [examples](examples/), a counter, a guestbook in English and Spanish with a form, and coupons with buttons that
+copy them, the first widget of Advanced Widgets, show more, each with its tests:
 
 ```sh
 cargo run --example counter
 cargo run --example guestbook
+cargo run --example coupons
 ```
 
 The work toward the first version is tracked in the milestone

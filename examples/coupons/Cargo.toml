@@ -1,0 +1,30 @@
+[package]
+name = "coupons"
+description = "A Bails example: discount codes with buttons of Advanced Widgets that copy them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `coupons`, run with `cargo run --example coupons`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "coupons"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bails-widgets.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

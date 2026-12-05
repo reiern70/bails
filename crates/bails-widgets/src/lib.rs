@@ -60,6 +60,22 @@
 //! # The widgets
 //!
 //! - [`table`]: the data table, whose rows come as JSON from a data provider (#62).
+//! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
+//!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
+//!
+//! # The look
+//!
+//! The widgets take their colors from the look of the element they are in, or of one above it: [`Look::Light`],
+//! [`Look::Dark`], or [`Look::Browser`], which follows the browser's light or dark scheme. A page puts its look's
+//! [classes](Look::classes) on its `<body>`, or any element, and asks for its [style sheet](Look::style), which every
+//! widget asks for too.
+//!
+//! # The browser side
+//!
+//! The browser side is in `widgets/`, in TypeScript: the host of `@antilia/core` backed by the Bails client, which
+//! starts each widget when the page loads or an Ajax update adds its element and destroys it when one takes the
+//! element out, and the widgets' modules. Its build, an ES module for each widget, the chunks they share and the style
+//! sheets, is committed in `assets/`, so building this crate needs no Node.
 //!
 //! # The assets
 //!
@@ -69,6 +85,47 @@
 //! [`AppBuilder::assets`].
 
 pub mod table;
+
+/// Reads the table of the files that `widgets/scripts/build.mjs` writes into `assets/`: each its kind, its static and
+/// its file. The scripts of the widgets and their style sheets are served with a hash of their content in their URLs;
+/// the chunks the scripts share, named with such a hash by esbuild, under their own names, so the scripts that import
+/// them find them.
+macro_rules! assets {
+    ($($kind:ident $name:ident $file:literal;)*) => {
+        $(
+            #[doc = concat!("`assets/", $file, "`.")]
+            pub(crate) static $name: ::bails::asset::Asset = assets!(@$kind $file);
+        )*
+
+        /// All of them.
+        pub(crate) static ALL: &[&::bails::asset::Asset] = &[$(&$name),*];
+    };
+    (@script $file:literal) => {
+        ::bails::asset::Asset::new(
+            concat!("widgets/", $file),
+            "text/javascript; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+    (@chunk $file:literal) => {
+        ::bails::asset::Asset::hashed(
+            concat!("widgets/", $file),
+            "text/javascript; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+    (@style $file:literal) => {
+        ::bails::asset::Asset::new(
+            concat!("widgets/", $file),
+            "text/css; charset=utf-8",
+            include_bytes!(concat!("../assets/", $file)),
+        )
+    };
+}
+
+mod assets;
+mod clipboard;
+mod look;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -82,6 +139,9 @@ use bails::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+
+pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
+pub use look::Look;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
 pub const NAME_ATTRIBUTE: &str = "data-antilia";
@@ -249,9 +309,9 @@ impl<W: Widget, M, C> fmt::Debug for WidgetComponent<W, M, C> {
     }
 }
 
-/// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets.
+/// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks'.
 pub fn assets() -> &'static [&'static Asset] {
-    &[]
+    assets::ALL
 }
 
 /// Adds the assets of this crate's widgets to an application.
