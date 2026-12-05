@@ -43,9 +43,12 @@
 //! the session, the page instance and the version as its primary key, the state's bytes, and when it expires, in
 //! milliseconds since the Unix epoch, with an index on it. `saved_at`, in microseconds, orders the saves, for the
 //! limits. The sessions are kept in another, `bails_session` unless the application names another
-//! ([`DatabaseStore::session_table`]): the session's id, its bytes and when it expires. The application creates them
-//! with [`create_table`](DatabaseStore::create_table), or leaves them to its own migrations, with the statements
-//! [`create_table_statements`](DatabaseStore::create_table_statements) gives:
+//! ([`DatabaseStore::session_table`]): the session's id, its bytes and when it expires. The renders the pages' events
+//! spent (#176) are kept in a third, `bails_render` unless the application names another
+//! ([`DatabaseStore::render_table`]): the session, the page instance and the render's id as its primary key, the
+//! number of the version the render's event makes, unique within the instance, and when the row expires. The
+//! application creates them with [`create_table`](DatabaseStore::create_table), or leaves them to its own migrations,
+//! with the statements [`create_table_statements`](DatabaseStore::create_table_statements) gives:
 //!
 //! On PostgreSQL:
 //!
@@ -57,6 +60,10 @@
 //! CREATE TABLE IF NOT EXISTS bails_session (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data BYTEA NOT NULL,
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
+//! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
+//! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! ```
 //!
 //! On SQLite:
@@ -69,6 +76,10 @@
 //! CREATE TABLE IF NOT EXISTS bails_session (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data BLOB NOT NULL,
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
+//! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
+//! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! ```
 //!
 //! On MySQL and MariaDB:
@@ -79,7 +90,26 @@
 //!     PRIMARY KEY (session_id, instance, version), INDEX bails_state_expires_at (expires_at));
 //! CREATE TABLE IF NOT EXISTS bails_session (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data LONGBLOB NOT NULL,
 //!     expires_at BIGINT NOT NULL, INDEX bails_session_expires_at (expires_at));
+//! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version),
+//!     INDEX bails_render_expires_at (expires_at));
 //! ```
+//!
+//! # Spending renders
+//!
+//! An event's render is spent (#176) with one statement: it inserts the render's row with the version number after the
+//! highest of the instance's, in the states' and the renders' tables, and leaves the row of a render spent before, or
+//! of a number another render took at that moment, as it is, without an error. After such a clash the next try takes
+//! a number a little further, at random, so that renders spent at the same moment do not clash again: the numbers of
+//! a page's versions may skip, which changes nothing. PostgreSQL and SQLite give the inserted
+//! row's version with `RETURNING`; no row inserted, the store reads the render's: found, the render was spent; not
+//! found, another render took the number, and it tries again, up to 8 times. MySQL and MariaDB have no `RETURNING`,
+//! and an `INSERT … SELECT` there locks the rows it reads, which deadlocks spends of one page at the same moment: the
+//! store reads the render's version and the next number first, without locks, then inserts the row with that number;
+//! a row there already, it reads again. Should the database end a statement for a deadlock all the same, the store
+//! tries again too, after a few milliseconds. A spent render is kept as long as a version, and the cleanup deletes it
+//! with the states.
 //!
 //! # Limits and expiry
 //!
@@ -89,7 +119,7 @@
 //! the limits for a moment; the next save trims them.
 //!
 //! A state or a session past its time to live is not found, and stays in its table until the cleanup deletes it:
-//! [`clean_up`](DatabaseStore::clean_up) deletes the expired rows of both tables in batches, and
+//! [`clean_up`](DatabaseStore::clean_up) deletes the expired rows of the three tables in batches, and
 //! [`spawn_cleanup`](DatabaseStore::spawn_cleanup) runs it every so often on Tokio. With several servers, only one
 //! cleans up at a time: it takes a lease, a row of the states' table of its own, for five minutes at most, and gives it back
 //! when it is done. The times are the servers' clocks, so they are kept in step, as with NTP.
@@ -106,20 +136,20 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::session::SessionStore;
-use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use sqlx::Pool;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
-pub use dialect::Dialect;
 #[cfg(feature = "mysql")]
 pub use dialect::MySql;
 #[cfg(feature = "postgres")]
 pub use dialect::Postgres;
 #[cfg(feature = "sqlite")]
 pub use dialect::Sqlite;
+pub use dialect::{Dialect, Spending};
 pub use sql::Sql;
 pub use sqlx;
 
@@ -134,6 +164,12 @@ pub const DEFAULT_TABLE: &str = "bails_state";
 
 /// The sessions' table's name, unless the application names another.
 pub const DEFAULT_SESSION_TABLE: &str = "bails_session";
+
+/// The renders' table's name (#176), unless the application names another.
+pub const DEFAULT_RENDER_TABLE: &str = "bails_render";
+
+/// How many times a spend tries again when another render took its version number at the same time (#176).
+const SPEND_TRIES: usize = 8;
 
 /// A [`DatabaseStore`] on PostgreSQL.
 #[cfg(feature = "postgres")]
@@ -183,6 +219,7 @@ pub struct DatabaseStore<D: Dialect> {
     pool: Pool<D::Database>,
     table: Arc<str>,
     session_table: Arc<str>,
+    render_table: Arc<str>,
     statements: Arc<Statements>,
     limits: DatabaseStoreLimits,
     batch: u32,
@@ -196,6 +233,7 @@ impl<D: Dialect> Clone for DatabaseStore<D> {
             pool: self.pool.clone(),
             table: self.table.clone(),
             session_table: self.session_table.clone(),
+            render_table: self.render_table.clone(),
             statements: self.statements.clone(),
             limits: self.limits,
             batch: self.batch,
@@ -211,6 +249,7 @@ impl<D: Dialect> fmt::Debug for DatabaseStore<D> {
             .field("database", &<D::Database as sqlx::Database>::NAME)
             .field("table", &self.table)
             .field("session_table", &self.session_table)
+            .field("render_table", &self.render_table)
             .field("limits", &self.limits)
             .field("batch", &self.batch)
             .finish_non_exhaustive()
@@ -218,14 +257,19 @@ impl<D: Dialect> fmt::Debug for DatabaseStore<D> {
 }
 
 impl<D: Dialect> DatabaseStore<D> {
-    /// A store on the application's pool, in the tables `bails_state` and `bails_session`, with the
+    /// A store on the application's pool, in the tables `bails_state`, `bails_session` and `bails_render`, with the
     /// [default limits](DatabaseStoreLimits::default).
     pub fn new(pool: Pool<D::Database>) -> Self {
         Self {
             pool,
             table: Arc::from(DEFAULT_TABLE),
             session_table: Arc::from(DEFAULT_SESSION_TABLE),
-            statements: Arc::new(Statements::new::<D>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE)),
+            render_table: Arc::from(DEFAULT_RENDER_TABLE),
+            statements: Arc::new(Statements::new::<D>(
+                DEFAULT_TABLE,
+                DEFAULT_SESSION_TABLE,
+                DEFAULT_RENDER_TABLE,
+            )),
             limits: DatabaseStoreLimits::default(),
             batch: 1000,
             clock: Arc::default(),
@@ -250,7 +294,7 @@ impl<D: Dialect> DatabaseStore<D> {
     /// statements as it is.
     pub fn table(mut self, name: &str) -> Self {
         self.table = Arc::from(checked(name));
-        self.statements = Arc::new(Statements::new::<D>(&self.table, &self.session_table));
+        self.statements = self.statements();
         self
     }
 
@@ -261,8 +305,27 @@ impl<D: Dialect> DatabaseStore<D> {
     /// As [`table`](Self::table), when `name` is not letters, digits and underscores.
     pub fn session_table(mut self, name: &str) -> Self {
         self.session_table = Arc::from(checked(name));
-        self.statements = Arc::new(Statements::new::<D>(&self.table, &self.session_table));
+        self.statements = self.statements();
         self
+    }
+
+    /// Keeps the spent renders (#176) in the table `name`.
+    ///
+    /// # Panics
+    ///
+    /// As [`table`](Self::table), when `name` is not letters, digits and underscores.
+    pub fn render_table(mut self, name: &str) -> Self {
+        self.render_table = Arc::from(checked(name));
+        self.statements = self.statements();
+        self
+    }
+
+    fn statements(&self) -> Arc<Statements> {
+        Arc::new(Statements::new::<D>(
+            &self.table,
+            &self.session_table,
+            &self.render_table,
+        ))
     }
 
     /// Keeps as much as `limits` says; each is at least 1.
@@ -285,13 +348,13 @@ impl<D: Dialect> DatabaseStore<D> {
         &self.pool
     }
 
-    /// The statements that create the tables of the states and of the sessions and their indexes, unless they are
-    /// there, for the application's own migrations; [`create_table`](Self::create_table) runs them.
+    /// The statements that create the tables of the states, of the sessions and of the renders and their indexes,
+    /// unless they are there, for the application's own migrations; [`create_table`](Self::create_table) runs them.
     pub fn create_table_statements(&self) -> &[String] {
         &self.statements.create
     }
 
-    /// Creates the tables of the states and of the sessions and their indexes, unless they are there.
+    /// Creates the tables of the states, of the sessions and of the renders and their indexes, unless they are there.
     pub async fn create_table(&self) -> bails::Result<()> {
         for statement in &self.statements.create {
             D::Database::execute(&self.pool, statement, Vec::new())
@@ -301,21 +364,28 @@ impl<D: Dialect> DatabaseStore<D> {
         Ok(())
     }
 
-    /// Deletes the expired states and sessions, in batches, unless another server is doing it: the number of rows
-    /// deleted, or `None` when another holds the lease.
+    /// Deletes the expired states, sessions and spent renders, in batches, unless another server is doing it: the
+    /// number of rows deleted, or `None` when another holds the lease.
     pub async fn clean_up(&self) -> bails::Result<Option<u64>> {
         let now = now_millis();
         let until = now.saturating_add(millis(LEASE));
         if !self.take_lease(now, until).await? {
             return Ok(None);
         }
-        let deleted = match self.delete_expired(&self.statements.delete_expired, now).await {
-            Ok(states) => self
-                .delete_expired(&self.statements.delete_expired_sessions, now)
-                .await
-                .map(|sessions| states + sessions),
-            Err(error) => Err(error),
-        };
+        let mut deleted = Ok(0);
+        for statement in [
+            &self.statements.delete_expired,
+            &self.statements.delete_expired_sessions,
+            &self.statements.delete_expired_renders,
+        ] {
+            match self.delete_expired(statement, now).await {
+                Ok(rows) => deleted = deleted.map(|sum| sum + rows),
+                Err(error) => {
+                    deleted = Err(error);
+                    break;
+                }
+            }
+        }
         // The lease goes back even when deleting failed, so the next round need not wait for it to end.
         let released = D::Database::execute(
             &self.pool,
@@ -474,13 +544,15 @@ impl<D: Dialect> DatabaseStore<D> {
             }
         }
         for page in pages.iter().skip(self.limits.pages_per_session) {
-            D::Database::execute(
-                &self.pool,
-                &self.statements.remove_page,
-                vec![Value::Text(session.to_owned()), Value::Int(*page)],
-            )
-            .await
-            .map_err(failed)?;
+            for statement in [&self.statements.remove_page, &self.statements.remove_page_renders] {
+                D::Database::execute(
+                    &self.pool,
+                    statement,
+                    vec![Value::Text(session.to_owned()), Value::Int(*page)],
+                )
+                .await
+                .map_err(failed)?;
+            }
         }
         Ok(StateToken::new(format!("{}.{}", key.instance.0, key.version)))
     }
@@ -510,6 +582,117 @@ impl<D: Dialect> DatabaseStore<D> {
             state: Bytes::from(state),
         }))
     }
+
+    /// Spends `render` (#176): its row is inserted with the next version number, or found. Should another render take
+    /// that number at the same time, which leaves neither row, or the database end the statement for a deadlock, it
+    /// tries again, a few times.
+    async fn spend_now(&self, render: &RenderKey, ttl: Duration) -> bails::Result<Spend> {
+        check_length(&render.session)?;
+        for tried in 1..=SPEND_TRIES {
+            // The next number, or, after renders clashed, one a little further, at random, so they do not clash again.
+            let step = match tried {
+                1 => 1,
+                _ => 1 + random() % (16 * u64::try_from(tried - 1).unwrap_or(u64::MAX)),
+            };
+            match self.try_spend(render, ttl, i64::try_from(step).unwrap_or(1)).await {
+                Ok(Tried::Inserted(version)) => {
+                    return Ok(Spend::First {
+                        version: version_number(version)?,
+                    });
+                }
+                Ok(Tried::Found(version)) => {
+                    let version = version_number(version)?;
+                    return Ok(Spend::Spent {
+                        version,
+                        token: StateToken::new(format!("{}.{version}", render.instance.0)),
+                    });
+                }
+                Ok(Tried::Taken) => {}
+                Err(error) if deadlock(&error) => tokio::time::sleep(pause(tried)).await,
+                Err(error) => return Err(Error::internal("the database store cannot spend a render", error)),
+            }
+        }
+        Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the database store could not spend a render in {SPEND_TRIES} tries: other renders took the numbers"
+            ),
+        ))
+    }
+
+    /// One try of [`spend_now`](Self::spend_now).
+    async fn try_spend(&self, render: &RenderKey, ttl: Duration, step: i64) -> Result<Tried, sqlx::Error> {
+        let session = || Value::Text(render.session.as_str().to_owned());
+        let page = Value::Int(instance(render.instance));
+        let id = Value::Int(i64::from_ne_bytes(render.render.to_ne_bytes()));
+        let expires = Value::Int(now_millis().saturating_add(millis(ttl)));
+        let versions = [
+            session(),
+            page.clone(),
+            session(),
+            page.clone(),
+            Value::Int(i64::from(render.version)),
+        ];
+        match &self.statements.spend {
+            Spending::Returning(spend) => {
+                let mut values = vec![session(), page.clone(), id.clone(), Value::Int(step), expires];
+                values.extend(versions);
+                if let Some(version) = D::Database::fetch_int(&self.pool, spend, values).await? {
+                    return Ok(Tried::Inserted(version));
+                }
+                let read = vec![session(), page, id];
+                let spent = D::Database::fetch_int(&self.pool, &self.statements.read_render, read).await?;
+                Ok(spent.map_or(Tried::Taken, Tried::Found))
+            }
+            Spending::ProbeThenInsert { probe, insert } => {
+                let mut values = vec![session(), page.clone(), id.clone()];
+                values.extend(versions);
+                let next = match D::Database::fetch_int_pair(&self.pool, probe, values).await? {
+                    Some((Some(spent), _)) => return Ok(Tried::Found(spent)),
+                    Some((None, Some(highest))) => highest.saturating_add(step),
+                    _ => return Err(sqlx::Error::RowNotFound),
+                };
+                let values = vec![session(), page, id, Value::Int(next), expires];
+                Ok(if D::Database::execute(&self.pool, insert, values).await? == 1 {
+                    Tried::Inserted(next)
+                } else {
+                    Tried::Taken
+                })
+            }
+        }
+    }
+}
+
+/// What one try of a spend found.
+enum Tried {
+    /// The render's row went in, with this version number.
+    Inserted(i64),
+    /// The render was spent before, with this one.
+    Found(i64),
+    /// Another render took the number at the same moment.
+    Taken,
+}
+
+/// Whether the database ended a statement for a deadlock or a serialization failure, which MySQL and MariaDB do when
+/// renders of one page are spent at the same moment, and which a statement run again gets past.
+fn deadlock(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|error| error.code())
+        .is_some_and(|code| code == "40001" || code == "40P01")
+}
+
+/// How long a spend waits before trying again after a deadlock: a few milliseconds more each time, and a random part,
+/// so the spends that met do not meet again.
+fn pause(tried: usize) -> Duration {
+    let tried = u64::try_from(tried).unwrap_or(u64::MAX);
+    Duration::from_micros(tried.saturating_mul(1_000).saturating_add(random() % 2_000))
+}
+
+/// A number from the standard library's random hash keys: enough to spread spends that clash.
+fn random() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    std::collections::hash_map::RandomState::new().build_hasher().finish()
 }
 
 impl<D: Dialect> StateStore for DatabaseStore<D> {
@@ -527,15 +710,21 @@ impl<D: Dialect> StateStore for DatabaseStore<D> {
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
         Box::pin(async move {
-            D::Database::execute(
-                &self.pool,
-                &self.statements.remove_session,
-                vec![Value::Text(session.as_str().to_owned())],
-            )
-            .await
-            .map_err(|error| Error::internal("the database store cannot remove a session's states", error))?;
+            for statement in [&self.statements.remove_session, &self.statements.remove_session_renders] {
+                D::Database::execute(&self.pool, statement, vec![Value::Text(session.as_str().to_owned())])
+                    .await
+                    .map_err(|error| Error::internal("the database store cannot remove a session's states", error))?;
+            }
             Ok(())
         })
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
+        Box::pin(self.spend_now(render, ttl))
     }
 }
 
@@ -639,13 +828,23 @@ struct Statements {
     load_session: String,
     remove_session_data: String,
     delete_expired_sessions: String,
+    spend: Spending,
+    read_render: String,
+    remove_page_renders: String,
+    remove_session_renders: String,
+    delete_expired_renders: String,
 }
 
 impl Statements {
-    fn new<D: Dialect>(table: &str, sessions: &str) -> Self {
+    fn new<D: Dialect>(table: &str, sessions: &str, renders: &str) -> Self {
         let lease = "session_id = ? AND instance = 0 AND version = 0";
         Self {
-            create: [D::create_table(table), D::create_session_table(sessions)].concat(),
+            create: [
+                D::create_table(table),
+                D::create_session_table(sessions),
+                D::create_render_table(renders),
+            ]
+            .concat(),
             upsert: numbered::<D>(&D::upsert(table)),
             load: numbered::<D>(&format!(
                 "SELECT state FROM {table} WHERE session_id = ? AND instance = ? AND version = ? AND expires_at > ?"
@@ -672,6 +871,20 @@ impl Statements {
             )),
             remove_session_data: numbered::<D>(&format!("DELETE FROM {sessions} WHERE session_id = ?")),
             delete_expired_sessions: numbered::<D>(&D::delete_expired_sessions(sessions)),
+            spend: match D::spend(renders, table) {
+                Spending::Returning(spend) => Spending::Returning(numbered::<D>(&spend)),
+                Spending::ProbeThenInsert { probe, insert } => Spending::ProbeThenInsert {
+                    probe: numbered::<D>(&probe),
+                    insert: numbered::<D>(&insert),
+                },
+            },
+            read_render: numbered::<D>(&format!(
+                "SELECT version FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?"
+            )),
+            remove_page_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ? AND instance = ?")),
+            remove_session_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ?")),
+            // Its unique key on the version makes the states' cleanup statement fit it too.
+            delete_expired_renders: numbered::<D>(&D::delete_expired(renders)),
         }
     }
 }
@@ -720,6 +933,16 @@ fn parse(token: &StateToken) -> Option<(InstanceId, u32)> {
     Some((InstanceId(instance.parse().ok()?), version.parse().ok()?))
 }
 
+/// A version number the renders' table gave (#176); an error past those a version can have.
+fn version_number(version: i64) -> bails::Result<u32> {
+    u32::try_from(version).map_err(|_| {
+        Error::new(
+            ErrorKind::Internal,
+            "the page instance has had as many versions as their numbers can count",
+        )
+    })
+}
+
 /// A page instance as a `BIGINT`: the same 64 bits, read as signed.
 fn instance(instance: InstanceId) -> i64 {
     i64::from_ne_bytes(instance.0.to_ne_bytes())
@@ -764,7 +987,7 @@ mod tests {
     #[test]
     fn postgres_numbers_its_parameters() {
         assert_eq!(numbered::<Postgres>("a = ? AND b = ? OR c"), "a = $1 AND b = $2 OR c");
-        let statements = Statements::new::<Postgres>("states", "sessions");
+        let statements = Statements::new::<Postgres>("states", "sessions", "renders");
         assert_eq!(
             statements.load,
             "SELECT state FROM states WHERE session_id = $1 AND instance = $2 AND version = $3 AND expires_at > $4"
@@ -790,11 +1013,11 @@ mod tests {
         let docs = words(&docs.join(" "));
         let mut tables: Vec<Vec<String>> = Vec::new();
         #[cfg(feature = "postgres")]
-        tables.push(Statements::new::<Postgres>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE).create);
+        tables.push(Statements::new::<Postgres>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE, DEFAULT_RENDER_TABLE).create);
         #[cfg(feature = "sqlite")]
-        tables.push(Statements::new::<Sqlite>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE).create);
+        tables.push(Statements::new::<Sqlite>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE, DEFAULT_RENDER_TABLE).create);
         #[cfg(feature = "mysql")]
-        tables.push(Statements::new::<MySql>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE).create);
+        tables.push(Statements::new::<MySql>(DEFAULT_TABLE, DEFAULT_SESSION_TABLE, DEFAULT_RENDER_TABLE).create);
         for statement in tables.iter().flatten() {
             assert!(docs.contains(&format!("{};", words(statement))), "{statement}");
         }

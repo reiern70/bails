@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bails::session::SessionStore;
-use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
+use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, StateKey, StateStore, StateToken};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
 use bails_test::stores::{SessionStoreSuite, StoreSuite};
@@ -69,6 +69,15 @@ impl Drop for Database {
             path.push(suffix);
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+fn render(session: &SessionId, instance: u64, id: u64) -> RenderKey {
+    RenderKey {
+        session: session.clone(),
+        instance: InstanceId(instance),
+        version: 0,
+        render: id,
     }
 }
 
@@ -190,7 +199,7 @@ async fn the_states_survive_a_restart() {
 }
 
 #[tokio::test]
-async fn the_cleanup_deletes_the_expired_states_and_sessions_in_batches() {
+async fn the_cleanup_deletes_the_expired_states_sessions_and_renders_in_batches() {
     let database = Database::new().await;
     let store = database.store().await.cleanup_batch(3);
     let session = SessionId::generate();
@@ -216,13 +225,47 @@ async fn the_cleanup_deletes_the_expired_states_and_sessions_in_batches() {
         .save(&key(&session, 8, 1), Bytes::from_static(b"new"), HOUR)
         .await
         .unwrap();
+    for id in 1..=5 {
+        store.spend(&render(&session, 8, id), Duration::ZERO).await.unwrap();
+    }
+    store.spend(&render(&session, 8, 6), HOUR).await.unwrap();
 
-    assert_eq!(store.clean_up().await.unwrap(), Some(7 + 4));
+    assert_eq!(store.clean_up().await.unwrap(), Some(7 + 4 + 5));
 
     assert_eq!(store.load(&session, &kept).await.unwrap().unwrap().state, "new");
     assert_eq!(store.clean_up().await.unwrap(), Some(0), "the lease went back");
     assert_eq!(database.rows("bails_state").await, 2, "the state kept, and the lease");
     assert_eq!(database.rows("bails_session").await, 1, "the session kept");
+    assert_eq!(database.rows("bails_render").await, 1, "the render kept");
+}
+
+#[tokio::test]
+async fn a_pages_spent_renders_go_with_it_and_with_its_session() {
+    let database = Database::new().await;
+    let store = database.store().await.limits(DatabaseStoreLimits {
+        pages_per_session: 1,
+        versions_per_page: 2,
+    });
+    let (ana, bea) = (SessionId::generate(), SessionId::generate());
+    for session in [&ana, &bea] {
+        store.save(&key(session, 1, 0), Bytes::new(), HOUR).await.unwrap();
+        store.spend(&render(session, 1, 1), HOUR).await.unwrap();
+    }
+    assert_eq!(database.rows("bails_render").await, 2);
+
+    store.save(&key(&ana, 2, 0), Bytes::new(), HOUR).await.unwrap();
+    assert_eq!(
+        database.rows("bails_render").await,
+        1,
+        "Ana's first page went, with its render"
+    );
+
+    store.remove_session(&bea).await.unwrap();
+    assert_eq!(
+        database.rows("bails_render").await,
+        0,
+        "Bea's session went, with its render"
+    );
 }
 
 #[tokio::test]
@@ -325,15 +368,20 @@ async fn a_table_name_that_is_not_an_identifier_is_refused() {
 #[tokio::test]
 async fn the_statements_for_migrations_name_the_table() {
     let pool = SqlitePoolOptions::new().connect_lazy("sqlite::memory:").unwrap();
-    let store = SqliteStore::new(pool).table("page_states");
+    let store = SqliteStore::new(pool).table("page_states").render_table("page_renders");
 
     let statements = store.create_table_statements();
 
-    assert_eq!(statements.len(), 4);
+    assert_eq!(statements.len(), 6);
     assert!(statements[0].starts_with("CREATE TABLE IF NOT EXISTS page_states ("));
     assert_eq!(
         statements[1],
         "CREATE INDEX IF NOT EXISTS page_states_expires_at ON page_states (expires_at)"
     );
     assert!(statements[2].starts_with("CREATE TABLE IF NOT EXISTS bails_session ("));
+    assert!(statements[4].starts_with("CREATE TABLE IF NOT EXISTS page_renders ("));
+    assert_eq!(
+        statements[5],
+        "CREATE INDEX IF NOT EXISTS page_renders_expires_at ON page_renders (expires_at)"
+    );
 }

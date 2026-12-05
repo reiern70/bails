@@ -1,5 +1,6 @@
 //! A test suite that every [`StateStore`] passes (#15), so each store, Bails' own or an application's, is checked the
-//! same way: round trips, sessions and keys, versions, expiry, size limits, ended sessions and concurrent saves.
+//! same way: round trips, sessions and keys, versions, expiry, size limits, ended sessions, concurrent saves, and the
+//! renders a store on the server spends (#176).
 //!
 //! [`StoreSuite::run`] runs every check, and each check is a method of its own too. They run on a Tokio runtime, such
 //! as `#[tokio::test]`'s: the expiry check waits with Tokio's timer, for about two seconds. Each check works in
@@ -33,7 +34,7 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use bails::session::SessionStore;
-use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, ErrorKind};
 use bytes::Bytes;
 
@@ -104,6 +105,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         self.size_limits().await;
         self.ended_sessions().await;
         self.concurrent_saves().await;
+        self.renders().await;
         self.expiry().await;
     }
 
@@ -394,6 +396,120 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         );
     }
 
+    /// For a store that [spends renders](StateStore::spends_renders) (#176): a render is spent once, and each first
+    /// spend takes a version number of its own, higher than those before.
+    ///
+    /// The first spend of a render takes a number higher than the version rendered and every version of the page kept;
+    /// a later one finds the same number, with a token that finds the version saved under it. Another render of the
+    /// same version, as after the back button or in a second tab, takes a higher one. Renders are kept apart by
+    /// session. Spends at once of one render, as a double click on two servers, find one first and the others spent,
+    /// with its number; spends at once of many renders of one version take a number each. An ended session's renders
+    /// are forgotten, by a store that keeps the states on the server.
+    pub async fn renders(&self) {
+        const CHECK: &str = "renders";
+        if !self.store.spends_renders() {
+            return;
+        }
+        let session = SessionId::generate();
+        self.save(CHECK, &key(&session, 1, 0), state("zero"), HOUR).await;
+        let clicked = render(&session, 1, 0, 11);
+        let one = self.first(CHECK, &clicked, "a render never spent").await;
+        assert!(one > 0, "{CHECK}: a render of version 0 made version {one}");
+        self.save(CHECK, &key(&session, 1, one), state("one"), HOUR).await;
+        match self.spend(CHECK, &clicked).await {
+            Spend::Spent { version, token } => {
+                assert_eq!(version, one, "{CHECK}: a render spent again names another version");
+                assert_eq!(
+                    self.state(CHECK, &session, &token).await.as_deref(),
+                    Some(&b"one"[..]),
+                    "{CHECK}: the token of a spent render's version does not find it"
+                );
+            }
+            Spend::First { .. } => panic!("{CHECK}: a render was spent twice"),
+        }
+
+        let other_tab = self
+            .first(CHECK, &render(&session, 1, 0, 12), "another render of a version")
+            .await;
+        assert!(
+            other_tab > one,
+            "{CHECK}: another render of version 0 took version {other_tab}, not higher than {one}"
+        );
+        self.save(CHECK, &key(&session, 1, 9), state("nine"), HOUR).await;
+        let after = self.first(CHECK, &render(&session, 1, 0, 13), "a third render").await;
+        assert!(
+            after > 9,
+            "{CHECK}: a render took version {after}, not higher than the page's version 9"
+        );
+        let unsaved = self
+            .first(CHECK, &render(&session, 2, 41, 1), "a render of a page")
+            .await;
+        assert!(
+            unsaved > 41,
+            "{CHECK}: a render of version 41 took version {unsaved}, not higher"
+        );
+
+        let other = SessionId::generate();
+        self.first(
+            CHECK,
+            &render(&other, 1, 0, 11),
+            "another session's render of the same page and id",
+        )
+        .await;
+
+        let session = SessionId::generate();
+        let clicked = render(&session, 1, 0, 7);
+        let spends = (0..16).map(|_| self.store.spend(&clicked, HOUR)).collect();
+        let spends = self.all(CHECK, "spending one render", join_all(spends).await);
+        let firsts: Vec<u32> = spends
+            .iter()
+            .filter_map(|spend| match spend {
+                Spend::First { version } => Some(*version),
+                Spend::Spent { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            firsts.len(),
+            1,
+            "{CHECK}: 16 spends at once of one render found it unspent {} times",
+            firsts.len()
+        );
+        for spend in &spends {
+            if let Spend::Spent { version, .. } = spend {
+                assert_eq!(
+                    *version, firsts[0],
+                    "{CHECK}: a render spent at once names another version"
+                );
+            }
+        }
+
+        let tabs: Vec<RenderKey> = (100..116).map(|id| render(&session, 3, 0, id)).collect();
+        let spends = tabs.iter().map(|tab| self.store.spend(tab, HOUR)).collect();
+        let mut versions: Vec<u32> = self
+            .all(CHECK, "spending many renders", join_all(spends).await)
+            .into_iter()
+            .map(|spend| match spend {
+                Spend::First { version } => version,
+                Spend::Spent { .. } => panic!("{CHECK}: a render spent at once with others was found spent"),
+            })
+            .collect();
+        versions.sort_unstable();
+        versions.dedup();
+        assert_eq!(
+            versions.len(),
+            tabs.len(),
+            "{CHECK}: renders spent at once took the same version number"
+        );
+
+        if self.on_the_server {
+            self.store
+                .remove_session(&session)
+                .await
+                .unwrap_or_else(|error| panic!("{CHECK}: forgetting a session failed: {error}"));
+            self.first(CHECK, &clicked, "an ended session's render").await;
+        }
+    }
+
     /// A state saved with no time to live is gone at once, and one saved for a second is there at once and gone two
     /// seconds later; one saved for an hour stays.
     pub async fn expiry(&self) {
@@ -441,6 +557,21 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         match self.store.load(session, token).await {
             Ok(stored) => stored,
             Err(error) => panic!("{check}: loading a state failed: {error}"),
+        }
+    }
+
+    async fn spend(&self, check: &str, render: &RenderKey) -> Spend {
+        match self.store.spend(render, HOUR).await {
+            Ok(spend) => spend,
+            Err(error) => panic!("{check}: spending a render failed: {error}"),
+        }
+    }
+
+    /// The version number the first spend of `render` takes; a panic when `what` was found spent.
+    async fn first(&self, check: &str, render: &RenderKey, what: &str) -> u32 {
+        match self.spend(check, render).await {
+            Spend::First { version } => version,
+            Spend::Spent { .. } => panic!("{check}: {what} was found spent"),
         }
     }
 
@@ -651,6 +782,15 @@ fn state(text: &'static str) -> Bytes {
     Bytes::from_static(text.as_bytes())
 }
 
+fn render(session: &SessionId, instance: u64, version: u32, render: u64) -> RenderKey {
+    RenderKey {
+        session: session.clone(),
+        instance: InstanceId(instance),
+        version,
+        render,
+    }
+}
+
 fn numbered(n: impl Into<u64>) -> Bytes {
     Bytes::from(format!("state {}", n.into()))
 }
@@ -753,6 +893,51 @@ mod tests {
                 self.inner.load(session, token)
             }
         }
+    }
+
+    /// A [`MemoryStore`] that says it spends renders, but finds each one unspent.
+    #[derive(Default)]
+    struct Forgetful {
+        inner: MemoryStore,
+        spends: std::sync::atomic::AtomicU64,
+    }
+
+    impl StateStore for Forgetful {
+        fn save<'a>(
+            &'a self,
+            key: &'a StateKey,
+            state: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<StateToken>> {
+            self.inner.save(key, state, ttl)
+        }
+
+        fn load<'a>(
+            &'a self,
+            session: &'a SessionId,
+            token: &'a StateToken,
+        ) -> BoxFuture<'a, bails::Result<Option<StoredState>>> {
+            self.inner.load(session, token)
+        }
+
+        fn spends_renders(&self) -> bool {
+            true
+        }
+
+        fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
+            let spends = self.spends.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let fresh = RenderKey {
+                render: render.render ^ (spends << 32),
+                ..render.clone()
+            };
+            Box::pin(async move { self.inner.spend(&fresh, ttl).await })
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "renders: a render was spent twice")]
+    async fn a_store_that_spends_a_render_twice_fails() {
+        StoreSuite::new(&Forgetful::default()).renders().await;
     }
 
     #[tokio::test]

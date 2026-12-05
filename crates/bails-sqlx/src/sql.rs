@@ -7,7 +7,7 @@ use sqlx::query::Query;
 use sqlx::{ColumnIndex, Database, Decode, Encode, Executor, IntoArguments, Pool, Row, Type};
 
 /// A value bound to a statement's parameter.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Value {
     /// A `BIGINT`.
     Int(i64),
@@ -63,6 +63,21 @@ pub trait Sql: Database {
         sql: &'a str,
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, sqlx::Error>>;
+
+    #[doc(hidden)]
+    fn fetch_int<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Option<i64>, sqlx::Error>>;
+
+    /// The two integer columns, either `NULL`, of the first row a query gives, if it gives one.
+    #[allow(clippy::type_complexity)]
+    fn fetch_int_pair<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Option<(Option<i64>, Option<i64>)>, sqlx::Error>>;
 }
 
 impl<DB> Sql for DB
@@ -102,6 +117,28 @@ where
         Box::pin(async move {
             let rows = bind(sqlx::query(sql), values).fetch_all(pool).await?;
             rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
+        })
+    }
+
+    fn fetch_int<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Option<i64>, sqlx::Error>> {
+        Box::pin(async move {
+            let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
+            row.map(|row| row.try_get(0)).transpose()
+        })
+    }
+
+    fn fetch_int_pair<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Option<(Option<i64>, Option<i64>)>, sqlx::Error>> {
+        Box::pin(async move {
+            let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
+            row.map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).transpose()
         })
     }
 }

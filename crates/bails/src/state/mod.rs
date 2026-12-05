@@ -14,6 +14,10 @@
 //! core needs no database driver (#15): `bails-sqlx`, in a SQL database, and `bails-redis`, in Redis. A
 //! [`CachedStore`] in front of either keeps what the server saved and loaded in its memory for a while, so the next
 //! request it answers finds it without a round trip.
+//!
+//! Each render of a version has an id, and the first event of a render spends it (#176): a store on the server does it
+//! in one atomic step with [`StateStore::spend`], which also gives the number of the version the event makes, higher
+//! than every version of the page instance before it, so a version never replaces another. See [`RenderKey`].
 
 mod cached;
 mod memory;
@@ -133,6 +137,43 @@ pub struct StoredState {
     pub state: Bytes,
 }
 
+/// One render of a version of a page (#176): the first event that comes from it spends it, with
+/// [`StateStore::spend`].
+///
+/// Each time a version renders, whole or in an Ajax answer, the render gets an id of its own, random, which the page's
+/// forms, links and Ajax requests bring back with the version's token. An event of a render spent already runs no
+/// handler: a double click, or a second tab showing the same render, is answered with the version the first event made.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RenderKey {
+    /// The session the page belongs to.
+    pub session: SessionId,
+    /// The page instance.
+    pub instance: InstanceId,
+    /// The version that rendered.
+    pub version: u32,
+    /// The render's id.
+    pub render: u64,
+}
+
+/// What [`StateStore::spend`] found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spend {
+    /// The render's first event: its handler runs, and the version it makes is saved as `version`, a number no other
+    /// version of the instance has had.
+    First {
+        /// The number of the version the event makes.
+        version: u32,
+    },
+    /// An earlier event spent the render: its handler does not run again. The earlier one makes the version `version`,
+    /// which `token` finds once it is saved.
+    Spent {
+        /// The number of the version the earlier event makes.
+        version: u32,
+        /// The token of that version.
+        token: StateToken,
+    },
+}
+
 /// Keeps the versions of pages' states between requests.
 ///
 /// Bails' stores: in memory and in the page itself (#5), in a SQL database (the crate `bails-sqlx`) and in Redis
@@ -155,6 +196,35 @@ pub trait StateStore: Send + Sync {
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         let _ = session;
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    /// Whether the store spends the renders of its pages itself, with [`spend`](Self::spend) (#176).
+    ///
+    /// By default it does not, and the application keeps the spent renders, and the numbers of the versions, in its own
+    /// memory: right on one server, and on several only while each page's requests reach the same one. A store on the
+    /// server that several servers share spends them itself, as Bails' memory, SQL and Redis stores do. A store that
+    /// keeps the state in the page, as [`SealedStore`] does, keeps nothing on the server to spend them in.
+    fn spends_renders(&self) -> bool {
+        false
+    }
+
+    /// Spends `render` and takes the number of the version its event makes, in one atomic step (#176), for a store that
+    /// [`spends_renders`](Self::spends_renders); the application calls it once for each event, before its handler runs.
+    ///
+    /// The first call for a render is [`Spend::First`], with a number higher than that of every version of the instance
+    /// the store keeps, the rendered one's included, and than every number it gave the instance that it still
+    /// remembers: so a version never replaces another, even when an event acts on an older version, after the back
+    /// button or in another tab. Every later call for the same render, also one at the same time on another server, is
+    /// [`Spend::Spent`], with the same number and the token of that version. The store remembers a spent render for at least `ttl`, the time a version is kept;
+    /// it may forget it sooner when the page has had many renders spent since, or is gone.
+    ///
+    /// By default an error: a store that does not spend renders is never asked to.
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        let _ = (render, ttl);
+        Box::pin(std::future::ready(Err(Error::new(
+            ErrorKind::Internal,
+            "this state store does not spend renders",
+        ))))
     }
 }
 
