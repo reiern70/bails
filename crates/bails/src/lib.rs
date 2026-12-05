@@ -78,6 +78,8 @@
 //!   [`FeedbackPanel`] that shows the messages.
 //! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
 //!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
+//! - [`current`]: the request being answered, read from code that is given no context, as Wicket's
+//!   `RequestCycle.get()` and `Session.get()`: its language, its session, what it reached (#187).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
 //!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
@@ -107,6 +109,7 @@ pub mod asset;
 pub mod body;
 pub mod component;
 pub mod components;
+pub mod current;
 pub mod data;
 pub mod download;
 pub mod error;

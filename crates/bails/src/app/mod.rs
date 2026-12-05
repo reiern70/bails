@@ -84,6 +84,8 @@
 //! token to the browser, and what the session keeps is read from its store before the request is handled, and
 //! written after a successful answer, when it changed.
 //!
+//! Code a request runs that is given no context reads the request with [`bails::current`](mod@crate::current) (#187).
+//!
 //! # Panics
 //!
 //! A panic while a request is answered (#156), in a page's `init`, `load` or `build`, in rendering, in a handler, an
@@ -157,6 +159,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets};
+use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::listener::AjaxRequestListener;
@@ -190,6 +193,12 @@ impl App {
     /// How the application runs.
     pub fn mode(&self) -> Mode {
         self.inner.mode
+    }
+
+    /// What the application is made of, for the tests of what reads it.
+    #[cfg(test)]
+    pub(crate) fn inner(&self) -> &Arc<Inner> {
+        &self.inner
     }
 
     /// The bookmarkable URL of page `P` with `params`, a path with its query: `/customers/42?tab=orders`. For tests
@@ -825,8 +834,8 @@ pub(crate) struct Inner {
 /// A request being answered.
 pub(crate) struct Exchange {
     pub(crate) parts: Parts,
-    /// The request's session (#28), which its contexts read and change.
-    pub(crate) session: SessionCell,
+    /// The request's session (#28), which its contexts read and change, and which a download's resource shares (#179).
+    pub(crate) session: Arc<SessionCell>,
     pub(crate) ajax: bool,
     /// The page's URL without Bails' own parameters.
     pub(crate) base: String,
@@ -846,6 +855,22 @@ pub(crate) struct Exchange {
 }
 
 impl Exchange {
+    /// A request of `parts` with a new session, for the tests of what reads it.
+    #[cfg(test)]
+    pub(crate) fn for_tests<S: SessionData>(parts: Parts) -> Self {
+        Self {
+            base: routes::base_url(&parts.uri),
+            parts,
+            session: Arc::new(crate::session::for_tests::<S>()),
+            ajax: false,
+            language: Language::parse("en").expect("a language"),
+            resource: false,
+            instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
+        }
+    }
+
     /// The nonce of the answer's Content-Security-Policy (#183), which the `<script>` and `<style>` elements of its HTML
     /// carry; none when the application sends no policy.
     pub(crate) fn nonce(&self) -> Option<&str> {
@@ -903,11 +928,11 @@ impl Failure {
 
     /// A panic while answering at `at` (#156), logged once here: an internal error, whose details, in
     /// [`Mode::Development`], are the panic's message and location.
-    fn panicked(at: &Answering<'_>, panic: &Panic) -> Self {
+    fn panicked(at: &Answering, panic: &Panic) -> Self {
         tracing::error!(
             page = at.page,
-            route = at.route,
-            component = at.component.as_deref(),
+            route = &*at.route,
+            component = at.component.as_ref().map(tracing::field::display),
             event = at.event.as_deref(),
             resource = at.resource.as_deref(),
             location = panic.location.as_deref(),
@@ -924,49 +949,35 @@ impl Failure {
     }
 }
 
-/// What a request was answering, for the log of a panic (#156): never its session, its state, its cookies or the
-/// values of its query and form, only the names of what it reached.
-struct Answering<'a> {
-    /// The type of the page, for a page's request.
-    page: Option<&'static str>,
-    /// The path the page or the resource is mounted at, as written: `/customers/{id}`.
-    route: &'a str,
-    /// The component an event or a resource of a component is for: `form:save`.
-    component: Option<String>,
-    /// The event: `submit`.
-    event: Option<String>,
-    /// The resource: the name of a component's, or the type of a mounted one.
-    resource: Option<String>,
-}
-
-impl<'a> Answering<'a> {
-    fn of(route: &'a Route, parts: &Parts) -> Self {
-        let mut answering = Self {
-            page: (!route.is_resource()).then(|| route.name()),
-            route: route.pattern(),
-            component: None,
-            event: None,
-            resource: route.is_resource().then(|| route.name().to_owned()),
-        };
-        for (name, value) in form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes()) {
-            if name == EVENT_PARAM {
-                // A link's key stands for the request token: it stays out of the log.
-                let target = value
-                    .split_once(LINK_KEY_SEPARATOR)
-                    .map_or(&*value, |(target, _)| target);
-                if let Ok((path, event)) = parse_target(target, "event") {
-                    answering.component = Some(path.to_string());
-                    answering.event = Some(event.to_owned());
-                }
-            } else if name == RESOURCE_PARAM
-                && let Ok((path, resource)) = parse_target(&value, "resource")
-            {
-                answering.component = Some(path.to_string());
-                answering.resource = Some(resource.to_owned());
+/// What the request of `parts`, for the page or resource at `route`, reaches: for the log of a panic (#156) and the
+/// current request (#187), never its session, its state, its cookies or the values of its query and form, only the
+/// names of what it reached.
+fn answering(route: &Route, parts: &Parts) -> Answering {
+    let mut answering = Answering {
+        page: (!route.is_resource()).then(|| route.name()),
+        route: Arc::clone(route.shared_pattern()),
+        component: None,
+        event: None,
+        resource: route.is_resource().then(|| route.name().to_owned()),
+    };
+    for (name, value) in form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes()) {
+        if name == EVENT_PARAM {
+            // A link's key stands for the request token: it stays out of the log.
+            let target = value
+                .split_once(LINK_KEY_SEPARATOR)
+                .map_or(&*value, |(target, _)| target);
+            if let Ok((path, event)) = parse_target(target, "event") {
+                answering.component = Some(path);
+                answering.event = Some(event.to_owned());
             }
+        } else if name == RESOURCE_PARAM
+            && let Ok((path, resource)) = parse_target(&value, "resource")
+        {
+            answering.component = Some(path);
+            answering.resource = Some(resource.to_owned());
         }
-        answering
     }
+    answering
 }
 
 /// What a request asks of its answer, read before it is answered, for the answer to a panic outside a page or a
@@ -1026,7 +1037,7 @@ impl Inner {
 
     /// Answers `request`: with a `500` when it panics (#156), as when the store of the sessions panics, where the
     /// panic of a page or a resource is answered as its errors are.
-    pub(crate) async fn answer<B>(&self, request: Request<B>) -> Response<Body>
+    pub(crate) async fn answer<B>(self: &Arc<Self>, request: Request<B>) -> Response<Body>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
@@ -1038,7 +1049,7 @@ impl Inner {
         }
     }
 
-    async fn answer_caught<B>(&self, request: Request<B>) -> Response<Body>
+    async fn answer_caught<B>(self: &Arc<Self>, request: Request<B>) -> Response<Body>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
@@ -1067,9 +1078,10 @@ impl Inner {
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let base = routes::base_url(&parts.uri);
         let language = self.texts.choose(session.language(), accept_language(&parts));
-        let mut exchange = Exchange {
+        let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
+        let exchange = Exchange {
             parts,
-            session: SessionCell::new(session).keyed(self.secret, !resource),
+            session: Arc::new(SessionCell::new(session).keyed(self.secret, !resource)),
             ajax,
             base,
             language,
@@ -1078,16 +1090,40 @@ impl Inner {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
         };
+        // The request is the current one while it is answered, for the code it runs (#187).
+        let scope = Scope::new(Arc::clone(self), exchange, answering);
+        current::scoped(
+            Some(Arc::clone(&scope)),
+            self.answer_exchange(&scope, mounted, opened, body),
+        )
+        .await
+    }
 
+    /// Answers the request of `scope`, whose session `opened` or failed to, with the page or resource `mounted` at its
+    /// path.
+    async fn answer_exchange<B>(
+        self: &Arc<Self>,
+        scope: &Scope,
+        mounted: Option<(&Route, Vec<(String, String)>)>,
+        opened: Result<()>,
+        body: B,
+    ) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let exchange = &scope.exchange;
         let answered = match opened {
             Ok(()) => {
-                let answering = mounted.as_ref().map(|(route, _)| Answering::of(route, &exchange.parts));
                 // A panic ends the request: the state it changed is not stored, the session it changed is not kept,
                 // and what its handler pushed is not sent, as after an error.
-                match panics::catch(self.route(&exchange, mounted, body), self.forward_panics).await {
+                match panics::catch(self.route(exchange, mounted, body), self.forward_panics).await {
                     Ok(answered) => answered,
                     Err(panic) => Err(Failure::panicked(
-                        &answering.expect("only a mounted page or resource panics"),
+                        scope
+                            .answering
+                            .as_ref()
+                            .expect("only a mounted page or resource panics"),
                         &panic,
                     )),
                 }
@@ -1097,22 +1133,22 @@ impl Inner {
         // An event that spent its render and failed before it saved its version leaves the page as it was there, marked
         // as failed, so the render's next event, a double submit or the next click after the error, runs again (#176).
         if answered.is_err() {
-            self.save_unsaved(&exchange).await;
+            self.save_unsaved(exchange).await;
         }
         // An event that orders a download without the client is answered with the file (#179).
         let answered = match answered {
             Ok(mut response) => match response.extensions_mut().remove::<downloads::ScriptlessDownload>() {
-                Some(download) => self.scriptless_download(&mut exchange, download).await,
+                Some(download) => self.scriptless_download(exchange, download).await,
                 None => Ok(response),
             },
             Err(failure) => Err(failure),
         };
         let response = match answered {
             Ok(response) => response,
-            Err(failure) => self.failure(&exchange, failure),
+            Err(failure) => self.failure(exchange, failure),
         };
         let kept = response.status().is_success() || response.status().is_redirection();
-        self.finish(&exchange, response, kept).await
+        self.finish(exchange, response, kept).await
     }
 
     /// Ends the request of `exchange`, answered with `response`: its session is written or removed, and the answer gets

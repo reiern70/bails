@@ -24,6 +24,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `IModel`, `PropertyModel`, `CompoundPropertyModel`, `IModel.map` | Closures (`Fn(&S) -> T`) and lenses, `lens!(Order => customer.name)` |
 | `LoadableDetachableModel` | `DataPage`: data loaded for each request, never stored |
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
+| `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
@@ -353,6 +354,58 @@ in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. An
 where they were going, is not there yet: today each page checks in `init` or `load`, and events to a hidden or
 disabled component are refused; [#160](https://github.com/reiern70/bails/issues/160).
 
+## The current request: `RequestCycle.get()`, `Session.get()` and `Application.get()`
+
+Wicket keeps the request cycle, the session and the application in thread locals (`ThreadContext`), so code anywhere in
+a request reads them: `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` in a model, a
+validator, a converter or a service the page calls.
+
+Bails gives each piece of code a context instead, `PageContext`, `EventContext`, `RenderContext` and
+`ResourceContext`, and that stays the way to reach the request: what a function needs is in its signature, a test
+gives it what it reads, and every change to the session, the state or the answer goes through the context, where the
+rules that undo a refused or failed request's changes hold (#163, #176). For code the contexts do not reach, such as a
+service deep in the application or code moved from Wicket, `bails::current` reads the same request, read only:
+
+```rust
+use bails::current;
+
+/// Deep in a service, which takes no context.
+fn greeting() -> String {
+    let Some(request) = current::request() else {
+        return "Hello".to_owned();
+    };
+    let hello = request.text("hello").unwrap_or_else(|_| "Hello".to_owned());
+    match request.session::<Visit>().ok().and_then(|visit| visit.user.clone()) {
+        Some(user) => format!("{hello} {user}"),
+        None => hello,
+    }
+}
+```
+
+From [`crates/bails/tests/current.rs`](../crates/bails/tests/current.rs).
+
+| Wicket | Bails |
+|---|---|
+| `RequestCycle.get()` | `current::request()`: what the request reached, `page()`, `route()`, `component()`, `event()`, `resource()`, `is_ajax()`; its headers, never those that carry credentials (`header(name)`, `headers()`); `url_of::<P>(…)` |
+| `Session.get()` | `request.session::<S>()`, to read; changed through a context |
+| `Session.get().getLocale()`, `getLocale()` | `current::language()`, `request.language()`, `request.text(key)` |
+| `Application.get()` | `current::extension::<T>()`, `request.extension::<T>()`: what `AppBuilder::extension` or a layer put into the request, such as a database pool; `current::mode()` |
+| `ThreadContext` | None: the request's future carries it, `current::scope(future)` carries it into a task on purpose |
+
+- Every function gives `None` outside a request and never panics. It is set for the requests of the pages, their
+  events by Ajax, without JavaScript and over the socket, the handlers of pushes, the resources and the error pages.
+- Why not thread locals: a request's future may move to another thread at each `.await`, so a thread local set when
+  the request starts is not the request's after the first one. Bails sets the request on the thread around each poll
+  of the request's future, and takes it away after, also when the poll panics.
+- A task the request spawns, with `tokio::spawn` or `spawn_blocking`, is not part of the request's future and does not
+  see it, so a task that outlives the request never reads it by mistake; `tokio::spawn(current::scope(future))`
+  carries it on purpose, and such a task reads what the request had when it ended.
+- It gives no writer: no session to change, no state, no pusher. Nor the URL, whose query holds the page's state token
+  and a link's key, nor the session's id, nor `Cookie`, `Authorization`, `Proxy-Authorization`, `Bails-Token` or
+  `Bails-State`, so a log of what it gives holds no credentials.
+- A session read through it holds the session while it lives, as a context's guard does: it fails while a guard of a
+  context lives, and cannot be kept across an `.await`.
+
 ## Forms, validators and feedback
 
 A Wicket form, its fields, a validator, and an Ajax button whose `onSubmit` and `onError` say what to re-render:
@@ -619,8 +672,8 @@ and says in which order the listeners hear and what they can do.
   `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
   its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's
   `AppBuilder::on_announce::<T>(…)`. A session's `onEvent` has no equivalent: the lifecycle hooks of sessions and
-  requests are [#181](https://github.com/reiern70/bails/issues/181), and finding the request and the session from
-  anywhere is [#187](https://github.com/reiern70/bails/issues/187).
+  requests are [#181](https://github.com/reiern70/bails/issues/181); code without a context reads the request and the
+  session with [`bails::current`](#the-current-request-requestcycleget-sessionget-and-applicationget).
 - The listeners hear in the same request, once the handler is done, before the state is kept; what they announce is
   heard after what the handler announced. Hidden and disabled components hear nothing, as they get no events, and an
   event takes at most 64 announcements, 8 deep, so listeners that announce one another in a loop fail it with an
@@ -1178,8 +1231,7 @@ says how Bails names them, and how inheritance maps to Rust.
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
-  the page's root and the application; lifecycle hooks are [#181](https://github.com/reiern70/bails/issues/181), and
-  the request and the session from anywhere [#187](https://github.com/reiern70/bails/issues/187).
+  the page's root and the application; lifecycle hooks are [#181](https://github.com/reiern70/bails/issues/181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
