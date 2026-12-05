@@ -322,6 +322,12 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
             form.submit(&mut page.state, cx);
         }
     }
+
+    fn refuse(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Form(form)) = self.0.form_part() {
+            form.refuse(&mut page.state, cx);
+        }
+    }
 }
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
