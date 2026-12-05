@@ -33,8 +33,9 @@ Dropped:
 ## Design
 
 - The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
-- Storing state is a trait, `StateStore`: in memory, or signed (and optionally encrypted) in the page itself, with
-  PostgreSQL and Redis to follow. Small state makes running several servers behind one load balancer easy.
+- Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, or in a SQL
+  database (SQLite, PostgreSQL, MySQL and MariaDB), with Redis to follow. Small state makes running several servers
+  behind one load balancer easy.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
   user chose, in a `SessionStore` of the same kinds: in memory, or sealed into a cookie. It gets a new id at login,
   and ends at logout or after its idle and absolute timeouts.
@@ -49,7 +50,9 @@ Dropped:
 - `bails`: components, pages, state, requests.
 - `bails-macros`: the compile-time template and lens macros.
 - `bails-axum`: the Axum adapter.
-- `bails-test`: the headless tester.
+- `bails-test`: the headless tester, and the test suite every state store passes.
+- `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
+  each.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node.
@@ -60,6 +63,14 @@ The minimum supported Rust version is 1.88 (edition 2024); CI builds on it.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+```
+
+The database store builds its drivers only with its features. CI tests it on SQLite; its tests on PostgreSQL, MySQL and
+MariaDB need Docker, and run only with the feature `containers`:
+
+```sh
+cargo test -p bails-sqlx --features sqlite,postgres,mysql
+cargo test -p bails-sqlx --features sqlite,containers --test containers
 ```
 
 The client needs Node 24:
@@ -77,7 +88,7 @@ npm run build   # after a change to its sources
 The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
 components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
-(in memory, or sealed into the page), the application as a `tower` service: pages mounted at URLs with typed parameters,
+(in memory, sealed into the page, or in a SQL database), the application as a `tower` service: pages mounted at URLs with typed parameters,
 events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
 and Ajax behaviors on any component (`.on("change", …)`), expired pages and error pages, which `bails-axum` mounts in an
 Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,

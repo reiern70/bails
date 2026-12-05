@@ -1,0 +1,36 @@
+[package]
+name = "bails-sqlx"
+description = "Keeps Bails' page states in a SQL database: SQLite, PostgreSQL or MySQL and MariaDB"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A feature per dialect; none by default, so an application builds only the driver it uses.
+sqlite = ["sqlx/sqlite"]
+postgres = ["sqlx/postgres"]
+mysql = ["sqlx/mysql"]
+# The tests against PostgreSQL, MySQL and MariaDB in Docker, through testcontainers: not run in CI.
+containers = ["postgres", "mysql", "dep:testcontainers-modules"]
+
+[dependencies]
+bails.workspace = true
+bytes.workspace = true
+sqlx.workspace = true
+testcontainers-modules = { workspace = true, optional = true, features = ["mariadb", "mysql", "postgres"] }
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+bails-test.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "containers"
+required-features = ["containers"]
+
+[lints]
+workspace = true

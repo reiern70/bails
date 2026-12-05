@@ -1,0 +1,658 @@
+//! Keeps Bails' page states in a SQL database (#15): SQLite, PostgreSQL, or MySQL and MariaDB, each behind a Cargo
+//! feature of its name (`sqlite`, `postgres`, `mysql`).
+//!
+//! [`DatabaseStore`] is one [`StateStore`] for all of them: the keys, the versions, the expiry and the limits are
+//! written once, on top of `sqlx`, and each database differs only in a small [`Dialect`]: the table, the upsert and
+//! the cleanup statement. Another database is a matter of writing its dialect.
+//!
+//! - With SQLite and a file, the store is embedded, as H2 is in the Java world: no server, and the states survive a
+//!   restart.
+//! - With PostgreSQL or MySQL it is shared: several servers behind one load balancer find the same states.
+//!
+//! ```
+//! # #[cfg(feature = "sqlite")]
+//! # async fn example() -> bails::Result<()> {
+//! use std::time::Duration;
+//!
+//! use bails::App;
+//! use bails_sqlx::SqliteStore;
+//! use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
+//!
+//! let options = SqliteConnectOptions::new().filename("states.db").create_if_missing(true);
+//! let pool = SqlitePool::connect_with(options).await.expect("the database opens");
+//! let store = SqliteStore::new(pool);
+//! store.create_table().await?;
+//! store.spawn_cleanup(Duration::from_secs(60));
+//!
+//! let app = App::builder().store(store).build();
+//! # let _ = app;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! The store uses the application's own connection pool ([`DatabaseStore::new`]), or opens one
+//! ([`DatabaseStore::connect`]). `sqlx` comes re-exported, so the pool is of the same version.
+//!
+//! # The table
+//!
+//! One table, `bails_state` unless the application names another ([`DatabaseStore::table`]): the session, the page
+//! instance and the version as its primary key, the state's bytes, and when it expires, in milliseconds since the Unix
+//! epoch, with an index on it. `saved_at`, in microseconds, orders the saves, for the limits. The application creates
+//! it with [`create_table`](DatabaseStore::create_table), or leaves it to its own migrations, with the statements
+//! [`create_table_statements`](DatabaseStore::create_table_statements) gives:
+//!
+//! On PostgreSQL:
+//!
+//! ```sql
+//! CREATE TABLE IF NOT EXISTS bails_state (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     version BIGINT NOT NULL, state BYTEA NOT NULL, expires_at BIGINT NOT NULL, saved_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, version));
+//! CREATE INDEX IF NOT EXISTS bails_state_expires_at ON bails_state (expires_at);
+//! ```
+//!
+//! On SQLite:
+//!
+//! ```sql
+//! CREATE TABLE IF NOT EXISTS bails_state (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     version BIGINT NOT NULL, state BLOB NOT NULL, expires_at BIGINT NOT NULL, saved_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, version));
+//! CREATE INDEX IF NOT EXISTS bails_state_expires_at ON bails_state (expires_at);
+//! ```
+//!
+//! On MySQL and MariaDB:
+//!
+//! ```sql
+//! CREATE TABLE IF NOT EXISTS bails_state (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
+//!     version BIGINT NOT NULL, state LONGBLOB NOT NULL, expires_at BIGINT NOT NULL, saved_at BIGINT NOT NULL,
+//!     PRIMARY KEY (session_id, instance, version), INDEX bails_state_expires_at (expires_at));
+//! ```
+//!
+//! # Limits and expiry
+//!
+//! Each save keeps the last versions of its page and the last pages of its session ([`DatabaseStoreLimits`]), by
+//! when they were saved: a reload or the back button reads a version without saving, so it does not keep the page
+//! longer, as it does in a [`MemoryStore`](bails::state::MemoryStore). Saves at once of the same session may exceed
+//! the limits for a moment; the next save trims them.
+//!
+//! A state past its time to live is not found, and stays in the table until the cleanup deletes it:
+//! [`clean_up`](DatabaseStore::clean_up) deletes the expired rows in batches, and
+//! [`spawn_cleanup`](DatabaseStore::spawn_cleanup) runs it every so often on Tokio. With several servers, only one
+//! cleans up at a time: it takes a lease, a row of the table of its own, for five minutes at most, and gives it back
+//! when it is done. The times are the servers' clocks, so they are kept in step, as with NTP.
+
+mod dialect;
+mod sql;
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::{BoxFuture, Error, ErrorKind};
+use bytes::Bytes;
+use sqlx::Pool;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+
+pub use dialect::Dialect;
+#[cfg(feature = "mysql")]
+pub use dialect::MySql;
+#[cfg(feature = "postgres")]
+pub use dialect::Postgres;
+#[cfg(feature = "sqlite")]
+pub use dialect::Sqlite;
+pub use sql::Sql;
+pub use sqlx;
+
+use dialect::COLUMNS;
+use sql::Value;
+// Only the tests in Docker use it, but a dev-dependency cannot be optional.
+#[cfg(feature = "containers")]
+use testcontainers_modules as _;
+
+/// The table's name, unless the application names another.
+pub const DEFAULT_TABLE: &str = "bails_state";
+
+/// A [`DatabaseStore`] on PostgreSQL.
+#[cfg(feature = "postgres")]
+pub type PostgresStore = DatabaseStore<Postgres>;
+
+/// A [`DatabaseStore`] on SQLite.
+#[cfg(feature = "sqlite")]
+pub type SqliteStore = DatabaseStore<Sqlite>;
+
+/// A [`DatabaseStore`] on MySQL or MariaDB.
+#[cfg(feature = "mysql")]
+pub type MySqlStore = DatabaseStore<MySql>;
+
+/// The session of the cleanup's lease, which no session id that Bails makes can be.
+const LEASE_SESSION: &str = "bails:cleanup";
+
+/// How long the cleanup's lease lasts at most, should its server stop before giving it back.
+const LEASE: Duration = Duration::from_secs(300);
+
+/// The longest session id the table holds.
+const SESSION_ID_LEN: usize = 64;
+
+/// How much a [`DatabaseStore`] keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DatabaseStoreLimits {
+    /// Page instances of one session; those saved longest ago go first.
+    pub pages_per_session: usize,
+    /// Versions of one page instance; those saved longest ago go first.
+    pub versions_per_page: usize,
+}
+
+impl Default for DatabaseStoreLimits {
+    /// 20 pages per session, 10 versions each, as a [`MemoryStore`](bails::state::MemoryStore) keeps.
+    fn default() -> Self {
+        Self {
+            pages_per_session: 20,
+            versions_per_page: 10,
+        }
+    }
+}
+
+/// Keeps the states in a table of a SQL database, through a `sqlx` pool; see [the crate](crate). Its tokens are
+/// `<instance>.<version>`, looked up within the session that asks.
+///
+/// It is cheap to clone: the clones share the pool.
+pub struct DatabaseStore<D: Dialect> {
+    pool: Pool<D::Database>,
+    table: Arc<str>,
+    statements: Arc<Statements>,
+    limits: DatabaseStoreLimits,
+    batch: u32,
+    clock: Arc<AtomicI64>,
+    dialect: PhantomData<fn() -> D>,
+}
+
+impl<D: Dialect> Clone for DatabaseStore<D> {
+    fn clone(&self) -> Self {
+        Self {
+            pool: self.pool.clone(),
+            table: self.table.clone(),
+            statements: self.statements.clone(),
+            limits: self.limits,
+            batch: self.batch,
+            clock: self.clock.clone(),
+            dialect: PhantomData,
+        }
+    }
+}
+
+impl<D: Dialect> fmt::Debug for DatabaseStore<D> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatabaseStore")
+            .field("database", &<D::Database as sqlx::Database>::NAME)
+            .field("table", &self.table)
+            .field("limits", &self.limits)
+            .field("batch", &self.batch)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: Dialect> DatabaseStore<D> {
+    /// A store on the application's pool, in the table `bails_state`, with the
+    /// [default limits](DatabaseStoreLimits::default).
+    pub fn new(pool: Pool<D::Database>) -> Self {
+        Self {
+            pool,
+            table: Arc::from(DEFAULT_TABLE),
+            statements: Arc::new(Statements::new::<D>(DEFAULT_TABLE)),
+            limits: DatabaseStoreLimits::default(),
+            batch: 1000,
+            clock: Arc::default(),
+            dialect: PhantomData,
+        }
+    }
+
+    /// A store on a pool of its own, opened with `sqlx`'s defaults for `url`, such as
+    /// `postgres://user:password@host/database`.
+    pub async fn connect(url: &str) -> bails::Result<Self> {
+        let pool = Pool::connect(url)
+            .await
+            .map_err(|error| Error::internal("the database store cannot connect to its database", error))?;
+        Ok(Self::new(pool))
+    }
+
+    /// Keeps the states in the table `name`.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is not letters, digits and underscores, starting with a letter or an underscore: it goes into the
+    /// statements as it is.
+    pub fn table(mut self, name: &str) -> Self {
+        let mut chars = name.chars();
+        let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+        assert!(
+            valid,
+            "a table's name is letters, digits and underscores, starting with a letter or an underscore: {name:?}"
+        );
+        self.table = Arc::from(name);
+        self.statements = Arc::new(Statements::new::<D>(name));
+        self
+    }
+
+    /// Keeps as much as `limits` says; each is at least 1.
+    pub fn limits(mut self, limits: DatabaseStoreLimits) -> Self {
+        self.limits = DatabaseStoreLimits {
+            pages_per_session: limits.pages_per_session.max(1),
+            versions_per_page: limits.versions_per_page.max(1),
+        };
+        self
+    }
+
+    /// The cleanup deletes at most `rows` rows per statement, at least 1; 1000 by default.
+    pub fn cleanup_batch(mut self, rows: u32) -> Self {
+        self.batch = rows.max(1);
+        self
+    }
+
+    /// The pool it uses.
+    pub fn pool(&self) -> &Pool<D::Database> {
+        &self.pool
+    }
+
+    /// The statements that create the table and its index, unless they are there, for the application's own
+    /// migrations; [`create_table`](Self::create_table) runs them.
+    pub fn create_table_statements(&self) -> &[String] {
+        &self.statements.create
+    }
+
+    /// Creates the table and its index, unless they are there.
+    pub async fn create_table(&self) -> bails::Result<()> {
+        for statement in &self.statements.create {
+            D::Database::execute(&self.pool, statement, Vec::new())
+                .await
+                .map_err(|error| Error::internal("the database store cannot create its table", error))?;
+        }
+        Ok(())
+    }
+
+    /// Deletes the expired states, in batches, unless another server is doing it: the number of rows deleted, or
+    /// `None` when another holds the lease.
+    pub async fn clean_up(&self) -> bails::Result<Option<u64>> {
+        let now = now_millis();
+        let until = now.saturating_add(millis(LEASE));
+        if !self.take_lease(now, until).await? {
+            return Ok(None);
+        }
+        let deleted = self.delete_expired(now).await;
+        // The lease goes back even when deleting failed, so the next round need not wait for it to end.
+        let released = D::Database::execute(
+            &self.pool,
+            &self.statements.release_lease,
+            vec![
+                Value::Int(now_millis()),
+                Value::Text(LEASE_SESSION.to_owned()),
+                Value::Int(until),
+            ],
+        )
+        .await;
+        let deleted = deleted?;
+        released.map_err(|error| Error::internal("the database store cannot give its cleanup lease back", error))?;
+        Ok(Some(deleted))
+    }
+
+    /// Runs [`clean_up`](Self::clean_up) now and then every `period`, on Tokio, until the task is aborted. A failure
+    /// is logged, and the next round tries again.
+    pub fn spawn_cleanup(&self, period: Duration) -> JoinHandle<()> {
+        let store = self.clone();
+        tokio::spawn(async move {
+            let mut rounds = tokio::time::interval(period);
+            rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            loop {
+                rounds.tick().await;
+                match store.clean_up().await {
+                    Ok(Some(deleted)) => {
+                        tracing::debug!(table = %store.table, deleted, "deleted the expired page states");
+                    }
+                    Ok(None) => {
+                        tracing::debug!(table = %store.table, "another server is deleting the expired page states");
+                    }
+                    Err(error) => {
+                        tracing::warn!(table = %store.table, %error, "cannot delete the expired page states");
+                    }
+                }
+            }
+        })
+    }
+
+    async fn take_lease(&self, now: i64, until: i64) -> bails::Result<bool> {
+        let failed = |error| Error::internal("the database store cannot take its cleanup lease", error);
+        let renewed = D::Database::execute(
+            &self.pool,
+            &self.statements.renew_lease,
+            vec![
+                Value::Int(until),
+                Value::Int(self.tick()),
+                Value::Text(LEASE_SESSION.to_owned()),
+                Value::Int(now),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+        if renewed > 0 {
+            return Ok(true);
+        }
+        let taken = D::Database::execute(
+            &self.pool,
+            &self.statements.take_lease,
+            vec![
+                Value::Text(LEASE_SESSION.to_owned()),
+                Value::Bytes(Vec::new()),
+                Value::Int(until),
+                Value::Int(self.tick()),
+            ],
+        )
+        .await;
+        match taken {
+            Ok(_) => Ok(true),
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Ok(false),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
+    async fn delete_expired(&self, now: i64) -> bails::Result<u64> {
+        let mut deleted = 0;
+        loop {
+            let batch = D::Database::execute(
+                &self.pool,
+                &self.statements.delete_expired,
+                vec![Value::Int(now), Value::Int(i64::from(self.batch))],
+            )
+            .await
+            .map_err(|error| Error::internal("the database store cannot delete the expired states", error))?;
+            deleted += batch;
+            if batch < u64::from(self.batch) {
+                return Ok(deleted);
+            }
+        }
+    }
+
+    /// A time for `saved_at`: microseconds since the Unix epoch, and always later than the last one this store gave,
+    /// so two saves never tie.
+    fn tick(&self) -> i64 {
+        let now = now_micros();
+        let mut last = self.clock.load(Ordering::Relaxed);
+        loop {
+            let next = now.max(last.saturating_add(1));
+            match self
+                .clock
+                .compare_exchange_weak(last, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return next,
+                Err(seen) => last = seen,
+            }
+        }
+    }
+
+    async fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> bails::Result<StateToken> {
+        let failed = |error| Error::internal("the database store cannot save a page state", error);
+        let session = key.session.as_str();
+        if session.len() > SESSION_ID_LEN {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("the database store keeps session ids of up to {SESSION_ID_LEN} characters"),
+            ));
+        }
+        let instance = instance(key.instance);
+        let expires = now_millis().saturating_add(millis(ttl));
+        D::Database::execute(
+            &self.pool,
+            &self.statements.upsert,
+            vec![
+                Value::Text(session.to_owned()),
+                Value::Int(instance),
+                Value::Int(i64::from(key.version)),
+                Value::Bytes(Vec::from(state)),
+                Value::Int(expires),
+                Value::Int(self.tick()),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+
+        // The session's rows, the latest saved first: what goes beyond the limits.
+        let saves = D::Database::fetch_pairs(
+            &self.pool,
+            &self.statements.saves,
+            vec![Value::Text(session.to_owned())],
+        )
+        .await
+        .map_err(failed)?;
+        let mut versions = saves
+            .iter()
+            .filter(|(page, _)| *page == instance)
+            .map(|(_, saved)| *saved);
+        if let Some(cut) = versions.nth(self.limits.versions_per_page) {
+            D::Database::execute(
+                &self.pool,
+                &self.statements.trim_versions,
+                vec![Value::Text(session.to_owned()), Value::Int(instance), Value::Int(cut)],
+            )
+            .await
+            .map_err(failed)?;
+        }
+        let mut pages = Vec::new();
+        for (page, _) in &saves {
+            if !pages.contains(page) {
+                pages.push(*page);
+            }
+        }
+        for page in pages.iter().skip(self.limits.pages_per_session) {
+            D::Database::execute(
+                &self.pool,
+                &self.statements.remove_page,
+                vec![Value::Text(session.to_owned()), Value::Int(*page)],
+            )
+            .await
+            .map_err(failed)?;
+        }
+        Ok(StateToken::new(format!("{}.{}", key.instance.0, key.version)))
+    }
+
+    async fn load_now(&self, session: &SessionId, token: &StateToken) -> bails::Result<Option<StoredState>> {
+        let Some((instance, version)) = parse(token) else {
+            return Ok(None);
+        };
+        let state = D::Database::fetch_bytes(
+            &self.pool,
+            &self.statements.load,
+            vec![
+                Value::Text(session.as_str().to_owned()),
+                Value::Int(self::instance(instance)),
+                Value::Int(i64::from(version)),
+                Value::Int(now_millis()),
+            ],
+        )
+        .await
+        .map_err(|error| Error::internal("the database store cannot load a page state", error))?;
+        Ok(state.map(|state| StoredState {
+            key: StateKey {
+                session: session.clone(),
+                instance,
+                version,
+            },
+            state: Bytes::from(state),
+        }))
+    }
+}
+
+impl<D: Dialect> StateStore for DatabaseStore<D> {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, bails::Result<StateToken>> {
+        Box::pin(self.save_now(key, state, ttl))
+    }
+
+    fn load<'a>(
+        &'a self,
+        session: &'a SessionId,
+        token: &'a StateToken,
+    ) -> BoxFuture<'a, bails::Result<Option<StoredState>>> {
+        Box::pin(self.load_now(session, token))
+    }
+
+    fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
+        Box::pin(async move {
+            D::Database::execute(
+                &self.pool,
+                &self.statements.remove_session,
+                vec![Value::Text(session.as_str().to_owned())],
+            )
+            .await
+            .map_err(|error| Error::internal("the database store cannot remove a session's states", error))?;
+            Ok(())
+        })
+    }
+}
+
+/// The statements of a store, for its table, with the parameters as its dialect writes them.
+#[derive(Debug)]
+struct Statements {
+    create: Vec<String>,
+    upsert: String,
+    load: String,
+    saves: String,
+    trim_versions: String,
+    remove_page: String,
+    remove_session: String,
+    renew_lease: String,
+    take_lease: String,
+    release_lease: String,
+    delete_expired: String,
+}
+
+impl Statements {
+    fn new<D: Dialect>(table: &str) -> Self {
+        let lease = "session_id = ? AND instance = 0 AND version = 0";
+        Self {
+            create: D::create_table(table),
+            upsert: numbered::<D>(&D::upsert(table)),
+            load: numbered::<D>(&format!(
+                "SELECT state FROM {table} WHERE session_id = ? AND instance = ? AND version = ? AND expires_at > ?"
+            )),
+            saves: numbered::<D>(&format!(
+                "SELECT instance, saved_at FROM {table} WHERE session_id = ? ORDER BY saved_at DESC"
+            )),
+            trim_versions: numbered::<D>(&format!(
+                "DELETE FROM {table} WHERE session_id = ? AND instance = ? AND saved_at <= ?"
+            )),
+            remove_page: numbered::<D>(&format!("DELETE FROM {table} WHERE session_id = ? AND instance = ?")),
+            remove_session: numbered::<D>(&format!("DELETE FROM {table} WHERE session_id = ?")),
+            renew_lease: numbered::<D>(&format!(
+                "UPDATE {table} SET expires_at = ?, saved_at = ? WHERE {lease} AND expires_at <= ?"
+            )),
+            take_lease: numbered::<D>(&format!("INSERT INTO {table} ({COLUMNS}) VALUES (?, 0, 0, ?, ?, ?)")),
+            release_lease: numbered::<D>(&format!(
+                "UPDATE {table} SET expires_at = ? WHERE {lease} AND expires_at = ?"
+            )),
+            delete_expired: numbered::<D>(&D::delete_expired(table)),
+        }
+    }
+}
+
+/// `sql` with each `?` written as the dialect writes its parameters.
+fn numbered<D: Dialect>(sql: &str) -> String {
+    let mut written = String::with_capacity(sql.len() + 8);
+    let mut n = 0;
+    for c in sql.chars() {
+        if c == '?' {
+            n += 1;
+            written.push_str(&D::parameter(n));
+        } else {
+            written.push(c);
+        }
+    }
+    written
+}
+
+/// The page instance and the version a token names: `<instance>.<version>`.
+fn parse(token: &StateToken) -> Option<(InstanceId, u32)> {
+    let (instance, version) = token.as_str().split_once('.')?;
+    Some((InstanceId(instance.parse().ok()?), version.parse().ok()?))
+}
+
+/// A page instance as a `BIGINT`: the same 64 bits, read as signed.
+fn instance(instance: InstanceId) -> i64 {
+    i64::from_ne_bytes(instance.0.to_ne_bytes())
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn now_millis() -> i64 {
+    millis(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default())
+}
+
+fn now_micros() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_micros()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_names_an_instance_and_a_version() {
+        assert_eq!(
+            parse(&StateToken::new("18446744073709551615.7")),
+            Some((InstanceId(u64::MAX), 7))
+        );
+        for token in ["", "1", "1.", ".1", "x.1", "1.x", "1.2.3", "-1.2", "1.4294967296"] {
+            assert_eq!(parse(&StateToken::new(token)), None, "{token}");
+        }
+    }
+
+    #[test]
+    fn a_page_instance_keeps_its_64_bits_in_a_bigint() {
+        assert_eq!(instance(InstanceId(u64::MAX)), -1);
+        assert_eq!(instance(InstanceId(1 << 63)), i64::MIN);
+        assert_eq!(instance(InstanceId(42)), 42);
+    }
+
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn postgres_numbers_its_parameters() {
+        assert_eq!(numbered::<Postgres>("a = ? AND b = ? OR c"), "a = $1 AND b = $2 OR c");
+        let statements = Statements::new::<Postgres>("states");
+        assert_eq!(
+            statements.load,
+            "SELECT state FROM states WHERE session_id = $1 AND instance = $2 AND version = $3 AND expires_at > $4"
+        );
+        assert!(
+            statements.upsert.contains("VALUES ($1, $2, $3, $4, $5, $6)"),
+            "{}",
+            statements.upsert
+        );
+    }
+
+    #[cfg(any(feature = "postgres", feature = "sqlite", feature = "mysql"))]
+    #[test]
+    fn the_crate_documents_each_dialects_table() {
+        fn words(text: &str) -> String {
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        }
+
+        let docs: Vec<&str> = include_str!("lib.rs")
+            .lines()
+            .filter_map(|line| line.strip_prefix("//!"))
+            .collect();
+        let docs = words(&docs.join(" "));
+        let mut tables: Vec<Vec<String>> = Vec::new();
+        #[cfg(feature = "postgres")]
+        tables.push(Postgres::create_table(DEFAULT_TABLE));
+        #[cfg(feature = "sqlite")]
+        tables.push(Sqlite::create_table(DEFAULT_TABLE));
+        #[cfg(feature = "mysql")]
+        tables.push(MySql::create_table(DEFAULT_TABLE));
+        for statement in tables.iter().flatten() {
+            assert!(docs.contains(&format!("{};", words(statement))), "{statement}");
+        }
+    }
+}

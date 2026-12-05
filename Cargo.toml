@@ -51,6 +51,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_urlencoded = "0.7"
 sha2 = "0.11"
+# The database store (#15): its drivers come with its features, one per dialect. 0.9 needs Rust 1.94.
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio"] }
+# PostgreSQL and MySQL for the database store's tests (#15), in Docker.
+testcontainers-modules = { version = "0.15", default-features = false }
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 tower = "0.5"
