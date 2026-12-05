@@ -4,3 +4,4 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 
 - `61-clipboard/`: the coupons example, the copy-to-clipboard button (#61), light and dark.
 - `62-table/`: the people example, the data table with rows as JSON (#62): paging, sorting, search, selection, a row action, dark.
+- `63-dialog/`: the contacts example, the dialog and the notifications (#63): a dialog open, a form error inside it, two stacked dialogs, a notification after saving, dark.
