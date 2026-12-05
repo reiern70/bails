@@ -7,5 +7,4 @@ not build; and `lens!`, which writes a lens into a page's state from a path the 
 
 Use them through `bails`, which re-exports both: `use bails::{lens, template};`.
 
-[The repository](https://github.com/reiern70/bails) · Licensed under either of Apache License, Version 2.0 or MIT
-license, at your option.
+[The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

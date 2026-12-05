@@ -21,7 +21,7 @@ export const MODULES = ['protocol', 'topics', 'morph', 'veil', 'push', 'download
 /** Where the built client goes. */
 export const OUTPUT = join(import.meta.dirname, '../../crates/bails/assets/client.js');
 
-const BANNER = "/* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */";
+const BANNER = "/* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. Apache-2.0. */";
 
 /**
  * @returns {Promise<string>} the built client

@@ -12,7 +12,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML
 templates checked at compile time, pages that keep a small state between requests without holding a socket, forms
 that convert and validate, Ajax that re-renders single components over plain HTTP, a headless tester, and no inline
-JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
+JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License, Version 2.0, as Advanced Widgets is (#248).
 
 ### Crates
 

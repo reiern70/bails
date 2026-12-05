@@ -61,5 +61,5 @@ fixture in Advanced Widgets; its Rust side here, whose `Widget::script` is the m
 
 The widgets' browser side, in `vendor/` and in `crates/antilia-widgets/assets/`, is part of
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets) and is licensed under the
-[Apache License, Version 2.0](../LICENSE-APACHE); every built script and style sheet says so in its first line. The
-scripts of this folder are Bails', under MIT or Apache-2.0.
+[Apache License, Version 2.0](../LICENSE); every built script and style sheet says so in its first line. The
+scripts of this folder are Bails', under the Apache License, Version 2.0, too.

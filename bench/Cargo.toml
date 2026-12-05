@@ -7,7 +7,7 @@ members = ["bails", "driver"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 publish = false
 
 # A release build, as Bails is deployed, with line tables kept for the flame graphs; they do not change the code.
