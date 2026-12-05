@@ -26,6 +26,17 @@ rest of the page stays as it is, without the veil that covers it while other cal
 </article>
 </div>
 <p class="said" role="status" bails:id="said">No seat reserved yet.</p>
+<form class="signup" bails:id="signup">
+<h2>Tell us about you</h2>
+<p>The form checks what you type as you go: a message shows once you stop typing, and goes once the field is right.</p>
+<ul class="feedback" bails:id="feedback"></ul>
+<label>Your name <input type="text" bails:id="name"></label>
+<fieldset><legend>Your Rust</legend><div class="choices" bails:id="level"></div></fieldset>
+<fieldset><legend>What you want to learn</legend><div class="choices" bails:id="topics"></div></fieldset>
+<label>A note for the teacher <textarea rows="3" bails:id="note"></textarea></label>
+<p class="left"><span bails:id="left">140 characters left</span></p>
+<button class="button" bails:id="send">Sign up</button>
+</form>
 </body>
 </bails:extend>
 </html>

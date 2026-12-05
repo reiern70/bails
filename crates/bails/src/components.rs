@@ -13,7 +13,7 @@ use std::future::ready;
 
 use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
-    TIMER_ATTRIBUTE, TIMER_EVENT, Timer,
+    TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
 };
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
@@ -566,6 +566,34 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update_error(handler)
     }
 
+    /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs, as
+    /// Wicket's `OnChangeAjaxBehavior` (#186): [`on_update`](Self::on_update) of the event `input`, which the browser
+    /// fires as the user types into a text field or a text area, picks an option, or checks a box or a radio button,
+    /// a group's too ([`RadioChoice`](crate::RadioChoice), [`CheckBoxMultipleChoice`](crate::CheckBoxMultipleChoice)).
+    ///
+    /// From a control one types into, an `<input>` that takes text or a `<textarea>`, the client sends the input once
+    /// the user stopped typing for [`TYPING_DEBOUNCE`], the newest in place of what
+    /// waits; from the others at once. [`ajax_attributes`](Self::ajax_attributes) for `input` replace that debounce. A
+    /// refused input runs [`on_update_error`](Self::on_update_error)'s handler, as `on_update`'s.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextArea, lens};
+    /// # struct Note { text: String }
+    /// // How many characters are left, as the user types.
+    /// let text = TextArea::new(lens!(Note => text)).on_change(|_: &mut Note, cx| cx.add("left"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn on_change<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_change(handler)
+    }
+
     /// Sets the attributes of the Ajax calls of `events` of the component's element (#186), as Wicket's
     /// `updateAjaxAttributes`: how the client sends them, with a [channel](crate::ajax::Channel), a
     /// [throttle](crate::ajax::Throttle), a timeout, a child selector. `events` names one event or several, separated
@@ -861,6 +889,8 @@ struct Handler<S> {
     events: Vec<Cow<'static, str>>,
     run: Box<HandlerFn<S>>,
     updates: bool,
+    /// Whether the client waits for the user to stop typing into the element before it sends its `input` (#186).
+    debounced: bool,
 }
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
@@ -976,6 +1006,20 @@ impl<S, C> Decorated<S, C> {
         self.handler(event.into(), Box::new(handler), true)
     }
 
+    /// Sends the field's input by Ajax each time the user changes it, which the field takes before `handler` runs: see
+    /// [`ComponentExt::on_change`].
+    pub fn on_change<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let mut decorated = self.handler(Cow::Borrowed("input"), Box::new(handler), true);
+        if let Some(handler) = decorated.handlers.last_mut() {
+            handler.debounced = true;
+        }
+        decorated
+    }
+
     /// Runs `handler` once the file of a download the component ordered came: see [`ComponentExt::on_downloaded`].
     pub fn on_downloaded<F>(self, handler: F) -> Self
     where
@@ -1013,7 +1057,12 @@ impl<S, C> Decorated<S, C> {
             handler.events.retain(|own| !events.contains(own));
         }
         self.handlers.retain(|handler| !handler.events.is_empty());
-        self.handlers.push(Handler { events, run, updates });
+        self.handlers.push(Handler {
+            events,
+            run,
+            updates,
+            debounced: false,
+        });
         self
     }
 
@@ -1190,6 +1239,22 @@ fn event_names(events: Cow<'static, str>) -> Vec<Cow<'static, str>> {
     unique
 }
 
+/// The types of `<input>` one does not type into, as the client's.
+const NOT_TYPED: [&str; 10] = [
+    "checkbox", "radio", "file", "hidden", "submit", "button", "reset", "image", "range", "color",
+];
+
+/// Whether `markup`'s element is a control one types into: a `<textarea>`, or an `<input>` that takes text.
+fn is_typed(markup: &Markup) -> bool {
+    markup.element().filter(|_| markup.has_tag()).is_some_and(|element| {
+        element.is("textarea")
+            || (element.is("input")
+                && !element
+                    .attribute("type")
+                    .is_some_and(|kind| NOT_TYPED.iter().any(|not| kind.eq_ignore_ascii_case(not))))
+    })
+}
+
 impl<S, C> Decorated<S, C> {
     /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
     /// asks for nothing. The page is kept either way.
@@ -1247,6 +1312,10 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
                 let interval = timer.interval().as_millis().to_string();
                 cx.change(Cow::Borrowed(TIMER_ATTRIBUTE), ChangeKind::Set(Some(interval)), true);
+            }
+            // A field one types into sends its changes once the user stopped typing (#186).
+            if self.handlers.iter().any(|handler| handler.debounced) && is_typed(markup) {
+                cx.default_ajax_attributes("input", AjaxAttributes::new().debounce(TYPING_DEBOUNCE));
             }
             for (event, attributes) in &self.ajax {
                 cx.set_ajax_attributes(event.clone(), attributes.clone());

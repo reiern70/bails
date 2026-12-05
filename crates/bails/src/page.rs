@@ -393,6 +393,16 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
     fn independent(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
     }
+
+    fn validates_as_typed(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.validates_as_typed())
+    }
+
+    fn validated(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
+        if let Some(FormPart::Form(form)) = self.0.form_part() {
+            form.validated(&mut page.state, cx);
+        }
+    }
 }
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.
@@ -407,6 +417,10 @@ impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
             Some(FormPart::Field(field)) => field.update(input, &mut page.state, cx),
             _ => Box::pin(ready(Ok(()))),
         }
+    }
+
+    fn takes_files(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.takes_files())
     }
 }
 

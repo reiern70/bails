@@ -225,6 +225,10 @@ impl<S, L> Field<S> for FileField<L>
 where
     L: Lens<S, Target = Option<UploadedFile>>,
 {
+    fn takes_files(&self) -> bool {
+        true
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -340,6 +344,10 @@ impl<S, L> Field<S> for FilesField<L>
 where
     L: Lens<S, Target = Vec<UploadedFile>>,
 {
+    fn takes_files(&self) -> bool {
+        true
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

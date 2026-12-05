@@ -32,6 +32,8 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `send(sink, Broadcast, payload)`, `onEvent(IEvent)` | `cx.announce(payload)`, `cx.announce_to(Reach, payload)`, `ComponentExt::on_announce` |
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
+| `OnChangeAjaxBehavior`, `AjaxFormValidatingBehavior` | `ComponentExt::on_change`, `Form::validating` |
+| `RadioChoice`, `CheckBoxMultipleChoice`, `AjaxFormChoiceComponentUpdatingBehavior` | `RadioChoice`, `CheckBoxMultipleChoice`, with `on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
@@ -496,6 +498,17 @@ a `DataPage`'s `Loaded`.
   ```
 
   From the documentation of `ComponentExt::on_update`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
+- `OnChangeAjaxBehavior` is `on_change`, `on_update` of `input`: on a control one types into it waits until the user
+  stopped typing for 300 ms, as Wicket's throttling does, and an `ajax_attributes("input", …)` of the field changes
+  that (#186).
+- `AjaxFormValidatingBehavior` is `Form::validating(handler)`: the form checks every field, and its validators, as the
+  user types, once they stopped for 300 ms, and writes nothing to the state, as Wicket's writes no model. Its handler
+  adds what shows the messages, the feedback panel and the fields; the fields keep what was typed, and a submit takes
+  it. A file field is checked by the submit alone (#186).
+- `RadioChoice` and `CheckBoxMultipleChoice` have their names, and a `ChoiceRenderer` as `DropDownChoice`'s; the second
+  takes any collection, a `Vec` or a `BTreeSet`. Each choice is an `<input>` with its `<label for>`, in a `<span
+  class="bails-choice">`, in the group's element, a `<div>`, a `<fieldset>` or a `<span>`. An `on_update` of the group
+  is `AjaxFormChoiceComponentUpdatingBehavior`: its event brings every box of the group that is checked (#211).
 
 The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
 `form.name.Required`, then `Required`. A form inside a form renders as a `<div>` in the outer `<form>`, as in Wicket,
@@ -1062,7 +1075,9 @@ From [`examples/guestbook/tests/guestbook.rs`](../examples/guestbook/tests/guest
 
 It sends an event only to a component the page shows and lets take it, as a user could. `tester.set_javascript(false)`
 drives the page as a browser without JavaScript does: it follows `href`s and posts forms with what they carry, so a
-test passes without JavaScript only when a real browser would. `tester.connect()` and `tester.receive()` test pushes.
+test passes without JavaScript only when a real browser would. A form's `select` and `select_many` check the boxes of
+a `RadioChoice` or a `CheckBoxMultipleChoice` too, and its `validate()` sends what was filled to a validating form's
+check, as typing does. `tester.connect()` and `tester.receive()` test pushes.
 The JavaScript client itself is tested in a real Chrome, against the examples (`bails-browser-tests`).
 
 ## Push and WebSockets

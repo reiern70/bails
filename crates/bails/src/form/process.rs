@@ -23,8 +23,22 @@ struct Part {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    Field,
-    Button { validates: bool },
+    /// A field, and whether it takes files, which only a submit sends (#186).
+    Field {
+        files: bool,
+    },
+    Button {
+        validates: bool,
+    },
+}
+
+/// Why the form reads its input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// A submit: the input is taken when it passes every check, and the handlers run.
+    Submit,
+    /// A check as the user types (#186): nothing is taken, and the form's handler of its checks runs.
+    Validate,
 }
 
 /// A form the submit processes: the one submitted, or one inside it that is not
@@ -117,6 +131,34 @@ pub(crate) async fn submit<S: Send + Sync>(
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
+    process(form, markup, handler, event, state, cx, Purpose::Submit).await
+}
+
+/// Processes `event`, the input of a field of a [validating](super::Form::validating) form (#186), for `form`, whose
+/// element is `markup` and whose handler is `handler`, as a submit, with the forms inside it, but without its files and
+/// taking nothing: the refused fields get their messages, every field keeps its input, `cx` is
+/// [rejected](EventContext::reject) so the caller puts the state back, the page is kept, and the form's
+/// [`validated`](FormHandler::validated) runs.
+pub(crate) async fn validate<S: Send + Sync>(
+    form: &dyn Component<S>,
+    markup: &Markup,
+    handler: &dyn FormHandler<S>,
+    event: &Event,
+    state: &mut S,
+    cx: &mut EventContext<'_>,
+) -> Result<()> {
+    process(form, markup, handler, event, state, cx, Purpose::Validate).await
+}
+
+async fn process<S: Send + Sync>(
+    form: &dyn Component<S>,
+    markup: &Markup,
+    handler: &dyn FormHandler<S>,
+    event: &Event,
+    state: &mut S,
+    cx: &mut EventContext<'_>,
+    purpose: Purpose,
+) -> Result<()> {
     let base = cx.path().clone();
     let form_scope = cx.scope().clone();
     // Its fields are named after their paths from it, or from the outermost form around it (#142); the buttons'
@@ -147,10 +189,14 @@ pub(crate) async fn submit<S: Send + Sync>(
         segments.drain(..prefix);
     }
     let sent = event.form();
-    // The button is the submitted form's own: a button of a form inside it submits that form.
-    let button = parts
-        .iter()
-        .find(|part| part.form == 0 && matches!(part.kind, Kind::Button { .. }) && sent.get(&part.name).is_some());
+    // The button is the submitted form's own: a button of a form inside it submits that form. A check as the user
+    // types has none.
+    let button = parts.iter().find(|part| {
+        purpose == Purpose::Submit
+            && part.form == 0
+            && matches!(part.kind, Kind::Button { .. })
+            && sent.get(&part.name).is_some()
+    });
 
     if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
         return press(form, markup, button, &base, state, cx);
@@ -162,7 +208,12 @@ pub(crate) async fn submit<S: Send + Sync>(
     let mut fields_refused = vec![false; forms.all.len()];
     let mut refused = vec![false; forms.all.len()];
     let page = cx.page_context();
-    for part in parts.iter().filter(|part| part.kind == Kind::Field) {
+    // A check as the user types leaves out the fields that take files, which only a submit sends.
+    let read = |part: &&Part| match part.kind {
+        Kind::Field { files } => !files || purpose == Purpose::Submit,
+        Kind::Button { .. } => false,
+    };
+    for part in parts.iter().filter(read) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
         let path = path_of(&base, &part.segments)?;
         let result = match event.refused_file(&part.name) {
@@ -227,6 +278,17 @@ pub(crate) async fn submit<S: Send + Sync>(
         }
     }
 
+    if purpose == Purpose::Validate {
+        for refusal in refusals {
+            let text = message(cx, &refusal)?;
+            cx.message_for(refusal.path, Level::Error, text);
+        }
+        // Nothing is taken: the state goes back, and the fields show what they were sent.
+        cx.reject(input);
+        cx.keep_page();
+        handler.validated(state, cx);
+        return Ok(());
+    }
     if !refusals.is_empty() {
         for refusal in refusals {
             let text = message(cx, &refusal)?;
@@ -309,7 +371,12 @@ fn collect<S>(
         let (kind, is_form) = match inner.form_part() {
             Some(FormPart::Form(handler)) if handler.independent() => return Ok(()),
             Some(FormPart::Form(_)) => (None, true),
-            Some(FormPart::Field(_)) => (Some(Kind::Field), false),
+            Some(FormPart::Field(field)) => (
+                Some(Kind::Field {
+                    files: field.takes_files(),
+                }),
+                false,
+            ),
             Some(FormPart::Button(button)) => (
                 Some(Kind::Button {
                     validates: button.validates(),

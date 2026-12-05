@@ -14,8 +14,8 @@ use serde::{Serialize, Serializer};
 
 /// The attributes of the Ajax calls of an element's event (#186): its [channel](Channel), its [throttle](Throttle),
 /// whether the client prevents the browser's default action, how far the event goes, the call's timeout, the children
-/// whose events it takes, the parameters it sends besides the event's own, and the element that shows it is on its
-/// way. Each is the client's default while it is not set, and an element whose calls have none set gets no
+/// whose events it takes, the parameters it sends besides the event's own, whether it sends the fields of its form, and
+/// the element that shows it is on its way. Each is the client's default while it is not set, and an element whose calls have none set gets no
 /// [`AJAX_ATTRIBUTE`](super::AJAX_ATTRIBUTE).
 ///
 /// ```
@@ -58,6 +58,9 @@ pub struct AjaxAttributes {
     /// The names of the functions of the page's script whose parameters the calls send, read when the call is queued.
     /// See [`dynamic_params`](Self::dynamic_params).
     pub dynamic_params: Vec<String>,
+    /// Whether the calls send the fields of the form the element is in, or is, as a submit would but without its files.
+    /// See [`form_fields`](Self::form_fields).
+    pub form_fields: bool,
     /// The id of the element that shows the calls wait or are on their way, in place of the page's veil. See
     /// [`indicator`](Self::indicator).
     pub indicator: Option<String>,
@@ -196,6 +199,15 @@ impl AjaxAttributes {
         self
     }
 
+    /// The calls send the fields of the form the element is in, or is, with the event's own, as a submit of the form
+    /// would but without its files, which a submit alone sends: as Wicket's form serialization. The handler reads them
+    /// from the event's form body ([`Event::form`](crate::Event::form)), under the fields' names. A
+    /// [validating](crate::Form::validating) form's calls send them so, to check every field as the user types.
+    pub fn form_fields(mut self) -> Self {
+        self.form_fields = true;
+        self
+    }
+
     /// The element of the id `id`, rendered with `hidden`, shows the calls wait or are on their way, in place of the
     /// page's veil: the client takes its `hidden` away from the moment a call is queued until it is done, and puts it
     /// back, and marks the call's element `aria-busy="true"` meanwhile. As a spinner next to a button that saves, while
@@ -241,6 +253,7 @@ impl AjaxAttributes {
                 self.dynamic_params.push(name.clone());
             }
         }
+        self.form_fields |= other.form_fields;
         if other.indicator.is_some() {
             self.indicator.clone_from(&other.indicator);
         }
@@ -249,7 +262,7 @@ impl AjaxAttributes {
 
 impl Serialize for AjaxAttributes {
     /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
-    /// pairs of a name and a value), `dep` and `i`; an attribute at the client's default is left out.
+    /// pairs of a name and a value), `dep`, `f` and `i`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -275,6 +288,9 @@ impl Serialize for AjaxAttributes {
         }
         if !self.dynamic_params.is_empty() {
             map.serialize_entry("dep", &self.dynamic_params)?;
+        }
+        if self.form_fields {
+            map.serialize_entry("f", &true)?;
         }
         if let Some(indicator) = &self.indicator {
             map.serialize_entry("i", indicator)?;
@@ -576,6 +592,14 @@ mod tests {
         assert_eq!(merged.params, [("a".into(), "1".into()), ("b".into(), "2".into())]);
         assert_eq!(merged.dynamic_params, ["f", "g"]);
         assert_eq!(merged.indicator.as_deref(), Some("one"));
+    }
+
+    #[test]
+    fn writes_that_the_calls_send_their_form() {
+        assert_eq!(json(&AjaxAttributes::new().form_fields()), r#"{"f":true}"#);
+        let mut merged = AjaxAttributes::new().form_fields();
+        merged.merge(&AjaxAttributes::new().timeout(Duration::from_secs(1)));
+        assert!(merged.form_fields, "a merge does not take it away");
     }
 
     #[test]

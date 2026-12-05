@@ -60,7 +60,9 @@ rest of the workspace's.
   the attributes of its calls (#186): while a reservation waits or is on its way, the link's own indicator shows in
   place of the veil over the page, and the call sends the visitor's time zone, which a function of the page's script
   gives and the handler reads typed, refusing one that is none. Its clock renders itself again every second, by a
-  timer. Without JavaScript the links reserve as links.
+  timer. Its sign-up form checks its input as the visitor types, once they stopped, without taking it, with a group
+  of radio buttons and one of check boxes, and counts down what the note has left. Without JavaScript the links
+  reserve as links, and the form checks its input when it is sent.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages

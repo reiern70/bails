@@ -60,6 +60,10 @@ the browser download without leaving the page (#179). The names are constants in
     of at most 4096 bytes, under a name not its own; it leaves out and logs any other, and those after the 32nd, and a
     function that is not registered, throws or returns no object, and the call goes on. The attribute names functions,
     never holds code: a strict Content Security Policy holds.
+  - `f` (boolean): `true` for calls that send the fields of the form the element is in, or is, as its submit would
+    but without its files and button, in place of the event's own fields (`AjaxAttributes::form_fields`): a
+    validating form's calls. The call's attributes its listeners get hold the form's id in its place, as a submit's
+    `f`.
   - `i` (string): the id of an element, rendered with `hidden`, that shows the call waits or is on its way, in place
     of the veil: the client takes away its `hidden` from the moment the call joins the queue until it is done, and puts
     it back once no call of it waits, and marks the call's element `aria-busy="true"` meanwhile. The call shows no
@@ -85,6 +89,21 @@ the browser download without leaving the page (#179). The names are constants in
   `timer` as often as any other event, so what limits an application's requests, as the examples' site's limit per
   address (#204), limits its ticks too. Each tick saves a version of the page's state, as every event does, within the
   store's limit of versions a page (#218).
+- A form that checks its input as the user types (#186, `Form::validating`) has `data-bails-on-input="<url>"`, the URL
+  of its event `validate`, and the attributes of a debounce of 300 ms and `f` for `input`, which its own attributes for
+  `input` replace. The `input` of each of its fields, which bubbles up to it, goes once the user stopped typing, with
+  every field of the form but the files. The form converts and checks them as a submit does, those of the forms inside
+  it and its own validators too, but takes nothing: the state stays as it was, each field it refuses gets its message
+  and every field keeps the input it was sent, as after a refused submit, and the form's handler adds the components
+  that show them; the page is kept, whatever it adds. A field with an `input` attribute of its own sends its own event
+  instead, as the closest element's call goes. A field's `on_change` is `on_update` of `input`, with a debounce of
+  300 ms on a control one types into, an `<input>` that takes text or a `<textarea>`, and none on the others, which
+  the browser fires `input` for once a choice changed.
+- A group of choices (#211, `RadioChoice`, `CheckBoxMultipleChoice`) is a `<div>`, a `<fieldset>` or a `<span>` with
+  `role="radiogroup"` or `role="group"`, unless it has a role of its own, that holds a `<span class="bails-choice">`
+  for each choice: its `<input type="radio">` or `<input type="checkbox">` of the id `<the element's id>.<n>`, under
+  the field's name, and its `<label for>`. A required group of radio buttons has `aria-required="true"`, and a refused
+  group `aria-invalid="true"` and the class `bails-invalid`.
 - A form inside another form is a `<div>` with `data-bails-on-submit` in the outer `<form>` (#142), as HTML has no form
   inside a form. A submit with one of its buttons goes to it, with the fields of the whole `<form>`, which are named
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
@@ -156,7 +175,11 @@ the browser download without leaving the page (#179). The names are constants in
     `<progress>` elements with the attribute `data-bails-upload-progress` (`UploadProgress`) while they go, filled to
     the bytes sent, then hides them again; the veil waits meanwhile, while the form has such an element, until the
     last byte went.
-  - `change` and `input` on a form control with a `name`: that control's name and value.
+  - `change` and `input` on a form control with a `name`: that control's name and value; for a check box or a radio
+    button, those of every enabled one of its name, in its form, that is checked, as a submit sends them, and nothing
+    when none is (#211), so the event of a group of check boxes brings the group's whole value.
+  - a call whose `f` is `true` (#186): the fields of the form its element is in, or is, as a submit sends them but
+    without its files and button, in place of those above.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
     the status of the download's answer, `0` for none, and `text`, the failure's text.
@@ -538,6 +561,11 @@ call whose element names a listener that no script registered logs it, and goes 
 | `AjaxSelfUpdatingTimerBehavior(duration)` | `ComponentExt::self_updating(Timer::every(duration))` |
 | the timer's `stop(target)` and `restart(target)`, `isStopped()` | `Timer::when(model)`: the element has the timer while it gives `true`, so a handler that changes the state and adds the component stops it, or starts it again; a tick that comes once it stopped runs no handler |
 | the timer while the page is hidden | it waits, and the tick it missed goes once the browser shows the page again |
+| `OnChangeAjaxBehavior`, its `onUpdate(target)` | `ComponentExt::on_change(handler)`: `on_update` of `input`, which the browser fires for every control once its value changed, with a debounce of 300 ms on a control one types into |
+| `AjaxFormValidatingBehavior(event)`, and `addToAllFormComponents(form, event)` | `Form::validating(handler)`: the form's element takes the `input` of all its fields, and sends every field (`f`) once the user stopped typing. The form checks them and takes nothing: no model is written, and the fields keep what was typed. The handler adds what shows the messages; Wicket adds every feedback panel of the page |
+| `setSerializeForm`, a call that sends its form; `attrs.f` | `AjaxAttributes::form_fields()`; `attrs.f`, the form's id for the listeners, as a submit's. The form's files stay out: a submit alone sends them |
+| `AjaxFormChoiceComponentUpdatingBehavior` | `on_update` or `on_change` on a `RadioChoice` or a `CheckBoxMultipleChoice`: the client sends every box of the group that is checked |
+| `RadioChoice`, `CheckBoxMultipleChoice` | the same names, with a `ChoiceRenderer`, as `DropDownChoice`; each box has its `<label for>` |
 | `AbortWithHttpErrorCodeException(400)` from a handler | `EventContext::fail(error)`: the answer is the error's, a `400` for one of kind `BadRequest`, as `param` gives for a parameter that is no `T` |
 | `AjaxEventBehavior("click keyup")` | `.on("click keyup", …)`, with `EventContext::event()`; the events the client hears are listed in [Markup](#markup) |
 | `setMethod(Method.GET)`; `attrs.m` | none: every event is a `POST`, whose body holds the request token, which never goes into a URL, where logs, the history and the `Referer` would keep it; an event changes the state, which a `GET` must not. A component's resource (#27) answers a `GET` for what only reads |
@@ -878,6 +906,8 @@ These send events only through the client, and do nothing without it:
   sends over the socket.
 - Calls (`calls`, `bails-calls`), focus and the veil.
 - Timers (#186): without the client no tick goes, and the page shows what it rendered until it is loaded again.
+- A validating form and `on_change` (#186): without the client nothing is checked or taken as the user types; the form
+  checks the input when it is submitted. A group of choices (#211) is sent with its form, as the browser sends it.
 - The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
   the browser's default actions are its own, an element's child selector takes nothing, no parameter of `ep` or `dep`
   goes, so `EventContext::param` gives `None` and a handler does without, and no indicator shows: the browser shows
