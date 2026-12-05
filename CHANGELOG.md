@@ -77,6 +77,11 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
   `AppBuilder::security_headers`, and the application's own header wins.
+- **Content Security Policy** (#183): a strict `Content-Security-Policy` on HTML answers by default, enforced in
+  development too, with a nonce of 128 bits per answer on the client, the head items and the plain `<script>` and
+  `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
+  with limits, and `frame-ancestors` from the framing, which can name the sites that may show the pages. The tester
+  fails on a page or an Ajax update the policy refuses, and the browser tests on any violation.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax

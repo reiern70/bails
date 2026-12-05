@@ -88,6 +88,12 @@ export interface Environment {
 	 * refused; without it, `window.open`.
 	 */
 	open?(url: string): Window | null;
+	/**
+	 * The nonce of the page's Content Security Policy (#183), which the client's own `<script>` carries. The client sets
+	 * it on the scripts and style sheets it adds for the head items of an Ajax answer, so they load as those the page
+	 * wrote; empty or missing on a page without one.
+	 */
+	nonce?: string;
 }
 
 /** Sends a request with files, telling `progress` how much of its body went (#177). */
@@ -108,6 +114,12 @@ export interface Api {
 	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
 	onMessage(listener: (message: unknown) => void): Unsubscribe;
 	configure(options: Partial<Options>): void;
+	/**
+	 * The nonce of the page's Content Security Policy (#183), empty without one: for a script that adds a `<script>` or
+	 * a `<style>` of its own, from a URL or code the application controls. Never for anything read from the page, the
+	 * user or the server's data: an element with the nonce runs whatever it holds.
+	 */
+	readonly nonce: string;
 	Event: EventApi;
 }
 
@@ -262,9 +274,12 @@ export class Client {
 	readonly #push: PushConnection | null;
 	/** Aborts the request that asks why the connection failed (#139). */
 	#probe: AbortController | null = null;
+	/** The nonce of the page's Content Security Policy (#183), or empty. */
+	readonly #nonce: string;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
+		this.#nonce = environment.nonce ?? '';
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 		const events = environment.events;
@@ -351,6 +366,7 @@ export class Client {
 			onMessage: (listener: (message: unknown) => void) =>
 				this.#alias([Topic.PUSH_MESSAGE, Topic.WEBSOCKET_MESSAGE], listener, 'the messages'),
 			configure: (options: Partial<Options>) => this.configure(options),
+			nonce: this.#nonce,
 			Event: Object.freeze({
 				Topic,
 				subscribe: (topic: string, subscriber: Subscriber) => topics.subscribe(topic, subscriber),
@@ -1130,7 +1146,7 @@ export class Client {
 			if (typeof url !== 'string' || url === '' || has.has(url)) {
 				continue;
 			}
-			const element = headElement(this.#document, item.kind, url);
+			const element = headElement(this.#document, item.kind, url, this.#nonce);
 			if (!element) {
 				continue;
 			}
@@ -1424,8 +1440,11 @@ function controlFields(control: Element): Array<[string, string]> {
 	return [[name, input.value]];
 }
 
-/** The head's element of a script or a style sheet, as the page writes it; `null` for a kind the client does not know. */
-function headElement(document: Document, kind: unknown, url: string): HTMLElement | null {
+/**
+ * The head's element of a script or a style sheet, as the page writes it, with the page's nonce (#183); `null` for a
+ * kind the client does not know.
+ */
+function headElement(document: Document, kind: unknown, url: string, nonce: string): HTMLElement | null {
 	let element: HTMLElement;
 	if (kind === 'script') {
 		const script = document.createElement('script');
@@ -1443,6 +1462,10 @@ function headElement(document: Document, kind: unknown, url: string): HTMLElemen
 		return null;
 	}
 	element.setAttribute(HEAD_ATTRIBUTE, url);
+	if (nonce !== '') {
+		// Set as the browser keeps it, not as an attribute, which a style sheet's selectors could read.
+		element.nonce = nonce;
+	}
 	return element;
 }
 

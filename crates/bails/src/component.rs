@@ -461,6 +461,8 @@ pub struct RenderContext<'r> {
     shown: Vec<(ComponentPath, Vec<String>)>,
     /// The request the page renders for; none outside an application.
     page: Option<PageContext<'r>>,
+    /// The nonce of the answer's Content-Security-Policy (#183), when a whole page renders under one.
+    nonce: Option<&'r str>,
 }
 
 /// A form being rendered (#124).
@@ -529,6 +531,7 @@ impl<'r> RenderContext<'r> {
             head: Head::new(),
             shown: Vec::new(),
             page: None,
+            nonce: None,
         }
     }
 
@@ -542,6 +545,53 @@ impl<'r> RenderContext<'r> {
     pub(crate) fn with_page(mut self, page: PageContext<'r>) -> Self {
         self.page = Some(page);
         self
+    }
+
+    /// Renders a whole page whose answer's Content-Security-Policy names `nonce` (#183).
+    pub(crate) fn with_nonce(mut self, nonce: Option<&'r str>) -> Self {
+        self.nonce = nonce;
+        self
+    }
+
+    /// The nonce of the answer's `Content-Security-Policy` (#183), for a component that writes a `<script>` or a
+    /// `<style>` of its own: `nonce="…"` lets it run under the policy, which refuses inline code without it.
+    ///
+    /// Only for code the component trusts, never for anything read from the request, the state or the database: the
+    /// nonce tells the browser that the application wrote the element. A `<script>` of a URL the application controls
+    /// is safer than inline code, and a [`Head`] item gets the nonce by itself.
+    ///
+    /// `None` when the page renders under no policy, in an Ajax update, whose scripts never run and whose page keeps
+    /// its own nonce, and outside an application, as in a test of a component alone.
+    ///
+    /// ```
+    /// use bails::{Component, Markup, RenderContext, Result};
+    ///
+    /// /// The page's theme, chosen before the page draws, so it never flashes.
+    /// struct Theme;
+    ///
+    /// impl<S> Component<S> for Theme {
+    ///     fn render(&self, _markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+    ///         let nonce = cx.nonce();
+    ///         let out = cx.out();
+    ///         out.markup("<script");
+    ///         if let Some(nonce) = nonce {
+    ///             out.attribute("nonce", nonce);
+    ///         }
+    ///         out.markup(">document.documentElement.dataset.theme = localStorage.theme ?? 'light';</script>");
+    ///         Ok(())
+    ///     }
+    /// }
+    /// ```
+    pub fn nonce(&self) -> Option<&'r str> {
+        self.nonce
+    }
+
+    /// Writes ` nonce="…"`, the answer's nonce, when the page renders under a policy (#183): in the start tag of a
+    /// template's plain `<script>` or `<style>`, where the template's `Node::Nonce` is.
+    fn write_nonce(out: &mut HtmlWriter, nonce: Option<&str>) {
+        if let Some(nonce) = nonce {
+            out.attribute("nonce", nonce);
+        }
     }
 
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
@@ -977,6 +1027,7 @@ impl<'r> RenderContext<'r> {
                     for node in *body {
                         match node {
                             Node::Text(text) => out.markup(text),
+                            Node::Nonce => Self::write_nonce(&mut out, self.nonce),
                             Node::Message(message) => {
                                 let text = self.text(message.key()).map_err(|error| {
                                     Error::new(error.kind(), format!("at {}: {}", message.location(), error.message()))
@@ -1006,6 +1057,7 @@ impl<'r> RenderContext<'r> {
         for node in markup.body() {
             match node {
                 Node::Text(text) => self.out.markup(text),
+                Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
                 Node::Child(child) => {
                     let component = children.get(child.id()).ok_or_else(|| {
                         Error::new(

@@ -82,6 +82,7 @@
 //! crates built on Bails add with [`AppBuilder::asset`], such as the scripts and style sheets of their components.
 
 pub(crate) mod client;
+mod csp_reports;
 mod downloads;
 mod errors;
 mod multipart;
@@ -118,7 +119,7 @@ use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, T
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets};
 use crate::form::{FileParts, TempStore};
-use crate::headers::SecurityHeaders;
+use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
@@ -128,6 +129,7 @@ use crate::{
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
     SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
 };
+use csp_reports::CspReports;
 use push::Hub;
 
 /// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
@@ -644,6 +646,7 @@ impl AppBuilder {
                 hears: self.hears,
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
+                csp_reports: CspReports::default(),
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -670,13 +673,20 @@ where
         Poll::Ready(Ok(()))
     }
 
-    fn call(&mut self, request: Request<B>) -> Self::Future {
+    fn call(&mut self, mut request: Request<B>) -> Self::Future {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             // Read before the request is answered: whether it came over HTTPS, for HSTS.
             let transport = inner.security_headers.transport(&request);
+            // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
+            let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
+            if let Some(nonce) = &nonce {
+                request.extensions_mut().insert(nonce.clone());
+            }
             let mut response = inner.respond(request).await;
-            inner.security_headers.apply(response.headers_mut(), transport);
+            inner
+                .security_headers
+                .apply(response.headers_mut(), transport, nonce.as_ref());
             Ok(response)
         })
     }
@@ -718,6 +728,8 @@ pub(crate) struct Inner {
     pub(crate) forward_panics: bool,
     /// The security headers of every answer (#188).
     security_headers: SecurityHeaders,
+    /// The reports of violations of the Content Security Policy taken, when the policy asks for them (#183).
+    csp_reports: CspReports,
 }
 
 /// A request being answered.
@@ -739,6 +751,12 @@ pub(crate) struct Exchange {
 }
 
 impl Exchange {
+    /// The nonce of the answer's Content-Security-Policy (#183), which the `<script>` and `<style>` elements of its HTML
+    /// carry; none when the application sends no policy.
+    pub(crate) fn nonce(&self) -> Option<&str> {
+        self.parts.extensions.get::<CspNonce>().map(CspNonce::value)
+    }
+
     /// The session's id now: a login or a logout gives it a new one.
     pub(crate) fn session_id(&self) -> SessionId {
         self.session.lock().id().clone()
@@ -858,17 +876,21 @@ impl<'a> Answering<'a> {
 
 /// What a request asks of its answer, read before it is answered, for the answer to a panic outside a page or a
 /// resource (#156).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Asks {
     ajax: bool,
     html: bool,
+    /// The answer's nonce, for the error page (#183).
+    nonce: Option<CspNonce>,
 }
 
 impl Asks {
-    fn of(headers: &http::HeaderMap) -> Self {
+    fn of<B>(request: &Request<B>) -> Self {
+        let headers = request.headers();
         Self {
             ajax: headers.get(AJAX_HEADER).is_some_and(|value| value == "1"),
             html: accepts_html(headers),
+            nonce: request.extensions().get::<CspNonce>().cloned(),
         }
     }
 }
@@ -886,7 +908,7 @@ impl Inner {
         if path != PUSH_PATH && path != SOCKET_PATH && path != COOKIE_PATH {
             return self.answer(request).await;
         }
-        let asks = Asks::of(request.headers());
+        let asks = Asks::of(&request);
         let (mut parts, body) = request.into_parts();
         for extend in &self.extensions {
             extend(&mut parts.extensions);
@@ -914,7 +936,7 @@ impl Inner {
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
-        let asks = Asks::of(request.headers());
+        let asks = Asks::of(&request);
         match panics::catch(self.answer_caught(request), self.forward_panics).await {
             Ok(response) => response,
             Err(panic) => self.panicked(asks, &panic),
@@ -933,6 +955,9 @@ impl Inner {
         parts.extensions.insert(self.pusher.clone());
         if parts.uri.path() == DOWNLOAD_PATH {
             return self.download(parts, body).await;
+        }
+        if parts.uri.path() == REPORT_PATH && self.security_headers.policy().is_some_and(Csp::logs_reports) {
+            return self.csp_reports.answer(&parts, body).await;
         }
         if routes::is_bails_path(parts.uri.path()) {
             return self.assets.answer(&parts);
@@ -1288,6 +1313,7 @@ impl Inner {
                 kind: error.kind(),
                 details: (self.mode == Mode::Development).then_some(details.as_str()),
                 restart: (error.kind() == ErrorKind::Expired && !exchange.resource).then_some(exchange.base.as_str()),
+                nonce: exchange.nonce(),
             };
             html_response(status, self.error_page(&page))
         };
@@ -1347,6 +1373,7 @@ impl Inner {
             kind: ErrorKind::Internal,
             details: development.then_some(details.as_str()),
             restart: None,
+            nonce: asks.nonce.as_ref().map(CspNonce::value),
         };
         html_response(status, self.error_page(&page))
     }

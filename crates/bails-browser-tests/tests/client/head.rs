@@ -2,12 +2,14 @@
 //! Ajax answer that shows a component brings its own, which the client loads before it applies the update and the
 //! calls. The map's module registers the very function the answer calls, so the call works only if the module ran
 //! first; its files are served late, so the client has to wait for them.
+//!
+//! They run under Bails' strict Content Security Policy (#183), and under one that lets only what carries the page's
+//! nonce run, which the client then gives the scripts and style sheets it adds.
 
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::header::CONTENT_SECURITY_POLICY;
-use axum::http::{HeaderName, HeaderValue};
+use bails::headers::{Csp, Directive, SecurityHeaders};
 use bails::{
     Answer, App, Children, Component, ComponentExt, Head, Link, Markup, Mode, Page, PageContext, RenderContext,
     Resource, ResourceContext, Result, template,
@@ -103,31 +105,23 @@ impl Page for BoardPage {
     }
 }
 
+/// The board under Bails' strict policy; a policy it breaks fails the test when the browser closes.
 async fn open() -> (Server, Browser, Tab) {
+    open_under(Csp::strict()).await
+}
+
+async fn open_under(policy: Csp) -> (Server, Browser, Tab) {
     let app = App::builder()
         .mount::<BoardPage>("/board")
         .mount_resource::<Asset>("/assets/{file}")
         .mode(Mode::Production)
+        .security_headers(SecurityHeaders::default().csp(policy))
         .build();
-    let policy = axum::middleware::map_response(|mut response: axum::response::Response| async move {
-        let header: HeaderName = CONTENT_SECURITY_POLICY;
-        response
-            .headers_mut()
-            .insert(header, HeaderValue::from_static("default-src 'self'"));
-        response
-    });
-    let server = Server::start(Router::new().bails(app).layer(policy)).await;
+    let server = Server::start(Router::new().bails(app)).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/board")).await;
     tab.wait_for("window.Bails !== undefined && window.charts !== undefined")
         .await;
-    tab.run(
-        "window.violations = [];
-         document.addEventListener('securitypolicyviolation', (event) => {
-             window.violations.push(event.violatedDirective);
-         });",
-    )
-    .await;
     (server, browser, tab)
 }
 
@@ -173,6 +167,49 @@ async fn a_component_shown_by_ajax_gets_its_files_loaded_before_the_calls_run() 
             "/assets/map.js"
         ]
     );
-    assert_eq!(tab.eval::<Vec<String>>("window.violations").await, Vec::<String>::new());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn under_a_policy_of_nonces_alone_the_files_an_answer_brings_get_the_page_s_nonce() {
+    const NONCE_ALONE: [&str; 0] = [];
+    let policy = Csp::strict()
+        .set(Directive::ScriptSrc, NONCE_ALONE)
+        .set(Directive::StyleSrc, NONCE_ALONE);
+    let (_server, browser, tab) = open_under(policy).await;
+    assert_eq!(
+        tab.eval::<String>("getComputedStyle(document.querySelector('.chart')).width")
+            .await,
+        "123px"
+    );
+
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for("window.drawn !== undefined").await;
+    assert_eq!(
+        tab.eval::<serde_json::Value>("window.drawn").await,
+        json!({ "id": "bails-map", "width": "321px", "charts": 1 })
+    );
+    let nonces: Vec<String> = tab
+        .eval(
+            "Array.from(document.querySelectorAll('script[src], link[rel=stylesheet], [data-bails-head]'), \
+             (element) => element.nonce)",
+        )
+        .await;
+    assert_eq!(nonces.len(), 5, "the client and the four files: {nonces:?}");
+    assert!(!nonces[0].is_empty());
+    assert!(nonces.iter().all(|nonce| *nonce == nonces[0]), "{nonces:?}");
+    assert_eq!(
+        tab.eval::<Vec<String>>(
+            "Array.from(document.querySelectorAll('[nonce]'), (element) => element.getAttribute('nonce'))"
+        )
+        .await
+        .into_iter()
+        .filter(|nonce| !nonce.is_empty())
+        .count(),
+        0,
+        "the page shows no nonce to its own scripts"
+    );
     browser.close().await;
 }

@@ -578,7 +578,8 @@ fn render<P: DataPage>(
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
         .with_feedback(feedback)
-        .with_page(PageContext::new(exchange));
+        .with_page(PageContext::new(exchange))
+        .with_nonce(exchange.nonce());
     cx.render_root(root.as_ref(), page)?;
     let head = cx.take_head();
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
@@ -593,6 +594,7 @@ fn render<P: DataPage>(
         mark.as_deref(),
         &calls,
         &head,
+        exchange.nonce(),
     );
     route.rendered(html.len());
     Ok(html_response(StatusCode::OK, html))
@@ -612,7 +614,9 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
 /// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
 /// `<bails:head>`s (#36) into the page's `<head>`: before `</head>`; without one, after the doctype, where the browser
 /// puts them into the head it makes. The client's script is not deferred, so the page's scripts after it find
-/// `window.Bails`.
+/// `window.Bails`. The client's script and the head items carry `nonce`, the answer's, under a Content Security
+/// Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
+#[allow(clippy::too_many_arguments)]
 fn with_meta(
     mut html: String,
     state: &str,
@@ -621,6 +625,7 @@ fn with_meta(
     mark: Option<&str>,
     calls: &[Call],
     head: &Head<'_>,
+    nonce: Option<&str>,
 ) -> String {
     let mut meta = HtmlWriter::new();
     let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
@@ -642,8 +647,11 @@ fn with_meta(
     }
     meta.markup("<script");
     meta.attribute("src", client_url());
+    if let Some(nonce) = nonce {
+        meta.attribute("nonce", nonce);
+    }
     meta.markup("></script>");
-    head.write(&mut meta);
+    head.write(&mut meta, nonce);
     let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -741,7 +749,7 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", None, None, &[], &Head::new());
+        let html = with_meta(page.to_owned(), "1.2", "t&k", None, None, &[], &Head::new(), None);
 
         assert_eq!(
             html,
@@ -763,6 +771,7 @@ mod tests {
             Some("1f.2a.~mac"),
             &[],
             &Head::new(),
+            None,
         );
 
         assert_eq!(
@@ -797,6 +806,7 @@ mod tests {
             None,
             &calls,
             &Head::new(),
+            None,
         );
 
         assert_eq!(
@@ -824,6 +834,7 @@ mod tests {
             None,
             &[],
             &head,
+            None,
         );
 
         assert_eq!(
@@ -868,11 +879,11 @@ mod tests {
         for page in pages {
             let mut head = Head::new();
             head.style("/a.css");
-            let meta = with_meta(String::new(), "1", "t", None, None, &[], &head);
+            let meta = with_meta(String::new(), "1", "t", None, None, &[], &head, None);
             let at = lowercased(page);
 
             assert_eq!(
-                with_meta(page.to_owned(), "1", "t", None, None, &[], &head),
+                with_meta(page.to_owned(), "1", "t", None, None, &[], &head, None),
                 format!("{}{meta}{}", &page[..at], &page[at..]),
                 "{page:?}"
             );
@@ -889,7 +900,8 @@ mod tests {
                 None,
                 None,
                 &[],
-                &Head::new()
+                &Head::new(),
+                None
             ),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
@@ -897,7 +909,7 @@ mod tests {
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &Head::new()),
+            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &Head::new(), None),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

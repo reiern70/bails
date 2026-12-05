@@ -66,12 +66,14 @@ describe('the built client', () => {
 			'ajaxCallListener',
 			'configure',
 			'fire',
+			'nonce',
 			'onMessage',
 			'onNodeAdded',
 			'onNodeRemoving',
 			'register'
 		]);
 		expect(Object.keys(bails.Event).sort()).toEqual(['Topic', 'publish', 'subscribe', 'unsubscribe']);
+		expect(bails.nonce, 'a page without a policy, whose script carries no nonce').toBe('');
 		bails.register('done', done);
 		run(readFileSync(OUTPUT, 'utf8'));
 		expect(window.Bails).toBe(bails);

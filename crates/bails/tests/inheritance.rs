@@ -159,16 +159,16 @@ async fn the_heads_of_the_layouts_the_page_and_its_panels_go_into_the_page_s_hea
     let tester = orders(Mode::Production).await;
 
     let html = tester.html();
-    let client = format!("<script src=\"{}\"></script>", bails::ajax::client_url());
+    let client = format!("<script src=\"{}\" nonce=\"\"></script>", bails::ajax::client_url());
     let head = &html[html.find(&client).unwrap() + client.len()..html.find("</head>").unwrap()];
     assert_eq!(
         head,
         "<title>Orders</title>\
-         <link rel=\"stylesheet\" href=\"/base.css\" data-bails-head=\"/base.css\">\
-         <link rel=\"stylesheet\" href=\"/admin.css\" data-bails-head=\"/admin.css\">\
+         <link rel=\"stylesheet\" href=\"/base.css\" data-bails-head=\"/base.css\" nonce=\"\">\
+         <link rel=\"stylesheet\" href=\"/admin.css\" data-bails-head=\"/admin.css\" nonce=\"\">\
          <meta name=\"robots\" content=\"noindex\">\
-         <script type=\"module\" src=\"/orders.js\" data-bails-head=\"/orders.js\"></script>\
-         <link rel=\"stylesheet\" href=\"/badge.css\" data-bails-head=\"/badge.css\">\
+         <script type=\"module\" src=\"/orders.js\" data-bails-head=\"/orders.js\" nonce=\"\"></script>\
+         <link rel=\"stylesheet\" href=\"/badge.css\" data-bails-head=\"/badge.css\" nonce=\"\">\
          <meta name=\"badges\" content=\"yes\">",
         "from the outermost layout in, then the panels, the badge's once for two badges; the title is the page's text"
     );

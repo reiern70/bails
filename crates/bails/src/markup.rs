@@ -77,6 +77,9 @@ pub enum Node {
     Child(&'static Markup),
     /// A `<bails:message key="…">`: a text of the component whose markup holds it, in the page's language (#11).
     Message(Message),
+    /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
+    /// the page renders under a Content Security Policy (#183); nothing otherwise.
+    Nonce,
 }
 
 /// A `<bails:message key="…">` of a template: written as the text `key` of the component whose markup holds it, in the
@@ -207,7 +210,7 @@ impl Markup {
     pub fn children(&self) -> impl Iterator<Item = &'static Markup> + use<> {
         self.body.iter().filter_map(|node| match node {
             Node::Child(child) => Some(*child),
-            Node::Text(_) | Node::Message(_) => None,
+            Node::Text(_) | Node::Message(_) | Node::Nonce => None,
         })
     }
 

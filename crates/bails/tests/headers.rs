@@ -18,8 +18,9 @@ use bails::{
 };
 use bytes::Bytes;
 use http::header::{
-    ACCEPT, CONNECTION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, REFERRER_POLICY, SEC_WEBSOCKET_KEY,
-    SEC_WEBSOCKET_VERSION, SET_COOKIE, STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    ACCEPT, CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, REFERRER_POLICY,
+    SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, SET_COOKIE, STRICT_TRANSPORT_SECURITY, UPGRADE, X_CONTENT_TYPE_OPTIONS,
+    X_FRAME_OPTIONS,
 };
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -181,6 +182,14 @@ impl Answered {
             self.headers
         );
         assert_eq!(self.header(OPENER_POLICY), Some("same-origin"), "{:?}", self.headers);
+        // The strict Content Security Policy, with the answer's nonce and the framing's frame-ancestors (#183).
+        let policy = self.header(CONTENT_SECURITY_POLICY.as_str()).unwrap_or_default();
+        assert!(
+            policy.starts_with("default-src 'self'; script-src 'self' 'nonce-")
+                && policy.ends_with("; frame-ancestors 'self'"),
+            "{:?}",
+            self.headers
+        );
         self
     }
 
@@ -189,6 +198,12 @@ impl Answered {
     fn assert_not_html_s(&self) -> &Self {
         assert_eq!(self.header(X_FRAME_OPTIONS.as_str()), None, "{:?}", self.headers);
         assert_eq!(self.header(OPENER_POLICY), None, "{:?}", self.headers);
+        assert_eq!(
+            self.header(CONTENT_SECURITY_POLICY.as_str()),
+            None,
+            "{:?}",
+            self.headers
+        );
         self
     }
 

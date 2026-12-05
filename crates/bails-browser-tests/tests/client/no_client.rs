@@ -48,6 +48,19 @@ pub(crate) async fn open(server: &Server, path: &str) -> (Browser, Tab) {
     (browser, tab)
 }
 
+/// Takes the violations of a policy that lets no script run, `script-src 'none'`: the scripts it refused to load, as
+/// it was meant to, and nothing else.
+pub(crate) fn take_refused_scripts(browser: &Browser) {
+    let violations = browser.take_violations();
+    assert!(
+        violations.iter().any(|violation| violation.contains("/_bails/client-")),
+        "the client was refused: {violations:?}"
+    );
+    for violation in violations {
+        assert!(violation.starts_with("enforce script-src-elem: "), "{violation}");
+    }
+}
+
 /// The requests that sent events, in order: a link's `GET` or a form's `POST`, with `e` in the query.
 pub(crate) fn events(server: &Server) -> Vec<Exchange> {
     server
@@ -138,6 +151,7 @@ async fn with_every_script_blocked_a_link_sends_its_click() {
     tab.wait_for(&format!("{} === '1'", text_of("bails-plain:count"))).await;
     assert!(server.ajax().is_empty());
     assert_eq!(events(&server).len(), 1);
+    take_refused_scripts(&browser);
     browser.close().await;
 }
 

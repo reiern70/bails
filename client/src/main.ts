@@ -12,8 +12,13 @@ declare global {
 	}
 }
 
+// The nonce of the page's Content Security Policy (#183), read from the client's own <script> while it runs: once the
+// page has loaded, the browser hides it from the markup.
+const nonce = (document.currentScript as HTMLScriptElement | null)?.nonce ?? '';
+
 if (!window.Bails) {
 	const client = new Client({
+		nonce,
 		window,
 		fetch: (url, init) => window.fetch(url, init),
 		upload: xhrUpload(window),
