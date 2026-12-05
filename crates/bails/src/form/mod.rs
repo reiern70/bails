@@ -83,6 +83,15 @@
 //! too, unless the form's [`on_error`](Form::on_error) handler adds the components that show it, such as the form and
 //! its feedback panel (#63).
 //!
+//! # A field's change
+//!
+//! A field can take its input on its own, before the form is submitted, when the page shows its value elsewhere at
+//! once: [`ComponentExt::on_update`](crate::ComponentExt::on_update) sends an event of the field, such as `change`, by
+//! Ajax with its input, which the field converts, checks and writes into the state as on a submit, before the
+//! behavior's handler runs, as Wicket's `AjaxFormComponentUpdatingBehavior` (#64). When the field refuses it, the
+//! field gets its error message and keeps the input, and the handler of
+//! [`on_update_error`](crate::ComponentExt::on_update_error) runs instead.
+//!
 //! # Names
 //!
 //! A field's form control, and a button, get the name of their path from the form: `name` for `form:name`,
@@ -134,7 +143,7 @@ pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextA
 pub use validate::Pattern;
 pub use validate::{Length, Range, ValidationError, Validator};
 
-pub(crate) use process::submit;
+pub(crate) use process::{submit, update_field};
 use validate::default_message;
 
 /// The class a field with an error message gets, besides `aria-invalid="true"`.

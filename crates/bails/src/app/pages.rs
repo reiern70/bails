@@ -323,6 +323,10 @@ fn dispatch<'a, S: Send + Sync>(
         },
         Some((id, rest)) => match component.child(markup, state, id) {
             Some(child) => {
+                if let Some(FormPart::Form(_)) = component.form_part() {
+                    // The fields in the form are named after their paths from it.
+                    cx.in_form(path.depth() - rest.len() - 1);
+                }
                 cx.scope_mut().down(markup, child.markup());
                 Box::pin(async move { dispatch(child.component(), child.markup(), path, rest, event, state, cx).await })
             }
