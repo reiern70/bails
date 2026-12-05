@@ -1,5 +1,5 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC13.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC14.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
@@ -25,6 +25,8 @@ assets! {
     script DIALOG_JS "dialog.js";
     style DROPDOWN_CSS "dropdown.css";
     script DROPDOWN_JS "dropdown.js";
+    style LOOK_BOOTSTRAP_CSS "look-bootstrap.css";
+    style LOOK_DAISYUI_CSS "look-daisyui.css";
     style LOOK_CSS "look.css";
     style MENU_CSS "menu.css";
     script MENU_JS "menu.js";
@@ -32,6 +34,7 @@ assets! {
     script NOTIFICATIONS_JS "notifications.js";
     style TABS_CSS "tabs.css";
     script TABS_JS "tabs.js";
+    style THEMES_CSS "themes.css";
     style UPLOADER_CSS "uploader.css";
     script UPLOADER_JS "uploader.js";
     style WIZARD_CSS "wizard.css";

@@ -11,21 +11,22 @@
 //! - the wishes, chips typed in or chosen among those suggested.
 //!
 //! Each converts and checks what it is sent, and shows its error on its control; the form posts with or without the
-//! client. The page's look, light, dark or the browser's, is kept in its state and written on its `<body>`, which an
-//! Ajax answer updates whole when the look changes: the inputs go on in the new look (#104).
+//! client. The page's theme, one of those of Advanced Widgets or the browser's, is chosen in a `ThemeChoice`
+//! (#223), kept in the page's state and written on its `<body>`, which an Ajax answer updates whole when the theme
+//! changes: the inputs go on in the new theme (#104).
 //!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, Look, MultiAutocomplete, MultiDropdown, WidgetTextsExt,
-    WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, MultiAutocomplete, MultiDropdown, Theme, ThemeChoice,
+    ThemeExt, WidgetTextsExt, WidgetsExt,
 };
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{Range, ValidationError};
 use bails::{
     App, AppBuilder, BoxFuture, Button, Child, Children, Component, ComponentExt, FeedbackPanel, Form, Head, Label,
-    Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use chrono::{NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
@@ -220,8 +221,8 @@ pub const WISHES: [&str; 6] = [
 /// What the page keeps between requests.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Booking {
-    /// The page's look.
-    pub look: Look,
+    /// The page's theme.
+    pub theme: Theme,
     /// The rooms free, of which the drop-down offers one.
     pub rooms: Vec<String>,
     /// The guest who books.
@@ -289,7 +290,7 @@ impl Page for BookingPage {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Booking> {
         Ok(Booking {
-            look: Look::Browser,
+            theme: Theme::BROWSER,
             rooms: vec!["Garden room".into(), "Sea suite".into(), "Attic".into()],
             extras: vec!["Breakfast".into()],
             ..Booking::default()
@@ -299,9 +300,7 @@ impl Page for BookingPage {
     fn build(_booking: &Booking) -> Box<dyn Component<Booking>> {
         Box::new(PageView {
             page: Body(page_view::Page {
-                light: look(Look::Light),
-                dark: look(Look::Dark),
-                browser: look(Look::Browser),
+                theme: ThemeChoice::of(lens!(Booking => theme), themes(), "page"),
                 messages: FeedbackPanel::new(),
                 form: Form::new(page_view::page::Form {
                     guest: Autocomplete::new(lens!(Booking => guest), Guests)
@@ -362,22 +361,24 @@ impl Page for BookingPage {
                     }),
                 }),
                 summary: Label::new(Booking::summary),
-            }),
+            })
+            .theme(|booking: &Booking| booking.theme.clone()),
         })
     }
 }
 
-/// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
-/// client morphs it, and leaves the inputs alone, since their versions stay the same; they go on in the new look.
-fn look(chosen: Look) -> impl Component<Booking> {
-    Link::new(move |booking: &mut Booking, cx| {
-        booking.look = chosen;
-        cx.add("page");
-    })
-    .enabled_when(move |booking: &Booking| booking.look != chosen)
+/// The themes the page offers: every theme but the two of Bootstrap, which take their colors from Bootstrap's style
+/// sheet, which the page does not load.
+fn themes() -> Vec<Theme> {
+    Theme::all()
+        .into_iter()
+        .filter(|theme| theme.bootstrap_mode().is_none())
+        .collect()
 }
 
-/// The page's `<body>`, in the page's look, which asks for the page's style sheet.
+/// The page's `<body>`, which asks for the page's style sheet; [`ThemeExt::theme`] puts it under the page's theme. The
+/// answer to a theme chosen updates it whole: the client morphs it, and leaves the inputs alone, since their versions
+/// stay the same; they go on in the new theme.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -386,7 +387,6 @@ impl<C> WithChildren for Body<C> {
 
 impl<C: Children<Booking>> Component<Booking> for Body<C> {
     fn render(&self, markup: &Markup, booking: &Booking, cx: &mut RenderContext<'_>) -> Result<()> {
-        cx.append_attribute("class", booking.look.classes(), " ");
         cx.render_element(markup, &self.0, booking)
     }
 

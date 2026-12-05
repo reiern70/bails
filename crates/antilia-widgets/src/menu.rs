@@ -458,7 +458,7 @@ impl Widget for MenuWidget {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::MENU_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::MENU_CSS]
     }
 }
 

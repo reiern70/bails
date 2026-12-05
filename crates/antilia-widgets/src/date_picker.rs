@@ -36,7 +36,7 @@ impl Widget for DatePickerWidget {
     }
 
     fn styles() -> Vec<&'static bails::asset::Asset> {
-        vec![&assets::LOOK_CSS, &assets::DATE_PICKER_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DATE_PICKER_CSS]
     }
 }
 

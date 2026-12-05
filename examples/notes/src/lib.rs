@@ -3,14 +3,14 @@
 //!
 //! The items are links to pages, or events whose handlers change the page's state and update what they changed by Ajax,
 //! the menu too when its items change: «Save» is enabled while the note has changes, «Delete» while it has a text, the
-//! look chosen in «View» is the current one, and the «Administration» drop-down shows once the user signed in as an
+//! theme chosen in «View» is the current one, and the «Administration» drop-down shows once the user signed in as an
 //! administrator, instead of the item that signs in. Without JavaScript the bar's links and events still work, each a
 //! link to the page.
 //!
 //! `main.rs` serves the application on Axum, and `tests/notes.rs` drives it with the tester.
 
 use antilia_widgets::menu::{Design, Orientation};
-use antilia_widgets::{Look, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Menu, MenuIcon, MenuItem, Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
@@ -35,8 +35,8 @@ pub const NOTEBOOKS: &[(&str, &str, &str)] = &[
 /// The page's state.
 #[derive(Serialize, Deserialize)]
 pub struct Notes {
-    /// The page's look, chosen in «View».
-    pub look: Look,
+    /// The page's theme, chosen in «View».
+    pub theme: Theme,
     /// The key of the notebook shown.
     pub notebook: String,
     /// The note's title.
@@ -61,7 +61,7 @@ impl Page for NotesPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
         let (notebook, title, text) = NOTEBOOKS[0];
         Ok(Notes {
-            look: Look::Browser,
+            theme: Theme::BROWSER,
             notebook: notebook.into(),
             title: title.into(),
             text: text.into(),
@@ -99,7 +99,7 @@ fn done(notes: &mut Notes, cx: &mut EventContext<'_>, last: &str, ids: &[&str]) 
     }
 }
 
-/// The menu bar: the note's commands, the look, the administration and the help.
+/// The menu bar: the note's commands, the theme, the administration and the help.
 fn bar() -> Menu<Notes> {
     Menu::new()
         .item(MenuItem::link("home", "/").icon(MenuIcon::svg_trusted(icons::HOME)))
@@ -146,9 +146,9 @@ fn bar() -> Menu<Notes> {
             MenuItem::submenu(
                 "view",
                 [
-                    look("light", Look::Light),
-                    look("dark", Look::Dark),
-                    look("browser", Look::Browser),
+                    theme("light", Theme::DEFAULT),
+                    theme("dark", Theme::DARK),
+                    theme("browser", Theme::BROWSER),
                 ],
             )
             .icon(MenuIcon::svg_trusted(icons::EYE)),
@@ -188,15 +188,16 @@ fn export(key: &'static str, format: &'static str) -> MenuItem<Notes> {
     })
 }
 
-/// The item that gives the page `chosen` look, current while it has it. The answer updates the whole `<body>`, the
+/// The item that gives the page `chosen` theme, current while it has it. The answer updates the whole `<body>`, the
 /// menus with it, whose current item changed.
-fn look(key: &'static str, chosen: Look) -> MenuItem<Notes> {
+fn theme(key: &'static str, chosen: Theme) -> MenuItem<Notes> {
+    let current = chosen.clone();
     MenuItem::event(key, move |notes: &mut Notes, cx| {
-        notes.look = chosen;
-        "The look changed.".clone_into(&mut notes.last);
+        notes.theme = chosen.clone();
+        "The theme changed.".clone_into(&mut notes.last);
         cx.add("page");
     })
-    .current_when(move |notes: &Notes| notes.look == chosen)
+    .current_when(move |notes: &Notes| notes.theme == current)
 }
 
 /// The menu down the side: the notebooks, which open in place, the one shown current.
@@ -234,7 +235,7 @@ fn notebooks() -> Menu<Notes> {
         )
 }
 
-/// The page's `<body>`, in the page's look, which asks for the page's style sheet.
+/// The page's `<body>`, in the page's theme, which asks for the page's style sheet.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -243,7 +244,7 @@ impl<C> WithChildren for Body<C> {
 
 impl<C: Children<Notes>> Component<Notes> for Body<C> {
     fn render(&self, markup: &Markup, notes: &Notes, cx: &mut RenderContext<'_>) -> Result<()> {
-        cx.append_attribute("class", notes.look.classes(), " ");
+        cx.append_attribute("class", &notes.theme.classes(), " ");
         cx.render_element(markup, &self.0, notes)
     }
 

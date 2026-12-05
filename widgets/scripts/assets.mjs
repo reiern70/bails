@@ -24,6 +24,9 @@ export const ASSETS = join(import.meta.dirname, '../../crates/antilia-widgets/as
 /** Where their table goes. */
 export const TABLE = join(import.meta.dirname, '../../crates/antilia-widgets/src/assets.rs');
 
+/** Where the tables of the themes and the looks go, from the build's looks.json. */
+export const TABLES = join(import.meta.dirname, '../../crates/antilia-widgets/src/tables.rs');
+
 /** Where the fixtures of the options go. */
 export const FIXTURES = join(import.meta.dirname, '../../crates/antilia-widgets/tests/fixtures');
 
@@ -110,7 +113,38 @@ export function files(name) {
 		out.set(join(FIXTURES, fixture.replace(/^fixtures\//, '')), built(fixture));
 	}
 	out.set(TABLE, Buffer.from(table(manifest.files, name)));
+	if (!manifest.table) {
+		throw new Error(`the manifest of ${name} has no table of the themes and looks (Advanced Widgets #210)`);
+	}
+	out.set(TABLES, Buffer.from(tables(JSON.parse(built(manifest.table).toString('utf8')), name)));
 	return out;
+}
+
+/**
+ * The Rust tables of the themes, from the build's looks.json: each theme's name and whether it is dark, in Advanced
+ * Widgets' order.
+ *
+ * @param {{ themes: Array<{ name: string, class: string, dark: boolean }> }} looks looks.json
+ * @param {string} name the tarball's name
+ * @returns {string} tables.rs
+ */
+function tables(looks, name) {
+	for (const theme of looks.themes) {
+		if (!/^[a-z0-9-]+$/.test(theme.name) || theme.class !== `antilia-theme-${theme.name}`) {
+			throw new Error(`looks.json of ${name} has a theme Bails does not take: ${JSON.stringify(theme)}`);
+		}
+	}
+	return [
+		'// The themes of Advanced Widgets, as `widgets/scripts/assets.mjs` wrote them from `looks.json` in `dist/bails`',
+		`// of \`widgets/vendor/${name}\`.`,
+		'// Do not edit: run `node widgets/scripts/assets.mjs`.',
+		'',
+		'/// The themes of `themes.css`: each one\'s name, whose class is `antilia-theme-<name>`, and whether it is dark.',
+		`pub(crate) const THEMES: [(&str, bool); ${looks.themes.length}] = [`,
+		...looks.themes.map((theme) => `    (${JSON.stringify(theme.name)}, ${theme.dark}),`),
+		'];',
+		''
+	].join('\n');
 }
 
 /**

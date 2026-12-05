@@ -1,8 +1,8 @@
 //! The coupons, driven with the tester: the buttons' markup, their options and their versions, the scripts and style
-//! sheets the page loads for them, the buttons an Ajax answer adds and takes out, and the page's look. The buttons'
+//! sheets the page loads for them, the buttons an Ajax answer adds and takes out, and the page's theme. The buttons'
 //! start and stop in the browser are the tests of `widgets/`, and of `crates/bails-browser-tests`.
 
-use antilia_widgets::{Clipboard, Look, Widget};
+use antilia_widgets::{Clipboard, Theme, Widget};
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
 use coupons::{CouponsPage, ORDER, STYLE, app, code};
@@ -23,7 +23,7 @@ fn version(tester: &Tester, path: &str) -> String {
         .to_owned()
 }
 
-/// The clipboard's script and style sheets, the looks' first.
+/// The clipboard's script and style sheets, the themes' first.
 fn clipboard() -> Vec<HeadItem> {
     let mut items = vec![HeadItem::script(Clipboard::script().url())];
     items.extend(
@@ -139,7 +139,7 @@ async fn a_code_removed_by_ajax_takes_its_button_with_it() {
 #[tokio::test]
 async fn the_page_takes_the_look_chosen_and_its_buttons_stay_as_they_were() {
     let mut tester = coupons().await;
-    tester.assert_attribute("page", "class", Look::Browser.classes());
+    tester.assert_attribute("page", "class", &Theme::BROWSER.classes());
     let button = version(&tester, "page:copy");
 
     tester.click("page:dark").await;
@@ -151,5 +151,5 @@ async fn the_page_takes_the_look_chosen_and_its_buttons_stay_as_they_were() {
     assert_eq!(version(&tester, "page:copy"), button);
 
     tester.click("page:light").await;
-    tester.assert_attribute("page", "class", "antilia-theme antilia-theme-light");
+    tester.assert_attribute("page", "class", &Theme::DEFAULT.classes());
 }

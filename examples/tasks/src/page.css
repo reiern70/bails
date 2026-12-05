@@ -1,4 +1,4 @@
-/* The page of the tasks, its colors those of the look its body is under (antilia_widgets::Look). */
+/* The page of the tasks, its colors those of the theme its body is under (antilia_widgets::Theme). */
 body {
 	max-width: 36em;
 	margin: 2em auto;

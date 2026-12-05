@@ -326,6 +326,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        head.style(assets::THEMES_CSS.url());
         head.style(assets::LOOK_CSS.url());
         head.style(assets::WIZARD_CSS.url());
         Ok(())

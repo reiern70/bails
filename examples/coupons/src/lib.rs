@@ -5,12 +5,12 @@
 //!
 //! The page's first button, which copies the order's number, starts when the page loads. A new code comes by Ajax,
 //! and its button starts as the client puts it into the page; a code removed by Ajax takes its button with it, which
-//! stops. The page's look, light, dark or the browser's, is kept in its state and written on its `<body>`, whose
-//! style sheet, an asset of this crate, reads the look's colors.
+//! stops. The page's theme, light, dark or the browser's, is kept in its state and written on its `<body>`, whose
+//! style sheet, an asset of this crate, reads the theme's colors.
 //!
 //! `main.rs` serves the application on Axum, and `tests/coupons.rs` drives it with the tester.
 
-use antilia_widgets::{Clipboard, Look, WidgetsExt};
+use antilia_widgets::{Clipboard, Theme, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
@@ -32,8 +32,8 @@ pub static STYLE: Asset = Asset::new(
 /// What the page keeps between requests.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Coupons {
-    /// The page's look.
-    pub look: Look,
+    /// The page's theme.
+    pub theme: Theme,
     /// The numbers of the codes, in the order they came.
     pub codes: Vec<u32>,
     /// The number of the next code.
@@ -57,7 +57,7 @@ impl Page for CouponsPage {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Coupons> {
         Ok(Coupons {
-            look: Look::Browser,
+            theme: Theme::BROWSER,
             codes: vec![1],
             next: 2,
         })
@@ -66,9 +66,9 @@ impl Page for CouponsPage {
     fn build(_coupons: &Coupons) -> Box<dyn Component<Coupons>> {
         Box::new(PageView {
             page: Body(page_view::Page {
-                light: look(Look::Light),
-                dark: look(Look::Dark),
-                browser: look(Look::Browser),
+                light: theme(Theme::DEFAULT),
+                dark: theme(Theme::DARK),
+                browser: theme(Theme::BROWSER),
                 order: Label::new(|_: &Coupons| ORDER),
                 copy: Clipboard::copying(|_: &Coupons| ORDER.to_owned()),
                 codes: Container::new(page_view::page::Codes {
@@ -95,17 +95,18 @@ impl Page for CouponsPage {
     }
 }
 
-/// The link that gives the page `chosen` look, disabled while it has it. The answer updates the whole `<body>`: the
-/// client morphs it, and leaves the buttons alone, since their versions stay the same; they go on in the new look.
-fn look(chosen: Look) -> impl Component<Coupons> {
+/// The link that gives the page `chosen` theme, disabled while it has it. The answer updates the whole `<body>`: the
+/// client morphs it, and leaves the buttons alone, since their versions stay the same; they go on in the new theme.
+fn theme(chosen: Theme) -> impl Component<Coupons> {
+    let current = chosen.clone();
     Link::new(move |coupons: &mut Coupons, cx| {
-        coupons.look = chosen;
+        coupons.theme = chosen.clone();
         cx.add("page");
     })
-    .enabled_when(move |coupons: &Coupons| coupons.look != chosen)
+    .enabled_when(move |coupons: &Coupons| coupons.theme != current)
 }
 
-/// The page's `<body>`, in the page's look, which asks for the page's style sheet.
+/// The page's `<body>`, in the page's theme, which asks for the page's style sheet.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -114,7 +115,7 @@ impl<C> WithChildren for Body<C> {
 
 impl<C: Children<Coupons>> Component<Coupons> for Body<C> {
     fn render(&self, markup: &Markup, coupons: &Coupons, cx: &mut RenderContext<'_>) -> Result<()> {
-        cx.append_attribute("class", coupons.look.classes(), " ");
+        cx.append_attribute("class", &coupons.theme.classes(), " ");
         cx.render_element(markup, &self.0, coupons)
     }
 

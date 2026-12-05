@@ -96,27 +96,31 @@
 //!   finds on the server as the user types, answered at the component's resource `choices` (#27).
 //! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list.
 //!
-//! # The look
+//! # The theme
 //!
-//! The widgets take their colors from the look of the element they are in, or of one above it: [`Look::Light`],
-//! [`Look::Dark`], or [`Look::Browser`], which follows the browser's light or dark scheme. A page puts its look's
-//! [classes](Look::classes) on its `<body>`, or any element, and asks for its [style sheet](Look::style), which every
-//! widget asks for too.
+//! The widgets take their colors from the [`Theme`] of the element they are in, or of one above it, as in Advanced
+//! Widgets (#223): one of its twelve themes, [`Theme::DEFAULT`] (orange), [`Theme::BLUE`], … [`Theme::DARK`],
+//! [`Theme::BOOTSTRAP`] and [`Theme::BOOTSTRAP_DARK`]; [`Theme::BROWSER`], the default, which is light or dark as the
+//! browser prefers; or an application's own, [`Theme::custom`]. A page puts its theme's [classes](Theme::classes) on
+//! its `<body>`, or any element, and asks for the themes' [style sheets](Theme::styles), which every widget asks for
+//! too. The two Bootstrap themes take their colors from Bootstrap's own variables, and set Bootstrap's mode,
+//! `data-bs-theme`, on their element: the application brings Bootstrap's style sheet, which this crate does not serve.
 //!
-//! The element under the look takes its colors as well, the background around the content and the text, so a page
-//! whose `<body>` is under a look is light or dark all over with no colors of its own, as the examples' pages are:
+//! The element under the theme takes its colors as well, the background around the content and the text, so a page
+//! whose `<body>` is under a theme is in its colors all over with no colors of its own, as the examples' pages are:
 //!
 //! ```html
 //! <body class="antilia-theme antilia-theme-browser">
 //! ```
 //!
-//! or, for a look the page's state keeps, `append_attribute("class", |page: &Page| page.look, " ")` on the `<body>`
-//! (see [`Look`]). The page's own style sheet may still give its background and its text other colors: its rules win
-//! over the look's.
+//! or, for a theme the page's state keeps, [`ThemeExt::theme`] on the `<body>`'s component, which writes its classes
+//! and asks for its style sheets. The page's own style sheet may still give its background and its text other colors:
+//! its rules win over the theme's.
 //!
-//! A page changes its look by Ajax as it changes any attribute, an answer that updates the element with the look's
-//! classes: the widgets already started go on in the new look, without starting again (#104), and so do they when
-//! the browser comes to prefer dark colors or light ones under [`Look::Browser`].
+//! A page changes its theme by Ajax as it changes any attribute, an answer that updates the element with the theme's
+//! classes: the widgets already started go on in the new theme, without starting again (#104), and so do they when
+//! the browser comes to prefer dark colors or light ones under [`Theme::BROWSER`]. A [`ThemeChoice`] lets the user
+//! choose the theme, as Advanced Widgets' theme choice does.
 //!
 //! # The browser side
 //!
@@ -207,8 +211,9 @@ pub mod date_picker;
 pub mod dialog;
 pub mod dropdown;
 mod input;
-mod look;
 pub mod notifications;
+mod tables;
+pub mod theme;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -230,10 +235,10 @@ pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
-pub use look::Look;
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
 pub use tabs::Tabs;
+pub use theme::{Theme, ThemeChoice, ThemeError, ThemeExt};
 pub use wizard::Wizard;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.

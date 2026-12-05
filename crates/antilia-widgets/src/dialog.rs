@@ -173,7 +173,7 @@ impl Widget for Modal {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::DIALOG_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DIALOG_CSS]
     }
 }
 

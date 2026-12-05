@@ -1,15 +1,14 @@
-//! A page whose look changes by Ajax (#104): its data table, its drop-down and its copy button, started in the light
-//! look, show the dark one as they would had the page loaded in it, and are still the widgets they were.
+//! A page whose theme changes by Ajax (#104): its data table, its drop-downs and its copy button, started in the light
+//! theme, show the dark one as they would had the page loaded in it, and are still the widgets they were; and the
+//! theme chosen in its `ThemeChoice` (#223) is the page's.
 
 use std::sync::Mutex;
 
 use antilia_widgets::table::{AntiliaTable, Column, TableState};
-use antilia_widgets::{Clipboard, Dropdown, Look, WidgetTextsExt, WidgetsExt, fields};
+use antilia_widgets::{Clipboard, Dropdown, Theme, ThemeChoice, ThemeExt, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query};
-use bails::{
-    App, Component, ComponentExt, Container, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts, lens, template,
-};
+use bails::{App, Component, Container, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
@@ -69,7 +68,7 @@ fn fruit(id: usize) -> Fruit {
 /// The page's state.
 #[derive(Default, Serialize, Deserialize)]
 struct Looks {
-    look: Look,
+    theme: Theme,
     fruit: String,
     fruits: TableState<String>,
 }
@@ -82,7 +81,7 @@ impl Page for LooksPage {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Looks> {
         Ok(Looks {
-            look: Look::Light,
+            theme: Theme::DEFAULT,
             fruit: FRUITS[0].to_owned(),
             ..Looks::default()
         })
@@ -91,8 +90,9 @@ impl Page for LooksPage {
     fn build(_looks: &Looks) -> Box<dyn Component<Looks>> {
         Box::new(LooksView {
             page: Container::new(looks_view::Page {
-                light: look(Look::Light),
-                dark: look(Look::Dark),
+                light: theme(Theme::DEFAULT),
+                dark: theme(Theme::DARK),
+                theme: ThemeChoice::new(lens!(Looks => theme), "page"),
                 form: Form::new(looks_view::page::Form {
                     fruit: Dropdown::new(lens!(Looks => fruit), |_: &Looks| {
                         FRUITS.iter().map(|fruit| (*fruit).to_owned()).collect::<Vec<_>>()
@@ -103,15 +103,15 @@ impl Page for LooksPage {
                     name: Column::new(fields!(Fruit: name)),
                 }),
             })
-            .append_attribute("class", |looks: &Looks| looks.look, " "),
+            .theme(|looks: &Looks| looks.theme.clone()),
         })
     }
 }
 
-/// The link that gives the page `chosen` look: the answer updates the whole `<body>`.
-fn look(chosen: Look) -> impl Component<Looks> {
+/// The link that gives the page `chosen` theme: the answer updates the whole `<body>`.
+fn theme(chosen: Theme) -> impl Component<Looks> {
     Link::new(move |looks: &mut Looks, cx| {
-        looks.look = chosen;
+        looks.theme = chosen.clone();
         cx.add("page");
     })
 }
@@ -138,12 +138,15 @@ const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll
      return [element.tagName, element.className?.baseVal ?? element.className, style.backgroundColor, style.color, \
      style.borderTopColor, element.style.getPropertyValue('--antilia-scrollbar-background')].join(' '); })";
 
-/// Waits until the widgets of the page are started: the table shows its fruits, the drop-down its button, and the
+/// The selector of the widgets an answer that changes the theme keeps: all but the theme choice, whose value changes.
+const KEPT: &str = "'[data-antilia]:not([id=\"bails-page:theme\"])'";
+
+/// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs their buttons, and the
 /// copy button copies.
 async fn started(tab: &Tab) {
     tab.wait_for(&format!(
         "document.querySelectorAll('#bails-page\\\\:fruits tbody tr[data-key]').length === {} \
-         && document.querySelector('[data-antilia=\"dropdown\"] [aria-haspopup=\"listbox\"]') !== null \
+         && document.querySelectorAll('[data-antilia=\"dropdown\"] [aria-haspopup=\"listbox\"]').length === 2 \
          && document.getElementById('bails-page:copy').hasAttribute('data-antilia-copy')",
         FRUITS.len()
     ))
@@ -159,37 +162,37 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
     let tab = browser.open(&server.url("/")).await;
     started(&tab).await;
     let light = tab.eval::<Vec<String>>("colors()").await;
-    tab.run(
-        "window.widgets = Array.from(document.querySelectorAll('[data-antilia]')); \
+    tab.run(&format!(
+        "window.widgets = Array.from(document.querySelectorAll({KEPT})); \
          window.rows = document.querySelector('#bails-page\\\\:fruits tbody tr[data-key]')",
-    )
+    ))
     .await;
 
-    // The page takes the dark look by Ajax.
+    // The page takes the dark theme by Ajax.
     tab.click(&by_id("bails-page:dark")).await;
     tab.wait_for("document.body.classList.contains('antilia-theme-dark')")
         .await;
 
-    // The page loaded anew, in a tab of its own, shows the widgets in the dark look.
+    // The page loaded anew, in a tab of its own, shows the widgets in the dark theme.
     let url = tab.eval::<String>("location.href").await;
     let fresh = browser.open(&url).await;
     started(&fresh).await;
     let dark = fresh.eval::<Vec<String>>("colors()").await;
-    assert_ne!(dark, light, "the dark look has other colors than the light one");
+    assert_ne!(dark, light, "the dark theme has other colors than the light one");
     assert!(
         dark.iter().any(|colors| colors.ends_with("rgb(30, 36, 44)")),
         "the drop-down's list has scroll bars on the dark surface: {dark:#?}"
     );
 
     // The first tab comes back to the front (#138): behind the new one the browser draws no frames for it, so a
-    // transition the dark look started there just before, as the drop-down toggle's border color, waits at its first
-    // color, the light look's, for as long as the tab stays behind.
+    // transition the dark theme started there just before, as the drop-down toggle's border color, waits at its first
+    // color, the light theme's, for as long as the tab stays behind.
     tab.page()
         .bring_to_front()
         .await
         .expect("the first tab comes to the front");
 
-    // Every widget the page started in the light look shows the dark one so too.
+    // Every widget the page started in the light theme shows the dark one so too.
     let last = Mutex::new(Vec::new());
     eventually(
         "the widgets in the dark look",
@@ -217,15 +220,65 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
     )
     .await;
 
-    // They are the widgets started in the light look, not started again: the client kept their elements and the
-    // table's rows.
+    // They are the widgets started in the light theme, not started again: the client kept their elements and the
+    // table's rows. The theme choice, whose value the answer changed, was drawn anew.
     assert!(
-        tab.eval::<bool>(
+        tab.eval::<bool>(&format!(
             "window.widgets.length === 3 \
-             && window.widgets.every((widget, i) => widget === document.querySelectorAll('[data-antilia]')[i]) \
+             && window.widgets.every((widget, i) => widget === document.querySelectorAll({KEPT})[i]) \
              && window.rows === document.querySelector('#bails-page\\\\:fruits tbody tr[data-key]')"
-        )
+        ))
         .await
     );
+    browser.close().await;
+}
+
+/// Clicks the option of the open list of the theme choice whose text is `text`, once it is there.
+async fn choose(tab: &Tab, text: &str) {
+    let options = "Array.from(document.querySelectorAll('[id=\"bails-page:theme\"] [role=\"option\"]'))";
+    tab.wait_for(&format!(
+        "{options}.some((option) => option.textContent.trim() === '{text}')"
+    ))
+    .await;
+    tab.run(&format!(
+        "{options}.find((option) => option.textContent.trim() === '{text}').click()"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_theme_chosen_in_the_theme_choice_is_the_pages() {
+    let server = bails_browser_tests::Server::start(Router::new().bails(app())).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    started(&tab).await;
+    let open = format!("{} > button", by_id("bails-page:theme"));
+
+    // The navy theme, with its page's background, `--antilia-theme-page`.
+    tab.click(&open).await;
+    choose(&tab, "Navy blue").await;
+    tab.wait_for(
+        "document.body.classList.contains('antilia-theme-navy') \
+         && getComputedStyle(document.body).backgroundColor === 'rgb(240, 241, 245)'",
+    )
+    .await;
+    assert_eq!(tab.value(&by_id("bails-page:theme-control")).await, "navy");
+    assert!(!tab.eval::<bool>("document.body.hasAttribute('data-bs-theme')").await);
+
+    // Bootstrap's dark theme also sets Bootstrap's mode, which the next theme takes away.
+    tab.click(&open).await;
+    choose(&tab, "Bootstrap (dark)").await;
+    tab.wait_for(
+        "document.body.classList.contains('antilia-theme-bootstrap-dark') \
+         && document.body.getAttribute('data-bs-theme') === 'dark'",
+    )
+    .await;
+    tab.click(&open).await;
+    choose(&tab, "Dark").await;
+    tab.wait_for(
+        "document.body.classList.contains('antilia-theme-dark') && !document.body.hasAttribute('data-bs-theme')",
+    )
+    .await;
     browser.close().await;
 }

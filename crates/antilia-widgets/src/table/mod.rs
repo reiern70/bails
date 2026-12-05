@@ -235,7 +235,7 @@ impl Widget for DataTable {
     }
 
     fn styles() -> Vec<&'static Asset> {
-        vec![&assets::LOOK_CSS, &assets::DATA_TABLE_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DATA_TABLE_CSS]
     }
 }
 

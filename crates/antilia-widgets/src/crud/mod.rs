@@ -1139,6 +1139,7 @@ where
     }
 
     fn head(&self, _state: &T, head: &mut Head<'_>) -> Result<()> {
+        head.style(assets::THEMES_CSS.url());
         head.style(assets::LOOK_CSS.url());
         head.style(assets::DATA_TABLE_CSS.url());
         // The buttons' styles, `.ant-button`, which Advanced Widgets ships in the wizard's style sheet and the

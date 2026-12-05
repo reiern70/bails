@@ -39,7 +39,7 @@ impl Widget for DropdownWidget {
     }
 
     fn styles() -> Vec<&'static bails::asset::Asset> {
-        vec![&assets::LOOK_CSS, &assets::DROPDOWN_CSS]
+        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DROPDOWN_CSS]
     }
 }
 
