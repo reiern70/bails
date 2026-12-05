@@ -160,14 +160,14 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets};
-use crate::cookie::{self, AnswerCookies};
+use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::lifecycle::{Begun, OverSocket, RequestListener, Resolved, Tracked, UrlListener};
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
-use crate::session::{SessionCell, SessionType, Sessions};
+use crate::session::{RequestSession, SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
@@ -261,6 +261,7 @@ pub struct AppBuilder {
     body_limit: usize,
     origins: Vec<String>,
     cookie_domains: Vec<String>,
+    language_cookie: Option<LanguageCookie>,
     error_pages: Option<Box<dyn ErrorPages>>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
@@ -323,6 +324,7 @@ impl Default for AppBuilder {
             body_limit: 1024 * 1024,
             origins: Vec::new(),
             cookie_domains: Vec::new(),
+            language_cookie: None,
             error_pages: None,
             texts: Texts::default(),
             session_store: None,
@@ -565,6 +567,27 @@ impl AppBuilder {
         self
     }
 
+    /// Keeps the language a user chooses with [`EventContext::set_language`](crate::EventContext::set_language) in
+    /// `cookie` too (#224), across sessions and, with its domain, which is added to the
+    /// [cookie domains](Self::cookie_domain), across the hosts under it. A request's language is then the cookie's,
+    /// when it names one of the application's languages exactly, before the session's and the `Accept-Language`'s. See
+    /// [`LanguageCookie`]. By default the choice is kept in the session alone.
+    ///
+    /// # Panics
+    ///
+    /// When the cookie's name cannot be a cookie's, or is one of Bails' own, or its domain is no host name.
+    pub fn language_cookie(mut self, cookie: LanguageCookie) -> Self {
+        let probe = Language::parse("en").expect("a language");
+        if let Err(error) = cookie.cookie(&probe).check() {
+            panic!("the language cookie cannot be kept: {error}");
+        }
+        if let Some(domain) = cookie.domain_name() {
+            self = self.cookie_domain(domain);
+        }
+        self.language_cookie = Some(cookie);
+        self
+    }
+
     /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
     pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
         self.error_pages = Some(Box::new(pages));
@@ -766,6 +789,7 @@ impl AppBuilder {
                 body_limit: self.body_limit,
                 origins: self.origins,
                 cookie_domains: self.cookie_domains.into(),
+                language_cookie: self.language_cookie.map(Arc::new),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 texts: self.texts,
                 assets: self.assets,
@@ -847,6 +871,8 @@ pub(crate) struct Inner {
     origins: Vec<String>,
     /// The domains the application's cookies may name (#239).
     pub(crate) cookie_domains: Arc<[String]>,
+    /// The cookie the language a user chose is kept in, besides the session (#224).
+    language_cookie: Option<Arc<LanguageCookie>>,
     error_pages: Box<dyn ErrorPages>,
     pub(crate) texts: Texts,
     sessions: Sessions,
@@ -1224,7 +1250,7 @@ impl Inner {
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
-        let language = self.texts.choose(session.language(), accept_language(&parts));
+        let (language, cookies) = self.language_and_cookies(&parts, &session);
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         let (tracked, opened) = match begun {
             Some(begun) => {
@@ -1242,7 +1268,6 @@ impl Inner {
             }
             _ => opened,
         };
-        let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), &parts);
         let exchange = Exchange {
             parts,
             session: Arc::new(
@@ -1351,6 +1376,22 @@ impl Inner {
             }
         };
         self.finish(exchange, response, kept).await
+    }
+
+    /// The language the request of `parts`, whose session is `session`, is answered in, and the cookies its answer
+    /// will set: the language the application's language cookie holds, when it is one of the application's (#224); else
+    /// the session's choice (#28); else the one its `Accept-Language` asks for (#11).
+    pub(crate) fn language_and_cookies(&self, parts: &Parts, session: &RequestSession) -> (Language, AnswerCookies) {
+        let chosen = self
+            .language_cookie
+            .as_ref()
+            .and_then(|cookie| cookie.read(&parts.headers, self.texts.languages()));
+        let language = self
+            .texts
+            .choose(chosen.as_ref().or(session.language()), accept_language(parts));
+        let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
+            .with_language(self.language_cookie.clone(), chosen);
+        (language, cookies)
     }
 
     /// Ends the request of `exchange`, answered with `response`: its session is written or removed, and the answer gets

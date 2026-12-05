@@ -132,6 +132,11 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   store suite checks it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
+- **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
+  keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
+  hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
+  then the session's, then `Accept-Language`'s. A choice the application doesn't speak, or `None`, removes the cookie;
+  a logout keeps it. `Texts::speaks` gives the application's language a language matches.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
   Downloads by Ajax: a handler hands the browser a file without leaving the page, at a URL sealed to the session and
   the page and good for one use, in a blob, a hidden frame, a new window or the same window, and the component hears

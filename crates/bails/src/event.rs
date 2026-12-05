@@ -473,8 +473,16 @@ impl<'r> EventContext<'r> {
     /// Keeps `language` in the session as the one the user chose, for this request's texts from now on and for the
     /// next requests' (#28); `None` forgets the choice, so the request's `Accept-Language` chooses again. A language
     /// the application does not speak counts as no choice, until it does.
+    ///
+    /// In an application that keeps the choice in a cookie too
+    /// ([`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie), #224), the answer writes the cookie with
+    /// the application's language that `language` matches, `es` for `es-PA`, or removes it when there is none.
     pub fn set_language(&mut self, language: Option<Language>) {
         self.language = self.texts.choose(language.as_ref(), accept_language(self.parts));
+        let spoken = language.as_ref().and_then(|language| self.texts.speaks(language));
+        if let Err(error) = self.session.cookies().keep_language(spoken.as_ref()) {
+            self.fail(error);
+        }
         self.session.lock().set_language(language);
     }
 
@@ -520,9 +528,12 @@ impl<'r> EventContext<'r> {
     /// Ends the session: at logout (#28). Its data, the language the user chose and its pages' states go, and the
     /// browser gets a new id, with which it goes on to a page, as after [`renew_session`](Self::renew_session). What
     /// the handler puts into the session after this is kept under the new id.
+    /// A language kept in the application's [language cookie](crate::AppBuilder::language_cookie) stays: it is the
+    /// browser's, not the session's.
     pub fn end_session(&mut self) {
         self.session.lock().end();
-        self.language = self.texts.choose(None, accept_language(self.parts));
+        let kept = self.session.cookies().chosen_language();
+        self.language = self.texts.choose(kept.as_ref(), accept_language(self.parts));
     }
 
     /// The text `key` for the component the event was sent to, in the request's language (#11), as

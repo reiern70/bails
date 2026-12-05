@@ -22,9 +22,8 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
-use super::{Exchange, Failure, Inner, accept_language, answering, panics, security};
+use super::{Exchange, Failure, Inner, answering, panics, security};
 use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
-use crate::cookie::AnswerCookies;
 use crate::current::{self, Scope};
 use crate::download::{DownloadMode, Ordered, failure_text};
 use crate::headers;
@@ -139,7 +138,7 @@ impl Inner {
         // A `GET` has no body worth reading.
         drop(body);
         let (session, opened) = self.sessions.open(&parts.headers).await;
-        let language = self.texts.choose(session.language(), accept_language(&parts));
+        let (language, cookies) = self.language_and_cookies(&parts, &session);
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let (tracked, begun) = begun.tracked(Resolved::Download);
@@ -147,7 +146,6 @@ impl Inner {
             }
             None => (None, opened),
         };
-        let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), &parts);
         let exchange = Exchange {
             base: routes::base_url(&parts.uri),
             parts,

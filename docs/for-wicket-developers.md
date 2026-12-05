@@ -363,7 +363,11 @@ let app = App::builder().session::<Visit>().build();
 From the documentation of [`crates/bails/src/session.rs`](../crates/bails/src/session.rs).
 
 Rendering does not read the session: a page's `load` reads what it shows of it. The language the user chose is kept
-in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. An authorization strategy, as Wicket's
+in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. A session ends within the hour; to keep
+the choice longer, or across the hosts of one domain, the builder keeps it in a cookie as well
+(`App::builder().language_cookie(LanguageCookie::new("lang").domain("example.com"))`, #224), where a Wicket
+application would write and read its own cookie: the cookie's language, when it is one the application speaks, comes
+before the session's and the browser's `Accept-Language`. An authorization strategy, as Wicket's
 `IAuthorizationStrategy` and wicket-auth-roles' `@AuthorizeInstantiation` with a sign-in page that returns the user
 where they were going, is not there yet: today each page checks in `init` or `load`, and events to a hidden or
 disabled component are refused; [#160](https://github.com/reiern70/bails/issues/160).

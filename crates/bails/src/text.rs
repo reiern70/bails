@@ -72,7 +72,9 @@
 //! The request's `Accept-Language` chooses among the application's languages ([`Texts::negotiate`]): `es-PA` takes
 //! `es` when there is no `es-PA`, and without a match the request gets the default language. The language a user
 //! chose, kept in the session with [`EventContext::set_language`](crate::EventContext::set_language) (#28), comes
-//! first.
+//! first; and before it, in an application that keeps the choice in a cookie as well
+//! ([`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie), #224), across sessions and hosts, the
+//! cookie's, when it names one of the application's languages exactly.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -155,14 +157,17 @@ impl Texts {
     /// the application's languages matches it, `es` for `es-PA` too; else the one `accept_language` asks for, as
     /// [`negotiate`](Self::negotiate) finds it.
     pub(crate) fn choose(&self, chosen: Option<&Language>, accept_language: &str) -> Language {
-        let available: Vec<&LanguageIdentifier> = self.languages.iter().map(|bundles| &bundles.language.0).collect();
         chosen
-            .and_then(|chosen| {
-                negotiate_languages(&[&chosen.0], &available, None, NegotiationStrategy::Lookup)
-                    .first()
-                    .map(|found| Language((**found).clone()))
-            })
+            .and_then(|chosen| self.speaks(chosen))
             .unwrap_or_else(|| self.negotiate(accept_language))
+    }
+
+    /// The application's language that `language` matches, `es` for `es-PA` too; `None` when it speaks none such.
+    pub fn speaks(&self, language: &Language) -> Option<Language> {
+        let available: Vec<&LanguageIdentifier> = self.languages.iter().map(|bundles| &bundles.language.0).collect();
+        negotiate_languages(&[&language.0], &available, None, NegotiationStrategy::Lookup)
+            .first()
+            .map(|found| Language((**found).clone()))
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
