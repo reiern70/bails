@@ -49,15 +49,15 @@ its issue. Bails is not released yet; the first version is being built in the mi
   README, the API documentation, [the Ajax protocol](ajax-protocol.md) and two examples, a counter and a guestbook
   (#12); no release yet.
 
-Each point gets its answer in #33: the comparison with Leptos, Dioxus and htmx; the release notes, the CHANGELOG and
-a release rhythm for trust.
+Each point gets its answer in #33: [Bails compared](comparison.md), with Leptos, Dioxus, htmx, LiveView and Wicket;
+the release notes, the CHANGELOG and a release rhythm for trust.
 
 ## What would decide it
 
 - A convincing demo: a full CRUD back office in very little code, with a polished look. It is the showcase of #33,
   after 0.1, and needs forms (#9), the data table (#32) and Advanced Widgets (#23). Its size in lines of code will be
   measured.
-- Then the guide "Bails for Wicket developers" and a post on r/rust.
+- Then the guide, [Bails for Wicket developers](for-wicket-developers.md), and a post on r/rust.
 - For Wicket developers, the strongest reason to try Bails: moving a Wicket application to Bails page by page, with
   both running side by side, instead of a rewrite from zero (#35).
 

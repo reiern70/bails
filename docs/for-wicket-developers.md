@@ -1,0 +1,874 @@
+# Bails for Wicket developers
+
+You know [Apache Wicket](https://wicket.apache.org): pages and panels as classes, plain HTML templates with
+`wicket:id`s, models, forms that convert and validate, Ajax that re-renders components, and `WicketTester`. Bails is
+built on the same ideas, in Rust. This guide takes each Wicket idea in turn and shows where it is in Bails, with a
+short Wicket snippet next to the Bails code that does the same.
+
+The Wicket snippets are sketches, written as a Wicket 10 or 11 application would write them. The Bails snippets are taken
+from the [examples](../examples/) and from the crates' documentation tests, which CI builds and tests; each one
+links to its source, where the whole of it is. `// …` marks what was left out.
+
+Bails is early: 0.1 is not on crates.io yet, and its interfaces still change. Where something Wicket has is still
+missing, the guide says so and links its issue. [Who Bails is for](audience.md) and [the comparison](comparison.md)
+say where it stands; [Benchmarks](benchmarks.md) measures one page written in both.
+
+## At a glance
+
+| Wicket | Bails |
+|---|---|
+| `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
+| `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
+| `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
+| `wicket:id` | `bails:id`, checked at compile time |
+| `IModel`, `PropertyModel`, `CompoundPropertyModel`, `IModel.map` | Closures (`Fn(&S) -> T`) and lenses, `lens!(Order => customer.name)` |
+| `LoadableDetachableModel` | `DataPage`: data loaded for each request, never stored |
+| `WebSession` | `SessionData`, a `serde` struct of the application's |
+| `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
+| `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
+| `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
+| `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
+| `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
+| `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
+| `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
+| `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
+| `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
+| `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
+| `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
+| Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
+
+## The application
+
+A Wicket application mounts its pages in `init()`:
+
+```java
+public class HelloApplication extends WebApplication {
+    @Override
+    protected void init() {
+        super.init();
+        mountPage("/hello/${name}", HelloPage.class);
+        mountResource("/cards/${name}", new CardReference());
+    }
+    // … getHomePage()
+}
+```
+
+A Bails application is built once, with its pages and resources mounted at URLs, and handed to Axum. It is a
+`tower::Service`, so any tower middleware goes in front of it:
+
+```rust
+let app = App::builder()
+    .mount::<Home>("/")
+    .mount::<Hello>("/hello/{name}")
+    .mount_resource::<Card>("/cards/{name}")
+    .mode(Mode::Development)
+    .build();
+let router = Router::new().bails(app);
+```
+
+From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
+
+`Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
+gets its path, and error pages show details. `Mode::Production`, the default, strips them.
+
+## Pages and `PageParameters`
+
+In Wicket a page is an object: its constructor reads the `PageParameters` and adds its components, and the object
+lives on, serialized, between requests.
+
+```java
+public class HelloPage extends WebPage {
+    private final String name;
+    private int times;
+
+    public HelloPage(PageParameters parameters) {
+        super(parameters);
+        name = parameters.get("name").toString();
+        times = Math.clamp(parameters.get("times").toInt(1), 1, 10);
+        // … add(new Label("greeting", …)), add(new AjaxLink<Void>("more") { … })
+    }
+}
+```
+
+In Bails a page is a type, not an object. Its parameters are a `serde` struct, read from the path and the query
+(`/hello/Ana?times=3`); `init` makes the page's state from them; `build` makes the component tree from the state.
+What lives on between requests is the state alone:
+
+```rust
+/// The parameters of `/hello/{name}?times=3`.
+#[derive(Serialize, Deserialize)]
+struct HelloParams {
+    name: String,
+    times: Option<usize>,
+}
+
+/// The page at `/hello/{name}`, which greets someone, as many times as asked.
+struct Hello;
+
+impl Page for Hello {
+    type Params = HelloParams;
+    type State = Greeting;
+
+    async fn init(params: HelloParams, _cx: &PageContext<'_>) -> Result<Greeting> {
+        Ok(Greeting {
+            name: params.name,
+            times: params.times.unwrap_or(1).clamp(1, 10),
+        })
+    }
+
+    fn build(_state: &Greeting) -> Box<dyn Component<Greeting>> {
+        view()
+    }
+}
+```
+
+From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
+
+Parameters that do not fit the struct are a `400`, not a `null` deep in a constructor. Wicket's page instance in the
+URL, `?0`, is Bails' version token, `?s=<token>`: each event makes a new version of the state, the browser's address
+follows it, and the back button and a reload show the version they name. A page can also put its state into its own
+parameters, so the address bar follows what it shows, such as the tab chosen (`Page::params`):
+
+```rust
+fn params(settings: &Settings) -> Option<Tab> {
+    Some(Tab { tab: Some(settings.tab.clone()) })
+}
+```
+
+From the documentation of `Page::params`, [`crates/bails/src/page.rs`](../crates/bails/src/page.rs).
+
+`setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
+`BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
+component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
+
+## Panels and templates
+
+A Wicket panel is a class and an HTML file with `<wicket:panel>`; its constructor adds a component for each
+`wicket:id`, and a mismatch shows when the page renders:
+
+```java
+public class CounterPanel extends Panel {
+    public CounterPanel(String id, IModel<Integer> count) {
+        super(id, count);
+        add(new Label("count", count));
+        add(new Link<Void>("increment") {
+            @Override
+            public void onClick() {
+                count.setObject(count.getObject() + 1);
+            }
+        });
+    }
+}
+```
+
+A Bails panel's template is the same kind of file, with `<bails:panel>` and `bails:id`s:
+
+```html
+<bails:panel>
+<p>Clicked <strong bails:id="count">0</strong> times.</p>
+<p><a href="#" bails:id="increment">Click me</a> <a href="#" bails:id="reset">Start again</a></p>
+</bails:panel>
+```
+
+From [`examples/counter/src/counter.html`](../examples/counter/src/counter.html).
+
+`#[template]` reads the file when the crate compiles and writes a struct with one field for each id. Filling the
+fields is adding the components; a missing one, one too many, or a component that cannot hold the ids nested in its
+element does not compile:
+
+```rust
+#[template("counter.html")]
+struct CounterPanel;
+
+// …
+
+fn panel(counter: Counter) -> impl Component<Counters> {
+    CounterPanel {
+        count: Label::new(move |counters: &Counters| counters.count(counter)),
+        increment: Link::new(move |counters: &mut Counters, cx| {
+            let count = counters.count_mut(counter);
+            *count = count.saturating_add(1);
+            answer(counter, cx);
+        }),
+        reset: Link::new(move |counters: &mut Counters, cx| {
+            *counters.count_mut(counter) = 0;
+            answer(counter, cx);
+        })
+        .enabled_when(move |counters: &Counters| counters.count(counter) > 0),
+    }
+}
+```
+
+From [`examples/counter/src/lib.rs`](../examples/counter/src/lib.rs).
+
+The page's template holds the panel twice, at `<div bails:id="plain">` and `<div bails:id="ajax">`, so its
+components are at `plain:count` and `ajax:count`: paths as Wicket's. Ids nested in an element with an id get a
+struct of their own, in a module named after the template's struct: `guestbook_view::Form { name, message, sign }`
+for the ids inside `<form bails:id="form">`.
+
+`<wicket:container>` is `<bails:container>`. Wicket's `Fragment`, markup for a component written inside the template
+that uses it, is not there yet: a panel of its own file does it today;
+[#157](https://github.com/reiern70/bails/issues/157). `<wicket:enclosure>` neither: a `Container` with its child's
+`visible_when`; [#158](https://github.com/reiern70/bails/issues/158). A `Border` is a layout with a slot
+([Layouts](layouts.md)).
+
+## Models: `IModel`, `PropertyModel`, `CompoundPropertyModel`
+
+Wicket reaches into the model's object by reflection, from a string, and finds a mistake at runtime:
+
+```java
+IModel<Order> order = Model.of(new Order());
+add(new Label("name", new PropertyModel<String>(order, "customer.name")));
+add(new Label("total", order.map(Order::total)));
+form.setDefaultModel(new CompoundPropertyModel<>(order)); // the fields find their property by their id
+```
+
+In Bails a component reads the page's state, and a model is anything that reads it: a closure, `Fn(&S) -> T`, is a
+model, as `IModel.map` and Wicket's lambda models are. A form field, which also writes, takes a lens: a place in the
+state, written as a path the compiler checks.
+
+```rust
+let name = lens!(Order => customer.name);                  // a field of a field
+let street = lens!(Order => customer.address?.street.name); // through an Option
+let quantity = lens!(Order => lines[7].quantity);           // the line whose key is 7
+```
+
+From the documentation of [`crates/bails/src/model.rs`](../crates/bails/src/model.rs).
+
+A misspelt field does not compile. A lens through an `Option` that is `None`, or to a list item that is gone, finds
+nothing, where Wicket's `PropertyModel` would throw. There is no `CompoundPropertyModel`: each field names its lens,
+`TextField::new(lens!(Draft => name))`, so the template's ids and the state's fields need not match. A field bound to
+a getter and a setter, as `LambdaModel.of(getter, setter)`, is
+[#69](https://github.com/reiern70/bails/issues/69); a lens of two closures, `FnLens::new(get, get_mut)`, does part of
+it today.
+
+## `LoadableDetachableModel`: data for each request
+
+A careful Wicket page keeps its database rows out of the serialized page with a `LoadableDetachableModel`, which
+loads them when the page renders and forgets them when it detaches:
+
+```java
+IModel<List<Entry>> entries = LoadableDetachableModel.of(() -> guestbook.page(page, PER_PAGE));
+```
+
+In Bails that is a page of its own kind, `DataPage`: its state keeps the ids and choices (which page of the entries),
+`load` reads the data from the state for each request, and the tree reads both, through `Loaded`. The data is never
+stored, so there is nothing to detach:
+
+```rust
+impl DataPage for GuestbookPage {
+    type Params = ();
+    type State = Browsing;
+    type Data = Listing;
+
+    // …
+
+    async fn load(browsing: &Browsing, cx: &PageContext<'_>) -> Result<Listing> {
+        let guestbook = cx.extension::<Guestbook>().ok_or_else(no_guestbook)?;
+        Ok(guestbook.page(browsing.page, PER_PAGE))
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        // …
+                count: Text::new("count", |page: &View| Args::new().with("count", page.data().total))
+                    .visible_when(|page: &View| page.data().total > 0),
+        // …
+    }
+}
+```
+
+From [`examples/guestbook/src/lib.rs`](../examples/guestbook/src/lib.rs), where `View` is `Loaded<Browsing, Listing>`.
+
+The database pool, or whatever the application reads from, comes in the request's extensions, put there by a layer
+in front of the application (`cx.extension::<Guestbook>()`), as a Spring bean is injected into a Wicket page. A
+handler that changes the database rather than the state, such as one that removes an entry, gets the data loaded
+again before the page renders.
+
+## Session
+
+Wicket's session is a subclass of `WebSession`:
+
+```java
+public class VisitSession extends WebSession {
+    private String user;
+    // … getUser(), setUser()
+}
+
+// At login, against session fixation, then the user:
+Session.get().replaceSession();
+((VisitSession) Session.get()).setUser(user);
+// At logout:
+Session.get().invalidate();
+```
+
+Bails' is a `serde` struct of the application's own, given to the builder, kept in memory, sealed into a cookie, in a
+SQL database or in Redis:
+
+```rust
+#[derive(Default, Serialize, Deserialize)]
+struct Visit {
+    user: Option<String>,
+}
+
+/// Who is logged in, as a page's `load` reads it into the page's data.
+fn user(cx: &PageContext<'_>) -> Result<Option<String>> {
+    Ok(cx.session::<Visit>()?.user.clone())
+}
+
+/// A login, in the handler of the login form: a new id, then the user.
+fn login(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+    cx.renew_session();
+    cx.session::<Visit>()?.user = Some(user.to_owned());
+    Ok(())
+}
+
+/// A logout: the session and all it kept are gone.
+fn logout(cx: &mut EventContext<'_>) {
+    cx.end_session();
+}
+
+let app = App::builder().session::<Visit>().build();
+```
+
+From the documentation of [`crates/bails/src/session.rs`](../crates/bails/src/session.rs).
+
+Rendering does not read the session: a page's `load` reads what it shows of it. The language the user chose is kept
+in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. An authorization strategy, as Wicket's
+`IAuthorizationStrategy` and wicket-auth-roles' `@AuthorizeInstantiation` with a sign-in page that returns the user
+where they were going, is not there yet: today each page checks in `init` or `load`, and events to a hidden or
+disabled component are refused; [#160](https://github.com/reiern70/bails/issues/160).
+
+## Forms, validators and feedback
+
+A Wicket form, its fields, a validator, and an Ajax button whose `onSubmit` and `onError` say what to re-render:
+
+```java
+Form<Draft> form = new Form<>("form", new CompoundPropertyModel<>(draft));
+form.add(new RequiredTextField<String>("name").add(StringValidator.maximumLength(NAME_LENGTH)));
+form.add(new TextArea<String>("message").setRequired(true).add(StringValidator.maximumLength(MESSAGE_LENGTH)));
+form.add(new AjaxButton("sign") {
+    @Override
+    protected void onSubmit(AjaxRequestTarget target) {
+        guestbook.add(draft.getName(), draft.getMessage());
+        success(getString("thanks", Model.of(draft)));
+        target.add(feedback, getForm(), book);
+    }
+});
+```
+
+The same in Bails. The processing is Wicket's, in Wicket's order: required, convert, validate each field, then the
+form's validators, then write the values into the state; on a failure the state is left as it was, each error is its
+field's message, and the fields show again what was typed.
+
+```rust
+            feedback: FeedbackPanel::new(),
+            // …
+            form: Form::new(guestbook_view::Form {
+                name: TextField::new(InState(lens!(Browsing => draft.name)))
+                    .required()
+                    .validator(Length::max(NAME_LENGTH)),
+                message: TextArea::new(InState(lens!(Browsing => draft.message)))
+                    .required()
+                    .validator(Length::max(MESSAGE_LENGTH)),
+                sign: Button::new(sign),
+            })
+            .on("submit", |_page: &mut View, cx| {
+                cx.add("feedback");
+                cx.add("form");
+                cx.add("book");
+            }),
+```
+
+```rust
+fn sign(page: &mut View, cx: &mut EventContext<'_>) {
+    // …
+    if let Ok(thanks) = cx.text_with("thanks", &Args::new().with("name", name)) {
+        cx.success(thanks);
+    }
+}
+```
+
+From [`examples/guestbook/src/lib.rs`](../examples/guestbook/src/lib.rs). `InState` points a lens of the state into
+a `DataPage`'s `Loaded`.
+
+- `IFormValidator` is `Form::validator`, which sees the state with every field's input written into it; its error
+  can name the field it is about:
+
+  ```rust
+  Form::new(children).validator(|trip: &Trip| {
+      if trip.to < trip.from {
+          Err(ValidationError::new("before-the-start").at("to"))
+      } else {
+          Ok(())
+      }
+  })
+  ```
+
+  From the documentation of `Form::validator`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
+- `onError(AjaxRequestTarget)` is `Form::on_error`, whose handler adds what shows the errors. Without one, a refused
+  Ajax submit loads the page's new version whole, with the messages.
+- `Button.setDefaultFormProcessing(false)`, for Cancel, is `Button::skip_validation()`.
+- `IConverter` is the `Convert` trait of the field's type: `String`, integers, floats, `rust_decimal::Decimal`,
+  `chrono`'s dates and times, and `Option`s of them, or a type of the application's own.
+- The validators are `Length`, `Range` and `Pattern`, and any closure that checks a value.
+- `AjaxFormComponentUpdatingBehavior` is `on_update`: the field converts, checks and writes its input before the
+  handler runs, and `on_update_error` is its `onError`:
+
+  ```rust
+  let quantity = TextField::new(lens!(Order => quantity))
+      .on_update("change", |_: &mut Order, cx| cx.add("total"))
+      .on_update_error(|_: &mut Order, cx| {
+          cx.add("quantity");
+          cx.add("feedback");
+      });
+  ```
+
+  From the documentation of `ComponentExt::on_update`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
+
+The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
+`form.name.Required`, then `Required`. A form inside a form renders as a `<div>` in the outer `<form>`, as in Wicket,
+and its buttons submit it alone ([#142](https://github.com/reiern70/bails/issues/142)). A submit of the outer form
+leaves the inner forms out today, where Wicket processes them too:
+[#163](https://github.com/reiern70/bails/issues/163).
+
+## Ajax: links, behaviors and `AjaxRequestTarget`
+
+In Wicket, an `AjaxLink`'s `onClick` gets an `AjaxRequestTarget` and adds the components to re-render, each with
+`setOutputMarkupId(true)`:
+
+```java
+Label greeting = new Label("greeting", () -> greet(name, times));
+add(greeting.setOutputMarkupId(true));
+add(new AjaxFallbackLink<Void>("more") {
+    @Override
+    public void onClick(Optional<AjaxRequestTarget> target) {
+        times = Math.min(times + 1, 10);
+        target.ifPresent(t -> t.add(greeting));
+    }
+});
+```
+
+In Bails there is one `Link`, which is an `AjaxFallbackLink`: its handler changes the state and adds the components to
+update, by path, to the `EventContext`. With the JavaScript client the answer brings those components alone; without
+it, the browser loads the page's new version whole.
+
+```rust
+fn view() -> Box<dyn Component<Greeting>> {
+    Box::new(HelloView {
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
+        more: Link::new(|greeting: &mut Greeting, cx| {
+            greeting.times = (greeting.times + 1).min(10);
+            cx.add("greeting");
+        }),
+    })
+}
+```
+
+From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
+
+- `setOutputMarkupId(true)` is not needed: every component's element has its id today. That makes pages larger than
+  Wicket's; writing ids only where they are needed is [#140](https://github.com/reiern70/bails/issues/140).
+- `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
+- `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
+  `submit`, keys and focus.
+- `target.focusComponent(c)` is `cx.focus("path")`.
+- `target.appendJavaScript("…")` has no equivalent on purpose: the server never sends code, so pages keep a strict
+  Content Security Policy. `cx.call("name", args)` calls a function the page's own script registered with
+  `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)).
+- Wicket's application-wide Ajax listeners (`getAjaxRequestTargetListeners()`) and the browser's global Ajax topics
+  (`Wicket.Event.subscribe('/ajax/call/…')`) are being added in [#152](https://github.com/reiern70/bails/issues/152),
+  under Wicket's names.
+
+## Markup inheritance
+
+`<wicket:extend>` and `<wicket:child>` are `<bails:extend layout="layout.html">` and `<bails:child/>`, merged by the
+macro at compile time rather than through a class hierarchy; the layout's components are a typed field of the page's
+struct, and their paths stay at the page's level, as in Wicket:
+
+```html
+<!-- src/orders.html -->
+<html><body>
+<bails:extend layout="layout.html">
+<h1 bails:id="heading">Orders</h1>
+<ul><li bails:id="rows"><span bails:id="number">A-1001</span></li></ul>
+</bails:extend>
+</body></html>
+```
+
+[Layouts](layouts.md) shows it whole, beside composition, and says when to use which.
+
+## Header contributions
+
+A Wicket component contributes to the page's `<head>` in `renderHead`, with resources packaged next to its class:
+
+```java
+@Override
+public void renderHead(IHeaderResponse response) {
+    response.render(CssHeaderItem.forReference(new CssResourceReference(Chart.class, "chart.css")));
+    response.render(JavaScriptHeaderItem.forReference(new JavaScriptResourceReference(Chart.class, "chart.js")));
+}
+```
+
+A Bails component does it in `Component::head`; each URL is written once, and an Ajax answer that brings the
+component brings its items, which the client loads before it applies the answer:
+
+```rust
+fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    head.style("/assets/chart-5d41402a.css");
+    head.script("/assets/chart-9e107d9d.js");
+    Ok(())
+}
+```
+
+From the documentation of [`crates/bails/src/head.rs`](../crates/bails/src/head.rs).
+
+A `PackageResourceReference` is an `Asset`: a file compiled into the binary, served under `/_bails/` at a URL with a
+hash of its content, which browsers keep for a year:
+
+```rust
+static STYLE: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".cart { display: grid }");
+```
+
+From the documentation of [`crates/bails/src/asset.rs`](../crates/bails/src/asset.rs).
+
+`<wicket:head>` in a template is `<bails:head>`. Inline items, as `OnDomReadyHeaderItem` and
+`JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
+functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
+
+## Resources
+
+`mountResource` with an `IResource` is a `Resource`, mounted beside the pages, with typed parameters like a page's:
+
+```rust
+pub struct EntriesJson;
+
+impl Resource for EntriesJson {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        let guestbook = cx.extension::<Guestbook>().ok_or_else(no_guestbook)?;
+        Ok(Answer::json(&guestbook.entries())?.download("guestbook.json"))
+    }
+}
+```
+
+From [`examples/guestbook/src/lib.rs`](../examples/guestbook/src/lib.rs), mounted with
+`.mount_resource::<EntriesJson>("/entries.json")`.
+
+An `Answer` takes an entity tag and answers a conditional `GET` with `304`. A resource of a component, which Wicket
+writes as an `AbstractAjaxBehavior` with a callback URL (`IResourceListener`), answers from the page's state at a URL
+the component writes into the page:
+
+```rust
+let orders = Container::empty().with_resource("rows", |_params, orders: &mut Orders, _cx| {
+    Answer::json(&orders.ids)
+});
+```
+
+From the documentation of `ComponentExt::with_resource`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
+
+## `ListView` and `RepeatingView`
+
+Wicket's `ListView` populates an item for each element of a list, at an index:
+
+```java
+add(new ListView<Entry>("entries", entries) {
+    @Override
+    protected void populateItem(ListItem<Entry> item) {
+        item.add(new Label("name", item.getModel().map(Entry::name)));
+        item.add(new Label("message", item.getModel().map(Entry::message)));
+        // … an AjaxLink "remove"
+    }
+});
+```
+
+Bails' `ListView` takes the rows' keys and builds a row for each key. A row's path holds its key, not its index, so an
+event finds its row however the list changed since it rendered (`book:entries:2:remove` is entry 2's):
+
+```rust
+                entries: ListView::new(
+                    |page: &View| page.data().entries.iter().map(|entry| entry.id).collect::<Vec<_>>(),
+                    |id: u64| book::Entries {
+                        name: Label::new(move |page: &View| shown(page, id, |entry| entry.name.clone())),
+                        message: Label::new(move |page: &View| shown(page, id, |entry| entry.message.clone())),
+                        remove: Link::new(move |_page: &mut View, cx| {
+                            // …
+                            if let Some(guestbook) = cx.extension::<Guestbook>() {
+                                guestbook.remove(id);
+                            }
+                            cx.add("book");
+                        }),
+                    },
+                ),
+```
+
+From [`examples/guestbook/src/lib.rs`](../examples/guestbook/src/lib.rs). For a list in the state, `keys(lens)`
+gives the keys of its `Keyed` items, and a lens by key reaches each one (`lens!(Order => lines[key].quantity)`).
+
+`RepeatingView`, children of different types under keys of the code's choice:
+
+```rust
+fn actions(show_clear: bool) -> RepeatingView<Cart> {
+    let mut actions = RepeatingView::new()
+        .child("count", Label::new(|cart: &Cart| cart.items))
+        .child("add", Link::new(|cart: &mut Cart, _| cart.items += 1));
+    if show_clear {
+        actions.push("clear", Link::new(|cart: &mut Cart, _| cart.items = 0));
+    }
+    actions
+}
+```
+
+From the documentation of `RepeatingView`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
+
+As in Wicket, a repeater writes no element of its own: an Ajax answer updates a `Container` around it.
+
+## `DataTable`
+
+Wicket's `DataTable`, `DefaultDataTable` and `AjaxFallbackDefaultDataTable`, with a `SortableDataProvider` and a
+filter toolbar, are one `DataTable` in Bails, rendered on the server, its headers and navigator working by Ajax or
+without the client:
+
+```java
+List<IColumn<Person, String>> columns = List.of(
+        new PropertyColumn<>(Model.of("Name"), "name", "name"),
+        new PropertyColumn<>(Model.of("City"), "city", "city"),
+        new PropertyColumn<>(Model.of("Number"), "id"));
+add(new AjaxFallbackDefaultDataTable<>("people", columns, new PeopleProvider(), 20));
+```
+
+```rust
+        let people = DataTable::new(InState(lens!(Listing => people)), |page: &View| &page.data().people)
+            .column(
+                PropertyColumn::new("name", lens!(Person => name))
+                    .sortable("name")
+                    .filter(TextFilter::new(InState(lens!(Listing => people.filter))).label("search")),
+            )
+            .column(PropertyColumn::new("city", lens!(Person => city)).sortable("city"))
+            .column(PropertyColumn::new("number", |person: &Person| person.id).class("number"))
+            .column(
+                LinkColumn::new("greet", |page: &mut View, person: &Person, cx| {
+                    page.greeted = Some(person.name.clone());
+                    cx.add("greeted");
+                })
+                .header("actions")
+                .text("greet")
+                .filter_buttons(),
+            )
+            .top_toolbars([Toolbar::Navigation, Toolbar::Headers, Toolbar::Filters])
+            .bottom_toolbars([Toolbar::NoRecords, Toolbar::Navigation]);
+```
+
+From [`examples/people/src/server.rs`](../examples/people/src/server.rs).
+
+The paging, the sort and the filter are kept in the page's state (a `TableState`); the rows are read for each request
+by a `DataProvider` (`count`, `rows` for a page of them sorted and filtered, `row` for one by key), never
+stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
+`wicket_orderUp`…), so a style sheet made for Wicket's table dresses it.
+
+`bails-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
+the browser from rows as JSON, as in `examples/people`: its sort keys are checked in
+[#151](https://github.com/reiern70/bails/issues/151), and its state moves to `TableState` in
+[#135](https://github.com/reiern70/bails/issues/135).
+
+## CRUD: a list with new, edit and delete
+
+In Wicket a screen that lists records, searches, sorts and pages them, and creates, edits and deletes them in a
+dialog is wired by hand: a `DataTable` and its provider, a `ModalDialog` with a form panel, a confirmation for the
+delete, and the Ajax that refreshes the table after each. Bails has the pieces, shown apart in
+[`examples/people`](../examples/people/) (the tables) and [`examples/contacts`](../examples/contacts/) (dialogs,
+a form that refuses by Ajax inside a dialog, notifications), and the same wiring by hand today.
+
+[#155](https://github.com/reiern70/bails/issues/155) makes that screen one reusable panel in `bails-widgets`, generic
+over the record type and fed by a source the application implements, with `examples/crud` beside it. This section
+will show it next to the Wicket code once it is merged.
+
+## Texts: `.properties` and Fluent
+
+Wicket's texts are `.properties` files next to the page's class, one per locale, looked up by component path:
+
+```properties
+# GuestbookPage.properties
+title=Guestbook
+form.name.Required=Please write your name.
+thanks=Thank you for writing, ${name}!
+```
+
+Bails' are [Fluent](https://projectfluent.org) bundles, the application's and one for each template, one per
+language, looked up by component path the same way, with `-` for Wicket's `.`:
+
+```ftl
+title = Guestbook
+count =
+    { $count ->
+        [one] One entry
+       *[other] { $count } entries
+    }
+form-name-required = Please write your name.
+thanks = Thank you for writing, { $name }!
+```
+
+From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
+
+`<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
+previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
+Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
+keys one language has and another lacks. A tool that converts `.properties` into `.ftl` is part of
+[#35](https://github.com/reiern70/bails/issues/35).
+
+## `WicketTester`
+
+```java
+WicketTester tester = new WicketTester(new GuestbookApplication());
+tester.startPage(GuestbookPage.class);
+FormTester form = tester.newFormTester("form");
+form.setValue("name", "Ana");
+form.setValue("message", "Hello from Panama!");
+tester.executeAjaxEvent("form:sign", "click");
+tester.assertComponentOnAjaxResponse("book");
+tester.assertFeedback("feedback", "Thank you for writing, Ana!");
+```
+
+`bails-test` drives the application in memory through the same `tower` service a server mounts, keeps the cookies,
+follows redirects, and finds components by path:
+
+```rust
+    tester
+        .form("form")
+        .fill("name", "  Ana  ")
+        .fill("message", "Hello from Panama!")
+        .submit_with("sign")
+        .await;
+
+    tester
+        .assert_updated("feedback")
+        .assert_updated("form")
+        .assert_updated("book")
+        .assert_feedback("feedback", &["Thank you for writing, Ana!"])
+        .assert_text("book:count", "7 entries")
+        .assert_text("book:pager:position", "Page 1 of 2")
+        .assert_value("form:name", "Ana")
+        .assert_visible("book:entries:2:name");
+```
+
+From [`examples/guestbook/tests/guestbook.rs`](../examples/guestbook/tests/guestbook.rs).
+
+It sends an event only to a component the page shows and lets take it, as a user could. `tester.set_javascript(false)`
+drives the page as a browser without JavaScript does: it follows `href`s and posts forms with what they carry, so a
+test passes without JavaScript only when a real browser would. `tester.connect()` and `tester.receive()` test pushes.
+The JavaScript client itself is tested in a real Chrome, against the examples (`bails-browser-tests`).
+
+## Push and WebSockets
+
+Wicket pushes through its WebSocket module, to the pages with a `WebSocketBehavior`:
+
+```java
+add(new WebSocketBehavior() {
+    @Override
+    protected void onPush(WebSocketRequestHandler handler, IWebSocketPushMessage message) {
+        handler.add(tasks);
+    }
+});
+// Elsewhere:
+new WebSocketPushBroadcaster(registry).broadcastAll(application, new TasksChanged());
+```
+
+In Bails a component subscribes its page to a topic, and a push that fires the topic runs its handler on the server,
+in the page's own session, with the page's current state:
+
+```rust
+                .on_push(TOPIC, |_page: &mut View, cx, data| {
+                    if data["page"].as_str() == Some(cx.page_key().as_str()) {
+                        return;
+                    }
+                    cx.add("page:tasks");
+                    // …
+                }),
+```
+
+```rust
+    cx.push(
+        Audience::topic(TOPIC),
+        Push::new().fire(
+            TOPIC,
+            json!({ "page": page.as_str(), "by": name, "did": did, "text": task.text }),
+        ),
+    );
+```
+
+From [`examples/tasks/src/lib.rs`](../examples/tasks/src/lib.rs).
+
+A push goes to a topic, a session or a page, from a handler (`cx.push`) or from anywhere (`app.pusher()`), and
+reaches every server through a bus (`bails-redis`). It travels over server-sent events by default; an application
+that calls `.websockets()` on its builder gets a WebSocket per page, over which the page also sends its events, and
+falls back to server-sent events and Ajax where a socket does not open. Unlike LiveView, the page's state is not held
+on the socket: the socket only carries messages, and a page that loses it loses nothing.
+
+## Pages without JavaScript
+
+Wicket's links and forms work without JavaScript, and `AjaxFallbackLink` and `AjaxFallbackButton` fall back to a
+full request. In Bails every `Link` on an `<a>` and every `Form` does: without the client, a link is a `GET` with
+the page's version and a key bound to the session, the page and the event, and a form posts the page's tokens as
+hidden fields; the answer sends the browser to the page's new version ([pages without the
+client](ajax-protocol.md#pages-without-the-client)). Behaviors on other events (`change`, `input`, keys), pushes and
+the widgets drawn in the browser need the client, as Wicket's `AjaxEventBehavior` needs JavaScript.
+
+## Reusing components without subclassing
+
+Rust has no subclasses, so what Wicket does by overriding is done another way:
+
+- An anonymous subclass with `onClick()` is a closure: `Link::new(|state, cx| …)`.
+- An overridden `isVisible()` or `isEnabled()` is `.visible_when(…)` or `.enabled_when(…)` with a model, as the
+  counter's `reset` above.
+- An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`.
+- A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
+  filled with another component.
+
+Replacing one part of a ready-made panel without building all of it again, and a guide page for each of these ways,
+are [#37](https://github.com/reiern70/bails/issues/37).
+
+## What has no equivalent, and why
+
+- **The serialized component tree.** Wicket keeps the page, its components and their models, and serializes it at
+  the end of each request. Bails keeps the page's state, a `serde` struct, and builds the components from it again
+  for each request. On the page of [the benchmarks](benchmarks.md), 2,000 rows of 10,000 components, Wicket's
+  stored page is 621 KB and Bails' state 9 bytes, and serializing it is most of Wicket's time on an Ajax click.
+- **`detach()` and `onDetach()`.** Nothing outlives the request but the state, so there is nothing to detach: the
+  data a `DataPage` loads is dropped with the request.
+- **Page maps, the page store and `IPageManager`.** A page's versions are its states, kept by a `StateStore` (in
+  memory, sealed into the page itself so the server keeps nothing, in a SQL database or in Redis) and named by the
+  token in the URL. With the sealed, SQL or Redis store, several servers serve a page's versions without sticky
+  sessions.
+- **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
+  state they are given, and handlers reach other components by path, `cx.add("book")`.
+- **Markup read at runtime.** Templates are read at compile time, so a template's mistake is a build error, and a
+  change to a template is a rebuild, not a reload as in Wicket's development mode.
+- **Inline JavaScript.** The server never sends code; see Ajax above.
+
+## What is still missing
+
+- Fragments, [#157](https://github.com/reiern70/bails/issues/157); enclosures,
+  [#158](https://github.com/reiern70/bails/issues/158); links to a mounted page by its type and `<wicket:link>`'s
+  automatic links, [#159](https://github.com/reiern70/bails/issues/159).
+- Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
+  [#160](https://github.com/reiern70/bails/issues/160).
+- A submit of a form that also processes the forms inside it, [#163](https://github.com/reiern70/bails/issues/163);
+  fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- Application-wide Ajax listeners and the browser's Ajax topics, [#152](https://github.com/reiern70/bails/issues/152).
+- Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
+- A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
+- Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
+  running side by side, [#35](https://github.com/reiern70/bails/issues/35).
+- More of Advanced Widgets in Bails: the menu, [#113](https://github.com/reiern70/bails/issues/113); the tree,
+  [#114](https://github.com/reiern70/bails/issues/114); the split panel,
+  [#115](https://github.com/reiern70/bails/issues/115); the infinite list,
+  [#116](https://github.com/reiern70/bails/issues/116); the breadcrumb,
+  [#117](https://github.com/reiern70/bails/issues/117).
+
+The [open issues](https://github.com/reiern70/bails/issues) have the rest. If a Wicket idea you rely on is not here,
+an issue saying so is welcome.
+
+---
+
+Apache Wicket and Wicket are trademarks of the [Apache Software Foundation](https://www.apache.org). Bails is built on
+the ideas of Apache Wicket; it is not a project of the Apache Software Foundation, nor endorsed by it.
