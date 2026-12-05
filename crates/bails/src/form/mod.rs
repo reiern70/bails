@@ -59,7 +59,8 @@
 //!    the fields' input is not read.
 //! 3. Otherwise each field reads its input from the request's form body ([`Event::form`](crate::Event::form)),
 //!    checks that it is there when it is required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
-//!    writes the value into the state through its lens.
+//!    writes the value into the state through its lens. A field of its own may read the request as it converts
+//!    ([`Field::update`]), as an auto-complete finds the value its key names in the database (#64).
 //! 4. When every field passed, the form's own validators ([`Form::validator`]) check the state with the input written
 //!    into it, so one can compare several fields.
 //! 5. When something failed, the state goes back to what it was before the event, each failure becomes an error
@@ -121,7 +122,10 @@ mod validate;
 
 use crate::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD};
 use crate::component::{child_of, for_each_child_of, no_such_event};
-use crate::{BoxFuture, Child, Children, Component, Event, EventContext, Markup, RenderContext, Result, WithChildren};
+use crate::{
+    BoxFuture, Child, Children, Component, Event, EventContext, Markup, PageContext, RenderContext, Result,
+    WithChildren,
+};
 
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
@@ -166,7 +170,17 @@ pub trait Field<S>: Send + Sync {
     /// Converts and checks `input`, the values the browser sent under the field's name (none for a check box left
     /// unchecked), and writes the value into `state`; why not, when it does not pass. A field whose place in the
     /// state is not there, as behind an `Option` that is `None`, writes nothing.
-    fn update(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>;
+    ///
+    /// It may read what the request brings, with `cx`: a field whose value the browser names by its key, as an
+    /// auto-complete's chosen customer, finds the value by it in the database whose pool the application put into the
+    /// request's extensions, and refuses a key that names none, or one the user may not see (#64). The form awaits
+    /// its fields one after the other, in the order of the markup.
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>>;
 }
 
 /// A button that submits a form, with a handler of its own.

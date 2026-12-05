@@ -311,16 +311,14 @@ fn dispatch<'a, S: Send + Sync>(
     }
     match rest.split_first() {
         None => match component.form_part() {
-            Some(FormPart::Form(form)) if event.name() == "submit" => {
-                if let Err(error) = crate::form::submit(component, markup, form, event, state, cx) {
-                    return Box::pin(ready(Err(error)));
-                }
+            Some(FormPart::Form(form)) if event.name() == "submit" => Box::pin(async move {
+                crate::form::submit(component, markup, form, event, state, cx).await?;
                 if cx.is_rejected() {
-                    return Box::pin(ready(Ok(())));
+                    return Ok(());
                 }
                 // The form took the input: its Ajax behavior for `submit`, if it has one, answers next (#10).
-                component.on_event(event, state, cx)
-            }
+                component.on_event(event, state, cx).await
+            }),
             _ => component.on_event(event, state, cx),
         },
         Some((id, rest)) => match component.child(markup, state, id) {

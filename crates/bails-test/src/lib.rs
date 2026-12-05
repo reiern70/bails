@@ -674,40 +674,62 @@ impl Tester {
     /// `<input>`'s value, a `<textarea>`'s text, a `<select>`'s chosen option's value. After a form refused its input,
     /// the input it was sent.
     ///
+    /// The control is the component's element, or the element inside it with the component's path, as the control a
+    /// widget draws over, which sits in the widget's own element (#64).
+    ///
     /// # Panics
     ///
-    /// When the page does not show the component, or its element is no `<input>`, `<textarea>` or `<select>`.
+    /// When the page does not show the component, or it has no `<input>`, `<textarea>` or `<select>`.
     #[track_caller]
     pub fn assert_value(&self, path: &str, value: &str) -> &Self {
-        self.shown(path);
-        let document = Html::parse_document(self.html());
-        let control = document
-            .tree
-            .nodes()
-            .filter_map(ElementRef::wrap)
-            .find(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
-            .and_then(Control::of);
-        let actual = match control {
-            Some(Control {
-                kind: ControlKind::Text,
-                values,
-                ..
-            })
-            | Some(Control {
-                kind: ControlKind::Select { .. },
-                values,
-                ..
-            }) => values.into_iter().next().unwrap_or_default(),
-            _ => self.fail(format_args!(
-                "`{path}` is no text field, text area or drop-down choice with a name"
-            )),
-        };
+        let actual = self.values(path).into_iter().next().unwrap_or_default();
         if actual != value {
             self.fail(format_args!(
                 "expected `{path}` to hold {value:?}, but it holds {actual:?}"
             ));
         }
         self
+    }
+
+    /// Asserts that the form control of the component at `path` holds `values`, in their order, as the browser would
+    /// send them: the chosen options of a `<select multiple>`, the value of another control. The control is found as
+    /// [`assert_value`](Self::assert_value) finds it.
+    ///
+    /// # Panics
+    ///
+    /// Besides when it holds other values: as [`assert_value`](Self::assert_value).
+    #[track_caller]
+    pub fn assert_values(&self, path: &str, values: &[&str]) -> &Self {
+        let actual = self.values(path);
+        if actual != values {
+            self.fail(format_args!(
+                "expected `{path}` to hold {values:?}, but it holds {actual:?}"
+            ));
+        }
+        self
+    }
+
+    /// The values the form control of the component at `path` sends: see [`assert_value`](Self::assert_value).
+    #[track_caller]
+    fn values(&self, path: &str) -> Vec<String> {
+        self.shown(path);
+        let document = Html::parse_document(self.html());
+        let control = document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .filter(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
+            .find_map(Control::of);
+        match control {
+            Some(Control {
+                kind: ControlKind::Text | ControlKind::Select { .. },
+                values,
+                ..
+            }) => values,
+            _ => self.fail(format_args!(
+                "`{path}` is no text field, text area or drop-down choice with a name"
+            )),
+        }
     }
 
     /// Asserts that the last step's Ajax answer did not update the component at `path` (#10): neither alone nor
@@ -1161,8 +1183,8 @@ enum ControlKind {
     Text,
     /// A check box or a radio button, which sends `value` when it is checked.
     Check { value: String },
-    /// A drop-down choice, with its options' values.
-    Select { options: Vec<String> },
+    /// A drop-down choice, with its options' values, and whether several of them can be chosen.
+    Select { options: Vec<String>, multiple: bool },
     /// A button that submits the form, which sends `value` when it does.
     Button { value: String },
 }
@@ -1221,7 +1243,8 @@ impl Control {
                     }
                 }
                 let options = options.into_iter().map(|(value, _)| value).collect();
-                (ControlKind::Select { options }, values)
+                let multiple = attr("multiple").is_some();
+                (ControlKind::Select { options, multiple }, values)
             }
             "button" => match attr("type").unwrap_or("submit").to_ascii_lowercase().as_str() {
                 "submit" => (
@@ -1294,16 +1317,48 @@ impl<'t> FormTester<'t> {
     pub fn select(mut self, field: &str, value: &str) -> Self {
         let control = self.control(field, "select");
         match &control.kind {
-            ControlKind::Select { options } if options.iter().any(|option| option == value) => {
+            ControlKind::Select { options, .. } if options.iter().any(|option| option == value) => {
                 control.values = vec![value.to_owned()];
             }
-            ControlKind::Select { options } => {
+            ControlKind::Select { options, .. } => {
                 let options = options.clone();
                 self.fail(format_args!(
                     "cannot choose {value:?} in `{field}`: its options are {options:?}"
                 ))
             }
             _ => self.fail(format_args!("cannot choose in `{field}`: it is no drop-down choice")),
+        }
+        self
+    }
+
+    /// Chooses the options of values `values` in the drop-down choice of several choices, a `<select multiple>`, at
+    /// `field`, a path from the form, and no others: none when `values` is empty.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such field, it is disabled, it is no `<select multiple>`, or it lacks one of the options.
+    #[track_caller]
+    pub fn select_many(mut self, field: &str, values: &[&str]) -> Self {
+        let control = self.control(field, "select");
+        match &control.kind {
+            ControlKind::Select {
+                options,
+                multiple: true,
+            } => {
+                if let Some(missing) = values
+                    .iter()
+                    .find(|value| !options.iter().any(|option| option == *value))
+                {
+                    let options = options.clone();
+                    self.fail(format_args!(
+                        "cannot choose {missing:?} in `{field}`: its options are {options:?}"
+                    ))
+                }
+                control.values = values.iter().map(|value| (*value).to_owned()).collect();
+            }
+            _ => self.fail(format_args!(
+                "cannot choose several options in `{field}`: it is no drop-down choice of several choices"
+            )),
         }
         self
     }
