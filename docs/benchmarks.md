@@ -242,8 +242,10 @@ HotSpot's count of the bytes its threads allocated, the collector's and the disk
 | GET after an action | 5.2 MB | 105,898 | 40.6 MB | 7.8× |
 
 Bails makes about 53 allocations for each row it renders: a `String` for each label's text, the row's components,
-its path and its id, which the fixes of [#141](https://github.com/reiern70/bails/issues/141) and
-[#140](https://github.com/reiern70/bails/issues/140) should lower. Wicket's are the page's serialized bytes, the
+its path and its id. [#141](https://github.com/reiern70/bails/issues/141) took about 26 of them off each row, mostly
+the strings that escaping and the ids grew as they filled (see
+[Escaping and the page's buffer](#escaping-and-the-pages-buffer-141));
+[#140](https://github.com/reiern70/bails/issues/140) should lower them further. Wicket's are the page's serialized bytes, the
 component tree rebuilt for each render, and the markup. Where Wicket allocates:
 [first GET](benchmarks/flame/wicket-new-alloc.svg), [Ajax click on a row](benchmarks/flame/wicket-row-alloc.svg)
 (async-profiler, `-e alloc`).
@@ -279,9 +281,51 @@ millisecond of CPU time, `-XX:+DebugNonSafepoints`). Both sample CPU time, as `p
   the JIT compiler; 3% writes the page to disk.
 - **Bails, first GET and whole list:** nearly all of it renders. HTML escaping takes 34 to 40% of the samples: it
   escapes the text character by character, decoding UTF-8 as it goes (`escape_into`). Growing the output buffer as it
-  fills takes about 10% more. Both are cheap to fix: [#141](https://github.com/reiern70/bails/issues/141).
+  fills takes about 10% more. Both are fixed since [#141](https://github.com/reiern70/bails/issues/141): see
+  [Escaping and the page's buffer](#escaping-and-the-pages-buffer-141).
 - **Bails, Ajax click on a row:** the state store is 2%; the rest is the request: reading it, building the tree,
   finding the row and rendering one cell, and writing the answer.
+
+## Escaping and the page's buffer (#141)
+
+Since [#141](https://github.com/reiern70/bails/issues/141), Bails escapes HTML by scanning its bytes and copying the
+runs between the five characters it escapes whole, without decoding UTF-8; makes the escaped values of attributes and
+the components' ids at their size, instead of growing them from nothing; and starts a page's buffer at the size of its
+last answer. The page's HTML is the same byte for byte.
+
+Before is `main` at `7a13259`, after is #141 on it: Bails with the memory store, one after the other on the same
+machine, with the settings above. `7a13259` already writes into each link the key that lets a browser without the
+client follow it ([#131](https://github.com/reiern70/bails/issues/131)), about 3 ms of each render of this page, so
+its numbers are higher than the ones above (`7bbfc2f`); that cost is
+[#168](https://github.com/reiern70/bails/issues/168)'s, and both sides here pay it.
+
+| Server time p50 (p99), ms | 1 user, before | 1 user, after | 4 users, before | 4 users, after |
+|---|---:|---:|---:|---:|
+| First GET | 7.17 (14.60) | 4.93 (8.37) | 8.68 (13.95) | 5.27 (10.79) |
+| Ajax: one row | 0.18 (0.25) | 0.18 (0.31) | 0.18 (0.29) | 0.19 (0.36) |
+| Ajax: whole list | 7.19 (7.65) | 5.33 (9.44) | 9.95 (20.15) | 5.69 (10.54) |
+| GET after an action | 6.94 (11.57) | 4.59 (6.71) | 7.08 (10.63) | 5.12 (9.82) |
+
+| One user, per request | CPU, before | CPU, after | Allocations, before | Allocations, after | Bytes, before | Bytes, after |
+|---|---:|---:|---:|---:|---:|---:|
+| First GET | 7.85 ms | 5.42 ms | 132,152 | 80,223 | 6.0 MB | 4.7 MB |
+| Ajax: one row | 0.24 ms | 0.25 ms | 2,476 | 2,472 | 103 KB | 102 KB |
+| Ajax: whole list | 7.49 ms | 5.89 ms | 132,044 | 80,141 | 6.4 MB | 5.9 MB |
+| GET after an action | 7.31 ms | 4.87 ms | 132,017 | 80,091 | 6.0 MB | 4.5 MB |
+
+The first GET takes 31% less time and CPU, the Ajax update of the whole list 26% less time and 21% less CPU, the
+`GET` after an action 34% less time and 33% less CPU, and each of them makes 39% fewer allocations. The click on a row
+renders one cell, where escaping never cost much: the same, within the noise. The rest of the machine kept more CPUs
+busy during some of the after side's runs (a median of 3 to 5 for the row, the list with one user and the first GET
+with four, against 1.2 to 1.4 before), which shows in their p99s; the p50s and the CPU per request moved together.
+
+In the flame graphs of the first GET, escaping went from 26% of the samples to 5.5%, growing strings from 8% to 3%,
+and making the components' ids from 7% to 3%; the links' keys of #168 are now 45%. After #141:
+[first GET](benchmarks/flame/bails-new-141.svg), [Ajax, whole list](benchmarks/flame/bails-list-141.svg). Every
+number is in the results, [before](../bench/results/2026-12-05-141/before/summary.md) and
+[after](../bench/results/2026-12-05-141/after/summary.md), taken with
+`SERVERS=bails-memory SCENARIOS="new row list get" USERS="1 4" RUNS=3 WARMUP=8 SECS=15 bench/run.sh build latency`
+and the `alloc` and `profile` steps for Bails alone.
 
 ## The page's HTML
 

@@ -1,0 +1,7 @@
+machine: AMD Ryzen 7 5800H with Radeon Graphics, 16 CPUs, 31 GB
+kernel: 6.8.0-142-generic
+rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+java: not run (Bails only)
+server: 4 CPUs, driver: 4 CPUs, each run on the least busy cores then (bench/cpus.py), heap: 4g
+warm-up: 8 s, runs of 15 s, at most 6 CPUs busy elsewhere before each run
+bails: 7a13259
