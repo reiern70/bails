@@ -8,6 +8,9 @@
 //! bench-driver quiet [--secs SECS]
 //! ```
 //!
+//! `--base` is, by default, `BENCH_BAILS_URL` or `http://127.0.0.1:8081` for Bails, and `BENCH_WICKET_URL` or
+//! `http://127.0.0.1:8082` for Wicket.
+//!
 //! The scenarios, each a closed loop of `--users` users, each with its own session (cookie) and connection:
 //!
 //! - `new`: the first `GET` of the page, a new page instance each time; for Wicket the redirect to the page's
@@ -383,8 +386,8 @@ struct Options {
 fn options(args: &[String], target: Target) -> Options {
     let mut options = Options {
         base: match target {
-            Target::Bails => "http://127.0.0.1:8081".into(),
-            Target::Wicket => "http://127.0.0.1:8082".into(),
+            Target::Bails => std::env::var("BENCH_BAILS_URL").unwrap_or_else(|_| "http://127.0.0.1:8081".into()),
+            Target::Wicket => std::env::var("BENCH_WICKET_URL").unwrap_or_else(|_| "http://127.0.0.1:8082".into()),
         },
         users: 1,
         warmup: 10,
