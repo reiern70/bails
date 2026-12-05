@@ -14,7 +14,7 @@ share one until #199. Tasks, album and claims are left out until they keep visit
 | `site/` | The binary, `bails-site`: the examples, each at its host, and their index; see its documentation, `cargo doc -p bails-site --open` |
 | `Dockerfile` | The binary built statically (musl) on Rust 1.88 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it |
 | `Dockerfile.dockerignore` | Only the workspace's crates, examples, the site and the docs go to the build, never `.env` or a target |
-| `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, publishing no port |
+| `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port |
 | `bails.caddy` | The site block Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, compression, no access log |
 | `.env.example` | The site's settings, all optional, none a secret; copied to `.env` (mode 600) on the server, never committed |
 | `deploy.sh` | Builds the image here, sends it and this folder to the instance, and runs `start.sh` there: `deploy/deploy.sh ubuntu@<ip>` |

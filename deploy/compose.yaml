@@ -1,7 +1,7 @@
 # The examples' site (#175): one container, in the compose project bails in /opt/bails, which Caddy, in Advanced
-# Widgets' project in /opt/antilia-widgets, reaches through the network caddy-sites by the name bails. It publishes no
-# port, and the network is internal: the container takes requests from Caddy alone and reaches nothing outside. Its
-# settings come from .env, see .env.example; none is a secret.
+# Widgets' project in /opt/antilia-widgets, reaches through the network caddy-sites by the name bails-examples. It
+# publishes no port, and the network is internal: the container takes requests from Caddy alone and reaches nothing
+# outside. Its settings come from .env, see .env.example; none is a secret.
 
 name: bails
 
@@ -40,9 +40,10 @@ services:
       BAILS_SITE_SESSIONS: ${BAILS_SITE_SESSIONS:-}
     expose:
       - "3000"
+    # a name of its own on the shared network, which no other site's service takes
     networks:
       sites:
-        aliases: [bails]
+        aliases: [bails-examples]
     logging: *logging
 
 networks:
