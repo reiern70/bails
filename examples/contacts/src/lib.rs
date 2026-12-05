@@ -1,0 +1,203 @@
+//! The contacts: an address book whose contacts are added in a dialog of Advanced Widgets, with notifications (#63).
+//!
+//! «New contact» opens the dialog, a panel of the page whose state, open or closed, is kept in the page's: loaded
+//! again, the page shows it as it was. Its form refuses a contact without a name, or with an email that is not one,
+//! by Ajax: the form alone is written again, with its errors, and the dialog stays open; without the client the page
+//! loads whole, with the dialog open. Saved, the dialog closes and a notification says so. A name already in the book
+//! opens a second dialog over the first, asking whether to add another; each closes by itself, with Escape, its
+//! close button, «Cancel» or «Back», and the server follows. Closing the first without saving tells that nobody was
+//! added.
+//!
+//! The notifications show what the handlers send, `cx.notify`, kept across a redirect when the browser has no client,
+//! and the page's feedback messages about the list, such as a contact removed.
+//!
+//! `main.rs` serves the application on Axum, and `tests/contacts.rs` drives it with the tester.
+
+use bails::asset::Asset;
+use bails::component::{child_of, for_each_child_of};
+use bails::form::{FeedbackPanel, Level, ValidationError};
+use bails::{
+    App, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head, Label, Link, ListView,
+    Markup, Mode, Page, PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
+};
+use bails_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetsExt};
+use serde::{Deserialize, Serialize};
+
+#[template("page.html")]
+struct PageView;
+
+/// The page's style sheet, served by the application with a hash of its content in its URL.
+pub static STYLE: Asset = Asset::new(
+    "contacts/page.css",
+    "text/css; charset=utf-8",
+    include_bytes!("page.css"),
+);
+
+/// A contact.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Contact {
+    /// The name.
+    pub name: String,
+    /// The email, if any.
+    pub email: String,
+}
+
+/// What the page keeps between requests.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Contacts {
+    /// The contacts, in the order they came.
+    pub people: Vec<Contact>,
+    /// The contact the dialog edits.
+    pub draft: Contact,
+    /// The dialog that adds a contact.
+    pub edit: DialogState,
+    /// The dialog over it, which asks whether to add a name the book has.
+    pub twice: DialogState,
+}
+
+impl Contacts {
+    /// Adds the draft, closes the dialogs and says so.
+    fn add(&mut self, cx: &mut EventContext<'_>) {
+        let contact = std::mem::take(&mut self.draft);
+        cx.notify(Level::Success, format!("{} was added.", contact.name));
+        self.people.push(contact);
+        if self.twice.is_open() {
+            self.twice.close(cx, "page:edit:twice");
+        }
+        self.edit.close(cx, "page:edit");
+        cx.add("page:people");
+    }
+}
+
+/// The page, at `/`.
+pub struct ContactsPage;
+
+impl Page for ContactsPage {
+    type Params = ();
+    type State = Contacts;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Contacts> {
+        Ok(Contacts {
+            people: vec![Contact {
+                name: "Ada Lovelace".into(),
+                email: "ada@example.com".into(),
+            }],
+            ..Contacts::default()
+        })
+    }
+
+    fn build(_contacts: &Contacts) -> Box<dyn Component<Contacts>> {
+        Box::new(PageView {
+            page: Body(page_view::Page {
+                notifications: Notifications::new().feedback_within("people"),
+                people: Container::new(page_view::page::People {
+                    empty: Container::empty().visible_when(|contacts: &Contacts| contacts.people.is_empty()),
+                    rows: ListView::new(
+                        |contacts: &Contacts| (0..contacts.people.len()).collect::<Vec<_>>(),
+                        |index: usize| page_view::page::people::Rows {
+                            name: Label::new(move |contacts: &Contacts| contacts.people[index].name.clone()),
+                            email: Label::new(move |contacts: &Contacts| contacts.people[index].email.clone()),
+                            remove: Link::new(move |contacts: &mut Contacts, cx| {
+                                if index < contacts.people.len() {
+                                    let removed = contacts.people.remove(index);
+                                    cx.success(format!("{} was removed.", removed.name));
+                                }
+                                cx.add("page:people");
+                                cx.add("page:notifications");
+                            }),
+                        },
+                    ),
+                }),
+                add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, "page:edit")),
+                edit: Dialog::new(lens!(Contacts => edit))
+                    .size(DialogSize::Medium)
+                    .on_close(|contacts: &mut Contacts, cx| {
+                        contacts.draft = Contact::default();
+                        contacts.twice = DialogState::default();
+                        cx.notify(Level::Info, "Nobody was added.");
+                    })
+                    .with_children(page_view::page::Edit {
+                        form: Form::new(page_view::page::edit::Form {
+                            messages: FeedbackPanel::within_parent(),
+                            name: TextField::new(lens!(Contacts => draft.name)).required(),
+                            email: TextField::new(lens!(Contacts => draft.email))
+                                .validator(|value: &String| email(value)),
+                            save: Button::new(|contacts: &mut Contacts, cx| {
+                                let name = contacts.draft.name.trim();
+                                if contacts.people.iter().any(|contact| contact.name.trim() == name) {
+                                    contacts.twice.open(cx, "page:edit:twice");
+                                    // Accepted, the form no longer shows the errors of a refused input.
+                                    cx.add("page:edit:form");
+                                } else {
+                                    contacts.add(cx);
+                                }
+                            }),
+                        })
+                        // A refused input is shown in the dialog, which stays open: only the form is written again.
+                        .on_error(|_: &mut Contacts, cx| cx.add("page:edit:form")),
+                        twice: Dialog::new(lens!(Contacts => twice))
+                            .size(DialogSize::Small)
+                            .with_children(page_view::page::edit::Twice {
+                                name: Label::new(|contacts: &Contacts| contacts.draft.name.clone()),
+                                yes: Link::new(|contacts: &mut Contacts, cx| contacts.add(cx)),
+                            }),
+                    }),
+            }),
+        })
+    }
+}
+
+/// The page's `<body>`, which asks for the page's style sheet.
+struct Body<C>(C);
+
+impl<C> WithChildren for Body<C> {
+    type Children = C;
+}
+
+impl<C: Children<Contacts>> Component<Contacts> for Body<C> {
+    fn render(&self, markup: &Markup, contacts: &Contacts, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.render_element(markup, &self.0, contacts)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _contacts: &Contacts, id: &str) -> Option<Child<'a, Contacts>> {
+        child_of(markup, &self.0, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _contacts: &Contacts,
+        visit: &mut dyn FnMut(&str, Child<'_, Contacts>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn head(&self, _contacts: &Contacts, head: &mut Head<'_>) -> Result<()> {
+        head.style(STYLE.url());
+        Ok(())
+    }
+}
+
+/// Whether an email, if there is one, looks like one: a name, `@`, and a domain with a dot.
+fn email(value: &str) -> std::result::Result<(), ValidationError> {
+    let value = value.trim();
+    let looks_like_one = value
+        .split_once('@')
+        .is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.') && !domain.ends_with('.'));
+    if value.is_empty() || looks_like_one {
+        Ok(())
+    } else {
+        Err(ValidationError::text("That is not an email address."))
+    }
+}
+
+/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
+/// paths in the page. It serves the widgets' scripts and style sheets, and the page's.
+pub fn app(mode: Mode) -> App {
+    App::builder()
+        .mount::<ContactsPage>("/")
+        .widgets()
+        .asset(&STYLE)
+        .mode(mode)
+        .build()
+}

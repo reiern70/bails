@@ -23,6 +23,7 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"
 bails-axum.workspace = true
 bytes.workspace = true
 counter = { path = "../../examples/counter" }
+contacts = { path = "../../examples/contacts" }
 coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
 people = { path = "../../examples/people" }

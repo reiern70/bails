@@ -303,6 +303,7 @@ dependencies = [
  "bails-axum",
  "bytes",
  "chromiumoxide",
+ "contacts",
  "counter",
  "coupons",
  "form_urlencoded",
@@ -739,6 +740,20 @@ name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "contacts"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "bails-widgets",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "core-foundation"
