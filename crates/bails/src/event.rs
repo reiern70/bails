@@ -151,6 +151,8 @@ pub struct EventContext<'r> {
     feedback: Feedback,
     /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
     rejected: bool,
+    /// The depth of the form the component sits in, whose fields are named after their paths from it (#9).
+    form: Option<usize>,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -186,12 +188,27 @@ impl<'r> EventContext<'r> {
             calls: Vec::new(),
             feedback: Feedback::new(),
             rejected: false,
+            form: None,
         }
     }
 
     /// The path of the component the event was sent to; while a form's button runs its handler, the button's (#9).
     pub fn path(&self) -> &ComponentPath {
         &self.path
+    }
+
+    /// The name the form control of the component the event was sent to has, which the browser sends its value
+    /// under: its path from the form it sits in, `name` of `form:name`; its whole path outside a form (#9). A `change`
+    /// of a field brings its value under it in [`params`](Self::params), as
+    /// [`RenderContext::field_name`](crate::RenderContext::field_name) named it.
+    pub fn field_name(&self) -> String {
+        let segments: Vec<&str> = self.path.segments().skip(self.form.unwrap_or(0)).collect();
+        segments.join(":")
+    }
+
+    /// The component the event is sent to sits in a form at `depth`, as the dispatch finds on its way down.
+    pub(crate) fn in_form(&mut self, depth: usize) {
+        self.form = Some(depth);
     }
 
     /// The request's parameters, its query's and its form body's, as the event brought them: a `change` or `input`

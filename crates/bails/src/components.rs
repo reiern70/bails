@@ -505,6 +505,52 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on(event, handler)
     }
 
+    /// Sends `event` of a field (#9), as `change`, by Ajax with its input, which the field takes before `handler`
+    /// runs, as Wicket's `AjaxFormComponentUpdatingBehavior` (#64): an Ajax behavior, as [`on`](Self::on), for a
+    /// field whose value the page shows elsewhere at once, such as a quantity whose total it updates.
+    ///
+    /// The field reads the values the event brings under its name ([`EventContext::field_name`]) and converts, checks
+    /// and writes them into the state, as its form would on a submit ([`Field::update`](crate::form::Field::update));
+    /// then `handler` runs, which [adds](EventContext::add) the components to render again. When the field refuses
+    /// the input, the state stays as it was, the field gets its error message and keeps the input, which it shows
+    /// again, and `handler` does not run: [`on_update_error`](Self::on_update_error)'s handler does, which adds the
+    /// components that show the message, as the field and a feedback panel. Without one, the browser loads the
+    /// page's new version whole, as after a refused submit.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # struct Order { quantity: u32, price: u32 }
+    /// let quantity = TextField::new(lens!(Order => quantity))
+    ///     .on_update("change", |_: &mut Order, cx| cx.add("total"))
+    ///     .on_update_error(|_: &mut Order, cx| {
+    ///         cx.add("quantity");
+    ///         cx.add("feedback");
+    ///     });
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on). An event for a component that is no field is answered with an error of kind
+    /// [`Internal`](ErrorKind::Internal).
+    fn on_update<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update(event, handler)
+    }
+
+    /// Runs `handler` when the field refused the input an [`on_update`](Self::on_update) event brought, once its
+    /// error message was added, as Wicket's `onError`: it adds the components that show the message. What it changes
+    /// in the state is dropped with the input.
+    fn on_update_error<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_update_error(handler)
+    }
+
     /// Answers requests for the resource `name` with `handler` (#27), at the URL [`RenderContext::resource_url`]
     /// writes for it: `handler` gets the request's parameters, the state and the request's context, and gives the
     /// answer, as [`Component::on_resource`] does. The component's other resources stay its own.
@@ -535,13 +581,16 @@ pub struct Decorated<S, C> {
     placeholder: bool,
     behaviors: Vec<Behavior<S>>,
     handlers: Vec<Handler<S>>,
+    /// What runs when the field refused the input of an event that updates it.
+    update_error: Option<Box<HandlerFn<S>>>,
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
 }
 
-/// An Ajax behavior: the event it answers, and its handler.
+/// An Ajax behavior: the event it answers, its handler, and whether the field takes the event's input first.
 struct Handler<S> {
     event: Cow<'static, str>,
     run: Box<HandlerFn<S>>,
+    updates: bool,
 }
 
 /// The handler of an Ajax behavior, as [`Link`]'s.
@@ -571,6 +620,7 @@ impl<S, C> Decorated<S, C> {
             placeholder: false,
             behaviors: Vec::new(),
             handlers: Vec::new(),
+            update_error: None,
             resources: Vec::new(),
         }
     }
@@ -628,21 +678,46 @@ impl<S, C> Decorated<S, C> {
     /// # Panics
     ///
     /// When `event` is empty or holds characters other than ASCII letters, digits and `-`.
-    pub fn on<F>(mut self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    pub fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
-        let event = event.into();
+        self.handler(event.into(), Box::new(handler), false)
+    }
+
+    /// Sends `event` of the field by Ajax with its input, which the field takes before `handler` runs: see
+    /// [`ComponentExt::on_update`].
+    ///
+    /// # Panics
+    ///
+    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`.
+    pub fn on_update<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.handler(event.into(), Box::new(handler), true)
+    }
+
+    /// Runs `handler` when the field refused the input of an event that updates it: see
+    /// [`ComponentExt::on_update_error`].
+    pub fn on_update_error<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.update_error = Some(Box::new(handler));
+        self
+    }
+
+    fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
         assert!(
             !event.is_empty() && event.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
             "`{event}` is no event's name: ASCII letters, digits and `-`"
         );
         self.handlers.retain(|handler| handler.event != event);
-        self.handlers.push(Handler {
-            event,
-            run: Box::new(handler),
-        });
+        self.handlers.push(Handler { event, run, updates });
         self
     }
 
@@ -679,7 +754,7 @@ impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
     type Children = C::Children;
 }
 
-impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
+impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         for behavior in &self.behaviors {
             let value = behavior.value.as_ref().and_then(|model| model.get(state));
@@ -735,6 +810,26 @@ impl<S, C: Component<S>> Component<S> for Decorated<S, C> {
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         match self.handlers.iter().find(|handler| handler.event == event.name()) {
+            Some(handler) if handler.updates => Box::pin(async move {
+                let Some(FormPart::Field(field)) = self.inner.form_part() else {
+                    return Err(Error::new(
+                        ErrorKind::Internal,
+                        format!(
+                            "the component at `{}` takes its input on `{}`, but it is no field",
+                            cx.path(),
+                            event.name()
+                        ),
+                    ));
+                };
+                if crate::form::update_field(field, event, state, cx).await? {
+                    cx.keep_page();
+                    (handler.run)(state, cx);
+                } else if let Some(refused) = &self.update_error {
+                    cx.keep_page();
+                    refused(state, cx);
+                }
+                Ok(())
+            }),
             Some(handler) => {
                 cx.keep_page();
                 (handler.run)(state, cx);

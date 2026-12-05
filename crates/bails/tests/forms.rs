@@ -10,9 +10,9 @@ use std::sync::Arc;
 
 use bails::form::{FeedbackPanel, Field, FormPart, Length, Range, ValidationError};
 use bails::{
-    App, BoxFuture, Button, CheckBox, Component, ComponentExt, DataPage, DropDownChoice, Form, InState, Label, Link,
-    ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, Texts, keys, lens,
-    template,
+    App, BoxFuture, Button, CheckBox, Component, ComponentExt, Container, DataPage, DropDownChoice, Form, InState,
+    Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, Texts,
+    keys, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -1259,4 +1259,121 @@ async fn a_field_that_would_take_the_name_of_a_token_is_an_error_of_the_code() {
     tester
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_contains("would be named `bails-token`, the name of one of the page&#39;s tokens");
+}
+
+// A field's change by Ajax (#64): the field takes the input before the handler runs, as Wicket's
+// `AjaxFormComponentUpdatingBehavior`.
+
+#[derive(Default, Serialize, Deserialize)]
+struct Basket {
+    quantity: u32,
+    note: String,
+}
+
+#[template("templates/basket.html")]
+struct BasketView;
+
+struct BasketPage;
+
+impl Page for BasketPage {
+    type Params = ();
+    type State = Basket;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Basket> {
+        Ok(Basket {
+            quantity: 1,
+            note: String::new(),
+        })
+    }
+
+    fn build(_state: &Basket) -> Box<dyn Component<Basket>> {
+        Box::new(BasketView {
+            messages: FeedbackPanel::new(),
+            total: Label::new(|basket: &Basket| basket.quantity * 3),
+            form: Form::new(basket_view::Form {
+                line: Container::new(basket_view::form::Line {
+                    quantity: TextField::new(lens!(Basket => quantity))
+                        .required()
+                        .validator(Range::between(1, 9))
+                        .on_update("change", |_: &mut Basket, cx| cx.add("total"))
+                        .on_update_error(|basket: &mut Basket, cx| {
+                            // Dropped with the input.
+                            basket.note = "refused".into();
+                            cx.add("form:line:quantity");
+                            cx.add("messages");
+                        }),
+                }),
+                note: TextField::new(lens!(Basket => note))
+                    .validator(Length::max(5))
+                    .on_update("change", |basket: &mut Basket, cx| {
+                        basket.quantity += 1;
+                        cx.add("total");
+                    }),
+                buy: Button::new(|_: &mut Basket, cx| cx.success("Bought.")),
+            }),
+        })
+    }
+}
+
+async fn basket() -> Tester {
+    let app = App::builder()
+        .mount::<BasketPage>("/basket")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<BasketPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_fields_change_by_ajax_writes_its_input_before_the_handler_runs() {
+    let mut tester = basket().await;
+    tester.assert_attribute("form:line:quantity", "name", "line:quantity");
+
+    tester
+        .fire_with("form:line:quantity", "change", &[("line:quantity", "4")])
+        .await;
+    tester
+        .assert_updated("total")
+        .assert_not_updated("form")
+        .assert_text("total", "12");
+
+    tester.reload().await;
+    tester
+        .assert_value("form:line:quantity", "4")
+        .assert_text("total", "12");
+}
+
+#[tokio::test]
+async fn a_fields_change_it_refuses_runs_the_error_handler_with_the_message_and_the_input_kept() {
+    let mut tester = basket().await;
+
+    tester
+        .fire_with("form:line:quantity", "change", &[("line:quantity", "12")])
+        .await;
+    tester
+        .assert_updated("form:line:quantity")
+        .assert_updated("messages")
+        .assert_not_updated("total")
+        .assert_feedback("messages", &["quantity must be between 1 and 9."])
+        .assert_value("form:line:quantity", "12")
+        .assert_attribute("form:line:quantity", "aria-invalid", "true");
+
+    tester.reload().await;
+    tester.assert_text("total", "3").assert_value("form:note", "");
+}
+
+#[tokio::test]
+async fn a_fields_change_it_refuses_without_an_error_handler_loads_the_page_whole() {
+    let mut tester = basket().await;
+
+    tester
+        .fire_with("form:note", "change", &[("note", "far too long")])
+        .await;
+    tester
+        .assert_page::<BasketPage>()
+        .assert_feedback("messages", &["note must be at most 5 characters long."])
+        .assert_value("form:note", "far too long")
+        .assert_text("total", "3");
+    assert!(tester.ajax_answer().is_none_or(|answer| answer.updates.is_empty()));
 }

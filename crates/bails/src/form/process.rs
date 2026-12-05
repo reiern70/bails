@@ -2,7 +2,7 @@
 
 use std::future::ready;
 
-use super::{FormHandler, FormPart, Level, ValidationError, default_message};
+use super::{Field, FormHandler, FormPart, Level, ValidationError, default_message};
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
 
@@ -113,6 +113,37 @@ pub(crate) async fn submit<S: Send + Sync>(
     }
     handler.submit(state, cx);
     Ok(())
+}
+
+/// Has `field`, the component the event acts for, take the input `event` brings under its name, as an Ajax behavior
+/// that updates the field does (#64): it converts, checks and writes it, as on a submit. Whether it took it; when not,
+/// the field's error message is added, and `cx` is [rejected](EventContext::reject) with the input, which the field
+/// shows again.
+pub(crate) async fn update_field<S: Send>(
+    field: &dyn Field<S>,
+    event: &Event,
+    state: &mut S,
+    cx: &mut EventContext<'_>,
+) -> Result<bool> {
+    let values: Vec<String> = event.form().get_all(&cx.field_name()).map(str::to_owned).collect();
+    let result = {
+        let page = cx.page_context();
+        field.update(&values, state, &page).await
+    };
+    let Err(error) = result else {
+        return Ok(true);
+    };
+    let path = cx.path().clone();
+    let refusal = Refusal {
+        path: path.clone(),
+        scope: cx.scope().clone(),
+        error,
+        input: Some(values.join(", ")),
+    };
+    let text = message(cx, &refusal)?;
+    cx.message_for(path.clone(), Level::Error, text);
+    cx.reject(vec![(path, values)]);
+    Ok(false)
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `at` the path from
