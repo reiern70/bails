@@ -22,6 +22,9 @@ Kept:
 - Typed, reusable components: panels, lists, links, forms and behaviors.
 - The form pipeline: convert, validate, then update the model, with errors kept per field.
 - Ajax that re-renders components by id, over plain HTTP.
+- Listeners of every Ajax answer, registered once for the whole application (`AppBuilder::ajax_request_listener`,
+  after Wicket's `AjaxRequestTarget.IListener`): they see the components an answer updates and add others, such as the
+  page's feedback panel, and calls.
 - A headless tester that drives pages the way a browser does.
 - Texts looked up by component path, with one bundle per language.
 - Bookmarkable pages with typed parameters.
@@ -126,7 +129,8 @@ components (labels, containers, links, lists, repeating views (`RepeatingView`),
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
 (in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address bar),
 events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
-and Ajax behaviors on any component (`.on("change", …)`), calls of the functions the page's scripts registered, made by
+and Ajax behaviors on any component (`.on("change", …)`), the application's listeners of every Ajax answer, which add
+components and calls to it (`.ajax_request_listener(…)`), calls of the functions the page's scripts registered, made by
 the Ajax answer or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`), the scripts and style sheets a component needs
 (`Component::head`), written once into the page's head and loaded by the client before the Ajax answer that brings them
 is applied, expired pages and error pages, which `bails-axum` mounts in an

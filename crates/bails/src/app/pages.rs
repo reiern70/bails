@@ -23,9 +23,9 @@ use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
-    Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
-    Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
-    SessionKey, StateKey, StateToken, StoredState,
+    AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event,
+    EventContext, EventUrls, Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext,
+    ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
 };
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
@@ -230,6 +230,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // Before the components read the data they render: the mark of a page that subscribes only now (#139).
             let mark = app.hub.mark();
             let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
+            // The application's Ajax listeners see what the handler asked for, and add to it (#152).
+            let mut listened = AjaxAnswerContext::new::<P>(
+                PageContext::new(exchange),
+                &page.state,
+                event.name(),
+                &target,
+                feedback.messages(),
+                wanted,
+            );
+            for listener in &app.ajax_listeners {
+                listener.on_before_respond(&mut listened);
+            }
+            let wanted = listened.take_wanted()?;
             let root = P::build(&page);
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance);
             let rendering = Rendering {
@@ -245,13 +258,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.calls);
-            Ok(json_response(&AjaxResponse {
+            let mut answer = AjaxResponse {
                 state: Some(token.as_str().to_owned()),
                 url: Some(url),
                 mark: signed_mark(app, exchange, &urls, &mark),
                 calls,
                 ..answer
-            }))
+            };
+            for listener in &app.ajax_listeners {
+                listener.on_after_respond(&listened, &mut answer);
+            }
+            Ok(json_response(&answer))
         })
     }
 

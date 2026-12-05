@@ -63,7 +63,7 @@ pub(crate) mod resources;
 pub(crate) mod routes;
 pub(crate) mod security;
 pub(crate) mod socket;
-mod updates;
+pub(crate) mod updates;
 
 use std::borrow::Cow;
 use std::convert::Infallible;
@@ -87,6 +87,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::FileParts;
+use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
@@ -183,6 +184,7 @@ pub struct AppBuilder {
     file_parts: Option<Box<dyn FileParts>>,
     file_limit: u64,
     push: PushOptions,
+    ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
 }
 
 /// How the application pushes to pages (#13).
@@ -234,6 +236,7 @@ impl Default for AppBuilder {
             file_parts: None,
             file_limit: 100 * 1024 * 1024,
             push: PushOptions::default(),
+            ajax_listeners: Vec::new(),
         }
     }
 }
@@ -474,6 +477,14 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the application's Ajax answers (#152), after those added before: it sees,
+    /// and adds to, every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener`
+    /// ([`listener`](crate::listener)).
+    pub fn ajax_request_listener(mut self, listener: impl AjaxRequestListener) -> Self {
+        self.ajax_listeners.push(Box::new(listener));
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         let secret = self.secret.unwrap_or_else(|| {
@@ -508,6 +519,7 @@ impl AppBuilder {
                 extensions: self.extensions,
                 file_parts: self.file_parts,
                 file_limit: self.file_limit,
+                ajax_listeners: self.ajax_listeners,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -579,6 +591,8 @@ pub(crate) struct Inner {
     /// This server's connections of the pages (#13).
     hub: Arc<Hub>,
     push: PushOptions,
+    /// The listeners of the Ajax answers (#152), in order.
+    pub(crate) ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
 }
 
 /// A request being answered.
