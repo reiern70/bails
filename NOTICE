@@ -1,0 +1,8 @@
+Bails
+Copyright 2026 The Bails authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The crate antilia-widgets includes the built JavaScript and style sheets of
+Antilia's Advanced Widgets (https://github.com/reiern70/advanced-widgets),
+also licensed under the Apache License, Version 2.0.

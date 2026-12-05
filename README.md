@@ -291,7 +291,7 @@ reaches Bails.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+Licensed under the [Apache License, Version 2.0](LICENSE).
 
 The widgets' browser side (`crates/antilia-widgets/assets/`) is built by
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets), from its `@antilia/core` and its glue for Bails,

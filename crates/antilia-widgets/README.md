@@ -13,5 +13,4 @@ application's own components are.
 The browser side, `@antilia/core` and its glue for Bails, is built by Advanced Widgets and is under the Apache License,
 Version 2.0; the CRUD panel's style sheet is this crate's own.
 
-[The repository](https://github.com/reiern70/bails) · Licensed under either of Apache License, Version 2.0 or MIT
-license, at your option.
+[The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

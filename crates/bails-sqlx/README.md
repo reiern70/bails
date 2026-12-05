@@ -8,5 +8,4 @@ On SQLite and PostgreSQL it also reads and writes an application's records in on
 of them at a time, searched and sorted, and each inserted, updated and deleted at the version it was read at, within
 what the user may see, with every value bound as a parameter.
 
-[The repository](https://github.com/reiern70/bails) · Licensed under either of Apache License, Version 2.0 or MIT
-license, at your option.
+[The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

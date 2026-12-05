@@ -30,9 +30,9 @@ CSS class, data attribute, event or JavaScript global is called after it. It is 
 Foundation, and Bails is not an Apache project. Docs may say "as in Wicket", or "after Wicket's `ListView`", to help a
 reader who knows it.
 
-Why: copyright and trademark. Wicket is licensed under the Apache License 2.0, and Bails under MIT or Apache-2.0, at
-the user's option; code ported from Wicket would be a work derived from it, which would stay under Wicket's license,
-with its notices, and could not be offered under MIT. And Bails stands on its own: it keeps a page's state, not a serialized tree of
+Why: copyright and trademark. Wicket and Bails are both licensed under the Apache License 2.0, but code ported from
+Wicket would be a work derived from it: it would have to carry Wicket's copyright and NOTICE, and mark every change,
+and Bails' own code would no longer be its authors' alone. And Bails stands on its own: it keeps a page's state, not a serialized tree of
 components, so the same behavior often needs another design, which porting would hide. Bails stays familiar to Wicket
 developers through its ideas and names, and the [guide for them](docs/for-wicket-developers.md) maps one to the other.
 

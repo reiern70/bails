@@ -23,5 +23,4 @@ tester
 
 It also holds the test suite every `StateStore` passes, which the store crates run.
 
-[The repository](https://github.com/reiern70/bails) · Licensed under either of Apache License, Version 2.0 or MIT
-license, at your option.
+[The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

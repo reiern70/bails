@@ -30,5 +30,5 @@ application is served by [`bails-axum`](https://crates.io/crates/bails-axum) and
 Bails is young: 0.x versions may change interfaces in a minor version, and say so in the
 [changelog](https://github.com/reiern70/bails/blob/main/CHANGELOG.md). Rust 1.88 or later.
 
-Licensed under either of Apache License, Version 2.0 or MIT license, at your option. Apache Wicket is a trademark of
+Licensed under the Apache License, Version 2.0. Apache Wicket is a trademark of
 the Apache Software Foundation; Bails is not an ASF project, nor endorsed by it.

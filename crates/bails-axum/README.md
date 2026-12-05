@@ -15,4 +15,4 @@ axum::serve(listener, router).await
 
 `cargo run -p bails-axum --example hello` in [the repository](https://github.com/reiern70/bails) serves a first page.
 
-Licensed under either of Apache License, Version 2.0 or MIT license, at your option.
+Licensed under the Apache License, Version 2.0.
