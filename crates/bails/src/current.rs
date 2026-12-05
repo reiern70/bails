@@ -218,8 +218,8 @@ impl CurrentRequest {
         &self.0.exchange
     }
 
-    /// The language the request is answered in: the one the user chose, kept in the session, or else the one its
-    /// `Accept-Language` asks for (#11, #28), as the contexts give it.
+    /// The language the request is answered in: the one the user chose, kept in the application's language cookie
+    /// (#224) or in the session, or else the one its `Accept-Language` asks for (#11, #28), as the contexts give it.
     pub fn language(&self) -> &Language {
         &self.exchange().language
     }

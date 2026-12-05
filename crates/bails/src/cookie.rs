@@ -48,7 +48,7 @@ use http::request::Parts;
 use http::{HeaderMap, HeaderValue};
 
 use crate::session::SESSION_DATA_COOKIE;
-use crate::{Error, ErrorKind, Result};
+use crate::{Error, ErrorKind, Language, Result};
 
 /// The most cookies one answer sets: more is a mistake of the application's, which browsers would cut anyway.
 pub const MAX_COOKIES: usize = 16;
@@ -165,6 +165,18 @@ impl Cookie {
     pub fn secure(mut self, secure: bool) -> Self {
         self.secure = secure;
         self
+    }
+
+    /// Whether the cookie keeps the rules, its domain taken for one of the application's: an error that says which it
+    /// breaks.
+    pub(crate) fn check(&self) -> Result<()> {
+        let domains: Vec<String> = self
+            .domain
+            .iter()
+            .map(|domain| domain.trim_start_matches('.').to_ascii_lowercase())
+            .collect();
+        self.header(&domains, domains.first().map(String::as_str), false)
+            .map(drop)
     }
 
     /// The `Set-Cookie` header's value for a request to `host`, over HTTPS when `https`, when the cookie keeps the
@@ -310,6 +322,105 @@ pub fn value<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
     values(headers, name).next()
 }
 
+/// The most bytes of a language a [`LanguageCookie`] holds, which is more than a language the application speaks needs:
+/// `es`, `pt-BR`, `zh-Hant-TW`.
+const MAX_LANGUAGE: usize = 16;
+
+/// How long a [`LanguageCookie`] keeps a choice by default: 180 days.
+const LANGUAGE_MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+
+/// The cookie that keeps the language a user chose (#224), given to
+/// [`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie): across sessions, which end within the hour,
+/// and, with a [`domain`](Self::domain), across the hosts under it, such as the examples of a site at hosts of their
+/// own.
+///
+/// [`EventContext::set_language`](crate::EventContext::set_language) writes it with the language chosen, one the
+/// application speaks, or removes it when the choice is forgotten. A request's language is then the cookie's, when it
+/// holds one of the application's languages exactly; else the session's choice; else the one its `Accept-Language`
+/// asks for. The cookie wins over the session, so a choice made at another host is not hidden by an older one of this
+/// host's session. Its value is never written into a page: only the application's language it names is.
+///
+/// It is `HttpOnly`, `SameSite=Lax`, `Secure` and `Path=/`, kept for 180 days unless [`max_age`](Self::max_age) says
+/// otherwise. When it is written for its domain, the host's own cookie of the same name is removed, so an older one
+/// cannot shadow it; should a request bring both, the first that holds one of the application's languages counts.
+///
+/// ```
+/// use bails::App;
+/// use bails::cookie::LanguageCookie;
+///
+/// let app = App::builder().language_cookie(LanguageCookie::new("lang").domain("example.com"));
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LanguageCookie {
+    name: String,
+    domain: Option<String>,
+    max_age: Duration,
+}
+
+impl LanguageCookie {
+    /// The cookie `name`, of the host it is set by, for 180 days.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            domain: None,
+            max_age: LANGUAGE_MAX_AGE,
+        }
+    }
+
+    /// Shared by `domain` and the hosts under it, when the request's host is one of them; see [`Cookie::domain`].
+    /// [`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie) adds it to the application's cookie domains.
+    pub fn domain(mut self, domain: impl Into<String>) -> Self {
+        self.domain = Some(domain.into().trim_start_matches('.').to_ascii_lowercase());
+        self
+    }
+
+    /// Kept for `max_age` rather than 180 days.
+    pub fn max_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
+        self
+    }
+
+    /// The cookie's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Its domain, when it has one.
+    pub(crate) fn domain_name(&self) -> Option<&str> {
+        self.domain.as_deref()
+    }
+
+    /// The language the request of `headers` keeps in the cookie, when it is exactly one of `languages`, such as the
+    /// application's ([`Texts::languages`](crate::Texts::languages)): of several cookies of its name, as a host's own
+    /// and its domain's, the first that holds one. A value that is no language, longer than a language needs, or one
+    /// not among `languages` counts as none.
+    pub fn read<'l>(&self, headers: &HeaderMap, languages: impl IntoIterator<Item = &'l Language>) -> Option<Language> {
+        let languages: Vec<&Language> = languages.into_iter().collect();
+        values(headers, &self.name)
+            .filter(|value| value.len() <= MAX_LANGUAGE)
+            .filter_map(Language::parse)
+            .find(|language| languages.contains(&language))
+    }
+
+    /// The cookie that keeps `language`.
+    pub fn cookie(&self, language: &Language) -> Cookie {
+        let cookie = Cookie::new(self.name.clone(), language.to_string()).max_age(self.max_age);
+        match &self.domain {
+            Some(domain) => cookie.domain(domain.clone()),
+            None => cookie,
+        }
+    }
+
+    /// The cookie that forgets the choice: the cookie of its domain, or the host's own without one.
+    pub fn removal(&self) -> Cookie {
+        let cookie = Cookie::removal(self.name.clone());
+        match &self.domain {
+            Some(domain) => cookie.domain(domain.clone()),
+            None => cookie,
+        }
+    }
+}
+
 /// The cookies a request's handlers set, which its answer gets when it succeeds or redirects, and what they may be: the
 /// application's domains, the request's host and whether it came over HTTPS.
 #[derive(Debug, Default)]
@@ -318,6 +429,10 @@ pub(crate) struct AnswerCookies {
     host: Option<String>,
     https: bool,
     set: Mutex<Vec<Set>>,
+    /// The cookie the application keeps the language a user chose in (#224).
+    language: Option<Arc<LanguageCookie>>,
+    /// The language the request's cookie holds, or the one a handler chose since.
+    chosen: Mutex<Option<Language>>,
 }
 
 /// A cookie set on the answer: what tells it from another, its name, domain and path, and its `Set-Cookie` header.
@@ -342,7 +457,44 @@ impl AnswerCookies {
             host,
             https: crate::headers::is_https(&parts.uri, &parts.headers),
             set: Mutex::new(Vec::new()),
+            language: None,
+            chosen: Mutex::new(None),
         }
+    }
+
+    /// The same cookies, for an application that keeps the language a user chose in `cookie` (#224), which holds
+    /// `chosen` in the request.
+    pub(crate) fn with_language(mut self, cookie: Option<Arc<LanguageCookie>>, chosen: Option<Language>) -> Self {
+        self.language = cookie;
+        self.chosen = Mutex::new(chosen);
+        self
+    }
+
+    /// The language the request's language cookie holds, one of the application's, or the one a handler chose since;
+    /// `None` without either.
+    pub(crate) fn chosen_language(&self) -> Option<Language> {
+        self.chosen.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Keeps `language`, one the application speaks, in the language cookie, or removes the cookie for `None`: nothing
+    /// when the application keeps no language cookie. When the cookie is written for its domain, the host's own
+    /// cookie of its name goes, so it cannot shadow the domain's.
+    pub(crate) fn keep_language(&self, language: Option<&Language>) -> Result<()> {
+        let Some(cookie) = &self.language else {
+            return Ok(());
+        };
+        let shared = cookie
+            .domain_name()
+            .is_some_and(|domain| self.host.as_deref().is_some_and(|host| is_under(host, domain)));
+        if shared {
+            self.set(&Cookie::removal(cookie.name()))?;
+        }
+        match language {
+            Some(language) => self.set(&cookie.cookie(language))?,
+            None => self.set(&cookie.removal())?,
+        }
+        *self.chosen.lock().unwrap_or_else(PoisonError::into_inner) = language.cloned();
+        Ok(())
     }
 
     /// Sets `cookie` on the answer, in place of one of the same name, domain and path set before; an error when it
@@ -611,6 +763,94 @@ mod tests {
         assert_eq!(values(&headers, "units").collect::<Vec<_>>(), ["metric", "imperial"]);
         assert_eq!(value(&headers, "units"), Some("metric"));
         assert_eq!(value(&headers, "unit"), None);
+    }
+
+    fn languages(names: &[&str]) -> Vec<Language> {
+        names.iter().map(|name| Language::parse(name).unwrap()).collect()
+    }
+
+    fn cookie_header(value: &'static str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, HeaderValue::from_static(value));
+        headers
+    }
+
+    #[test]
+    fn a_language_cookie_holds_one_of_the_languages_exactly() {
+        let cookie = LanguageCookie::new("lang");
+        let spoken = languages(&["en", "es", "fr", "de"]);
+        let read = |value: &'static str| cookie.read(&cookie_header(value), &spoken).map(|l| l.to_string());
+        assert_eq!(read("lang=es"), Some("es".into()));
+        assert_eq!(read("a=1; lang=DE"), Some("de".into()));
+        for value in [
+            "lang=",
+            "lang=es-PA",
+            "lang=pt",
+            "lang=xx-not-a-language-at-all",
+            "lang=<script>",
+            "langs=es",
+            "LANG=es",
+            "lang=e s",
+        ] {
+            assert_eq!(read(value), None, "{value}");
+        }
+    }
+
+    #[test]
+    fn of_two_language_cookies_the_first_that_holds_a_language_counts() {
+        let cookie = LanguageCookie::new("lang");
+        let spoken = languages(&["en", "es", "fr"]);
+        let read = |value: &'static str| cookie.read(&cookie_header(value), &spoken).map(|l| l.to_string());
+        assert_eq!(read("lang=fr; lang=es"), Some("fr".into()));
+        assert_eq!(read("lang=zz; lang=es"), Some("es".into()));
+        assert_eq!(read("lang=; lang=es"), Some("es".into()));
+        let mut headers = cookie_header("lang=pt");
+        headers.append(COOKIE, HeaderValue::from_static("lang=es"));
+        assert_eq!(cookie.read(&headers, &spoken), Some(Language::parse("es").unwrap()));
+    }
+
+    #[test]
+    fn a_language_kept_for_a_domain_removes_the_hosts_own_cookie() {
+        let es = Language::parse("es").unwrap();
+        let domains: Arc<[String]> = Arc::from(["example.com".to_owned()]);
+        let cookie = Arc::new(LanguageCookie::new("lang").domain(".Example.com"));
+        let cookies = AnswerCookies::new(Arc::clone(&domains), &parts("/", Some("shop.example.com")))
+            .with_language(Some(Arc::clone(&cookie)), None);
+        cookies.keep_language(Some(&es)).unwrap();
+        assert_eq!(cookies.chosen_language(), Some(es.clone()));
+        assert_eq!(
+            cookies.take(),
+            [
+                "lang=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+                "lang=es; Path=/; Domain=example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax",
+            ]
+        );
+        cookies.keep_language(None).unwrap();
+        assert_eq!(cookies.chosen_language(), None);
+        assert_eq!(
+            cookies.take(),
+            [
+                "lang=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+                "lang=; Path=/; Domain=example.com; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+            ]
+        );
+
+        // On a host outside the domain, the cookie is the host's own, written once.
+        let cookies =
+            AnswerCookies::new(domains, &parts("/", Some("localhost:3000"))).with_language(Some(cookie), None);
+        cookies.keep_language(Some(&es)).unwrap();
+        assert_eq!(
+            cookies.take(),
+            ["lang=es; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax"]
+        );
+    }
+
+    #[test]
+    fn without_a_language_cookie_a_choice_sets_none() {
+        let cookies = AnswerCookies::new(Arc::from([]), &parts("/", Some("example.com")));
+        cookies.keep_language(Some(&Language::parse("es").unwrap())).unwrap();
+        assert!(cookies.take().is_empty());
+        assert_eq!(cookies.chosen_language(), None);
     }
 
     #[test]
