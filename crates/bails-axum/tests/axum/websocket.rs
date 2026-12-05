@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::handshake::client::Response;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -53,6 +54,18 @@ async fn open_page(address: SocketAddr) -> (Browser, Answer) {
 
 /// Opens the socket of `page`, with `origin` when given.
 async fn open(address: SocketAddr, browser: &Browser, page: &Answer, origin: Option<&str>) -> Result<Socket, Error> {
+    handshake(address, browser, page, origin)
+        .await
+        .map(|(socket, _)| socket)
+}
+
+/// Opens the socket of `page`, with `origin` when given: the socket and the answer to its handshake.
+async fn handshake(
+    address: SocketAddr,
+    browser: &Browser,
+    page: &Answer,
+    origin: Option<&str>,
+) -> Result<(Socket, Response), Error> {
     let text = page.text();
     let start = format!("{PUSH_ATTRIBUTE}=\"");
     let from = text.find(&start).unwrap_or_else(|| panic!("no subscription in {text}")) + start.len();
@@ -65,9 +78,7 @@ async fn open(address: SocketAddr, browser: &Browser, page: &Answer, origin: Opt
     if let Some(origin) = origin {
         headers.insert("origin", origin.parse().unwrap());
     }
-    tokio_tungstenite::connect_async(request)
-        .await
-        .map(|(socket, _)| socket)
+    tokio_tungstenite::connect_async(request).await
 }
 
 /// The next message, at most a second away.
@@ -87,6 +98,24 @@ async fn frame(socket: &mut Socket) -> Value {
             other => panic!("not a text frame: {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn the_answer_to_the_handshake_carries_the_security_headers() {
+    let (address, server) = serve(app(true)).await;
+    let (browser, page) = open_page(address).await;
+    let origin = format!("http://{address}");
+
+    let (_socket, answer) = handshake(address, &browser, &page, Some(&origin)).await.unwrap();
+
+    assert_eq!(answer.status(), http::StatusCode::SWITCHING_PROTOCOLS);
+    let headers = answer.headers();
+    assert!(headers.contains_key("sec-websocket-accept"), "{headers:?}");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["referrer-policy"], "strict-origin-when-cross-origin");
+    assert_eq!(headers.get_all("upgrade").iter().count(), 1, "{headers:?}");
+    assert_eq!(headers.get_all("connection").iter().count(), 1, "{headers:?}");
+    server.abort();
 }
 
 #[tokio::test]

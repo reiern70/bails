@@ -59,6 +59,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
 - **Resources** (#26, #27): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
+- **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
+  strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
+  same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
+  `AppBuilder::security_headers`, and the application's own header wins.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax

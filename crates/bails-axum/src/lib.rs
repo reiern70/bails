@@ -69,7 +69,8 @@
 //! request, and once it takes it, this crate completes the handshake with Axum's WebSockets and passes the frames
 //! between the connection and the application's [`Socket`] on a task of its own, until either side closes. Frames
 //! larger than the socket takes are refused before they are read whole. A socket opens over HTTP/1.1; a page that asks
-//! for one over HTTP/2 is refused, and keeps to server-sent events.
+//! for one over HTTP/2 is refused, and keeps to server-sent events. The answer to the handshake carries the
+//! application's headers too, its [security headers](bails::headers) among them (#188).
 //!
 //! The events a page sends over its socket reach the application without the middleware in front of it: what a
 //! layer puts into the extensions of the request that opened the socket, each event's request has too.
@@ -153,11 +154,19 @@ async fn upgrade(mut app: App, request: Request) -> http::Response<Body> {
         return response;
     };
     let limit = socket.max_frame();
-    let (parts, _) = upgrade
+    let (mut parts, _) = upgrade
         .max_message_size(limit)
         .max_frame_size(limit)
         .on_upgrade(move |connection| pass(connection, socket))
         .into_parts();
+    // The application's headers that the handshake's own answer has none of, its security headers (#188), go on it.
+    for name in response.headers().keys() {
+        if !parts.headers.contains_key(name) {
+            for value in response.headers().get_all(name) {
+                parts.headers.append(name.clone(), value.clone());
+            }
+        }
+    }
     http::Response::from_parts(parts, Body::empty())
 }
 

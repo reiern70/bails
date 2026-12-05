@@ -631,6 +631,10 @@ copied, goes to the version the page shows. A link followed twice, or from an ol
 sends its event to the version in its URL each time: each makes a version from it, as two posts of that version do.
 Pages and answers carry the tokens and keys, so they are all `Cache-Control: no-store`.
 
+A key never reaches another site in a `Referer` (#188). The address bar never shows a link's URL, since the answer to
+it moves the browser to the version's URL, which holds no key. And every answer's `Referrer-Policy`,
+`strict-origin-when-cross-origin` by default, gives other sites only the origin, never the path or the query.
+
 Only an `<a>` works so: a `Link` on another element has no URL to follow.
 
 ### What needs the client

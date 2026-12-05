@@ -37,6 +37,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
+| Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
 
 ## The application
@@ -843,6 +844,32 @@ the page's version and a key bound to the session, the page and the event, and a
 hidden fields; the answer sends the browser to the page's new version ([pages without the
 client](ajax-protocol.md#pages-without-the-client)). Behaviors on other events (`change`, `input`, keys), pushes and
 the widgets drawn in the browser need the client, as Wicket's `AjaxEventBehavior` needs JavaScript.
+
+## Security headers
+
+A Wicket application's security headers usually come from outside Wicket. The servlet container sends them, as
+Tomcat's `HttpHeaderSecurityFilter` does, or a filter of the application's, or the proxy in front. Bails sends them
+itself ([`bails::headers`](../crates/bails/src/headers.rs), #188). `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: strict-origin-when-cross-origin` go on every answer. `X-Frame-Options: SAMEORIGIN` and
+`Cross-Origin-Opener-Policy: same-origin` go on HTML answers. `Strict-Transport-Security` goes over HTTPS when the
+application asks for it:
+
+```rust
+let app = App::builder()
+    .mount::<Home>("/")
+    .security_headers(
+        SecurityHeaders::default()
+            .framing(Framing::Deny)
+            .hsts(Hsts::max_age(Duration::from_secs(365 * 24 * 60 * 60))),
+    )
+    .build();
+```
+
+Each is changed, or turned off with `None`. `SecurityHeaders::none()` leaves them all to a proxy. A header the
+application sets itself wins: on a resource's answer, with `Answer::header`, or in a `tower` layer in front. The keys
+in the URLs of links followed without JavaScript stay on the site. The browser never keeps such a URL in its address
+bar, and the `Referrer-Policy` sends other sites only the origin. The Content-Security-Policy, Wicket's
+`getCspSettings()`, is [#183](https://github.com/reiern70/bails/issues/183).
 
 ## Reusing components without subclassing
 
