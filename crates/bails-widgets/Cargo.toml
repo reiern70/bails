@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "README.md"
+keywords = ["bails", "widgets", "components", "web", "ui"]
+categories = ["web-programming"]
 
 [dependencies]
 bails.workspace = true

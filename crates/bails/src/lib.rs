@@ -1,7 +1,53 @@
 //! Bails: a server-side component framework for Rust, after the ideas of [Apache Wicket](https://wicket.apache.org).
 //!
-//! The milestone 0.1 is being built: the shared interfaces are in place as signatures and documentation, and each
-//! issue fills in the bodies it owns. Each item names its issue; what is still to come is `todo!()`.
+//! A page is a type: its state is a plain `serde` struct, kept between requests, and its components are built from
+//! that state for each request, bound to a plain HTML template that [`template`] reads when the crate compiles. A
+//! handler changes the state and names the components an Ajax answer re-renders:
+//!
+//! ```
+//! use bails::{App, Component, Label, Link, Page, PageContext, Result, template};
+//! use serde::{Deserialize, Serialize};
+//!
+//! // <p>Clicked <span class="count" bails:id="count">0</span> times.</p>
+//! // <a href="#" bails:id="increment">More</a>
+//! #[template("tests/templates/counter.html")]
+//! struct CounterView;
+//!
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Counter {
+//!     count: u32,
+//! }
+//!
+//! struct CounterPage;
+//!
+//! impl Page for CounterPage {
+//!     type Params = ();
+//!     type State = Counter;
+//!
+//!     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+//!         Ok(Counter::default())
+//!     }
+//!
+//!     fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+//!         Box::new(CounterView {
+//!             count: Label::new(|counter: &Counter| counter.count),
+//!             increment: Link::new(|counter: &mut Counter, cx| {
+//!                 counter.count += 1;
+//!                 cx.add("count");
+//!             }),
+//!         })
+//!     }
+//! }
+//!
+//! let app = App::builder().mount::<CounterPage>("/").build();
+//! ```
+//!
+//! The application is a `tower` service; `bails-axum` mounts it in Axum, and `bails-test` drives it in tests. The
+//! [repository](https://github.com/reiern70/bails) has the examples, the guide for Wicket developers, the comparison
+//! with other frameworks, the Ajax protocol and the benchmarks. Bails is young: 0.x versions may change interfaces in
+//! a minor version, and the changelog says what changed.
+//!
+//! The modules, each with the issues that made it:
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
@@ -21,6 +67,8 @@
 //!   with headers that sort them, a navigator and a filter row, by Ajax or without JavaScript (#32).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
+//! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
+//!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
 //!   [`TextArea`], [`CheckBox`], [`DropDownChoice`]), its [`Button`]s, conversion, validation, and the
 //!   [`FeedbackPanel`] that shows the messages.
@@ -43,8 +91,7 @@
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
 //!
-//! The shared interfaces change only through a pull request of their own, merged before the lanes that need the
-//! change go on (#19).
+//! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
 pub mod ajax;
 pub mod app;

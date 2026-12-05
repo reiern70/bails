@@ -1,12 +1,15 @@
 [package]
 name = "bails-sqlx"
-description = "Keeps Bails' page states in a SQL database: SQLite, PostgreSQL or MySQL and MariaDB"
+description = "Keeps Bails' page states and sessions in a SQL database: SQLite, PostgreSQL, or MySQL and MariaDB"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "README.md"
+keywords = ["bails", "sqlx", "sqlite", "postgres", "mysql"]
+categories = ["web-programming", "database"]
 
 [features]
 # A feature per dialect; none by default, so an application builds only the driver it uses.
@@ -34,3 +37,7 @@ required-features = ["containers"]
 
 [lints]
 workspace = true
+
+# docs.rs documents every driver.
+[package.metadata.docs.rs]
+features = ["sqlite", "postgres", "mysql"]

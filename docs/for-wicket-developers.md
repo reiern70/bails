@@ -26,6 +26,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
+| `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
@@ -475,9 +476,19 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 - `target.appendJavaScript("…")` has no equivalent on purpose: the server never sends code, so pages keep a strict
   Content Security Policy. `cx.call("name", args)` calls a function the page's own script registered with
   `Bails.register(name, fn)` ([the client](ajax-protocol.md#the-client)).
-- Wicket's application-wide Ajax listeners (`getAjaxRequestTargetListeners()`) and the browser's global Ajax topics
-  (`Wicket.Event.subscribe('/ajax/call/…')`) are being added in [#152](https://github.com/reiern70/bails/issues/152),
-  under Wicket's names.
+- Wicket's application-wide Ajax listeners (`getAjaxRequestTargetListeners()`, each an
+  `AjaxRequestTarget.IListener`) are the application's `AjaxRequestListener`s, with `on_before_respond` and
+  `on_after_respond`; a closure is one:
+
+  ```rust
+  let app = App::builder()
+      // Every answer that updates a page also updates its feedback panel, on the pages that have one there.
+      .ajax_request_listener(|cx: &mut AjaxAnswerContext<'_>| cx.add("feedback"))
+      .build();
+  ```
+
+  From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs). The browser's global
+  Ajax topics (`Wicket.Event.subscribe('/ajax/call/…')`) come in [#152](https://github.com/reiern70/bails/issues/152).
 
 ## Markup inheritance
 
@@ -668,8 +679,8 @@ stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
 
 `bails-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
 the browser from rows as JSON, as in `examples/people`: its sort keys are checked in
-[#151](https://github.com/reiern70/bails/issues/151), and its state moves to `TableState` in
-[#135](https://github.com/reiern70/bails/issues/135).
+[#151](https://github.com/reiern70/bails/issues/151), and it keeps its paging, sorting and filter in the same
+`TableState` ([#135](https://github.com/reiern70/bails/issues/135)).
 
 ## CRUD: a list with new, edit and delete
 
@@ -854,7 +865,7 @@ are [#37](https://github.com/reiern70/bails/issues/37).
   [#160](https://github.com/reiern70/bails/issues/160).
 - A submit of a form that also processes the forms inside it, [#163](https://github.com/reiern70/bails/issues/163);
   fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
-- Application-wide Ajax listeners and the browser's Ajax topics, [#152](https://github.com/reiern70/bails/issues/152).
+- The browser's global Ajax topics, [#152](https://github.com/reiern70/bails/issues/152).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
