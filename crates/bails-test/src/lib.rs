@@ -142,7 +142,9 @@ use std::any::type_name;
 use std::fmt;
 use std::future::{Future, poll_fn};
 
-use bails::ajax::{AJAX_HEADER, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD};
+use bails::ajax::{
+    AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD,
+};
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
@@ -494,6 +496,32 @@ impl Tester {
     /// components it updates (#60).
     pub fn ajax_answer(&self) -> Option<&AjaxResponse> {
         self.ajax.as_ref()
+    }
+
+    /// The functions the last step calls in the browser (#10, #63): those its Ajax answer calls when it keeps the page,
+    /// or else those the page it loaded calls once loaded, which the events before kept for the next page the browser
+    /// shows ([`EventContext::call_on_next_page`](bails::EventContext::call_on_next_page)). Empty when there are none.
+    #[track_caller]
+    pub fn calls(&self) -> Vec<Call> {
+        if let Some(ajax) = self
+            .ajax
+            .as_ref()
+            .filter(|ajax| ajax.redirect.is_none() && !ajax.reload)
+        {
+            return ajax.calls.clone();
+        }
+        let document = Html::parse_document(self.html());
+        let content = document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().name() == "meta" && element.value().attr("name") == Some(CALLS_META))
+            .and_then(|meta| meta.value().attr("content"));
+        content.map_or_else(Vec::new, |json| {
+            serde_json::from_str(json).unwrap_or_else(|error| {
+                panic!("the page's <meta name=\"{CALLS_META}\"> holds no calls: {error}\n{json}")
+            })
+        })
     }
 
     /// The value of the cookie `name` the application has set; `None` when it has set none, or removed it.

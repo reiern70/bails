@@ -46,8 +46,9 @@
 //! In a [`SessionStore`]: in memory ([`MemorySessionStore`], the default), sealed into a cookie of its own
 //! ([`SealedSessionStore`]), in a SQL database (`bails_sqlx::DatabaseStore::sessions`) or in Redis
 //! (`bails_redis::RedisStore::sessions`). A session is kept only when there is something to keep, data other than its
-//! default or a language the user chose, not on every visit, and written only when it changed, or to renew its idle
-//! timeout, at most once a minute.
+//! default, a language the user chose, or calls kept for the next page the browser shows
+//! ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page)), not on every visit, and written only
+//! when it changed, or to renew its idle timeout, at most once a minute.
 //!
 //! # Login and logout
 //!
@@ -89,6 +90,7 @@ use http::{HeaderMap, HeaderValue};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::ajax::Call;
 use crate::state::{SealedStore, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
@@ -443,6 +445,8 @@ struct Record {
     language: Option<String>,
     /// The application's data; `None` when it is the default.
     data: Option<Vec<u8>>,
+    /// The calls kept for the next page the browser shows (#63), as JSON; `None` when there are none.
+    calls: Option<String>,
 }
 
 /// The session of the request being answered.
@@ -462,6 +466,8 @@ pub(crate) struct RequestSession {
     language: Option<Language>,
     /// Whether a login renewed the session, or a logout ended it, so it has a new id.
     moved: bool,
+    /// The calls kept for the next page the browser shows (#63).
+    calls: Vec<Call>,
 }
 
 impl RequestSession {
@@ -475,6 +481,7 @@ impl RequestSession {
             data: None,
             language: None,
             moved: false,
+            calls: Vec::new(),
         }
     }
 
@@ -515,6 +522,17 @@ impl RequestSession {
         self.stored = None;
         self.data = None;
         self.language = None;
+        self.calls.clear();
+    }
+
+    /// Keeps `calls` for the next page the browser shows, after those kept already (#63).
+    pub(crate) fn keep_calls(&mut self, calls: Vec<Call>) {
+        self.calls.extend(calls);
+    }
+
+    /// The calls kept for the next page the browser shows, which this answer makes: none are kept any longer.
+    pub(crate) fn take_calls(&mut self) -> Vec<Call> {
+        std::mem::take(&mut self.calls)
     }
 
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
@@ -641,6 +659,11 @@ impl Sessions {
             }
             Ok(record) => {
                 session.language = record.language.as_deref().and_then(Language::parse);
+                session.calls = record
+                    .calls
+                    .as_deref()
+                    .and_then(|calls| serde_json::from_str(calls).ok())
+                    .unwrap_or_default();
                 session.stored = Some(record);
             }
             Err(error) => tracing::debug!("the session no longer fits its record, so it starts anew: {error}"),
@@ -678,10 +701,18 @@ impl Sessions {
             None => session.stored.as_ref().and_then(|record| record.data.clone()),
         };
         let language = session.language.as_ref().map(ToString::to_string);
+        let calls = if session.calls.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::to_string(&session.calls)
+                    .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
+            )
+        };
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none();
-        if data.is_none() && language.is_none() {
+        if data.is_none() && language.is_none() && calls.is_none() {
             if kept_now.is_some() {
                 closing.write = Write::Remove;
                 closing.drop_carried = session.carried;
@@ -693,10 +724,12 @@ impl Sessions {
                 seen: now,
                 language,
                 data,
+                calls,
             };
             let changed = kept_now.is_none_or(|kept| {
                 kept.data != record.data
                     || kept.language != record.language
+                    || kept.calls != record.calls
                     || now.saturating_sub(kept.seen) >= self.renew_every()
             });
             if changed {
@@ -1013,6 +1046,7 @@ mod tests {
             seen,
             language: Some("es".into()),
             data: None,
+            calls: None,
         };
         let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
         session.language = Language::parse("es");
@@ -1039,6 +1073,7 @@ mod tests {
             seen,
             language: None,
             data: None,
+            calls: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));

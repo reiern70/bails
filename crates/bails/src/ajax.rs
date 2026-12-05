@@ -23,6 +23,11 @@ pub const STATE_FIELD: &str = "bails-state";
 /// The name of the `<meta>` element, and of the request's form field, that hold the session's request token.
 pub const TOKEN_FIELD: &str = "bails-token";
 
+/// The name of the `<meta>` element that holds the calls a page makes once it has loaded, as JSON: those kept for the
+/// next page the browser shows ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page), #63),
+/// `<meta name="bails-calls" content="[{&quot;name&quot;:...}]">`. A page without such calls has none.
+pub const CALLS_META: &str = "bails-calls";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.

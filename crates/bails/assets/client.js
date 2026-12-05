@@ -1,6 +1,6 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
 add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
 const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
 notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
@@ -51,8 +51,9 @@ this.#message.textContent=text;if(!this.#message.isConnected){this.#parent().app
 #parent(){return this.#document.body??this.#document.documentElement;}}
 const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.'};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#leaving=false;#edits=new WeakMap();#editCount=0;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);}
 listen(){const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();}};this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
-window.addEventListener('pageshow',shown);return()=>{this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
-window.removeEventListener('pageshow',shown);};}
+window.addEventListener('pageshow',shown);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
+return()=>{loaded=true;this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
+this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);};}
 api(){return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
 fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
 const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving){return false;}
@@ -99,6 +100,9 @@ const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{
 const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
 const added=[];morph(target,next,{removing:(element)=>this.removing.notify(element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.added.notify(element);}}}
 #keeps(control,since){const typing=control===this.#document.activeElement&&isTyped(control);return typing||(this.#edits.get(control)??0)>since;}
+#pageCalls(){const content=meta(this.#document,CALLS_META);if(content===''){return;}
+let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the calls of the page are not JSON',error);return;}
+for(const call of list(calls)){this.#call(call);}}
 #call(call){const name=call?.name;const fn=typeof name==='string'?this.#functions.get(name):undefined;if(!fn){console.error(`Bails: no function is registered as "${String(name)}"`);return;}
 try{fn(...list(call.args));}catch(error){console.error(`Bails: the function "${name}" failed`,error);}}}
 function fieldsOf(fields){const sent=[];for(const[name,value]of Object.entries(fields??{})){if(name===STATE_FIELD||name===TOKEN_FIELD){throw new TypeError(`Bails: the field ${name} is the client's own`);}

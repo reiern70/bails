@@ -654,6 +654,75 @@ describe('typed input', () => {
 	});
 });
 
+describe('the calls of a page', () => {
+	afterEach(() => document.querySelector('meta[name="bails-calls"]')?.remove());
+
+	/** A second client, of a page whose head keeps `calls`, which registers the functions `notify` and `fail`. */
+	function loaded(calls: string): { made: unknown[][]; stop: () => void } {
+		page('<p>Saved.</p>');
+		const meta = document.createElement('meta');
+		meta.setAttribute('name', 'bails-calls');
+		meta.setAttribute('content', calls);
+		document.head.append(meta);
+		const made: unknown[][] = [];
+		const other = new Client({ window, fetch: server.fetch, assign: vi.fn(), reload: vi.fn() });
+		other.register('notify', (...args: unknown[]) => made.push(args));
+		other.register('fail', () => {
+			throw new Error('failed');
+		});
+		return { made, stop: other.listen() };
+	}
+
+	test('are made once the page has loaded, in order, after the scripts registered them', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const { made, stop } = loaded(
+			'[{"name":"notify","args":["Saved.",{"type":"success"}]},{"name":"fail"},{"name":"missing"},{"name":"notify"}]'
+		);
+		expect(made).toEqual([]);
+
+		await Promise.resolve();
+
+		expect(made).toEqual([['Saved.', { type: 'success' }], []]);
+		expect(error).toHaveBeenCalledWith('Bails: the function "fail" failed', expect.any(Error));
+		expect(error).toHaveBeenCalledWith('Bails: no function is registered as "missing"');
+		await settle();
+		expect(made).toHaveLength(2);
+		stop();
+	});
+
+	test('wait for the page to be read while it loads', async () => {
+		const ready = vi.spyOn(document, 'readyState', 'get').mockReturnValue('loading');
+		const { made, stop } = loaded('[{"name":"notify","args":[1]}]');
+		await settle();
+		expect(made).toEqual([]);
+
+		ready.mockReturnValue('interactive');
+		document.dispatchEvent(new Event('DOMContentLoaded'));
+		document.dispatchEvent(new Event('DOMContentLoaded'));
+
+		expect(made).toEqual([[1]]);
+		stop();
+	});
+
+	test('are none when the page keeps none, or they are no JSON', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const { made, stop } = loaded('[{"name":"notify"');
+		await settle();
+
+		expect(made).toEqual([]);
+		expect(error).toHaveBeenCalledWith('Bails: the calls of the page are not JSON', expect.any(SyntaxError));
+		stop();
+	});
+
+	test('are not made by a client stopped before the page loaded', async () => {
+		const { made, stop } = loaded('[{"name":"notify"}]');
+		stop();
+		await settle();
+
+		expect(made).toEqual([]);
+	});
+});
+
 describe('the host', () => {
 	test('is told when an update adds an element and before it takes one out', async () => {
 		page('<ul id="bails-list"><li id="a">a</li><li id="b">b</li></ul><a id="go" data-bails-on-click="/p?e=go.click">go</a>');

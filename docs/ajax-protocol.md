@@ -20,6 +20,9 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
   `<script>` follows them (see [The client](#the-client)).
+- A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
+  them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
+  `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
 - After the client come the scripts and style sheets the page's components asked for (#60), each once, in the order
   first asked: `<link rel="stylesheet" href="<url>" data-bails-head="<url>">` and
   `<script type="module" src="<url>" data-bails-head="<url>"></script>`. `data-bails-head` holds the item's key, its
@@ -78,7 +81,14 @@ items to load; then `updates`, `focus` and `calls`, so the components find their
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
 behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
-`focus` and `calls`: the rest of the page stays as it is. A component the handler hid is updated to its placeholder. An
+`focus` and `calls`: the rest of the page stays as it is.
+
+A handler may also ask for a call that follows the browser to the next page it shows (#63,
+`EventContext::call_on_next_page`), such as a notification of what it did. An answer that keeps the page makes it with
+the others, in the order they were asked for. An answer that sends the browser to a page, `redirect` or a `303`
+without the client, leaves it in the session, and the page the browser loads next holds it in its
+`<meta name="bails-calls">`. The page makes it once: loaded again, it holds no such calls. An answer that keeps the
+page also makes, first, the calls the session kept for the next page. A component the handler hid is updated to its placeholder. An
 event whose handler asks for none of that, or adds the page itself, is answered with `redirect` to the page's new
 version, which the browser loads whole, as it does without JavaScript; so is one whose handler sends the browser to
 another page, and one whose handler logged the user in or out, which gives the session a new id and the page new tokens,
@@ -101,6 +111,9 @@ error it sends the event `bails:error` to the document, with `{ status }` as its
 listener cancels it, the client shows its message (`errorText`) in an element of class `bails-error` with
 `role="alert"`, which a click takes away.
 
+Once the page has loaded (`DOMContentLoaded`), after its deferred scripts and modules, which register their functions,
+the client makes the calls of the page's `<meta name="bails-calls">`, in order, as an answer's (#63).
+
 The page's own scripts reach the client as `window.Bails`:
 
 - `Bails.fire(element, event, fields)`: sends `event` as the elements send theirs, through the same queue: to the URL
@@ -109,7 +122,7 @@ The page's own scripts reach the client as `window.Bails`:
   under the same name; `null` and `undefined` send nothing, and `bails-state` and `bails-token` are the client's own.
   It returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
   when the page is going away. A widget sends its events so (#23), as a data table its row actions (#62).
-- `Bails.register(name, fn)`: the function an answer's `calls` names `name`; it gets the call's `args`.
+- `Bails.register(name, fn)`: the function an answer's `calls`, or the page's, name `name`; it gets the call's `args`.
 - `Bails.onNodeAdded(listener)`: `listener(element)` is called once an update has put `element` into the page: the
   element added, not each of its descendants. It returns a function that stops listening.
 - `Bails.onNodeRemoving(listener)`: `listener(element)` is called before an update takes `element` out of the page,
