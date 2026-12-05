@@ -306,6 +306,14 @@ pub trait EventUrls: Send + Sync {
     fn state_token(&self) -> Option<&str> {
         None
     }
+
+    /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
+    /// gives ([`Page::params`](crate::Page::params)), or else the one it was opened with. Empty by default, outside a
+    /// page, as in tests of components: a link to it with a query of its own, `?tab=billing`, reads as one to the page
+    /// it is in.
+    fn page_url(&self) -> &str {
+        ""
+    }
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
@@ -337,6 +345,8 @@ pub struct RenderContext<'r> {
     form: Option<usize>,
     /// The scripts and style sheets the components rendered asked for (#60).
     head: Head<'r>,
+    /// The input the fields at these paths show in place of their values, unless a form refused theirs (#65).
+    shown: Vec<(ComponentPath, Vec<String>)>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -378,6 +388,7 @@ impl<'r> RenderContext<'r> {
             feedback: Feedback::none(),
             form: None,
             head: Head::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -452,11 +463,26 @@ impl<'r> RenderContext<'r> {
         self.feedback
     }
 
-    /// The input the component being rendered was sent when its form refused it, which it shows again in place of
-    /// its value: the values the browser sent under its name, none for a check box left unchecked. `None` when its
-    /// form did not refuse a submit in the event before (#9).
+    /// The input the component being rendered shows in place of its value: the values the browser sent under its
+    /// name when its form refused them in the event before (#9), none for a check box left unchecked; else those
+    /// [`show_input`](Self::show_input) gave it. `None` when there are neither.
     pub fn input(&self) -> Option<&[String]> {
-        self.feedback.input(&self.path)
+        self.feedback.input(&self.path).or_else(|| {
+            self.shown
+                .iter()
+                .find(|(field, _)| *field == self.path)
+                .map(|(_, values)| values.as_slice())
+        })
+    }
+
+    /// Makes the field at `path` show `values` in place of its value, as it shows the input its form refused, which
+    /// comes first (#9): what a component keeps in the page state of what the user typed, without writing it into the
+    /// fields' values, and shows again, such as a wizard's step left with Back, whose input is not checked (#65). The
+    /// values are those the browser sends under the field's name, none for a check box left unchecked. It holds for
+    /// the rest of the rendering; asked again for the same field, the last values win.
+    pub fn show_input(&mut self, path: ComponentPath, values: Vec<String>) {
+        self.shown.retain(|(field, _)| *field != path);
+        self.shown.push((path, values));
     }
 
     /// Whether the component being rendered has an error message, so a field marks itself invalid (#9).
@@ -542,6 +568,15 @@ impl<'r> RenderContext<'r> {
     /// in tests of components.
     pub fn state_token(&self) -> Option<&str> {
         self.urls.state_token()
+    }
+
+    /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
+    /// gives ([`Page::params`](crate::Page::params)), or else the one it was opened with, `/settings?tab=profile`.
+    /// A link to it opens the page anew, its state made from its parameters: what a component writes, with a parameter
+    /// of its own changed, for a link that works without the JavaScript client, as a tab does. Empty outside a page,
+    /// as in tests of components.
+    pub fn page_url(&self) -> &str {
+        self.urls.page_url()
     }
 
     /// The URL of resource `R` with `params` (#26), for the component to write into its markup:

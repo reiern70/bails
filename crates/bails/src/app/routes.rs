@@ -234,7 +234,7 @@ impl Route {
 
     /// The URL of this page or resource with `params`: the named ones fill the `{…}` segments, the others go into the
     /// query.
-    fn url(&self, params: &impl Serialize) -> Result<String> {
+    pub(crate) fn url(&self, params: &impl Serialize) -> Result<String> {
         let encoded = serde_urlencoded::to_string(params)
             .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", self.pattern), error))?;
         let mut pairs: Vec<(String, String)> = form_urlencoded::parse(encoded.as_bytes()).into_owned().collect();

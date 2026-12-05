@@ -51,6 +51,49 @@ pub trait Page: Send + Sync + 'static {
     /// after it has changed the state. It must not keep references into the state; models and lenses read it
     /// when the tree renders.
     fn build(state: &Self::State) -> Box<dyn Component<Self::State>>;
+
+    /// The parameters of the URL that shows `state`, so the address bar follows what the page shows: the tab chosen,
+    /// the text searched for. A link to that URL, or a bookmark of it, opens the page so, as [`init`](Self::init)
+    /// reads them.
+    ///
+    /// When it gives them, each version of the page's state has the page's URL with these parameters, and its token
+    /// in `s`: the URL an Ajax answer puts into the address bar, the one the browser is sent to after an event, and
+    /// the one the URLs of the page's events and resources start with. `None`, the default, keeps the URL the page
+    /// was opened with.
+    ///
+    /// ```
+    /// # use bails::{Component, Page, PageContext, Result};
+    /// # use serde::{Deserialize, Serialize};
+    /// #[derive(Serialize, Deserialize)]
+    /// struct Tab {
+    ///     tab: Option<String>,
+    /// }
+    ///
+    /// #[derive(Serialize, Deserialize)]
+    /// struct Settings {
+    ///     tab: String,
+    /// }
+    ///
+    /// struct SettingsPage;
+    ///
+    /// impl Page for SettingsPage {
+    ///     type Params = Tab;
+    ///     type State = Settings;
+    ///
+    ///     async fn init(params: Tab, _cx: &PageContext<'_>) -> Result<Settings> {
+    ///         Ok(Settings { tab: params.tab.unwrap_or_default() })
+    ///     }
+    ///
+    ///     fn params(settings: &Settings) -> Option<Tab> {
+    ///         Some(Tab { tab: Some(settings.tab.clone()) })
+    ///     }
+    ///     # fn build(_: &Settings) -> Box<dyn Component<Settings>> { unimplemented!() }
+    /// }
+    /// ```
+    fn params(state: &Self::State) -> Option<Self::Params> {
+        let _ = state;
+        None
+    }
 }
 
 /// A page with data loaded for each request and never stored (#29): the customer whose id the state keeps, the rows of
@@ -144,6 +187,13 @@ pub trait DataPage: Send + Sync + 'static {
     /// The component tree for the state and its data, as [`Page::build`]: it lives for one request and must not keep
     /// references into them; models read them when the tree renders.
     fn build(page: &Loaded<Self::State, Self::Data>) -> Box<dyn Component<Loaded<Self::State, Self::Data>>>;
+
+    /// The parameters of the URL that shows `state`, as [`Page::params`]: from the state alone, which is what the page
+    /// keeps; `None`, the default, keeps the URL the page was opened with.
+    fn params(state: &Self::State) -> Option<Self::Params> {
+        let _ = state;
+        None
+    }
 }
 
 /// A [`Page`] is a [`DataPage`] that loads nothing, whose tree reads the state alone.
@@ -162,6 +212,10 @@ impl<P: Page> DataPage for P {
 
     fn build(page: &Loaded<P::State, ()>) -> Box<dyn Component<Loaded<P::State, ()>>> {
         Box::new(InState(Held(Child::owned(P::build(&page.state), Markup::empty()))))
+    }
+
+    fn params(state: &P::State) -> Option<P::Params> {
+        P::params(state)
     }
 }
 
