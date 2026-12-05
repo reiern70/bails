@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use bails::form::Level;
 use bails_widgets::dialog::{DialogOptions, DialogSize};
+use bails_widgets::menu::{self, MenuOptions};
 use bails_widgets::notifications::{NotificationsOptions, Titles};
 use bails_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use bails_widgets::tabs::{Design, Orientation, TabsOptions};
@@ -32,14 +33,15 @@ const FIXTURES: &[(&str, &str)] = &[
     ("date-picker", include_str!("fixtures/date-picker.json")),
     ("dialog", include_str!("fixtures/dialog.json")),
     ("dropdown", include_str!("fixtures/dropdown.json")),
+    ("menu", include_str!("fixtures/menu.json")),
     ("notifications", include_str!("fixtures/notifications.json")),
     ("tabs", include_str!("fixtures/tabs.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
 /// The fixtures of widgets the vendored `@antilia/core` builds and whose Rust side comes later, which this test does not
-/// check yet: the menu (#113).
-const COMING: &[&str] = &["menu"];
+/// check yet: none now.
+const COMING: &[&str] = &[];
 
 /// Checks that the cases of the fixture `name` are the JSON of `built`, each by its name, and that it has no others.
 fn agrees<T: Serialize>(name: &str, built: &[(&str, T)]) {
@@ -355,6 +357,45 @@ fn dropdown() {
                     more: text("+{0}"),
                     remove: text("Remove {0}"),
                     filter_threshold: Some(5),
+                },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn menu() {
+    agrees(
+        "menu",
+        &[
+            (
+                "bar",
+                MenuOptions {
+                    orientation: menu::Orientation::Horizontal,
+                    design: menu::Design::Bar,
+                    inline: false,
+                    open_on_hover: false,
+                    label: "Menu".into(),
+                },
+            ),
+            (
+                "hover",
+                MenuOptions {
+                    orientation: menu::Orientation::Horizontal,
+                    design: menu::Design::Pills,
+                    inline: false,
+                    open_on_hover: true,
+                    label: "Shop".into(),
+                },
+            ),
+            (
+                "side",
+                MenuOptions {
+                    orientation: menu::Orientation::Vertical,
+                    design: menu::Design::Sidebar,
+                    inline: true,
+                    open_on_hover: false,
+                    label: "Sections".into(),
                 },
             ),
         ],

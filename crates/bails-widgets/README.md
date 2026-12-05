@@ -2,9 +2,9 @@
 
 The components of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) in
 [Bails](https://crates.io/crates/bails) pages, drawn in the browser by its `@antilia/core`: dialogs, notifications,
-tabs, a wizard, a data table, drop-downs, date pickers, chips, auto-completes, a resumable uploader and buttons that
-copy, with their texts in English, German, Spanish and French. The inputs are form fields, which convert and validate
-as Bails' own; the browser side is served by the application, under `/_bails/`.
+tabs, a wizard, a data table, drop-downs, date pickers, chips, auto-completes, a resumable uploader, buttons that copy
+and a menu, with their texts in English, German, Spanish and French. The inputs are form fields, which convert and
+validate as Bails' own; the browser side is served by the application, under `/_bails/`.
 
 The browser side, `@antilia/core` and its glue for Bails, is built by Advanced Widgets and is under the Apache License,
 Version 2.0.

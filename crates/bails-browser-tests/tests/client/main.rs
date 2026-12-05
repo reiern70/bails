@@ -1,9 +1,9 @@
 //! The JavaScript client in a real browser (#16): the request queue, morphing that keeps the focus and what the user
 //! typed, the veil, the guard against double submits, expired state, the protocol's fixtures, the scripts and style
-//! sheets components bring (#60), the events scripts fire (#62), the calls kept for the next page the browser
-//! shows (#63), the examples, and the widgets of Advanced Widgets (#61): the copy buttons, the data table (#62), the
-//! dialog and the notifications (#63), the inputs (#64), the tabs and the wizard (#65), the resumable uploader (#66),
-//! and the looks, which paint the pages under them (#99) and which an Ajax answer changes under started widgets
+//! sheets components bring (#60), the events scripts fire (#62), the calls kept for the next page the browser shows
+//! (#63), the examples, and the widgets of Advanced Widgets (#61): the copy buttons, the data table (#62), the dialog
+//! and the notifications (#63), the inputs (#64), the tabs and the wizard (#65), the resumable uploader (#66), the menu
+//! (#113), and the looks, which paint the pages under them (#99) and which an Ajax answer changes under started widgets
 //! (#104), what the server pushes to the pages (#13), over server-sent events or WebSockets (#14), Bails' own data
 //! table, rendered on the server (#32), the pages without the client, whose links and forms the browser sends
 //! itself (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and
@@ -25,6 +25,7 @@ mod inputs;
 mod listeners;
 mod look_ajax;
 mod looks;
+mod menu;
 mod morph;
 mod nested;
 mod no_client;

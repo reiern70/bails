@@ -352,6 +352,7 @@ dependencies = [
  "futures-util",
  "guestbook",
  "http",
+ "notes",
  "people",
  "serde",
  "serde_json",
@@ -2300,6 +2301,21 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "notes"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "bails-widgets",
+ "favicon",
+ "serde",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "num"

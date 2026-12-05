@@ -888,8 +888,7 @@ are [#37](https://github.com/reiern70/bails/issues/37).
 - A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).
-- More of Advanced Widgets in Bails: the menu, [#113](https://github.com/reiern70/bails/issues/113); the tree,
-  [#114](https://github.com/reiern70/bails/issues/114); the split panel,
+- More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,
   [#115](https://github.com/reiern70/bails/issues/115); the infinite list,
   [#116](https://github.com/reiern70/bails/issues/116); the breadcrumb,
   [#117](https://github.com/reiern70/bails/issues/117).

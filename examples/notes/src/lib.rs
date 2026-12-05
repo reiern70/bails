@@ -1,0 +1,367 @@
+//! A notebook with the menu of Advanced Widgets (#113): a menu bar along the top, whose drop-downs and submenus hold
+//! the note's commands, each with its icon, and a menu down the side, whose notebooks open in place.
+//!
+//! The items are links to pages, or events whose handlers change the page's state and update what they changed by Ajax,
+//! the menu too when its items change: «Save» is enabled while the note has changes, «Delete» while it has a text, the
+//! look chosen in «View» is the current one, and the «Administration» drop-down shows once the user signed in as an
+//! administrator, instead of the item that signs in. Without JavaScript the bar's links and events still work, each a
+//! link to the page.
+//!
+//! `main.rs` serves the application on Axum, and `tests/notes.rs` drives it with the tester.
+
+use bails::asset::Asset;
+use bails::component::{child_of, for_each_child_of};
+use bails::{
+    App, Child, Children, Component, EventContext, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result,
+    Texts, WithChildren, template,
+};
+use bails_widgets::menu::{Design, Orientation};
+use bails_widgets::{Look, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
+use serde::{Deserialize, Serialize};
+
+#[template("page.html")]
+struct PageView;
+
+/// The page's style sheet, served by the application with a hash of its content in its URL.
+pub static STYLE: Asset = Asset::new("notes/page.css", "text/css; charset=utf-8", include_bytes!("page.css"));
+
+/// The notebooks, each its key and its note's title and text.
+pub const NOTEBOOKS: &[(&str, &str, &str)] = &[
+    ("work", "Groceries", "Bread, milk and apples."),
+    ("personal", "Birthdays", "Ana in March, Luis in June."),
+    ("ideas", "A garden", "Tomatoes along the fence."),
+];
+
+/// The page's state.
+#[derive(Serialize, Deserialize)]
+pub struct Notes {
+    /// The page's look, chosen in «View».
+    pub look: Look,
+    /// The key of the notebook shown.
+    pub notebook: String,
+    /// The note's title.
+    pub title: String,
+    /// The note's text.
+    pub text: String,
+    /// Whether the note has no changes since it was saved.
+    pub saved: bool,
+    /// Whether the user signed in as an administrator.
+    pub admin: bool,
+    /// What the last command did.
+    pub last: String,
+}
+
+/// The notebook, at `/`.
+pub struct NotesPage;
+
+impl Page for NotesPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
+        let (notebook, title, text) = NOTEBOOKS[0];
+        Ok(Notes {
+            look: Look::Browser,
+            notebook: notebook.into(),
+            title: title.into(),
+            text: text.into(),
+            saved: true,
+            admin: false,
+            last: "Nothing done yet.".into(),
+        })
+    }
+
+    fn build(_notes: &Notes) -> Box<dyn Component<Notes>> {
+        Box::new(PageView {
+            page: Body(page_view::Page {
+                menu: bar(),
+                notebooks: notebooks(),
+                title: Label::new(|notes: &Notes| notes.title.clone()),
+                text: Label::new(|notes: &Notes| notes.text.clone()),
+                saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }),
+                last: Label::new(|notes: &Notes| notes.last.clone()),
+            }),
+        })
+    }
+}
+
+/// The path of the components of the page.
+fn at(id: &str) -> String {
+    format!("page:{id}")
+}
+
+/// Updates the components `ids` of the page, and says what was done.
+fn done(notes: &mut Notes, cx: &mut EventContext<'_>, last: &str, ids: &[&str]) {
+    last.clone_into(&mut notes.last);
+    cx.add(at("last"));
+    for id in ids {
+        cx.add(at(id));
+    }
+}
+
+/// The menu bar: the note's commands, the look, the administration and the help.
+fn bar() -> Menu<Notes> {
+    Menu::new()
+        .item(MenuItem::link("home", "/").icon(MenuIcon::svg_trusted(icons::HOME)))
+        .item(
+            MenuItem::submenu(
+                "file",
+                [
+                    MenuItem::event("new", |notes: &mut Notes, cx| {
+                        "Untitled".clone_into(&mut notes.title);
+                        notes.text.clear();
+                        notes.saved = false;
+                        done(notes, cx, "A new note.", &["title", "text", "saved", "menu"]);
+                    })
+                    .icon(MenuIcon::svg_trusted(icons::PLUS)),
+                    MenuItem::event("save", |notes: &mut Notes, cx| {
+                        notes.saved = true;
+                        done(notes, cx, "Saved.", &["saved", "menu"]);
+                    })
+                    .icon(MenuIcon::svg_trusted(icons::SAVE))
+                    .enabled_when(|notes: &Notes| !notes.saved),
+                    MenuItem::separator(),
+                    MenuItem::submenu(
+                        "export",
+                        [
+                            export("pdf", "PDF"),
+                            export("markdown", "Markdown"),
+                            export("html", "HTML"),
+                        ],
+                    )
+                    .icon(MenuIcon::svg_trusted(icons::DOWNLOAD)),
+                    MenuItem::separator(),
+                    MenuItem::event("delete", |notes: &mut Notes, cx| {
+                        notes.text.clear();
+                        notes.saved = false;
+                        done(notes, cx, "The text is deleted.", &["text", "saved", "menu"]);
+                    })
+                    .icon(MenuIcon::svg_trusted(icons::TRASH))
+                    .enabled_when(|notes: &Notes| !notes.text.is_empty()),
+                ],
+            )
+            .icon(MenuIcon::svg_trusted(icons::FILE)),
+        )
+        .item(
+            MenuItem::submenu(
+                "view",
+                [
+                    look("light", Look::Light),
+                    look("dark", Look::Dark),
+                    look("browser", Look::Browser),
+                ],
+            )
+            .icon(MenuIcon::svg_trusted(icons::EYE)),
+        )
+        .item(
+            MenuItem::submenu(
+                "admin",
+                [
+                    MenuItem::event("audit", |notes: &mut Notes, cx| {
+                        done(notes, cx, "The audit log has no entries.", &[]);
+                    }),
+                    MenuItem::event("resign", |notes: &mut Notes, cx| {
+                        notes.admin = false;
+                        done(notes, cx, "Signed out of the administration.", &["menu"]);
+                    }),
+                ],
+            )
+            .icon(MenuIcon::svg_trusted(icons::SHIELD))
+            .visible_when(|notes: &Notes| notes.admin),
+        )
+        .item(
+            MenuItem::event("sign-in", |notes: &mut Notes, cx| {
+                notes.admin = true;
+                done(notes, cx, "Signed in as an administrator.", &["menu"]);
+            })
+            .icon(MenuIcon::svg_trusted(icons::USER))
+            .visible_when(|notes: &Notes| !notes.admin),
+        )
+        .item(MenuItem::link("help", "https://github.com/reiern70/bails").icon(MenuIcon::svg_trusted(icons::HELP)))
+}
+
+/// The item that exports the note as `format`.
+fn export(key: &'static str, format: &'static str) -> MenuItem<Notes> {
+    MenuItem::event(key, move |notes: &mut Notes, cx| {
+        let last = format!("«{}» exported as {format}.", notes.title);
+        done(notes, cx, &last, &[]);
+    })
+}
+
+/// The item that gives the page `chosen` look, current while it has it. The answer updates the whole `<body>`, the
+/// menus with it, whose current item changed.
+fn look(key: &'static str, chosen: Look) -> MenuItem<Notes> {
+    MenuItem::event(key, move |notes: &mut Notes, cx| {
+        notes.look = chosen;
+        "The look changed.".clone_into(&mut notes.last);
+        cx.add("page");
+    })
+    .current_when(move |notes: &Notes| notes.look == chosen)
+}
+
+/// The menu down the side: the notebooks, which open in place, the one shown current.
+fn notebooks() -> Menu<Notes> {
+    Menu::new()
+        .orientation(Orientation::Vertical)
+        .design(Design::Sidebar)
+        .inline()
+        .item(
+            MenuItem::submenu(
+                "notebooks",
+                NOTEBOOKS.iter().map(|&(key, title, text)| {
+                    MenuItem::event(key, move |notes: &mut Notes, cx| {
+                        key.clone_into(&mut notes.notebook);
+                        title.clone_into(&mut notes.title);
+                        text.clone_into(&mut notes.text);
+                        notes.saved = true;
+                        done(
+                            notes,
+                            cx,
+                            "Another notebook.",
+                            &["title", "text", "saved", "menu", "notebooks"],
+                        );
+                    })
+                    .current_when(move |notes: &Notes| notes.notebook == key)
+                }),
+            )
+            .icon(MenuIcon::svg_trusted(icons::BOOK)),
+        )
+        .item(
+            MenuItem::event("starred", |notes: &mut Notes, cx| {
+                done(notes, cx, "No note is starred yet.", &[]);
+            })
+            .icon(MenuIcon::svg_trusted(icons::STAR)),
+        )
+}
+
+/// The page's `<body>`, in the page's look, which asks for the page's style sheet.
+struct Body<C>(C);
+
+impl<C> WithChildren for Body<C> {
+    type Children = C;
+}
+
+impl<C: Children<Notes>> Component<Notes> for Body<C> {
+    fn render(&self, markup: &Markup, notes: &Notes, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.append_attribute("class", notes.look.classes(), " ");
+        cx.render_element(markup, &self.0, notes)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _notes: &Notes, id: &str) -> Option<Child<'a, Notes>> {
+        child_of(markup, &self.0, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _notes: &Notes,
+        visit: &mut dyn FnMut(&str, Child<'_, Notes>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn head(&self, _notes: &Notes, head: &mut Head<'_>) -> Result<()> {
+        head.style(STYLE.url());
+        Ok(())
+    }
+}
+
+/// The icons of the items: SVGs of the code's own, drawn with the text's color.
+mod icons {
+    macro_rules! svg {
+        ($($path:literal),*) => {
+            concat!(
+                "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" ",
+                "stroke-linecap=\"round\" stroke-linejoin=\"round\">",
+                $($path,)*
+                "</svg>"
+            )
+        };
+    }
+
+    pub const HOME: &str = svg!("<path d=\"M3 10.5 12 3l9 7.5\"/>", "<path d=\"M5 9.5V21h14V9.5\"/>");
+    pub const FILE: &str = svg!("<path d=\"M14 3H6v18h12V7z\"/>", "<path d=\"M14 3v4h4\"/>");
+    pub const PLUS: &str = svg!("<path d=\"M12 5v14M5 12h14\"/>");
+    pub const SAVE: &str = svg!(
+        "<path d=\"M5 3h11l3 3v15H5z\"/>",
+        "<path d=\"M8 3v5h7V3\"/>",
+        "<path d=\"M8 21v-7h8v7\"/>"
+    );
+    pub const DOWNLOAD: &str = svg!(
+        "<path d=\"M12 3v12\"/>",
+        "<path d=\"m7 10 5 5 5-5\"/>",
+        "<path d=\"M5 21h14\"/>"
+    );
+    pub const TRASH: &str = svg!(
+        "<path d=\"M4 7h16\"/>",
+        "<path d=\"M9 7V4h6v3\"/>",
+        "<path d=\"M6 7l1 14h10l1-14\"/>"
+    );
+    pub const EYE: &str = svg!(
+        "<path d=\"M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z\"/>",
+        "<circle cx=\"12\" cy=\"12\" r=\"3\"/>"
+    );
+    pub const SHIELD: &str = svg!("<path d=\"M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z\"/>");
+    pub const USER: &str = svg!(
+        "<circle cx=\"12\" cy=\"8\" r=\"4\"/>",
+        "<path d=\"M4 21c0-4 4-6 8-6s8 2 8 6\"/>"
+    );
+    pub const HELP: &str = svg!(
+        "<circle cx=\"12\" cy=\"12\" r=\"9\"/>",
+        "<path d=\"M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7\"/>",
+        "<path d=\"M12 17h.01\"/>"
+    );
+    pub const BOOK: &str = svg!("<path d=\"M4 4h12a4 4 0 0 1 4 4v12H8a4 4 0 0 1-4-4z\"/>");
+    pub const STAR: &str = svg!("<path d=\"m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z\"/>");
+}
+
+/// The labels of the items, in English.
+const TEXTS: &str = "
+home = Home
+file = File
+new = New note
+save = Save
+export = Export
+pdf = PDF
+markdown = Markdown
+html = HTML
+delete = Delete the text
+view = View
+light = Light
+dark = Dark
+browser = As the browser
+admin = Administration
+audit = Audit log
+resign = Leave the administration
+sign-in = Sign in as administrator
+help = Help
+notebooks = Notebooks
+work = Work
+personal = Personal
+ideas = Ideas
+starred = Starred
+";
+
+/// The names of the two menus, in the page's own bundle.
+const PAGE_TEXTS: &str = "
+page-menu-antilia-menu-label = Notes
+page-notebooks-antilia-menu-label = Notebooks
+";
+
+/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
+/// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
+pub fn app(mode: Mode) -> App {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .add_template("page", "en", PAGE_TEXTS)
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    App::builder()
+        .mount::<NotesPage>("/")
+        .widgets()
+        .asset(&STYLE)
+        .texts(texts)
+        .mode(mode)
+        .build()
+}
