@@ -1,6 +1,9 @@
 //! The answers of the Ajax protocol, read from the fixtures in `docs/ajax/` that `docs/ajax-protocol.md` describes.
 
-use bails::ajax::{AjaxResponse, Call, HeadItem, PROTOCOL_VERSION, Update};
+use bails::ajax::{
+    AjaxResponse, Call, DOWNLOAD_PATH, DownloadMode, DownloadOrder, HeadItem, KEY_PARAM, PROTOCOL_VERSION,
+    TICKET_PARAM, Update,
+};
 use serde_json::{Value, json};
 
 const UPDATE: &str = include_str!("../../../docs/ajax/update.json");
@@ -8,6 +11,7 @@ const REDIRECT: &str = include_str!("../../../docs/ajax/redirect.json");
 const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
 const HEAD: &str = include_str!("../../../docs/ajax/head.json");
 const PUSH: &str = include_str!("../../../docs/ajax/push.json");
+const DOWNLOAD: &str = include_str!("../../../docs/ajax/download.json");
 
 fn read(fixture: &str) -> AjaxResponse {
     serde_json::from_str(fixture).expect("the fixture is an answer of the protocol")
@@ -88,6 +92,56 @@ fn an_answer_that_reloads() {
 }
 
 #[test]
+fn an_answer_that_orders_a_download() {
+    let answer = read(DOWNLOAD);
+
+    let download = answer.download.as_ref().expect("the answer orders a download");
+    let query = download
+        .url
+        .strip_prefix(&format!("{DOWNLOAD_PATH}?"))
+        .expect("the download's URL is Bails' own");
+    let params: Vec<(String, String)> = form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+    assert_eq!(params.len(), 2, "{params:?}");
+    assert_eq!(params[0].0, TICKET_PARAM);
+    assert!(!params[0].1.is_empty());
+    assert_eq!(
+        params[1],
+        (KEY_PARAM.to_owned(), "3f1a9c0d5e7b2468".to_owned()),
+        "a frame's names its cookie's key"
+    );
+    assert_eq!(download.mode, DownloadMode::Frame);
+    assert_eq!(download.id.as_deref(), Some("bails-export"));
+    assert_eq!(download.key.as_deref(), Some("3f1a9c0d5e7b2468"));
+    assert_eq!(answer.updates.len(), 1);
+    assert_eq!(answer.redirect, None);
+    assert_round_trip(DOWNLOAD);
+}
+
+#[test]
+fn a_download_goes_as_a_blob_unless_it_says_otherwise() {
+    let download: DownloadOrder = serde_json::from_str(r#"{ "url": "/_bails/download?t=x" }"#).unwrap();
+
+    assert_eq!(download.mode, DownloadMode::Blob);
+    assert_eq!(download.id, None);
+    assert_eq!(download.key, None);
+    let modes = [
+        DownloadMode::Blob,
+        DownloadMode::Frame,
+        DownloadMode::NewWindow,
+        DownloadMode::SameWindow,
+    ]
+    .map(|mode| serde_json::to_value(mode).unwrap());
+    assert_eq!(
+        modes,
+        [json!("blob"), json!("frame"), json!("new-window"), json!("same-window")]
+    );
+    assert_eq!(
+        serde_json::to_value(&download).unwrap(),
+        json!({ "url": "/_bails/download?t=x", "mode": "blob" })
+    );
+}
+
+#[test]
 fn an_empty_answer_holds_only_the_version() {
     let written = serde_json::to_value(AjaxResponse::default()).unwrap();
 
@@ -114,4 +168,19 @@ fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
     assert!(!push.end);
     let expected: Value = serde_json::from_str(PUSH).unwrap();
     assert_eq!(serde_json::to_value(&push).unwrap(), expected);
+}
+
+#[test]
+fn a_push_orders_no_download() {
+    let answer = AjaxResponse {
+        download: Some(DownloadOrder {
+            url: "/_bails/download?t=x".into(),
+            mode: DownloadMode::Blob,
+            id: None,
+            key: None,
+        }),
+        ..AjaxResponse::default()
+    };
+
+    assert_eq!(bails::push::Push::answer(answer).answer.download, None);
 }

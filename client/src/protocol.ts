@@ -63,6 +63,21 @@ export interface Call {
 	args?: unknown[];
 }
 
+/** How the client fetches a download (#179). */
+export type DownloadMode = 'blob' | 'frame' | 'new-window' | 'same-window';
+
+/** A file an answer has the browser download without leaving the page (#179). */
+export interface Download {
+	/** Its one-time URL, `/_bails/download?t=<ticket>`, and `&k=<key>` for a frame or a window. */
+	url: string;
+	/** How the client fetches it: `blob` when absent. */
+	mode?: DownloadMode;
+	/** The markup id of the element whose component hears how it went. */
+	id?: string;
+	/** What names the cookie that tells how a download in a frame or a window went, after `DOWNLOAD_COOKIE_PREFIX`. */
+	key?: string;
+}
+
 /** The answer to an Ajax request. */
 export interface Answer {
 	v: number;
@@ -76,7 +91,33 @@ export interface Answer {
 	updates?: Update[];
 	focus?: string;
 	calls?: Call[];
+	/** The file to download once the calls are made (#179). */
+	download?: Download;
 }
+
+/** The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`. */
+export const DOWNLOAD_PATH = '/_bails/download';
+
+/**
+ * The prefix of the name of the cookie that tells how a download in a frame or a window went (#179):
+ * `bails-download-<key>`, whose value is the status of its answer, and for a failure `:` and its text, percent-encoded.
+ */
+export const DOWNLOAD_COOKIE_PREFIX = 'bails-download-';
+
+/** The event the element of the component that ordered a download sends once the file came (#179). */
+export const DOWNLOADED_EVENT = 'downloaded';
+
+/** The event the element of the component that ordered a download sends when it failed, with a status and a text. */
+export const DOWNLOAD_FAILED_EVENT = 'download-failed';
+
+/** The field of a `download-failed` event that holds the status of the download's answer, `0` for none. */
+export const STATUS_FIELD = 'status';
+
+/** The field of a `download-failed` event that holds the text of the failure. */
+export const TEXT_FIELD = 'text';
+
+/** The most bytes of a download's failure text. */
+export const FAILURE_TEXT_LIMIT = 1024;
 
 /** The path of the connection a page receives its pushes through, as server-sent events (#13). */
 export const PUSH_PATH = '/_bails/push';
@@ -124,7 +165,7 @@ export interface Fire {
 }
 
 /** What the server pushes: an answer without state and URL, messages for the page's scripts, and topics to fire. */
-export interface Push extends Omit<Answer, 'state' | 'url' | 'mark'> {
+export interface Push extends Omit<Answer, 'state' | 'url' | 'mark' | 'download'> {
 	messages?: unknown[];
 	fire?: Fire[];
 	end?: boolean;

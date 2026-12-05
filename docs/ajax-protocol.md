@@ -3,9 +3,10 @@
 How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
 sends, and the answers it applies; the pushes the server sends over server-sent events (#13), in the same format; and
 the client itself, where the application serves it and what it offers the page's own scripts, its topics and the
-listeners of the calls among them (#152); and WebSockets (#14),
-over which a page gets the same pushes and sends its events, answered with the same answers. The names are constants
-in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::ajax::AjaxResponse`.
+listeners of the calls among them (#152); WebSockets (#14),
+over which a page gets the same pushes and sends its events, answered with the same answers; and the files an event has
+the browser download without leaving the page (#179). The names are constants in `bails::ajax`, `bails::push` and
+`bails::socket`, and the answer is `bails::ajax::AjaxResponse`.
 
 ## Markup
 
@@ -86,7 +87,9 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
     last byte went.
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
-  - other events: nothing more.
+  - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
+    the status of the download's answer, `0` for none, and `text`, the failure's text.
+  - other events: nothing more, as `downloaded`, which the client sends itself once a download came.
 - One request at a time per page; the others wait in a queue, in order. Each goes once the answer to the one before
   it has been applied, with the state token of that answer. The fields are read when the event happens, the tokens when
   the request goes.
@@ -123,9 +126,12 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
 - `calls` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
   never sends JavaScript to run, which a strict Content Security Policy would block.
+- `download` (object `{ "url", "mode", "id", "key" }`): once the calls are made, download the file at `url`, a one-time
+  URL, without leaving the page (#179); see [Downloads](#downloads).
 
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
-items to load; then `updates`, `focus` and `calls`, so the components find their scripts and style sheets.
+items to load; then `updates`, `focus` and `calls`, so the components find their scripts and style sheets; then
+`download`.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
 behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
@@ -269,6 +275,9 @@ console, and stops neither the others nor the call.
 | `PUSH_OPEN` | `/push/open` | | the page's connection of server-sent events opened (#13) |
 | `PUSH_MESSAGE` | `/push/message` | `message` | a push that came by server-sent events brought `message` |
 | `PUSH_CLOSED` | `/push/closed` | | the connection, which had opened, closed |
+| `DOWNLOAD_BEFORE` | `/download/before` | `attrs`, `download` | the call's answer ordered a download, its `download`, which the client is about to fetch (#179) |
+| `DOWNLOAD_SUCCESS` | `/download/success` | `attrs`, `download` | the file came: saved, or taken by the browser |
+| `DOWNLOAD_FAILURE` | `/download/failure` | `attrs`, `download`, `status`, `text` | the download failed, and nothing was saved: `status` is its answer's, or `0` for none |
 
 The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 
@@ -296,7 +305,8 @@ subscribers cannot cancel. In Bails, a subscriber that returns `false` cancels t
 does, so that one script guards every call of the pages, as a confirmation before leaving unsaved work. The topics of
 the server-sent events, `/push/…`, are Bails' own too: Wicket has the socket's alone. So is `/ajax/call/progress`
 (#177): Wicket's `UploadProgressBar` asks the server how much of a form's files came, again and again; Bails' client
-knows how much it sent, and tells it to the page as it goes, so a page's script draws a bar of its own.
+knows how much it sent, and tells it to the page as it goes, so a page's script draws a bar of its own. And so are
+`/download/…` (#179), the moments of a download, which come between its call's `after` and its `success`.
 
 #### An element's
 
@@ -336,6 +346,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | `AjaxCallListener`, added to a behavior's attributes | `Bails.ajaxCallListener(name, { … })` in a script, and `ComponentExt::ajax_call_listener(name)` |
 | `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done`; and `progress`, Bails' own |
 | `UploadProgressBar` and its `UploadStatusResource` | `UploadProgress`, filled by the client from `/ajax/call/progress`, with no resource |
+| `AjaxDownloadBehavior`, its locations and its `onDownloadSuccess` and `onDownloadFailed` | `EventContext::download` in any handler, `DownloadMode` (`Blob`, `Frame`, `NewWindow`, `SameWindow`) and `ComponentExt::on_downloaded` and `on_download_failed` (see [Downloads](#downloads)) |
 | `Wicket.Event.subscribe(topic, fn)` | `Bails.Event.subscribe(topic, fn)`, which returns a function that stops it |
 | `Wicket.Event.unsubscribe(topic, fn)` | `Bails.Event.unsubscribe(topic, fn)` |
 | `Wicket.Event.publish(topic, …)` | `Bails.Event.publish(topic, …)` |
@@ -663,7 +674,8 @@ These send events only through the client, and do nothing without it:
 - Calls (`calls`, `bails-calls`), focus and the veil.
 
 A page meant to work without the client offers each of those actions as a link or a form as well, as the server-side
-data table does (#32).
+data table does (#32). A link or a form whose handler orders a download works without it: the answer is the file
+(see [Downloads](#downloads)).
 
 ## Component resources
 
@@ -688,6 +700,124 @@ not an Ajax answer, and the page in the browser stays as it is.
   the state of another session is not found (`410` with the in-memory store). A hidden or disabled component, or one
   inside a hidden or disabled one, answers `403`; a path or name that names nothing, `404`; another method, `405`.
   Errors are written as the page's when the request accepts HTML, and as plain text otherwise.
+
+## Downloads
+
+An event's handler can have the browser download a file without leaving the page (#179), as a button of a table that
+exports its rows, or a wizard's last step: `EventContext::download` names the resource that answers it, a component's
+(#27) or a mounted one (#26), with its parameters, and how the client fetches it. The page hears how it went: the
+client publishes [topics](#the-pages-scripts), and sends events to the component whose handler ordered it, which
+update the page as any event, such as a veil gone, a notification or a button enabled again. The answer orders it:
+
+```json
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/orders?s=7f3a.5",
+  "download": {
+    "url": "/_bails/download?t=<ticket>&k=3f1a9c0d5e7b2468",
+    "mode": "frame",
+    "id": "bails-export",
+    "key": "3f1a9c0d5e7b2468"
+  }
+}
+```
+
+- `url`: the download's one-time URL (see [The URL](#the-url)).
+- `mode`: how the client fetches it, `blob` when absent: `blob`, `frame`, `new-window` or `same-window`
+  (see [The client's modes](#the-clients-modes)).
+- `id`: the markup id of the element of the component that ordered it, which sends the events `downloaded` and
+  `download-failed`; absent when the server knows of none.
+- `key`: 16 hexadecimal digits, random for each download, that name the cookie which tells how a download of the modes
+  `frame`, `new-window` and `same-window` went, `bails-download-<key>`; absent for `blob`. The URL of such a download
+  holds it too, in `k`.
+
+A push orders no download: the client takes none from one.
+
+### The URL
+
+`/_bails/download?t=<ticket>` (`bails::ajax::DOWNLOAD_PATH`), and `&k=<key>` for the modes `frame`, `new-window` and
+`same-window`, so the server can answer with the cookie of the outcome even when it cannot open the ticket, as when
+the session ended meanwhile. The ticket is sealed with ChaCha20-Poly1305, under a key
+made from the application's secret for this purpose alone, with the purpose and the session's key (a keyed hash of the
+session id, never the id), framed with its length, as its associated data: so it is worth nothing to another session,
+and cannot be read or changed. It holds when it expires, 60 seconds after the answer; 16 random bytes, its id; the page
+instance; the mode and the key; and the resource's own URL with its parameters: the page's URL with the new version's token in `s`
+and the component's resource in `r`, as in [Component resources](#component-resources), or the URL of a mounted
+resource. Its parameters are in the sealed ticket, so they stay out of logs.
+
+The server takes only `GET`: `HEAD` and the other methods are `405`, and spend nothing. It refuses, with `403` and
+without spending it, a request from another site (`Origin`, or `Sec-Fetch-Site`, as for a link's key), a browser's
+prefetch or prerender, and a request without the session the ticket was made for, or with a ticket that is changed or
+another session's, or whose key is not the URL's `k`. A ticket that expired is `410`, and so is one that was spent.
+
+The first request that passes those checks spends the ticket, whatever its answer: its id is kept in the session's
+record until the ticket expires, and a second request with it is `410`. The session's store keeps it, so the mark holds
+on every server that shares the store, and with a session the browser carries in a cookie (`SealedSessionStore`), the
+answer brings the cookie with it. Two requests of the session that write its record at the same moment keep the last
+one's, which may lose the mark: then the same session, and only it, could fetch the URL again until it expires. The
+mark may move onto the atomic spending of the stores that #176 brings
+([#176](https://github.com/reiern70/bails/issues/176)).
+
+Then the server answers the request as it answers the resource's own URL, through the same checks: a component's
+resource is read by `GET` from the version the ticket names, which must be of the page instance it names (`403`
+otherwise), from a component that is visible and enabled; a mounted resource is answered as at its path. An answer that
+is not a success never carries `Content-Disposition`, so the browser saves no failure as the file:
+
+- For `blob`, an error is answered with its status and plain text, at most 1 KiB, without control characters: in
+  production the generic text of its status, as the error pages, and in development the error's own message.
+- For `frame`, `new-window` and `same-window`, which the URL's `k` tells, refusals among them, the answer sets the
+  cookie `bails-download-<key>`, `<key>` being `k`: `200` with the file, and for a failure `<status>:<text>`, the same text as for `blob`, percent-encoded, with `204 No Content` in place of
+  the error, so the frame, the window or the page stays as it is, and the address bar never shows the URL. The cookie is
+  `Path=/; Max-Age=60; SameSite=Strict`, and `Secure` when the request came over HTTPS, as the application judges it
+  for `Strict-Transport-Security` (#188): the URL's scheme, or `Forwarded` and `X-Forwarded-Proto`. It is not
+  `HttpOnly`, since the page reads it; it holds no secret.
+
+### The client's modes
+
+The call whose answer orders a download is not over until the download is: the requests after it wait, and the veil
+stays while the page is busy, as for any call. The client publishes `/download/before`, fetches the file, publishes
+`/download/success` or `/download/failure`, then the call's `success`, `complete` and `done`, then sends the event of
+the outcome from the element of `id` when it has its attribute: `downloaded`, or `download-failed` with `status` and
+`text`. A failure whose element has no `data-bails-on-download-failed` sends `bails:error` to the document, with
+`{ status, download: true }` as its `detail`, whose default shows the client's message.
+
+- `blob`, the default: a `fetch` of the URL, with the session's cookies. A success (`2xx`) is read whole into memory
+  and saved, with a link's `download`, under the name of its `Content-Disposition` (its `filename*` first, then its
+  `filename`), or `download`. Any other status is a failure, with the answer's text. The client knows how it went, and
+  saves only a success. The veil lifts once the file is saved.
+- `frame`: a hidden `<iframe>` whose `src` is set before it joins the page, so it adds nothing to the history. The
+  browser saves the file as it comes, never whole in memory: for large files.
+- `new-window`: a new window opens at the URL, as for a file the browser shows, such as a PDF. On a failure the client
+  closes it.
+- `same-window`: the page's own window goes to the URL. A file the browser saves leaves the page where it is.
+
+For the last three, the client looks for the cookie `bails-download-<key>` every 100 ms, takes it away once read, and
+gives up after its `timeout`, as a failure with status `0`. The cookie comes with the answer's headers, so the veil
+lifts when the browser takes the file, not when its last byte came. A file that the resource answers to be shown, not
+saved (no `Content-Disposition: attachment`), shows in the new window, or in place of the page, at the download's URL,
+spent by then.
+
+### Without the client
+
+A link or a form whose handler orders a download, followed without the client, is answered with the resource's answer
+itself, once the event's version of the state is stored, with `Content-Disposition: attachment` however the resource
+answered: the browser saves the file and stays on the page, and never shows the link's URL. The page shown is the one
+before the event, and its component hears nothing of how the download went: `downloaded` and `download-failed` need
+the client. A failure is answered as the event's would be: the error page.
+
+### Over the socket
+
+An event sent over the socket (#14) is answered there with the same `download`; the file comes over HTTP, as the client
+fetches it, with the session's cookies. The ticket needs no cookie set when it is made, so it works whichever way the
+event went.
+
+### Where the URL goes
+
+The URL never reaches another site, nor the history: `blob` fetches it, `frame` loads it in a frame that adds nothing to
+the history, and a failure in the other modes leaves the window where it was. Every answer's `Referrer-Policy`,
+`strict-origin-when-cross-origin` by default (#188), gives another site only the origin of a page that links to it,
+never the path or the query. A file shown in a window, as above, shows the spent URL, which is worth nothing to anyone.
 
 ## Examples
 
@@ -744,6 +874,27 @@ Bails-Ajax: 1
 Content-Type: application/x-www-form-urlencoded;charset=UTF-8
 
 bails-state=7f3a.4&bails-token=yED4Hs0n&action=greet&key=42
+```
+
+[`ajax/download.json`](ajax/download.json), the answer to a click of a table's export button, which shows that it
+exports and has the browser download the file in a hidden frame; its element sends `downloaded` or `download-failed`
+when it went:
+
+```json
+{
+  "v": 1,
+  "state": "7f3a.5",
+  "url": "/orders?s=7f3a.5",
+  "updates": [
+    { "id": "bails-export", "html": "<button id=\"bails-export\" data-bails-on-click=\"/orders?e=export.click\" data-bails-on-downloaded=\"/orders?e=export.downloaded\" data-bails-on-download-failed=\"/orders?e=export.download-failed\">Exporting…</button>" }
+  ],
+  "download": {
+    "url": "/_bails/download?t=BWwAvwyZA44nyNrD8zhjZ8eKAlfaRbMvnq7FRO6Gc5ab-umMUMHG6jnhJ_KPQoIl-5gzxDn2h60StFwTbyjQ8TmPN3QjBv46COoCLwwD-qw78hSlYwE7SzUiAIxduSJi&k=3f1a9c0d5e7b2468",
+    "mode": "frame",
+    "id": "bails-export",
+    "key": "3f1a9c0d5e7b2468"
+  }
+}
 ```
 
 [`ajax/redirect.json`](ajax/redirect.json) and [`ajax/reload.json`](ajax/reload.json):
