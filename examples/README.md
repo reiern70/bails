@@ -36,7 +36,10 @@ rest of the workspace's.
   the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
-`src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from
+`src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
+extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
+(`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
+title. The guestbook's page has an `<html>` of its own, without `lang`, since it speaks English and Spanish. Run one from
 the workspace's root:
 
 ```sh
@@ -60,4 +63,4 @@ The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click 
 Chromium.
 
 [`favicon`](favicon/) is not an example: it serves Bails' favicon, from [`docs/logo/`](../docs/logo/), which every
-example's router starts from and every example's page links.
+example's router starts from and the examples' layout links.

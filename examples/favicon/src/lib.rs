@@ -8,7 +8,7 @@
 //! let router = favicon::routes().bails(counter::app(Mode::Development));
 //! ```
 //!
-//! Its pages link the files in their `<head>`:
+//! The examples' layout, `examples/layout.html`, which their pages extend, links the files in its `<head>`:
 //!
 //! ```html
 //! <link rel="icon" href="/favicon.svg" type="image/svg+xml">
