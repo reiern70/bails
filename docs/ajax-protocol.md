@@ -62,7 +62,9 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   expired.
 - `state` (string): the page's new state token, for the `bails-state` meta element and the next request.
 - `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
-  reloading and bookmarks show this version.
+  reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
+  parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
+  the address bar follows what the page shows; else the one the page was opened with.
 - `head` (array of `{ "kind": "script" | "style", "url" }`): the scripts (ES modules) and style sheets of the components
   the answer updates (#60), each URL once, in the order first asked; the server sends them whether or not the page has
   them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes

@@ -114,7 +114,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let token = app
                 .save(&key, seal::<P>(route, &page.state, &Feedback::new(), app.state_limit)?)
                 .await?;
-            render::<P>(app, exchange, &page, &token, &Feedback::new())
+            render::<P>(app, route, exchange, &page, &token, &Feedback::new())
         })
     }
 
@@ -129,7 +129,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             let (state, feedback) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
-            render::<P>(app, exchange, &page, &token, &feedback)
+            render::<P>(app, route, exchange, &page, &token, &feedback)
         })
     }
 
@@ -188,7 +188,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let token = app
                 .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
                 .await?;
-            let url = with_param(&exchange.base, STATE_PARAM, token.as_str());
+            let base = base_url::<P>(route, exchange, &page.state)?;
+            let url = with_param(&base, STATE_PARAM, token.as_str());
             let Some(wanted) = wanted else {
                 // The page's new version, which the browser loads, makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
@@ -198,7 +199,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let urls = PageUrls {
-                base: &exchange.base,
+                base: &base,
                 state: token.as_str(),
             };
             let rendering = Rendering {
@@ -278,6 +279,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             Ok(response)
         })
+    }
+}
+
+/// The page's URL for `state` without Bails' own parameters: the URL of the parameters the page gives for it
+/// ([`DataPage::params`]), or else the request's.
+fn base_url<P: DataPage>(route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
+    match P::params(state) {
+        Some(params) => route.url(&params),
+        None => Ok(exchange.base.clone()),
     }
 }
 
@@ -421,18 +431,24 @@ impl EventUrls for PageUrls<'_> {
     fn state_token(&self) -> Option<&str> {
         Some(self.state)
     }
+
+    fn page_url(&self) -> &str {
+        self.base
+    }
 }
 
 fn render<P: DataPage>(
     app: &Inner,
+    route: &Route,
     exchange: &Exchange,
     page: &Loaded<P::State, P::Data>,
     token: &StateToken,
     feedback: &Feedback,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
+    let base = base_url::<P>(route, exchange, &page.state)?;
     let urls = PageUrls {
-        base: &exchange.base,
+        base: &base,
         state: token.as_str(),
     };
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
