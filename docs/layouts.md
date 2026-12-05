@@ -150,6 +150,10 @@ fn build(_shop: &Shop) -> Box<dyn Component<Shop>> {
 
 The page's components are inside the slot: `content:heading`.
 
+The [examples](../examples/) extend one layout, `examples/layout.html`, with no ids: it writes the `<html>` and the
+`<head>` with the favicon's links, and its `<bails:child/>` stands where each page's `<body>` goes, so a page's body
+can carry ids and classes of its own. A layout without ids needs no struct, and the pages' structs no field `layout`.
+
 ## Which one
 
 Inheritance is the shorter way for a page, and the one Wicket developers know: moving a Wicket page that extends a base

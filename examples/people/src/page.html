@@ -2,13 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
-<link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png">
-<link rel="icon" href="/icon-512.png" sizes="512x512" type="image/png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>People</title>
+<bails:head><title>People</title></bails:head>
 </head>
+<bails:extend layout="../../layout.html">
 <body class="antilia-theme antilia-theme-browser">
 <h1>People</h1>
 <form bails:id="search">
@@ -24,4 +20,5 @@
 <p bails:id="greeted">Nobody greeted yet.</p>
 <p><a href="#" bails:id="count">How many are selected?</a> <span bails:id="selected">0</span></p>
 </body>
+</bails:extend>
 </html>

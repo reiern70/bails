@@ -34,6 +34,22 @@ async fn both_counters_start_at_zero() {
 }
 
 #[tokio::test]
+async fn the_page_extends_the_examples_layout() {
+    let mut tester = tester();
+
+    tester.start::<CounterPage>(()).await;
+
+    let html = tester.html();
+    let icon = html.find(r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml">"#);
+    let title = html.find("<title>Counter</title>");
+    let body = html.find("<body>");
+    assert!(
+        icon.is_some() && icon < title && title < html.find("</head>") && title < body,
+        "the layout's icons, then the page's title from its <bails:head>, in the head: {html}"
+    );
+}
+
+#[tokio::test]
 async fn each_click_adds_one() {
     let mut tester = tester();
     tester.start::<CounterPage>(()).await;
