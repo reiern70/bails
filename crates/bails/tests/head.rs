@@ -91,6 +91,32 @@ impl Page for BoardPage {
     }
 }
 
+#[template("templates/headless.html")]
+struct HeadlessView;
+
+/// A page whose template has no `<head>`, so the application writes its items after the doctype.
+struct HeadlessPage;
+
+impl Page for HeadlessPage {
+    type Params = ();
+    type State = Board;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Board> {
+        Ok(Board { map: false })
+    }
+
+    fn build(_board: &Board) -> Box<dyn Component<Board>> {
+        Box::new(HeadlessView {
+            chart: Chart,
+            toggle: Link::new(|board: &mut Board, cx| {
+                board.map = true;
+                cx.add("map");
+            }),
+            map: Map.visible_when(|board: &Board| board.map).with_placeholder(),
+        })
+    }
+}
+
 /// A font, which the application does not mount.
 struct Font;
 
@@ -136,6 +162,7 @@ fn app() -> App {
     App::builder()
         .mount::<BoardPage>("/board")
         .mount::<BrokenPage>("/broken")
+        .mount::<HeadlessPage>("/headless")
         .mount_resource::<Asset>("/assets/{file}")
         .mode(Mode::Development)
         .build()
@@ -196,6 +223,22 @@ async fn an_ajax_answer_brings_the_items_of_what_it_shows() {
     let applied = tester.head();
     tester.reload().await;
     assert_eq!(tester.head(), applied);
+}
+
+#[tokio::test]
+async fn a_page_without_a_head_gets_the_items_of_an_ajax_answer_after_its_own() {
+    let mut tester = Tester::new(app());
+    tester.start::<HeadlessPage>(()).await;
+    assert!(!tester.html().contains("<head"), "{}", tester.html());
+    assert_eq!(tester.head(), chart());
+
+    tester.click("toggle").await;
+
+    tester.assert_updated("map").assert_visible("map");
+    let [style, script] = chart();
+    assert_eq!(tester.head(), [style, script, HeadItem::script("/assets/map.js")]);
+    let html = tester.html();
+    assert!(html.find("/assets/map.js") < html.find("Chart</div>"), "{html}");
 }
 
 #[tokio::test]
