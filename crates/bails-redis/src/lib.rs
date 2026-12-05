@@ -1,5 +1,5 @@
 //! Keeps Bails' page states, and the users' sessions, in Redis (#15), on one node or a cluster, through the `redis`
-//! crate.
+//! crate; and carries what the servers push to the pages between them ([`RedisPushBus`], #13).
 //!
 //! [`RedisStore`] keeps each version of a page's state under a key of its own, which Redis lets expire with the
 //! state's time to live: no cleanup job is needed. It is shared, so several servers behind one load balancer find the
@@ -48,6 +48,10 @@ use redis::{AsyncCommands, IntoConnectionInfo, Script};
 // Only the tests in Docker use it, but a dev-dependency cannot be optional.
 #[cfg(feature = "containers")]
 use testcontainers_modules as _;
+
+mod push;
+
+pub use push::{DEFAULT_CHANNEL, RedisPushBus};
 
 /// The keys' prefix, unless the application names another.
 pub const DEFAULT_PREFIX: &str = "bails";

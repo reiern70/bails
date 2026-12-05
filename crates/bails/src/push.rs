@@ -29,7 +29,7 @@
 //!
 //! Each server delivers to the connections open to it. The servers behind one load balancer share a [`PushBus`],
 //! which brings every push to every server, which hands it to its own connections: [`MemoryPushBus`], the default,
-//! suits one server; `bails-redis` has one over Redis' publish and subscribe. A push has an id, which each server keeps
+//! suits one server; `bails-redis` has one over Redis' publish and subscribe, `RedisPushBus`. A push has an id, which each server keeps
 //! for a while with the push, so a connection that breaks and opens again, to the same server or to another, gets what
 //! it missed (`Last-Event-ID`).
 //!
