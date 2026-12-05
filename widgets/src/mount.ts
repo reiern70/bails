@@ -4,11 +4,18 @@
  * when an update takes them out. Each widget's module defines its widget (define) and registers the functions an Ajax
  * answer's calls may name (register, registerFor), as antilia.<widget>.<what>.
  *
+ * The widgets started go on in the page's look when it changes (#104): when an update gives an element the classes of
+ * another look (look.css), or the browser comes to prefer light or dark colors, which the browser's look follows.
+ * Their colors are the look's custom properties, which follow at once; but the scroll bars of @antilia/core, in a
+ * table's body, a dialog's or the list of a drop-down, paint what is below them in the color their element had when
+ * they started, so the mounter fits them to it again (restyle).
+ *
  * The modules of the widgets share this one, a chunk of the build, so a page has one mounter whatever widgets it
  * loads, and one host of @antilia/core, set the first time a widget is defined.
  */
 
 import { getHost, setHost } from '@antilia/core/host';
+import { Scrollbar } from '@antilia/core/scrollbar';
 
 import { bailsHost, type BailsApi } from './host.ts';
 
@@ -17,6 +24,12 @@ export const NAME_ATTRIBUTE = 'data-antilia';
 
 /** The attribute that holds a widget's options, as JSON. */
 export const OPTIONS_ATTRIBUTE = 'data-antilia-options';
+
+/** A class of a look, antilia-theme and antilia-theme-<look>, which an element's look is made of (look.css). */
+const LOOK_CLASS = /^antilia-theme(-|$)/;
+
+/** The media query of the browser's preference for dark colors, which the browser's look follows. */
+const DARK_SCHEME = '(prefers-color-scheme: dark)';
 
 /** A widget started on an element. */
 export interface Started {
@@ -51,6 +64,7 @@ export class Mounter {
 	private readonly starts = new Map<string, Start<unknown>>();
 	private readonly instances = new WeakMap<Element, Instance>();
 	private installed = false;
+	private watchingLooks = false;
 
 	/**
 	 * @param window the page's window, whose Bails is the client
@@ -173,12 +187,33 @@ export class Mounter {
 		}
 	}
 
-	/** Sets the host of @antilia/core and listens to the client's updates, once. */
+	/**
+	 * Fits the widgets started on the element and inside it to the look they are in, after it changed: the scroll bars
+	 * of @antilia/core take again the color of what they are drawn on. The mounter calls it when an element's look
+	 * classes change, and when the browser's preference for dark colors does.
+	 *
+	 * @param root the element
+	 */
+	restyle(root: Element): void {
+		for (const scrollbar of [...Scrollbar.instances]) {
+			if (!root.contains(scrollbar.element)) {
+				continue;
+			}
+			try {
+				scrollbar.update();
+			} catch (error) {
+				getHost().log.error('antilia: scroll bars did not take the new look', error);
+			}
+		}
+	}
+
+	/** Sets the host of @antilia/core, listens to the client's updates and watches the looks, once. */
 	private install(): void {
 		if (this.installed) {
 			return;
 		}
 		this.installed = true;
+		this.watchLooks();
 		const bails = this.window.Bails;
 		if (!bails) {
 			getHost().log.error('antilia: the page has no Bails client; its widgets start only when it loads');
@@ -188,6 +223,52 @@ export class Mounter {
 		bails.onNodeAdded((element) => this.start(element));
 		bails.onNodeRemoving((element) => this.stop(element));
 	}
+
+	/**
+	 * Restyles the widgets in an element whose look classes change, as when an update gives the <body> another look,
+	 * and all of them when the browser's preference for dark colors does.
+	 */
+	private watchLooks(): void {
+		if (this.watchingLooks) {
+			return;
+		}
+		this.watchingLooks = true;
+		const window = this.window;
+		const document = window.document;
+		if (typeof MutationObserver === 'function') {
+			new MutationObserver((records) => {
+				const changed = new Set(
+					records
+						.map((record) => [record.target as Element, record.oldValue] as const)
+						.filter(([element, old]) => lookClasses(old) !== lookClasses(element.getAttribute('class')))
+						.map(([element]) => element)
+				);
+				// the outermost once: restyling an element restyles those inside it
+				for (const element of changed) {
+					if (![...changed].some((other) => other !== element && other.contains(element))) {
+						this.restyle(element);
+					}
+				}
+			}).observe(document.documentElement, {
+				subtree: true,
+				attributes: true,
+				attributeFilter: ['class'],
+				attributeOldValue: true
+			});
+		}
+		if (typeof window.matchMedia === 'function') {
+			window.matchMedia(DARK_SCHEME).addEventListener('change', () => this.restyle(document.documentElement));
+		}
+	}
+}
+
+/** The look classes of an element's class attribute, sorted, as one text. */
+function lookClasses(classes: string | null): string {
+	return (classes ?? '')
+		.split(/\s+/)
+		.filter((name) => LOOK_CLASS.test(name))
+		.sort()
+		.join(' ');
 }
 
 /** The element and those inside it that name a widget, in the order of the document. */

@@ -333,6 +333,7 @@ dependencies = [
  "axum",
  "bails",
  "bails-axum",
+ "bails-widgets",
  "booking",
  "bytes",
  "chromiumoxide",
