@@ -133,3 +133,10 @@ antilia-upload-missing = Une importation n’est pas terminée ou n’est plus l
 
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Tous les onglets
+
+## The wizard (#65).
+
+# Its buttons: the step before, the step after, and the end, on the last step.
+antilia-wizard-previous = Précédent
+antilia-wizard-next = Suivant
+antilia-wizard-finish = Terminer

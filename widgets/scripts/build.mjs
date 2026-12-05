@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 
 /**
  * The widgets: each its module, src/widgets/<widget>.ts, the style sheets of @antilia/core it takes, and those of its
- * own, from styles/, after them.
+ * own, from styles/, after them; a widget the server draws alone, as the wizard, has no module (script: false).
  */
 export const WIDGETS = [
 	{ name: 'autocomplete', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
@@ -29,7 +29,8 @@ export const WIDGETS = [
 	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] },
 	{ name: 'notifications', styles: ['notifications.css'] },
 	{ name: 'tabs', styles: ['tabs.css', 'menu.css'], own: ['tabs.css'] },
-	{ name: 'uploader', styles: ['button.css', 'progress-bar.css', 'upload.css'] }
+	{ name: 'uploader', styles: ['button.css', 'progress-bar.css', 'upload.css'] },
+	{ name: 'wizard', styles: ['wizard.css', 'button.css'], script: false }
 ];
 
 /** Where the files go. */
@@ -72,7 +73,10 @@ export async function build() {
 	const files = new Map();
 	const scripts = await esbuild({
 		absWorkingDir: join(import.meta.dirname, '..'),
-		entryPoints: WIDGETS.map(({ name }) => ({ in: `src/widgets/${name}.ts`, out: name })),
+		entryPoints: WIDGETS.filter(({ script }) => script !== false).map(({ name }) => ({
+			in: `src/widgets/${name}.ts`,
+			out: name
+		})),
 		bundle: true,
 		splitting: true,
 		format: 'esm',

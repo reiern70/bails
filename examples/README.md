@@ -27,7 +27,9 @@ rest of the workspace's.
 - [`account`](account/): an account's settings in the tabs of Advanced Widgets: its profile, its plan and its
   invoices, each panel rendered by Ajax when its tab is chosen, the tab kept in the page's state and in its URL, so a
   page loaded again or a bookmark opens at it, and each tab a link that works without JavaScript; the plan upgraded in
-  its tab shows in the invoices' tab.
+  its tab shows in the invoices' tab. The team's tab invites someone with the wizard of Advanced Widgets, step by
+  step: Next checks the step shown, Previous keeps what was typed, a note's step shows when asked for, and Finish adds
+  the invitee to the team.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from

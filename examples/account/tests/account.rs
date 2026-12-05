@@ -102,3 +102,92 @@ async fn the_tabs_links_open_the_page_at_their_tab_without_javascript() {
     tester.assert_text("tabs:invoices:none", "No invoices yet.");
     assert!(tester.element("tabs:profile:name").is_none());
 }
+
+// The wizard in the team's tab.
+
+/// The step the invitation's wizard shows.
+fn step(tester: &Tester) -> String {
+    for key in ["person", "access", "note", "confirm"] {
+        if tester.element(&format!("tabs:team:invite:form:body:{key}")).is_some() {
+            return key.to_owned();
+        }
+    }
+    panic!("the wizard shows no step");
+}
+
+#[tokio::test]
+async fn the_wizard_invites_someone_step_by_step() {
+    let mut tester = account(Some("team")).await;
+    const FORM: &str = "tabs:team:invite:form";
+    const FEEDBACK: &str = "tabs:team:invite:form:feedback";
+    assert_eq!(step(&tester), "person");
+    tester
+        .assert_text("tabs:team:alone", "Nobody is invited yet.")
+        .assert_text("tabs:team:invite:form:title", "Who to invite");
+
+    // Nothing typed: the step's fields refuse it, the other steps are not checked.
+    tester.form(FORM).submit_with("next").await;
+    tester.assert_feedback(FEEDBACK, &["The name is required.", "The email is required."]);
+
+    // An email that is none: the step's own check refuses it.
+    tester
+        .form(FORM)
+        .fill("body:person:name", "Grace Hopper")
+        .fill("body:person:email", "grace")
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "person");
+    tester
+        .assert_feedback(FEEDBACK, &["grace is not an email address."])
+        .assert_value("tabs:team:invite:form:body:person:email", "grace");
+
+    tester
+        .form(FORM)
+        .fill("body:person:email", "grace@example.com")
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "access");
+    tester.assert_focus("tabs:team:invite:form:title");
+
+    // A note asked for shows its step, which Previous leaves without checking, keeping what was typed.
+    tester
+        .form(FORM)
+        .check("body:access:noted", true)
+        .submit_with("next")
+        .await;
+    assert_eq!(step(&tester), "note");
+    tester
+        .form(FORM)
+        .fill("body:note:message", "Welcome aboard")
+        .submit_with("previous")
+        .await;
+    assert_eq!(step(&tester), "access");
+    tester.form(FORM).submit_with("next").await;
+    tester.assert_value("tabs:team:invite:form:body:note:message", "Welcome aboard");
+    tester.form(FORM).submit_with("next").await;
+
+    assert_eq!(step(&tester), "confirm");
+    tester.assert_text(
+        "tabs:team:invite:form:body:confirm:summary",
+        "Grace Hopper <grace@example.com> as a member",
+    );
+
+    tester.form(FORM).submit_with("finish").await;
+
+    tester
+        .assert_updated("tabs:team")
+        .assert_invisible("tabs:team:alone")
+        .assert_text("tabs:team:members:0:who", "Grace Hopper")
+        .assert_text("tabs:team:members:0:role", "member");
+    assert_eq!(step(&tester), "person", "the wizard starts again");
+    tester.assert_value("tabs:team:invite:form:body:person:name", "");
+
+    // The same name again: the step refuses it.
+    tester
+        .form(FORM)
+        .fill("body:person:name", "Grace Hopper")
+        .fill("body:person:email", "grace@example.com")
+        .submit_with("next")
+        .await;
+    tester.assert_feedback(FEEDBACK, &["The name is in the team already."]);
+}
