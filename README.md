@@ -109,7 +109,9 @@ components (labels, containers, links, lists, repeating views (`RepeatingView`),
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
 (in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters,
 events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
-and Ajax behaviors on any component (`.on("change", …)`), expired pages and error pages, which `bails-axum` mounts in an
+and Ajax behaviors on any component (`.on("change", …)`), the scripts and style sheets a component needs
+(`Component::head`), written once into the page's head and loaded by the client before the Ajax answer that brings them
+is applied, expired pages and error pages, which `bails-axum` mounts in an
 Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
 answered with `304` to a conditional `GET`), resources of a component, at URLs that answer from the page's state (a
 table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after

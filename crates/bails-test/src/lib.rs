@@ -67,7 +67,9 @@
 //! The Ajax answer (#10) is applied as the client applies it: the components it updates take the place of their
 //! elements in the current page's HTML, which keeps the rest as it was, and the page's state token and URL become the
 //! new version's. An answer that sends the browser to a URL, or reloads the page, is followed.
-//! [`assert_updated`](Tester::assert_updated) asserts what the answer updated. A browser without JavaScript posts the
+//! [`assert_updated`](Tester::assert_updated) asserts what the answer updated. The scripts and style sheets the
+//! answer brings (#60) join the page's `<head>` when it lacks them, as the client adds them; [`head`](Tester::head)
+//! lists the page's, and the answer's are in its [`head`](AjaxResponse::head). A browser without JavaScript posts the
 //! event plainly and loads the page the answer sends it to: [`set_javascript`](Tester::set_javascript) tests that.
 //!
 //! A form (#9) is filled and submitted through a [`FormTester`], which [`form`](Tester::form) gives: it collects the
@@ -140,8 +142,8 @@ use std::any::type_name;
 use std::fmt;
 use std::future::{Future, poll_fn};
 
-use bails::ajax::{AJAX_HEADER, EVENT_ATTRIBUTE_PREFIX, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD};
-use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, Mode, Resource};
+use bails::ajax::{AJAX_HEADER, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD};
+use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
@@ -445,8 +447,34 @@ impl Tester {
         &self.current().body
     }
 
+    /// The scripts and style sheets in the current page's `<head>` that its components asked for (#60): the elements
+    /// with a `data-bails-head` attribute, in order, with those an Ajax answer added. A component that asked for
+    /// a URL twice, or two that asked for the same one, show here once.
+    #[track_caller]
+    pub fn head(&self) -> Vec<HeadItem> {
+        let document = Html::parse_document(self.html());
+        document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .filter_map(|element| {
+                let url = element.value().attr(HEAD_ATTRIBUTE)?;
+                let kind = match element.value().name() {
+                    "script" => HeadKind::Script,
+                    "link" => HeadKind::Style,
+                    other => panic!("the page has a <{other}> with {HEAD_ATTRIBUTE}: no script or style sheet"),
+                };
+                Some(HeadItem {
+                    kind,
+                    url: url.to_owned(),
+                })
+            })
+            .collect()
+    }
+
     /// The Ajax answer of the last step, as the application wrote it (#10); `None` when the last step sent no event by
-    /// Ajax, or its answer was an error.
+    /// Ajax, or its answer was an error. Its [`head`](AjaxResponse::head) lists the scripts and style sheets of the
+    /// components it updates (#60).
     pub fn ajax_answer(&self) -> Option<&AjaxResponse> {
         self.ajax.as_ref()
     }
@@ -898,7 +926,8 @@ impl Tester {
     }
 
     /// Applies an Ajax answer that updates the current page, as the client does: the state token and the URL, then
-    /// the updates, each in place of the element with its id; an id that is not on the page is skipped.
+    /// the scripts and style sheets the page lacks, at the end of its `<head>`, then the updates, each in place of the
+    /// element with its id; an id that is not on the page is skipped.
     fn apply(&mut self, ajax: &AjaxResponse) {
         let page = self.current.as_mut().expect("an event goes from a current page");
         if let Some(state) = &ajax.state
@@ -909,6 +938,14 @@ impl Tester {
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);
+        }
+        for item in &ajax.head {
+            if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.url) {
+                continue;
+            }
+            if let Some(at) = markup::head_end(&page.body) {
+                page.body.insert_str(at, &head_element(item));
+            }
         }
         for update in &ajax.updates {
             if let Some(at) = markup::element(&page.body, &update.id) {
@@ -1026,6 +1063,15 @@ impl Tester {
         if !removed {
             self.cookies.push((name.to_owned(), value.to_owned()));
         }
+    }
+}
+
+/// The element of a script or a style sheet of the page's `<head>`, as the page writes it and the client adds it (#60).
+fn head_element(item: &HeadItem) -> String {
+    let url = markup::escape(&item.url);
+    match item.kind {
+        HeadKind::Script => format!("<script type=\"module\" src=\"{url}\" {HEAD_ATTRIBUTE}=\"{url}\"></script>"),
+        HeadKind::Style => format!("<link rel=\"stylesheet\" href=\"{url}\" {HEAD_ATTRIBUTE}=\"{url}\">"),
     }
 }
 

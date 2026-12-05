@@ -3,10 +3,10 @@
 //! A component names them in [`Component::head`](crate::Component::head), called for each component the page renders:
 //! [`Head::script`] for an ES module, [`Head::style`] for a style sheet. Each item's key is its URL: the page writes
 //! each one once, in the order first asked, wherever the component is and however many times it appears, before
-//! `</head>` and after the JavaScript client, with the attribute `data-bails-head="<url>"`
-//! ([`HEAD_ATTRIBUTE`](crate::ajax::HEAD_ATTRIBUTE)) so the client knows what the page has. An Ajax answer brings the
-//! items of the components it updates ([`AjaxResponse::head`](crate::AjaxResponse::head)); the client adds those the
-//! page lacks and waits for them to load before it applies the updates and the calls.
+//! `</head>` and after the JavaScript client, with the attribute `data-bails-head="<url>"` ([`HEAD_ATTRIBUTE`]) so the
+//! client knows what the page has. An Ajax answer brings the items of the components it updates
+//! ([`AjaxResponse::head`](crate::AjaxResponse::head)); the client adds those the page lacks and waits for them to load
+//! before it applies the updates and the calls.
 //!
 //! Items are URLs, never inline code, so pages keep a strict Content Security Policy. A mounted resource (#26) gives
 //! the URL ([`Head::url_of_resource`]), best with a hash of its content in it, so browsers keep it for long.
@@ -39,8 +39,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ajax::HEAD_ATTRIBUTE;
 use crate::app::routes::Routes;
-use crate::{Error, ErrorKind, Resource, Result};
+use crate::{Error, ErrorKind, HtmlWriter, Resource, Result};
 
 /// The scripts and style sheets the components of a page, or of an Ajax answer, asked for: each URL once, in the order
 /// first asked. See the [module](self).
@@ -57,13 +58,9 @@ impl<'r> Head<'r> {
         Self::default()
     }
 
-    /// An empty head of an application, which knows where its resources are mounted.
-    #[expect(dead_code, reason = "the pages ask their components with the second part of #60")]
-    pub(crate) fn with_routes(routes: &'r Routes) -> Self {
-        Self {
-            items: Vec::new(),
-            routes: Some(routes),
-        }
+    /// Knows from now on where the application's resources are mounted.
+    pub(crate) fn set_routes(&mut self, routes: &'r Routes) {
+        self.routes = Some(routes);
     }
 
     /// Asks for the ES module at `url`: `<script type="module" src="<url>">`. Nothing changes when the head has an
@@ -156,6 +153,26 @@ impl HeadItem {
     pub fn key(&self) -> &str {
         &self.url
     }
+
+    /// Writes the item's element, as the page's `<head>` has it: `<link rel="stylesheet" href="<url>"
+    /// data-bails-head="<url>">` or `<script type="module" src="<url>" data-bails-head="<url>"></script>`.
+    pub(crate) fn write(&self, out: &mut HtmlWriter) {
+        match self.kind {
+            HeadKind::Script => {
+                out.markup("<script type=\"module\"");
+                out.attribute("src", &self.url);
+            }
+            HeadKind::Style => {
+                out.markup("<link rel=\"stylesheet\"");
+                out.attribute("href", &self.url);
+            }
+        }
+        out.attribute(HEAD_ATTRIBUTE, self.key());
+        out.markup(match self.kind {
+            HeadKind::Script => "></script>",
+            HeadKind::Style => ">",
+        });
+    }
 }
 
 /// What a [`HeadItem`] is.
@@ -201,6 +218,19 @@ mod tests {
         let error = Head::new().url_of_resource::<Sheet>(&()).unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::Internal);
+    }
+
+    #[test]
+    fn the_elements_of_the_items_carry_their_keys() {
+        let mut out = HtmlWriter::new();
+        HeadItem::style("/a.css?v=1&b=2").write(&mut out);
+        HeadItem::script("/a.js").write(&mut out);
+
+        assert_eq!(
+            out.as_str(),
+            "<link rel=\"stylesheet\" href=\"/a.css?v=1&amp;b=2\" data-bails-head=\"/a.css?v=1&amp;b=2\">\
+             <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script>"
+        );
     }
 
     #[test]

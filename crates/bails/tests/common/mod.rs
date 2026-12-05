@@ -12,6 +12,7 @@ impl EventUrls for Urls {
 }
 
 /// Renders a page's root component.
+#[allow(dead_code)]
 pub fn render<S>(root: &dyn Component<S>, state: &S, mode: Mode) -> String {
     let mut cx = RenderContext::new(ComponentPath::root(), mode, &Urls);
     root.render(Markup::empty(), state, &mut cx).expect("the page renders");

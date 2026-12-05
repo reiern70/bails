@@ -1,5 +1,6 @@
 //! The Ajax answer to an event whose handler keeps the page (#10): the components it added, each rendered alone from
-//! the state it left, the element to focus and the functions to call.
+//! the state it left, the scripts and style sheets they ask for (#60), the element to focus and the functions to
+//! call.
 //!
 //! A component renders alone as it renders within the whole page: the walk down to it finds the templates it sits in,
 //! for its texts (#11), whether a component around it is disabled, so that it writes no event URLs then, and the form
@@ -12,7 +13,8 @@ use crate::event::Requested;
 use crate::form::{Feedback, FormPart};
 use crate::text::Scope;
 use crate::{
-    Component, ComponentPath, Error, ErrorKind, EventUrls, Language, Markup, Mode, RenderContext, Result, Texts,
+    Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, RenderContext,
+    Result, Texts,
 };
 
 /// How the page renders: what a [`RenderContext`] needs besides the component.
@@ -67,14 +69,21 @@ impl Wanted {
         rendering: &Rendering<'_>,
     ) -> Result<AjaxResponse> {
         let mut updates = Vec::with_capacity(self.updates.len());
+        let mut head = Head::new();
         for path in &self.updates {
-            updates.extend(update(root, state, path, rendering)?);
+            if let Some((found, items)) = update(root, state, path, rendering)? {
+                updates.push(found);
+                for item in items {
+                    head.add(item);
+                }
+            }
         }
         let focus = match &self.focus {
             Some(path) => focus(root, state, path)?,
             None => None,
         };
         Ok(AjaxResponse {
+            head: head.into_items(),
             updates,
             focus,
             calls: self.calls,
@@ -99,14 +108,14 @@ fn outermost(paths: Vec<ComponentPath>) -> Vec<ComponentPath> {
     kept
 }
 
-/// The update of the component at `path`; `None` when the page does not show it, because a component around it is
-/// hidden.
+/// The update of the component at `path`, with the head items it and the components in it asked for (#60); `None`
+/// when the page does not show it, because a component around it is hidden.
 fn update<S>(
     root: &dyn Component<S>,
     state: &S,
     path: &ComponentPath,
     rendering: &Rendering<'_>,
-) -> Result<Option<Update>> {
+) -> Result<Option<(Update, Vec<HeadItem>)>> {
     let parent = path.parent().unwrap_or_default();
     let mut found = None;
     walk(root, state, path, &mut |leaf| {
@@ -119,7 +128,7 @@ fn update<S>(
             .with_feedback(rendering.feedback)
             .at_parent(leaf.scope, leaf.parent, leaf.enabled)
             .in_form(leaf.form);
-        let (html, id) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
+        let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
         let id = id.ok_or_else(|| {
             Error::new(
                 ErrorKind::Internal,
@@ -129,7 +138,7 @@ fn update<S>(
                 ),
             )
         })?;
-        found = Some(Update { id, html });
+        found = Some((Update { id, html }, head));
         Ok(())
     })?;
     Ok(found)
