@@ -364,6 +364,11 @@ impl Answer {
 
     /// The same answer, saved by the browser as a file named `file_name` instead of shown: `Content-Disposition:
     /// attachment`. A name of any language is kept (`filename*`), with a plain ASCII one for old browsers.
+    ///
+    /// The name may come from the user, so it is made safe to save first (#179): `/`, `\\` and the characters Windows
+    /// refuses, `<>:|?*`, become `_`; control characters, the invisible ones that turn text around, and quotes are
+    /// dropped; dots and spaces at its start and its end too, so it names no hidden file and no folder above; and it is
+    /// cut at 200 bytes, keeping its extension. A name left empty becomes `download`.
     pub fn download(mut self, file_name: &str) -> Self {
         let value = content_disposition(file_name);
         self.headers.insert(
@@ -517,10 +522,7 @@ fn whole_seconds(time: SystemTime) -> u64 {
 /// `Content-Disposition: attachment` with `file_name`: a plain ASCII `filename`, and, when it is not the same, the
 /// whole name in UTF-8 as `filename*`. Neither has a path separator in it.
 fn content_disposition(file_name: &str) -> String {
-    let name: String = file_name
-        .chars()
-        .map(|c| if c == '/' || c == '\\' { '_' } else { c })
-        .collect();
+    let name = safe_file_name(file_name);
     let ascii: String = name
         .chars()
         .map(|c| {
@@ -537,6 +539,64 @@ fn content_disposition(file_name: &str) -> String {
         value.extend(utf8_percent_encode(&name, ATTR_CHAR));
     }
     value
+}
+
+/// The longest name a file is saved with, in bytes (#179): file systems take 255, and a browser adds ` (1)` to a name
+/// it saved before.
+const FILE_NAME_LIMIT: usize = 200;
+
+/// The longest extension kept whole when a name is cut, with its dot.
+const EXTENSION_LIMIT: usize = 16;
+
+/// `name`, safe to save as a file's name (#179): see [`Answer::download`].
+fn safe_file_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !c.is_control() && !is_invisible(*c) && !matches!(c, '"' | '\'' | '`'))
+        .map(|c| {
+            if matches!(c, '/' | '\\' | '<' | '>' | ':' | '|' | '?' | '*') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = trim_name(&cleaned);
+    let name = if trimmed.len() <= FILE_NAME_LIMIT {
+        trimmed.to_owned()
+    } else {
+        let extension = trimmed
+            .rfind('.')
+            .map(|dot| &trimmed[dot..])
+            .filter(|extension| extension.len() <= EXTENSION_LIMIT && !extension.contains(' '))
+            .unwrap_or_default();
+        let stem = &trimmed[..trimmed.len() - extension.len()];
+        let mut cut = FILE_NAME_LIMIT - extension.len();
+        while !stem.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let stem = trim_name(&stem[..cut]);
+        format!("{stem}{extension}")
+    };
+    if trim_name(&name).is_empty() {
+        "download".to_owned()
+    } else {
+        name
+    }
+}
+
+/// `name` without the dots and the spaces at its start and its end.
+fn trim_name(name: &str) -> &str {
+    name.trim_matches(|c: char| c == '.' || c.is_whitespace())
+}
+
+/// Whether `c` is one of the invisible characters that turn text around or hide in it, as a name `invoice\u{202E}fdp.exe`
+/// that shows as `invoiceexe.pdf`.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+    )
 }
 
 #[cfg(test)]
@@ -561,12 +621,62 @@ mod tests {
         );
         assert_eq!(
             content_disposition("Año \"2026\".csv"),
-            "attachment; filename=\"A_o _2026_.csv\"; filename*=UTF-8''A%C3%B1o%20%222026%22.csv"
+            "attachment; filename=\"A_o 2026.csv\"; filename*=UTF-8''A%C3%B1o%202026.csv"
         );
         assert_eq!(
             content_disposition("../etc/passwd"),
-            "attachment; filename=\".._etc_passwd\""
+            "attachment; filename=\"_etc_passwd\""
         );
+    }
+
+    #[test]
+    fn a_hostile_file_name_is_made_safe_to_save() {
+        for (hostile, safe) in [
+            ("../../.ssh/authorized_keys", "_.._.ssh_authorized_keys"),
+            ("..\\..\\Windows\\win.ini", "_.._Windows_win.ini"),
+            ("C:\\boot.ini", "C__boot.ini"),
+            ("/etc/passwd", "_etc_passwd"),
+            (".bashrc", "bashrc"),
+            ("report.csv.", "report.csv"),
+            ("  report.csv  ", "report.csv"),
+            ("a<b>c:d|e?f*g.txt", "a_b_c_d_e_f_g.txt"),
+            ("line\r\nSet-Cookie: x=1.csv", "lineSet-Cookie_ x=1.csv"),
+            ("tab\there\0.csv", "tabhere.csv"),
+            ("\"quoted\" 'name'.csv", "quoted name.csv"),
+            ("invoice\u{202E}fdp.exe", "invoicefdp.exe"),
+            ("zero\u{200B}width\u{FEFF}.csv", "zerowidth.csv"),
+            ("", "download"),
+            ("...", "download"),
+            ("\u{202E}\u{202E}", "download"),
+            ("\"\"", "download"),
+            ("Año 2026 — résumé.csv", "Año 2026 — résumé.csv"),
+        ] {
+            assert_eq!(safe_file_name(hostile), safe, "{hostile:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_file_name_is_cut_keeping_its_extension() {
+        let long = format!("{}.csv", "a".repeat(300));
+        let cut = safe_file_name(&long);
+        assert_eq!(cut.len(), FILE_NAME_LIMIT);
+        assert!(cut.ends_with("a.csv"), "{cut}");
+
+        // On a character's boundary: `ñ` takes two bytes.
+        let cut = safe_file_name(&format!("{}.pdf", "ñ".repeat(150)));
+        assert!(cut.len() <= FILE_NAME_LIMIT && cut.ends_with("ñ.pdf"), "{cut}");
+
+        // An extension too long to be one is cut as the rest is.
+        let cut = safe_file_name(&format!("{}.{}", "a".repeat(190), "b".repeat(40)));
+        assert_eq!(cut.len(), FILE_NAME_LIMIT);
+        assert!(cut.ends_with('b'));
+
+        // What a cut leaves at the end is trimmed as the name's end is.
+        let cut = safe_file_name(&format!("{}{}.csv", "a".repeat(195), " .".repeat(20)));
+        assert_eq!(cut, format!("{}.csv", "a".repeat(195)));
+
+        let header = content_disposition(&"é".repeat(500));
+        assert!(header.len() < 2_000, "{}", header.len());
     }
 
     #[test]

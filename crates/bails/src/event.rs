@@ -5,6 +5,7 @@ use http::request::Parts;
 use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
+use crate::download::{Download, Ordered};
 use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
@@ -174,6 +175,13 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// answer, which keeps the page, and [`call_on_next_page`](Self::call_on_next_page) in whatever page the browser shows
 /// next, such as a notification of what the handler did (#63).
 ///
+/// # Downloads
+///
+/// A handler has the browser [download](Self::download) a file a resource answers, a component's or a mounted one,
+/// without leaving the page (#179): the Ajax answer orders it, the client fetches it, and the component hears how it
+/// went ([`ComponentExt::on_downloaded`](crate::ComponentExt::on_downloaded)). Without the client, the event's answer
+/// is the file itself. See [`download`](crate::download).
+///
 /// # Push
 ///
 /// A handler [pushes](Self::push) to other pages, of this session or of others, once the event is handled: to those
@@ -209,6 +217,8 @@ pub struct EventContext<'r> {
     instance: Option<InstanceId>,
     /// What the handler pushed, which goes once the event is handled (#13).
     pushes: Vec<(Audience, Push)>,
+    /// The download the handler ordered (#179).
+    download: Option<Ordered>,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -247,6 +257,7 @@ impl<'r> EventContext<'r> {
             form: None,
             instance: None,
             pushes: Vec::new(),
+            download: None,
         }
     }
 
@@ -463,6 +474,34 @@ impl<'r> EventContext<'r> {
         self.keep = true;
     }
 
+    /// Has the browser download the file `download`'s resource answers, without leaving the page (#179), and
+    /// [keeps the page](Self::keep_page): the Ajax answer orders it once its updates and calls are applied, the client
+    /// fetches it at a one-time URL as [`DownloadMode`](crate::DownloadMode) says, and the component the event was sent
+    /// to hears how it went, through [`ComponentExt::on_downloaded`](crate::ComponentExt::on_downloaded) and
+    /// [`on_download_failed`](crate::ComponentExt::on_download_failed). A second call orders its download in place of
+    /// the first's. See [`download`](crate::download).
+    ///
+    /// ```
+    /// # use bails::{Download, EventContext, Result};
+    /// fn export(cx: &mut EventContext<'_>) -> Result<()> {
+    ///     cx.download(Download::resource("orders", "csv").param("year", "2026"))
+    /// }
+    /// ```
+    ///
+    /// Without the client the event's answer is the resource's own, as an attachment: the browser saves the file and
+    /// stays on the page. A handler that [redirects](Self::redirect), or after which the whole page renders anew, as
+    /// after a login, a logout or a change of the language, orders no download.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when the component's path is malformed, the resource's
+    /// name is not one, a parameter has one of Bails' own names, or a mounted resource is not mounted or its parameters
+    /// do not fit its path.
+    pub fn download(&mut self, download: Download) -> Result<()> {
+        let ordered = download.order(self.routes, self.path.clone())?;
+        self.keep = true;
+        self.download = Some(ordered);
+        Ok(())
+    }
+
     /// Sends the browser to page `P` with `params` once the event is handled, instead of rendering this page again:
     /// a fresh visit to its bookmarkable URL. The changes the handler made to this page's state are not kept, and
     /// neither are the components it added.
@@ -586,6 +625,11 @@ impl<'r> EventContext<'r> {
                 .map(|(call, _)| call)
                 .collect(),
         })
+    }
+
+    /// The download the handler ordered (#179).
+    pub(crate) fn take_download(&mut self) -> Option<Ordered> {
+        self.download.take()
     }
 
     /// What the handler pushed, which goes once the event is handled (#13).

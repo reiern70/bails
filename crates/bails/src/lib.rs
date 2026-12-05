@@ -103,6 +103,7 @@ pub mod body;
 pub mod component;
 pub mod components;
 pub mod data;
+pub mod download;
 pub mod error;
 pub mod event;
 pub mod form;
@@ -134,6 +135,7 @@ pub use bails_macros::{lens, template};
 pub use body::Body;
 pub use component::{Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, WithChildren};
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
+pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use form::{

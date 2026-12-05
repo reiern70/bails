@@ -357,7 +357,8 @@ impl fmt::Debug for Routes {
     }
 }
 
-fn is_reserved(name: &str) -> bool {
+/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e` and `r`.
+pub(crate) fn is_reserved(name: &str) -> bool {
     name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM
 }
 

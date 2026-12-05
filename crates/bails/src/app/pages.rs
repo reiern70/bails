@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use bytes::Bytes;
 use http::{HeaderValue, Method, Response, StatusCode};
 
+use super::downloads::ScriptlessDownload;
 use super::push::Mark;
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
 use super::security::LinkKeys;
@@ -194,6 +195,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let rejected = cx.is_rejected();
             let feedback = cx.take_feedback();
             let pushes = cx.take_pushes();
+            let download = cx.take_download();
             drop(cx);
             drop(root);
 
@@ -223,10 +225,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             app.push_all(pushes);
             let base = base_url::<P>(route, exchange, &page.state)?;
             let url = with_param(&base, STATE_PARAM, token.as_str());
+            // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
+            let download = download.filter(|_| !anew);
             let Some(wanted) = wanted else {
                 // The page's new version, which the browser loads, makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
-                return app.redirect(exchange, &url);
+                let mut response = app.redirect(exchange, &url)?;
+                if let Some(download) = download.filter(|_| !exchange.ajax) {
+                    // Without the client, the answer is the file, read from the new version, and the browser stays on
+                    // the page.
+                    let download = ScriptlessDownload::new(download.url(&base, token.as_str()), key.instance);
+                    response.extensions_mut().insert(download);
+                }
+                return Ok(response);
             };
 
             // Before the components read the data they render: the mark of a page that subscribes only now (#139).
@@ -267,6 +278,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 calls,
                 ..answer
             };
+            if let Some(download) = &download {
+                answer.download = Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
+            }
             for listener in &app.ajax_listeners {
                 listener.on_after_respond(&listened, &mut answer);
             }

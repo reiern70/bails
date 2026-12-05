@@ -198,6 +198,68 @@ pub(crate) fn open_file_grant<'g>(
     valid.then_some((instance, limits))
 }
 
+/// The key a download's ticket is sealed with (#179): the application's secret's, for this purpose alone.
+fn ticket_key(secret: &[u8; 32]) -> ChaCha20Poly1305 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails download key");
+    ChaCha20Poly1305::new_from_slice(&mac.finalize().into_bytes()).expect("the key has 32 bytes")
+}
+
+/// The associated data of a download's ticket (#179): its purpose and the key of the session it is for, framed with
+/// its length, as a link's key frames its parts.
+fn ticket_aad(session: &SessionKey) -> Vec<u8> {
+    let mut aad = Vec::with_capacity(TICKET_PURPOSE.len() + 8 + session.as_str().len());
+    aad.extend_from_slice(TICKET_PURPOSE);
+    aad.extend_from_slice(&(session.as_str().len() as u64).to_be_bytes());
+    aad.extend_from_slice(session.as_str().as_bytes());
+    aad
+}
+
+const TICKET_PURPOSE: &[u8] = b"bails download ticket 1\0";
+
+/// A download's ticket (#179): `payload` sealed with ChaCha20-Poly1305 for the session of key `session`, in URL-safe
+/// base64, so it is read and changed by no one, and opened by no other session.
+pub(crate) fn seal_ticket(secret: &[u8; 32], session: &SessionKey, payload: &[u8]) -> String {
+    let nonce: [u8; 12] = random_bytes();
+    let sealed = ticket_key(secret)
+        .encrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: payload,
+                aad: &ticket_aad(session),
+            },
+        )
+        .expect("encryption in memory does not fail");
+    let mut blob = nonce.to_vec();
+    blob.extend_from_slice(&sealed);
+    URL_SAFE_NO_PAD.encode(blob)
+}
+
+/// What the download's ticket `ticket` holds, when it was sealed with `secret` for the session of key `session` and
+/// was not changed; `None` otherwise. The tag is checked in constant time.
+pub(crate) fn open_ticket(secret: &[u8; 32], session: &SessionKey, ticket: &str) -> Option<Vec<u8>> {
+    let blob = URL_SAFE_NO_PAD.decode(ticket).ok()?;
+    if blob.len() < 12 {
+        return None;
+    }
+    let (nonce, sealed) = blob.split_at(12);
+    let nonce: [u8; 12] = nonce.try_into().ok()?;
+    ticket_key(secret)
+        .decrypt(
+            &Nonce::from(nonce),
+            Payload {
+                msg: sealed,
+                aad: &ticket_aad(session),
+            },
+        )
+        .ok()
+}
+
+/// Whether `a` and `b` are the same bytes, compared in constant time for bytes of the same length.
+pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+}
+
 /// Whether the request is a browser's prefetch or prerender of a URL, not a user's visit (#131): `Sec-Purpose` (or the
 /// older `Purpose`, `X-Purpose` and `X-Moz`) names a prefetch or a preview. A link's event never runs for one.
 pub(crate) fn is_prefetch(parts: &Parts) -> bool {
@@ -448,6 +510,39 @@ mod tests {
         );
         assert_eq!(session_key(&secret, &session), session_key(&secret, &session));
         assert_ne!(session_key(&secret, &session), session_key(&[2; 32], &session));
+    }
+
+    #[test]
+    fn a_download_ticket_is_opened_by_its_session_alone_and_cannot_be_changed() {
+        let secret = [1; 32];
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+
+        let ticket = seal_ticket(&secret, &session, b"/orders?s=7f3a.5&r=orders.csv");
+        assert!(!ticket.contains("orders"), "what it holds cannot be read: {ticket}");
+        assert_ne!(
+            ticket,
+            seal_ticket(&secret, &session, b"/orders?s=7f3a.5&r=orders.csv"),
+            "each has a nonce of its own"
+        );
+        assert_eq!(
+            open_ticket(&secret, &session, &ticket).as_deref(),
+            Some(&b"/orders?s=7f3a.5&r=orders.csv"[..])
+        );
+
+        assert_eq!(open_ticket(&secret, &other, &ticket), None, "another session's");
+        assert_eq!(open_ticket(&[2; 32], &session, &ticket), None, "another secret's");
+        let mut changed = URL_SAFE_NO_PAD.decode(&ticket).unwrap();
+        let last = changed.len() - 1;
+        changed[last] ^= 1;
+        assert_eq!(
+            open_ticket(&secret, &session, &URL_SAFE_NO_PAD.encode(changed)),
+            None,
+            "changed"
+        );
+        for broken in ["", "!", "AAAA", &ticket[..ticket.len() - 2]] {
+            assert_eq!(open_ticket(&secret, &session, broken), None, "{broken:?}");
+        }
     }
 
     #[test]

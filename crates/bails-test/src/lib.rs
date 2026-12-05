@@ -54,6 +54,12 @@
 //! A resource (#26), such as a download, an image or JSON, is fetched with [`fetch`](Tester::fetch), as a link or an
 //! `<img>` fetches it: its answer, a [`Fetched`], is returned, and the current page stays.
 //!
+//! A download an event orders (#179) is fetched as the client fetches it, from the one-time URL its Ajax answer gives,
+//! and the component that ordered it hears how it went, as the client tells it: its `downloaded` event, or its
+//! `download-failed` event with the status and the text. [`downloaded`](Tester::downloaded) gives the file, or the
+//! failure. Without JavaScript the event's answer is the file, which the tester keeps there too, and the current page
+//! stays, as a browser saves the file and stays on the page.
+//!
 //! The steps that send requests ([`start`](Tester::start), [`get`](Tester::get), [`click`](Tester::click),
 //! [`fire`](Tester::fire), [`fetch`](Tester::fetch)) are `async`, as the application is, and run on the test's own
 //! runtime, such as `#[tokio::test]`'s. The assertions are not; like `assert!`, they panic at the test's line, with the
@@ -159,8 +165,9 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 
 use bails::ajax::{
-    AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
-    STATE_FIELD, TOKEN_FIELD,
+    AJAX_HEADER, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH, DOWNLOADED_EVENT,
+    DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
+    STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD,
 };
 use bails::push::MARK_META;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
@@ -213,6 +220,8 @@ pub struct Tester {
     pushed: Option<bails::push::Push>,
     /// Whether the page connects by WebSocket when it offers one (#14).
     websocket: bool,
+    /// The file the last step downloaded, or how its download failed (#179).
+    downloaded: Option<Fetched>,
 }
 
 /// Puts a value into a request's extensions.
@@ -264,6 +273,7 @@ impl Tester {
             push_last: None,
             pushed: None,
             websocket: true,
+            downloaded: None,
         }
     }
 
@@ -428,6 +438,7 @@ impl Tester {
             match link {
                 Some(link) => {
                     self.ajax = None;
+                    self.downloaded = None;
                     self.navigate(Method::GET, link, None).await;
                 }
                 None => self.post_event(url, Posted::form(&sent)).await,
@@ -619,6 +630,16 @@ impl Tester {
                 panic!("the page's <meta name=\"{CALLS_META}\"> holds no calls: {error}\n{json}")
             })
         })
+    }
+
+    /// The file the last step downloaded without leaving the page (#179), as the browser got it; or, when the download
+    /// failed, its status and its text, as the client tells the component that ordered it. `None` when the last step
+    /// downloaded nothing.
+    ///
+    /// The download of an event's Ajax answer is fetched as the client fetches it, and without JavaScript the event's
+    /// answer is the file: a browser saves an attachment that a link or a form's post brings, and stays on the page.
+    pub fn downloaded(&self) -> Option<&Fetched> {
+        self.downloaded.as_ref()
     }
 
     /// The value of the cookie `name` the application has set; `None` when it has set none, or removed it.
@@ -1035,6 +1056,7 @@ impl Tester {
     /// Goes to `url` with a `GET`, and keeps where it arrives.
     async fn go(&mut self, url: String) -> &mut Self {
         self.ajax = None;
+        self.downloaded = None;
         self.navigate(Method::GET, url, None).await;
         self
     }
@@ -1043,13 +1065,28 @@ impl Tester {
     /// socket when it has one that takes its events (#14), and applies the answer to the current page, or without
     /// JavaScript, and keeps where the answer sends the browser. A form's submit (#9) brings its fields here, and its
     /// files (#66), which go by Ajax.
+    ///
+    /// A download the answer orders (#179) is fetched then, and the event that tells how it went is posted as the
+    /// client posts it, with its answer applied in its turn.
     async fn post_event(&mut self, url: String, body: Posted) {
+        self.downloaded = None;
+        let mut next = Some((url, body));
+        while let Some((url, body)) = next.take() {
+            let Some(download) = self.post_one_event(url, body).await else {
+                return;
+            };
+            next = self.download(download).await;
+        }
+    }
+
+    /// Posts one event, as [`post_event`](Self::post_event) does, and gives the download its answer orders.
+    async fn post_one_event(&mut self, url: String, body: Posted) -> Option<DownloadOrder> {
         self.ajax = None;
         if !self.javascript {
             self.navigate(Method::POST, url, Some(body)).await;
-            return;
+            return None;
         }
-        let ajax = match self.send_by_socket(&url, &body).await {
+        let ajax: AjaxResponse = match self.send_by_socket(&url, &body).await {
             Some(socket::Reply::Answer(answer, _)) => serde_json::from_value(answer).unwrap_or_else(|error| {
                 panic!("the socket's answer to `{url}` is no answer of the Ajax protocol: {error}")
             }),
@@ -1060,7 +1097,7 @@ impl Tester {
                     headers: HeaderMap::new(),
                     body: text,
                 });
-                return;
+                return None;
             }
             None => {
                 let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
@@ -1076,7 +1113,7 @@ impl Tester {
                     .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
                 if answer.status != StatusCode::OK || !is_json {
                     self.current = Some(answer);
-                    return;
+                    return None;
                 }
                 serde_json::from_str(&answer.body).unwrap_or_else(|error| {
                     panic!(
@@ -1086,7 +1123,95 @@ impl Tester {
                 })
             }
         };
+        // The client fetches a download only for an answer that keeps the page.
+        let download = ajax
+            .download
+            .clone()
+            .filter(|_| ajax.redirect.is_none() && !ajax.reload);
         self.answered(&url, ajax).await;
+        download
+    }
+
+    /// Fetches the download `order` as the client does (#179), and keeps the file, or how it failed: from its URL, which
+    /// must be under `/_bails/download`; as a blob, or else reading how it went from the cookie of its key, which it
+    /// removes. It gives the event that tells the component that ordered it how it went, when the component takes it.
+    async fn download(&mut self, order: DownloadOrder) -> Option<(String, Posted)> {
+        if !order
+            .url
+            .strip_prefix(DOWNLOAD_PATH)
+            .is_some_and(|query| query.starts_with('?'))
+        {
+            panic!(
+                "the answer orders a download from `{}`, which the client does not fetch: not under {DOWNLOAD_PATH}",
+                order.url
+            );
+        }
+        let (status, headers, body) = self.send(&Method::GET, &order.url, None, false).await;
+        let cookie = match (order.mode, &order.key) {
+            (DownloadMode::Blob, _) => None,
+            (_, Some(key)) => {
+                let name = format!("{DOWNLOAD_COOKIE_PREFIX}{key}");
+                let value = self.cookie(&name).map(str::to_owned);
+                self.cookies.retain(|(n, _)| *n != name);
+                Some(value.unwrap_or_else(|| {
+                    panic!(
+                        "the download from `{}` was answered with {status}, without the cookie that tells how it went",
+                        order.url
+                    )
+                }))
+            }
+            (mode, None) => panic!("the answer orders a download in mode {mode:?} without the key of its cookie"),
+        };
+        let (status, body) = match cookie.as_deref() {
+            None | Some("200") => (status, body),
+            Some(outcome) => {
+                let (code, text) = outcome.split_once(':').unwrap_or((outcome, ""));
+                let code = code
+                    .parse()
+                    .ok()
+                    .and_then(|code| StatusCode::from_u16(code).ok())
+                    .unwrap_or_else(|| panic!("the cookie of the download from `{}` holds `{outcome}`", order.url));
+                (code, percent_decode_str(text).decode_utf8_lossy().as_bytes().to_vec())
+            }
+        };
+        let succeeded = status.is_success();
+        let failure = (!succeeded).then(|| String::from_utf8_lossy(&body).into_owned());
+        self.downloaded = Some(Fetched {
+            url: order.url,
+            status,
+            headers,
+            body,
+        });
+
+        let element = self.element_by_id(order.id.as_deref()?)?;
+        let tokens = self.tokens().ok()?;
+        let (event, fields) = match failure {
+            None => (DOWNLOADED_EVENT, Vec::new()),
+            Some(text) => (
+                DOWNLOAD_FAILED_EVENT,
+                vec![
+                    (STATUS_FIELD.to_owned(), status.as_u16().to_string()),
+                    (TEXT_FIELD.to_owned(), text),
+                ],
+            ),
+        };
+        let url = element
+            .attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}{event}"))?
+            .to_owned();
+        let mut sent = tokens;
+        sent.extend(fields);
+        Some((url, Posted::form(&sent)))
+    }
+
+    /// The element of the current page whose `id` is `id`.
+    fn element_by_id(&self, id: &str) -> Option<Element> {
+        let document = Html::parse_document(&self.current().body);
+        document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().attr("id") == Some(id))
+            .map(Element::of)
     }
 
     /// Follows the Ajax answer `ajax` to the event sent to `url`: where it sends the browser, or the page it reloads, or
@@ -1163,6 +1288,16 @@ impl Tester {
         self.push_last = None;
         for _ in 0..=MAX_REDIRECTS {
             let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
+            if self.current.is_some() && status.is_success() && is_attachment(&headers) {
+                // A download (#179): the browser saves the file, and stays on the page.
+                self.downloaded = Some(Fetched {
+                    url,
+                    status,
+                    headers,
+                    body,
+                });
+                return;
+            }
             let answer = Answer {
                 url: url.clone(),
                 status,
@@ -1293,6 +1428,15 @@ fn head_element(item: &HeadItem) -> String {
 /// The ids of the elements an Ajax answer updates.
 fn updated(answer: &AjaxResponse) -> Vec<&str> {
     answer.updates.iter().map(|update| update.id.as_str()).collect()
+}
+
+/// Whether an answer with `headers` is a file the browser saves: `Content-Disposition: attachment`.
+fn is_attachment(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_DISPOSITION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
 }
 
 /// Fills a form on the current page and submits it, as a user does; [`Tester::form`] gives it.

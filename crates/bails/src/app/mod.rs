@@ -82,6 +82,7 @@
 //! crates built on Bails add with [`AppBuilder::asset`], such as the scripts and style sheets of their components.
 
 pub(crate) mod client;
+mod downloads;
 mod errors;
 mod multipart;
 mod pages;
@@ -113,7 +114,7 @@ use panics::Panic;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
-use crate::ajax::{AJAX_HEADER, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::{FileParts, TempStore};
 use crate::headers::SecurityHeaders;
@@ -122,7 +123,7 @@ use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::{
-    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
+    AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, InstanceId, Language,
     MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionKey, SessionStore,
     StateKey, StateStore, StateToken, StoredState, Texts,
 };
@@ -701,6 +702,9 @@ pub(crate) struct Exchange {
     /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
     /// (#11, #28).
     pub(crate) language: Language,
+    /// The page instance a download's ticket names (#179), whose state alone the component's resource it reads may be
+    /// of.
+    instance: Option<InstanceId>,
 }
 
 impl Exchange {
@@ -896,6 +900,9 @@ impl Inner {
             extend(&mut parts.extensions);
         }
         parts.extensions.insert(self.pusher.clone());
+        if parts.uri.path() == DOWNLOAD_PATH {
+            return self.download(parts, body).await;
+        }
         if routes::is_bails_path(parts.uri.path()) {
             return self.assets.answer(&parts);
         }
@@ -909,13 +916,14 @@ impl Inner {
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let base = routes::base_url(&parts.uri);
         let language = self.texts.choose(session.language(), accept_language(&parts));
-        let exchange = Exchange {
+        let mut exchange = Exchange {
             parts,
             session: SessionCell::new(session).keyed(self.secret, !resource),
             ajax,
             base,
             language,
             resource,
+            instance: None,
         };
 
         let answered = match opened {
@@ -933,13 +941,28 @@ impl Inner {
             }
             Err(error) => Err(error.into()),
         };
-        let mut response = match answered {
+        // An event that orders a download without the client is answered with the file (#179).
+        let answered = match answered {
+            Ok(mut response) => match response.extensions_mut().remove::<downloads::ScriptlessDownload>() {
+                Some(download) => self.scriptless_download(&mut exchange, download).await,
+                None => Ok(response),
+            },
+            Err(failure) => Err(failure),
+        };
+        let response = match answered {
             Ok(response) => response,
             Err(failure) => self.failure(&exchange, failure),
         };
-        // A resource makes no session: what it did to one the request did not bring is not kept.
-        let kept = (response.status().is_success() || response.status().is_redirection())
-            && !(exchange.resource && exchange.new_session());
+        let kept = response.status().is_success() || response.status().is_redirection();
+        self.finish(&exchange, response, kept).await
+    }
+
+    /// Ends the request of `exchange`, answered with `response`: its session is written or removed, and the answer gets
+    /// its cookies. Only a `kept` answer, a success or a redirect, keeps what the request did to the session, but the
+    /// download ticket it spent (#179); a resource makes no session, so what it did to one the request did not bring is
+    /// not kept.
+    async fn finish(&self, exchange: &Exchange, mut response: Response<Body>, kept: bool) -> Response<Body> {
+        let kept = kept && !(exchange.resource && exchange.new_session());
         let closing = self.sessions.closing(&exchange.session.lock(), kept);
         let ended = closing.as_ref().ok().and_then(|closing| closing.ended().cloned());
         let cookies = match closing {
@@ -957,7 +980,7 @@ impl Inner {
                     response.headers_mut().append(SET_COOKIE, cookie);
                 }
             }
-            Err(error) => response = self.failure(&exchange, error.into()),
+            Err(error) => response = self.failure(exchange, error.into()),
         }
         response
     }
@@ -1197,22 +1220,13 @@ impl Inner {
     }
 
     fn failure(&self, exchange: &Exchange, failure: Failure) -> Response<Body> {
+        let details = self.logged(exchange, &failure);
         let Failure {
             error,
             status,
             allow,
-            logged,
+            logged: _,
         } = failure;
-        let details = describe(&error);
-        let path = exchange.parts.uri.path();
-        // A panic was logged where it was caught (#156).
-        if !logged {
-            if error.kind() == ErrorKind::Internal {
-                tracing::error!(%status, path, "{details}");
-            } else {
-                tracing::debug!(%status, path, "{details}");
-            }
-        }
 
         let plain = if exchange.resource {
             !accepts_html(&exchange.parts.headers)
@@ -1255,6 +1269,21 @@ impl Inner {
 }
 
 impl Inner {
+    /// Logs `failure` of the request of `exchange`, unless it was logged where it was caught, as a panic is (#156), and
+    /// gives its details: the error and its causes.
+    fn logged(&self, exchange: &Exchange, failure: &Failure) -> String {
+        let details = describe(&failure.error);
+        let (status, path) = (failure.status, exchange.parts.uri.path());
+        if !failure.logged {
+            if failure.error.kind() == ErrorKind::Internal {
+                tracing::error!(%status, path, "{details}");
+            } else {
+                tracing::debug!(%status, path, "{details}");
+            }
+        }
+        details
+    }
+
     /// The answer to a panic outside a page or a resource (#156): in the store of the sessions, or in Bails. Logged
     /// here, it is answered with a `500`: with plain text to an Ajax request, and to one that does not take HTML, and
     /// with the error page to the others.

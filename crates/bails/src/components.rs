@@ -10,14 +10,14 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
-use crate::ajax::{CALL_LISTENERS_ATTRIBUTE, EVENT_ATTRIBUTE_PREFIX};
+use crate::ajax::{CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX};
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::html::escape_owned;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
-    Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext,
-    Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error, ErrorKind, Event,
+    EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -621,6 +621,49 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_push(topic, handler)
     }
 
+    /// Runs `handler` once the file of a download the component's handler ordered came (#179,
+    /// [`EventContext::download`]): saved, or taken by the browser. The client sends the event [`DOWNLOADED_EVENT`]
+    /// from the component's element by Ajax, as [`on`](Self::on) sends its events, and the handler changes the state
+    /// and [adds](EventContext::add) the components to render again, such as a button enabled again. Without the
+    /// client it does not run.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Download, Link};
+    /// # struct Orders { exporting: bool }
+    /// let export = Link::new(|orders: &mut Orders, cx| {
+    ///     orders.exporting = true;
+    ///     cx.download(Download::resource("orders", "csv")).expect("a component's resource");
+    /// })
+    /// .on_downloaded(|orders: &mut Orders, cx| {
+    ///     orders.exporting = false;
+    ///     cx.add("export");
+    /// });
+    /// ```
+    ///
+    /// The component must write an element of its own.
+    fn on_downloaded<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_downloaded(handler)
+    }
+
+    /// Runs `handler` when a download the component's handler ordered failed (#179, [`EventContext::download`]), with
+    /// how it failed: the status of its answer and its text, which come back from the browser (see
+    /// [`DownloadFailure`]). Nothing was saved. The client sends the event [`DOWNLOAD_FAILED_EVENT`] from the
+    /// component's element by Ajax, as [`on`](Self::on) sends its events; without such a handler, it shows its error
+    /// message. Without the client it does not run: the browser shows the error page.
+    ///
+    /// The component must write an element of its own.
+    fn on_download_failed<F>(self, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_download_failed(handler)
+    }
+
     /// Answers requests for the resource `name` with `handler` (#27), at the URL [`RenderContext::resource_url`]
     /// writes for it: `handler` gets the request's parameters, the state and the request's context, and gives the
     /// answer, as [`Component::on_resource`] does. The component's other resources stay its own.
@@ -656,7 +699,12 @@ pub struct Decorated<S, C> {
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
     /// The topics the page subscribes to while the component is on it, each with the handler of its pushes (#13).
     topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
+    /// What runs when a download the component ordered failed (#179).
+    download_failed: Option<Box<FailedHandler<S>>>,
 }
+
+/// What [`ComponentExt::on_download_failed`] runs when a download failed.
+type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync;
 
 /// What [`ComponentExt::on_push`] runs when a push fires its topic.
 type PushHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync;
@@ -698,6 +746,7 @@ impl<S, C> Decorated<S, C> {
             update_error: None,
             resources: Vec::new(),
             topics: Vec::new(),
+            download_failed: None,
         }
     }
 
@@ -774,6 +823,25 @@ impl<S, C> Decorated<S, C> {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.handler(event.into(), Box::new(handler), true)
+    }
+
+    /// Runs `handler` once the file of a download the component ordered came: see [`ComponentExt::on_downloaded`].
+    pub fn on_downloaded<F>(self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.handler(Cow::Borrowed(DOWNLOADED_EVENT), Box::new(handler), false)
+    }
+
+    /// Runs `handler` when a download the component ordered failed: see [`ComponentExt::on_download_failed`].
+    pub fn on_download_failed<F>(mut self, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync + 'static,
+    {
+        self.download_failed = Some(Box::new(handler));
+        self
     }
 
     /// Runs `handler` when the field refused the input of an event that updates it: see
@@ -930,6 +998,11 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{}", handler.event);
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
+            if self.download_failed.is_some() {
+                let url = escape_owned(cx.event_url(DOWNLOAD_FAILED_EVENT));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{DOWNLOAD_FAILED_EVENT}");
+                cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+            }
         }
         // The page subscribes to the component's topics (#13), and its element sends their pushes' events while it is
         // enabled.
@@ -983,6 +1056,14 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
     ) -> BoxFuture<'a, Result<()>> {
         if event.name() == PUSH_EVENT && !self.topics.is_empty() {
             return Box::pin(ready(self.pushed(event, state, cx)));
+        }
+        if event.name() == DOWNLOAD_FAILED_EVENT
+            && let Some(handler) = &self.download_failed
+        {
+            return Box::pin(ready(DownloadFailure::of(event.form()).map(|failure| {
+                cx.keep_page();
+                handler(state, cx, &failure);
+            })));
         }
         match self.handlers.iter().find(|handler| handler.event == event.name()) {
             Some(handler) if handler.updates => Box::pin(async move {

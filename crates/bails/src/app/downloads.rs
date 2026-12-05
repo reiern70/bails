@@ -1,0 +1,496 @@
+//! What the application does with the downloads the events order (#179): the one-time URL it gives the client, sealed
+//! for the session and the page instance, and the answer at that URL, `/_bails/download`, which is the resource's,
+//! reached through the same checks as at its own URL; and the answer of an event that orders one without the client,
+//! which is the resource's too.
+//!
+//! [`crate::download`] says what an application sees of them; `docs/ajax-protocol.md` of the repository, what the
+//! client does.
+
+use std::time::Duration;
+
+use bytes::Bytes;
+use http::header::{
+    ALLOW, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE,
+    IF_UNMODIFIED_SINCE, RANGE, SET_COOKIE,
+};
+use http::request::Parts;
+use http::{HeaderMap, HeaderValue, Method, Response, StatusCode, Uri};
+use http_body_util::Empty;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::{Deserialize, Serialize};
+
+use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
+use super::{Answering, Exchange, Failure, Inner, accept_language, panics, security};
+use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
+use crate::download::{DownloadMode, Ordered, failure_text};
+use crate::headers;
+use crate::session::{SessionCell, now_millis};
+use crate::state::{hex, random_bytes};
+use crate::{Body, Error, ErrorKind, InstanceId, Mode, Result};
+
+/// How long a download's URL is good for: long enough for the client to fetch it at once, short enough that a URL
+/// left in a log is of no use.
+const TICKET_TTL: Duration = Duration::from_secs(60);
+
+/// How long the cookie that tells the client how a download went lives, in seconds: the ticket's time.
+const COOKIE_MAX_AGE: u64 = TICKET_TTL.as_secs();
+
+/// What a download's URL holds, sealed for the session (#179): read and changed by no one, opened by no other session.
+#[derive(Serialize, Deserialize)]
+struct Ticket {
+    /// When it expires, in milliseconds since the Unix epoch.
+    expires: u64,
+    /// What the session marks as spent once it is used.
+    id: [u8; 16],
+    /// The key of the cookie that tells how it went, for the modes that need one.
+    key: [u8; 8],
+    /// The page instance whose handler ordered it, whose state alone a component's resource may be of.
+    instance: u64,
+    mode: DownloadMode,
+    /// The resource's URL, a path with its query.
+    url: String,
+}
+
+/// The download an event ordered without the client, which its answer is (#179): the resource's URL, and the page
+/// instance it is of. The event's answer carries it in its extensions to the application, which answers with the
+/// resource instead.
+#[derive(Clone, Debug)]
+pub(crate) struct ScriptlessDownload {
+    url: String,
+    instance: InstanceId,
+}
+
+impl ScriptlessDownload {
+    pub(crate) fn new(url: String, instance: InstanceId) -> Self {
+        Self { url, instance }
+    }
+}
+
+/// What a cookie's value may hold as it is: the rest is percent-encoded, as `encodeURIComponent` does.
+const COOKIE_VALUE: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~')
+    .remove(b'!')
+    .remove(b'*')
+    .remove(b'(')
+    .remove(b')');
+
+impl Inner {
+    /// What an Ajax answer tells the client of the download `ordered` (#179), whose component's resource is read from
+    /// the version `state` of the page instance `instance` at `base`: its one-time URL, the mode, the component that
+    /// hears how it went, and the key of the cookie that tells it, for the modes that need one.
+    pub(crate) fn download_order(
+        &self,
+        exchange: &Exchange,
+        instance: InstanceId,
+        ordered: &Ordered,
+        base: &str,
+        state: &str,
+    ) -> Result<DownloadOrder> {
+        let session = exchange
+            .session
+            .key()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "a download is ordered within a session"))?;
+        let ticket = Ticket {
+            expires: now_millis().saturating_add(TICKET_TTL.as_millis() as u64),
+            id: random_bytes(),
+            key: random_bytes(),
+            instance: instance.0,
+            mode: ordered.mode,
+            url: ordered.url(base, state),
+        };
+        let payload = postcard::to_allocvec(&ticket)
+            .map_err(|error| Error::internal("cannot write a download's ticket", error))?;
+        let mut url = with_param(
+            crate::ajax::DOWNLOAD_PATH,
+            TICKET_PARAM,
+            &security::seal_ticket(&self.secret, &session, &payload),
+        );
+        let key = (ticket.mode != DownloadMode::Blob).then(|| hex(&ticket.key));
+        if let Some(key) = &key {
+            push_param(&mut url, KEY_PARAM, &[key]);
+        }
+        Ok(DownloadOrder {
+            url,
+            mode: ticket.mode,
+            id: (!ordered.from.is_root()).then(|| ordered.from.markup_id()),
+            key,
+        })
+    }
+
+    /// Answers a request for a download's URL, `/_bails/download?t=<ticket>` (#179), `GET` alone: the request must come
+    /// from the page's own site and be no prefetch, and its ticket must be the session's, not changed, not expired, and
+    /// not spent; the session marks it spent. Its resource answers then, as at its own URL, and its answer is never
+    /// kept in a cache, as the URL serves once.
+    ///
+    /// A failure is never the file: the client of a blob reads its status and text; in the other modes the answer is
+    /// `204 No Content`, which leaves the frame or the window as it is, and the cookie of the URL's key tells how it
+    /// went, as it does after a success.
+    pub(super) async fn download<B>(&self, parts: Parts, body: B) -> Response<Body> {
+        // A `GET` has no body worth reading.
+        drop(body);
+        let https = headers::is_https(&parts.uri, &parts.headers);
+        let key = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == KEY_PARAM)
+            .map(|(_, key)| key.into_owned())
+            .filter(|key| key.len() == 16 && key.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        let (session, opened) = self.sessions.open(&parts.headers).await;
+        let language = self.texts.choose(session.language(), accept_language(&parts));
+        let mut exchange = Exchange {
+            base: routes::base_url(&parts.uri),
+            parts,
+            session: SessionCell::new(session).keyed(self.secret, false),
+            ajax: false,
+            language,
+            resource: true,
+            instance: None,
+        };
+
+        // A request another site sent, or a prefetch's, hears no more than its refusal: no cookie.
+        if let Err(failure) = self.check_download(&exchange) {
+            let response = self.failure(&exchange, failure);
+            return self.finish(&exchange, response, false).await;
+        }
+        // Refused here, the request does not know the mode: the URL's key says whether a cookie tells how it went.
+        let mut mode = if key.is_some() {
+            DownloadMode::Frame
+        } else {
+            DownloadMode::Blob
+        };
+        let ticket = opened
+            .map_err(Failure::from)
+            .and_then(|()| self.spend_ticket(&exchange, key.as_deref()));
+        let answered = match ticket {
+            Ok(ticket) => {
+                mode = ticket.mode;
+                self.redispatch(&mut exchange, &ticket.url, InstanceId(ticket.instance))
+                    .await
+            }
+            Err(failure) => Err(failure),
+        };
+        let (response, kept) = self.downloaded(&exchange, answered, mode, key.as_deref(), https);
+        self.finish(&exchange, response, kept).await
+    }
+
+    /// Whether a request may be answered at a download's URL: a `GET` of the page's own site, not a prefetch.
+    fn check_download(&self, exchange: &Exchange) -> Result<(), Failure> {
+        let parts = &exchange.parts;
+        if parts.method != Method::GET {
+            return Err(Failure::method_not_allowed("GET"));
+        }
+        if !security::is_same_origin(parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        if security::is_prefetch(parts) {
+            return Err(Error::new(ErrorKind::Forbidden, "a prefetch downloads nothing").into());
+        }
+        Ok(())
+    }
+
+    /// The ticket of the request's URL, spent by its session: `403` when the request brought no session, or brought
+    /// another session's ticket, a ticket changed, or another key than the ticket's; `410` when it expired, or was spent
+    /// before.
+    fn spend_ticket(&self, exchange: &Exchange, key: Option<&str>) -> Result<Ticket, Failure> {
+        let forbidden = |why: &str| Failure::from(Error::new(ErrorKind::Forbidden, why.to_owned()));
+        let sealed = form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
+            .find(|(name, _)| name == TICKET_PARAM)
+            .map(|(_, ticket)| ticket.into_owned())
+            .ok_or_else(|| Failure::from(Error::new(ErrorKind::BadRequest, "the request brought no ticket")))?;
+        if exchange.new_session() {
+            return Err(forbidden("the request brought no session"));
+        }
+        let session = exchange
+            .session
+            .key()
+            .ok_or_else(|| forbidden("the request brought no session"))?;
+        let ticket: Ticket = security::open_ticket(&self.secret, &session, &sealed)
+            .and_then(|payload| postcard::from_bytes(&payload).ok())
+            .ok_or_else(|| forbidden("the ticket is another session's, or was changed"))?;
+        let now = now_millis();
+        check_ticket(&ticket, key, now)?;
+        if !exchange.session.lock().spend(ticket.id, ticket.expires, now) {
+            return Err(Error::new(ErrorKind::Expired, "the download's URL was used before").into());
+        }
+        Ok(ticket)
+    }
+
+    /// The answer of the resource at `url`, a path with its query, read by `GET` for the page `instance`, as at its own
+    /// URL: the request is the same, but for its URL and its method, and it asks for no part of the resource, nor
+    /// whether it changed.
+    async fn redispatch(
+        &self,
+        exchange: &mut Exchange,
+        url: &str,
+        instance: InstanceId,
+    ) -> Result<Response<Body>, Failure> {
+        let uri: Uri = url
+            .parse()
+            .map_err(|error| Error::internal(format!("a download's URL, `{url}`, is no URL"), error))?;
+        let parts = &mut exchange.parts;
+        parts.method = Method::GET;
+        parts.uri = uri;
+        for name in [
+            IF_MATCH,
+            IF_MODIFIED_SINCE,
+            IF_NONE_MATCH,
+            IF_RANGE,
+            IF_UNMODIFIED_SINCE,
+            RANGE,
+        ] {
+            parts.headers.remove(name);
+        }
+        exchange.base = routes::base_url(&exchange.parts.uri);
+        exchange.instance = Some(instance);
+
+        let mounted = self.routes.find(exchange.parts.uri.path());
+        // The URL was sealed by the application: its own resource's, or a component's.
+        let resource = mounted.as_ref().is_some_and(|(route, _)| {
+            route.is_resource()
+                || form_urlencoded::parse(exchange.parts.uri.query().unwrap_or_default().as_bytes())
+                    .any(|(name, _)| name == RESOURCE_PARAM)
+        });
+        if !resource {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a download's URL, `{url}`, is no resource's"),
+            )
+            .into());
+        }
+        let answering = mounted.as_ref().map(|(route, _)| Answering::of(route, &exchange.parts));
+        let exchange = &*exchange;
+        match panics::catch(
+            self.route(exchange, mounted, Empty::<Bytes>::new()),
+            self.forward_panics,
+        )
+        .await
+        {
+            Ok(answered) => answered,
+            Err(panic) => Err(Failure::panicked(
+                &answering.expect("only a mounted resource panics"),
+                &panic,
+            )),
+        }
+    }
+
+    /// The answer at a download's URL, made of the resource's `answered` in `mode`, with the cookie of `key` for the
+    /// modes that have one, `Secure` when the request came over HTTPS; and whether the request's changes to the session
+    /// are kept: only after a success. The ticket the request spent is kept whatever the answer.
+    fn downloaded(
+        &self,
+        exchange: &Exchange,
+        answered: Result<Response<Body>, Failure>,
+        mode: DownloadMode,
+        key: Option<&str>,
+        https: bool,
+    ) -> (Response<Body>, bool) {
+        let cookie = key.filter(|_| mode != DownloadMode::Blob);
+        let (status, text, allow) = match answered {
+            Ok(mut response) if response.status().is_success() => {
+                let headers = response.headers_mut();
+                headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                if let Some(key) = cookie {
+                    headers.append(SET_COOKIE, outcome_cookie(key, "200", https));
+                }
+                return (response, true);
+            }
+            // The resource's own refusal, or its redirect, which the client does not follow.
+            Ok(response) => {
+                let status = response.status();
+                (status, status.canonical_reason().unwrap_or("Error").to_owned(), None)
+            }
+            Err(failure) => {
+                let details = self.logged(exchange, &failure);
+                let reason = failure.status.canonical_reason().unwrap_or("Error");
+                let text = match self.mode {
+                    Mode::Development => format!("{reason}: {details}"),
+                    _ => reason.to_owned(),
+                };
+                (failure.status, text, failure.allow)
+            }
+        };
+        let text = failure_text(&text);
+        let mut response = match cookie {
+            Some(key) => {
+                let value: String = utf8_percent_encode(&text, COOKIE_VALUE).collect();
+                let mut response = Response::new(Body::empty());
+                *response.status_mut() = StatusCode::NO_CONTENT;
+                response.headers_mut().append(
+                    SET_COOKIE,
+                    outcome_cookie(key, &format!("{}:{value}", status.as_u16()), https),
+                );
+                response
+            }
+            None => {
+                let mut response = Response::new(Body::from(text));
+                *response.status_mut() = status;
+                response
+                    .headers_mut()
+                    .insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+                response
+            }
+        };
+        let headers = response.headers_mut();
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        if let Some(allow) = allow {
+            headers.insert(
+                ALLOW,
+                HeaderValue::from_str(&allow).expect("the allowed methods are ASCII"),
+            );
+        }
+        (response, false)
+    }
+
+    /// The answer of an event that ordered `download` without the client (#179): the resource's, as an attachment, so
+    /// the browser saves the file and stays on the page; a failure is answered as the event's would be, never as the
+    /// file.
+    pub(super) async fn scriptless_download(
+        &self,
+        exchange: &mut Exchange,
+        download: ScriptlessDownload,
+    ) -> Result<Response<Body>, Failure> {
+        let mut response = self.redispatch(exchange, &download.url, download.instance).await?;
+        if response.status().is_success() {
+            attachment(response.headers_mut());
+        } else {
+            response.headers_mut().remove(CONTENT_DISPOSITION);
+        }
+        Ok(response)
+    }
+}
+
+/// Whether `ticket` may be used at `now` by a URL with `key`: `403` when the key is not the ticket's, as when the URL
+/// of a blob has one or a frame's has none; `410` once it expired.
+fn check_ticket(ticket: &Ticket, key: Option<&str>, now: u64) -> Result<(), Failure> {
+    let keyed = match (ticket.mode, key) {
+        (DownloadMode::Blob, None) => true,
+        (DownloadMode::Blob, Some(_)) | (_, None) => false,
+        (_, Some(key)) => security::same_bytes(key.as_bytes(), hex(&ticket.key).as_bytes()),
+    };
+    if !keyed {
+        return Err(Error::new(ErrorKind::Forbidden, "the URL's key is not the ticket's").into());
+    }
+    if now >= ticket.expires {
+        return Err(Error::new(ErrorKind::Expired, "the download's URL expired").into());
+    }
+    Ok(())
+}
+
+/// Makes the answer of `headers` an attachment, with its file's name when it had one: a download without the client
+/// saves its file, and never shows it in place of the page.
+fn attachment(headers: &mut HeaderMap) {
+    let value = match headers.get(CONTENT_DISPOSITION).map(HeaderValue::to_str) {
+        Some(Ok(value)) => {
+            let (kind, rest) = value.split_once(';').unwrap_or((value, ""));
+            if kind.trim().eq_ignore_ascii_case("attachment") {
+                return;
+            }
+            if rest.is_empty() {
+                "attachment".to_owned()
+            } else {
+                format!("attachment;{rest}")
+            }
+        }
+        _ => "attachment".to_owned(),
+    };
+    headers.insert(
+        CONTENT_DISPOSITION,
+        HeaderValue::from_str(&value).expect("a header's value stays one"),
+    );
+}
+
+/// The cookie that tells the client how the download of key `key` went (#179): `value`, `200` or the failure's
+/// `<status>:<text>`, for the whole site, as the page that waits may be at any path; read by the client, so not
+/// `HttpOnly`; never sent to another site; gone in a minute, if the client does not remove it first; `Secure` over
+/// HTTPS, and not over plain HTTP, where the browser would drop it.
+fn outcome_cookie(key: &str, value: &str, https: bool) -> HeaderValue {
+    let secure = if https { "; Secure" } else { "" };
+    let cookie =
+        format!("{DOWNLOAD_COOKIE_PREFIX}{key}={value}; Path=/; Max-Age={COOKIE_MAX_AGE}; SameSite=Strict{secure}");
+    HeaderValue::from_str(&cookie).expect("a download's cookie is ASCII")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn disposition(value: Option<&str>) -> String {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = value {
+            headers.insert(CONTENT_DISPOSITION, HeaderValue::from_str(value).unwrap());
+        }
+        attachment(&mut headers);
+        headers[CONTENT_DISPOSITION].to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn without_the_client_a_download_is_an_attachment_with_its_name() {
+        assert_eq!(disposition(None), "attachment");
+        assert_eq!(disposition(Some("inline")), "attachment");
+        assert_eq!(
+            disposition(Some("inline; filename=\"a.pdf\"")),
+            "attachment; filename=\"a.pdf\""
+        );
+        assert_eq!(
+            disposition(Some("Attachment; filename=\"a.pdf\"")),
+            "Attachment; filename=\"a.pdf\""
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            CONTENT_DISPOSITION,
+            HeaderValue::from_bytes(b"inline; filename=\"\xe9.pdf\"").unwrap(),
+        );
+        attachment(&mut headers);
+        assert_eq!(
+            headers[CONTENT_DISPOSITION], "attachment",
+            "a name that is not ASCII is left out"
+        );
+    }
+
+    #[test]
+    fn a_ticket_is_used_with_its_key_until_it_expires() {
+        let ticket = |mode| Ticket {
+            expires: 61_000,
+            id: [1; 16],
+            key: [0x3f, 0x1a, 0x9c, 0x0d, 0x5e, 0x7b, 0x24, 0x68],
+            instance: 7,
+            mode,
+            url: "/orders?s=7f3a.5&r=table.csv".into(),
+        };
+        let status = |ticket: &Ticket, key, now| check_ticket(ticket, key, now).err().map(|failure| failure.status);
+        let (blob, frame) = (ticket(DownloadMode::Blob), ticket(DownloadMode::Frame));
+
+        assert_eq!(status(&blob, None, 1_000), None);
+        assert_eq!(status(&frame, Some("3f1a9c0d5e7b2468"), 60_999), None);
+
+        assert_eq!(
+            status(&blob, Some("3f1a9c0d5e7b2468"), 1_000),
+            Some(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(status(&frame, None, 1_000), Some(StatusCode::FORBIDDEN));
+        assert_eq!(
+            status(&frame, Some("3f1a9c0d5e7b2469"), 1_000),
+            Some(StatusCode::FORBIDDEN)
+        );
+        assert_eq!(
+            status(&frame, Some("3F1A9C0D5E7B2468"), 1_000),
+            Some(StatusCode::FORBIDDEN)
+        );
+
+        assert_eq!(status(&blob, None, 61_000), Some(StatusCode::GONE), "expired");
+        assert_eq!(status(&frame, Some("3f1a9c0d5e7b2468"), 90_000), Some(StatusCode::GONE));
+    }
+
+    #[test]
+    fn the_outcome_cookie_is_secure_over_https_alone() {
+        assert_eq!(
+            outcome_cookie("3f1a9c0d5e7b2468", "200", true),
+            "bails-download-3f1a9c0d5e7b2468=200; Path=/; Max-Age=60; SameSite=Strict; Secure"
+        );
+        assert_eq!(
+            outcome_cookie("3f1a9c0d5e7b2468", "404:Not%20Found", false),
+            "bails-download-3f1a9c0d5e7b2468=404:Not%20Found; Path=/; Max-Age=60; SameSite=Strict"
+        );
+    }
+}

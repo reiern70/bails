@@ -85,7 +85,7 @@ use http::header::{
     CONTENT_TYPE, FORWARDED, HOST, REFERRER_POLICY, STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use http::uri::Scheme;
-use http::{HeaderMap, HeaderName, HeaderValue, Request};
+use http::{HeaderMap, HeaderName, HeaderValue, Request, Uri};
 
 /// The response header `Cross-Origin-Opener-Policy`.
 const CROSS_ORIGIN_OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
@@ -413,8 +413,17 @@ fn is_html(headers: &HeaderMap) -> bool {
 /// the request came over plain HTTP. With TLS ended by the server, the URI or `Host` names it; with TLS ended by a
 /// proxy, only the proxy's headers do, as its `Host` may be the proxy's own name for the application.
 fn secure_host<B>(request: &Request<B>) -> Option<Option<String>> {
-    let uri = request.uri();
-    let headers = request.headers();
+    secure_host_of(request.uri(), request.headers())
+}
+
+/// Whether the request of `uri` and `headers` came over HTTPS, as [`SecurityHeaders`] judges it for
+/// `Strict-Transport-Security`: the URI's scheme, or the proxy's `Forwarded: proto=` or `X-Forwarded-Proto`. The cookie
+/// of a download's outcome is `Secure` only then (#179), so it reaches a page served over plain HTTP in development.
+pub(crate) fn is_https(uri: &Uri, headers: &HeaderMap) -> bool {
+    secure_host_of(uri, headers).is_some()
+}
+
+fn secure_host_of(uri: &Uri, headers: &HeaderMap) -> Option<Option<String>> {
     if uri.scheme() == Some(&Scheme::HTTPS) {
         let host = uri
             .host()
