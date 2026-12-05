@@ -1,7 +1,38 @@
-//! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, and the
-//! `<bails:message>`s.
+//! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, the
+//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, and its `<bails:head>`s (#36).
+
+use std::rc::Rc;
 
 use crate::html::{self, Element, Error, Node};
+
+/// A template file, as read.
+#[derive(Debug)]
+pub struct Template {
+    /// The body: the whole file, what its `<bails:panel>` holds, or what its `<bails:extend>` holds.
+    pub root: Slot,
+    /// The path of the layout its `<bails:extend>` names, next to the file, and the offset of the attribute.
+    pub layout: Option<(String, usize)>,
+    /// The offset of its `<bails:child/>`, where the content of the templates that extend it goes.
+    pub child: Option<usize>,
+    /// What its `<bails:head>`s add to the page's head, in the order of the file.
+    pub head: Vec<HeadPiece>,
+}
+
+/// A part of a `<bails:head>`.
+#[derive(Debug)]
+pub enum HeadPiece {
+    /// A plain `<link rel="stylesheet" href="…">`: the style sheet's URL.
+    Style(String),
+    /// A plain `<script type="module" src="…"></script>`: the module's URL.
+    Script(String),
+    /// The rest: static chunks and `<bails:message>`s, starting at `line` and `column` of the template `label`.
+    Markup {
+        body: Vec<Piece>,
+        label: Rc<str>,
+        line: usize,
+        column: usize,
+    },
+}
 
 /// The markup of one `bails:id`, or of the whole template (with an empty id and no element).
 #[derive(Debug)]
@@ -9,6 +40,8 @@ pub struct Slot {
     pub id: String,
     pub element: Option<SlotElement>,
     pub body: Vec<Piece>,
+    /// The template the slot is in, as errors and locations name it.
+    pub label: Rc<str>,
     pub line: usize,
     pub column: usize,
 }
@@ -21,9 +54,12 @@ pub enum Piece {
     /// A `<bails:message key="…">`: the text `key`, where the element starts.
     Message {
         key: String,
+        label: Rc<str>,
         line: usize,
         column: usize,
     },
+    /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
+    Child,
 }
 
 /// The element of a slot, with its attributes ready to be written between double quotes.
@@ -47,17 +83,13 @@ impl Slot {
     pub fn children(&self) -> impl Iterator<Item = &Slot> {
         self.body.iter().filter_map(|piece| match piece {
             Piece::Slot(slot) => Some(slot),
-            Piece::Text(_) | Piece::Message { .. } => None,
+            Piece::Text(_) | Piece::Message { .. } | Piece::Child => None,
         })
     }
 
     /// Whether this slot, or one nested in it, holds a `<bails:message>`.
     pub fn has_messages(&self) -> bool {
-        self.body.iter().any(|piece| match piece {
-            Piece::Message { .. } => true,
-            Piece::Slot(slot) => slot.has_messages(),
-            Piece::Text(_) => false,
-        })
+        has_messages(&self.body)
     }
 
     /// Whether this slot holds nested slots.
@@ -66,60 +98,160 @@ impl Slot {
     }
 }
 
+/// Whether `body`, or a slot nested in it, holds a `<bails:message>`.
+pub fn has_messages(body: &[Piece]) -> bool {
+    body.iter().any(|piece| match piece {
+        Piece::Message { .. } => true,
+        Piece::Slot(slot) => slot.has_messages(),
+        Piece::Text(_) | Piece::Child => false,
+    })
+}
+
 const ID: &str = "bails:id";
 const CONTAINER: &str = "bails:container";
 const PANEL: &str = "bails:panel";
 const MESSAGE: &str = "bails:message";
+const EXTEND: &str = "bails:extend";
+const CHILD: &str = "bails:child";
+const HEAD: &str = "bails:head";
 
-/// Reads a template. When it holds a `<bails:panel>`, only what is inside it counts: the rest lets the file be
-/// previewed in a browser.
-pub fn read(source: &str) -> Result<Slot, Error> {
+/// The elements of a file that say what its template is.
+#[derive(Default)]
+struct Found<'n> {
+    panels: Vec<&'n Element>,
+    extends: Vec<&'n Element>,
+    heads: Vec<&'n Element>,
+}
+
+/// Reads a template; `label` names it in locations. When it holds a `<bails:panel>` or a `<bails:extend>`, only what
+/// is inside it counts: the rest lets the file be previewed in a browser. Its `<bails:head>`s count wherever they are.
+pub fn read(source: &str, label: &str) -> Result<Template, Error> {
     let nodes = html::parse(source)?;
-    let mut panels = Vec::new();
-    find_panels(&nodes, &mut panels);
-    let body_nodes = match panels.as_slice() {
-        [] => &nodes,
-        [panel] => {
+    let mut found = Found::default();
+    find(&nodes, None, &mut found)?;
+    for (elements, name) in [(&found.panels, PANEL), (&found.extends, EXTEND)] {
+        if let [_, second, ..] = elements.as_slice() {
+            return Err(Error {
+                offset: second.start,
+                message: format!("a template holds at most one <{name}>"),
+            });
+        }
+    }
+    let (body_nodes, layout) = match (found.panels.first(), found.extends.first()) {
+        (None, None) => (nodes.as_slice(), None),
+        (Some(panel), Some(extend)) => {
+            return Err(Error {
+                offset: panel.start.max(extend.start),
+                message: "a template holds a <bails:panel> or a <bails:extend>, not both: what either holds is the \
+                          template"
+                    .into(),
+            });
+        }
+        (Some(panel), None) => {
             if let Some(attribute) = panel.attributes.first() {
                 return Err(Error {
                     offset: attribute.offset,
                     message: "<bails:panel> takes no attributes".into(),
                 });
             }
-            &panel.children
+            (panel.children.as_slice(), None)
         }
-        [_, second, ..] => {
-            return Err(Error {
-                offset: second.start,
-                message: "a template holds at most one <bails:panel>".into(),
-            });
-        }
+        (None, Some(extend)) => (extend.children.as_slice(), Some(layout_of(extend)?)),
     };
-    let mut reader = Reader { source };
+    let label: Rc<str> = label.into();
+    let mut reader = Reader {
+        source,
+        label: label.clone(),
+        depth: 0,
+        child: None,
+    };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
-    Ok(Slot {
-        id: String::new(),
-        element: None,
-        body,
-        line: 1,
-        column: 1,
+    let mut head = Vec::new();
+    for element in found.heads {
+        reader.head(element, &mut head)?;
+    }
+    Ok(Template {
+        root: Slot {
+            id: String::new(),
+            element: None,
+            body,
+            label,
+            line: 1,
+            column: 1,
+        },
+        layout,
+        child: reader.child,
+        head,
     })
 }
 
-fn find_panels<'n>(nodes: &'n [Node], panels: &mut Vec<&'n Element>) {
+/// Finds the `<bails:panel>`s, `<bails:extend>`s and `<bails:head>`s among `nodes`. `inside` says what the nodes are
+/// in that a `<bails:head>` cannot be.
+fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'n>) -> Result<(), Error> {
     for node in nodes {
-        if let Node::Element(element) = node {
-            if element.is(PANEL) {
-                panels.push(element);
+        let Node::Element(element) = node else {
+            continue;
+        };
+        if element.is(HEAD) {
+            if let Some(inside) = inside {
+                return Err(Error {
+                    offset: element.start,
+                    message: format!(
+                        "a <bails:head> cannot be inside {inside}: it adds to the page's head for the whole template"
+                    ),
+                });
             }
-            find_panels(&element.children, panels);
+            // What it holds is read with it.
+            found.heads.push(element);
+            continue;
         }
+        if element.is(PANEL) {
+            found.panels.push(element);
+        } else if element.is(EXTEND) {
+            found.extends.push(element);
+        }
+        let inside = if element.is(MESSAGE) {
+            Some("a <bails:message>")
+        } else if element.attributes.iter().any(|a| a.name.eq_ignore_ascii_case(ID)) {
+            Some("an element with a bails:id")
+        } else {
+            inside
+        };
+        find(&element.children, inside, found)?;
+    }
+    Ok(())
+}
+
+/// The layout a `<bails:extend>` names, with the offset of its attribute.
+fn layout_of(extend: &Element) -> Result<(String, usize), Error> {
+    let mut layout = None;
+    for attribute in &extend.attributes {
+        if !attribute.name.eq_ignore_ascii_case("layout") {
+            return Err(Error {
+                offset: attribute.offset,
+                message: format!("<bails:extend> takes only `layout`, not `{}`", attribute.name),
+            });
+        }
+        layout = Some((attribute.value.clone().unwrap_or_default(), attribute.offset));
+    }
+    match layout {
+        Some((path, offset)) if !path.is_empty() => Ok((path, offset)),
+        _ => Err(Error {
+            offset: extend.start,
+            message: "<bails:extend> needs the `layout` it extends: the path of the layout's file, next to this one"
+                .into(),
+        }),
     }
 }
 
 struct Reader<'s> {
     source: &'s str,
+    label: Rc<str>,
+    /// How many elements with a `bails:id` are around the nodes being read.
+    depth: usize,
+    /// Where the `<bails:child/>` is, once read.
+    child: Option<usize>,
 }
 
 impl Reader<'_> {
@@ -147,6 +279,13 @@ impl Reader<'_> {
     ) -> Result<(), Error> {
         if element.is(MESSAGE) {
             return self.message(element, out);
+        }
+        if element.is(HEAD) {
+            // Read apart: it adds to the page's head, not to the body.
+            return Ok(());
+        }
+        if element.is(CHILD) {
+            return self.child(element, out);
         }
         let mut id = None;
         for attribute in &element.attributes {
@@ -176,11 +315,15 @@ impl Reader<'_> {
 
         let container = element.is(CONTAINER);
         if is_bails(&element.name) && !container {
-            let message = if element.is(PANEL) {
-                "<bails:panel> cannot be inside another <bails:panel>".to_owned()
+            let message = if element.is(PANEL) || element.is(EXTEND) {
+                format!(
+                    "<{}> cannot be inside another <bails:panel> or <bails:extend>",
+                    element.name
+                )
             } else {
                 format!(
-                    "unknown element <{}>: Bails knows <bails:container>, <bails:message> and <bails:panel>",
+                    "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
+                     <bails:extend>, <bails:child> and <bails:head>",
                     element.name
                 )
             };
@@ -248,7 +391,10 @@ impl Reader<'_> {
             .collect();
 
         let mut body = Vec::new();
-        self.pieces(&element.children, &mut body, &mut Vec::new())?;
+        self.depth += 1;
+        let read = self.pieces(&element.children, &mut body, &mut Vec::new());
+        self.depth -= 1;
+        read?;
         let (line, column) = html::line_column(self.source, element.start);
         out.push(Piece::Slot(Slot {
             id,
@@ -258,6 +404,7 @@ impl Reader<'_> {
                 kind,
             }),
             body,
+            label: self.label.clone(),
             line,
             column,
         }));
@@ -302,9 +449,205 @@ impl Reader<'_> {
             });
         }
         let (line, column) = html::line_column(self.source, element.start);
-        out.push(Piece::Message { key, line, column });
+        out.push(Piece::Message {
+            key,
+            label: self.label.clone(),
+            line,
+            column,
+        });
         Ok(())
     }
+
+    /// Reads the `<bails:child/>` of a layout: one at most, holding nothing, and outside the elements with a
+    /// `bails:id`, since what goes there is the content of the template that extends the layout, whose components are
+    /// that template's.
+    fn child(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        if self.depth > 0 {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:child/> cannot be inside an element with a bails:id: the components of the templates \
+                          that extend this one would belong to that element's component"
+                    .into(),
+            });
+        }
+        if let Some(attribute) = element.attributes.first() {
+            return Err(Error {
+                offset: attribute.offset,
+                message: "<bails:child/> takes no attributes".into(),
+            });
+        }
+        if !element.children.is_empty() {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:child/> holds nothing: the content of the template that extends this one goes there"
+                    .into(),
+            });
+        }
+        if let Some(first) = self.child {
+            let (line, column) = html::line_column(self.source, first);
+            return Err(Error {
+                offset: element.start,
+                message: format!(
+                    "a template holds at most one <bails:child/>; the first is at line {line}, column {column}"
+                ),
+            });
+        }
+        self.child = Some(element.start);
+        out.push(Piece::Child);
+        Ok(())
+    }
+
+    /// Reads a `<bails:head>` into `out`: its plain style sheets and modules as such, and the rest as markup, which
+    /// holds plain HTML and `<bails:message>`s.
+    fn head(&mut self, element: &Element, out: &mut Vec<HeadPiece>) -> Result<(), Error> {
+        if let Some(attribute) = element.attributes.first() {
+            return Err(Error {
+                offset: attribute.offset,
+                message: "<bails:head> takes no attributes".into(),
+            });
+        }
+        let mut markup = Vec::new();
+        let mut start = 0;
+        for node in &element.children {
+            match node {
+                Node::Text { start: from, end } => {
+                    let text = &self.source[*from..*end];
+                    if markup.is_empty() {
+                        let trimmed = text.trim_start();
+                        if !trimmed.is_empty() {
+                            start = from + (text.len() - trimmed.len());
+                            push_text(&mut markup, trimmed);
+                        }
+                    } else {
+                        push_text(&mut markup, text);
+                    }
+                }
+                Node::Element(child) => {
+                    if let Some(item) = item(child) {
+                        self.end_head_markup(&mut markup, start, out);
+                        out.push(item);
+                        continue;
+                    }
+                    if markup.is_empty() {
+                        start = child.start;
+                    }
+                    self.head_markup(child, &mut markup)?;
+                }
+            }
+        }
+        self.end_head_markup(&mut markup, start, out);
+        Ok(())
+    }
+
+    /// Adds the markup of a `<bails:head>` read so far, which starts at `start`, to `out`, without the white space it
+    /// ends with.
+    fn end_head_markup(&self, markup: &mut Vec<Piece>, start: usize, out: &mut Vec<HeadPiece>) {
+        if let Some(Piece::Text(last)) = markup.last_mut() {
+            last.truncate(last.trim_end().len());
+            if last.is_empty() {
+                markup.pop();
+            }
+        }
+        if markup.is_empty() {
+            return;
+        }
+        let (line, column) = html::line_column(self.source, start);
+        out.push(HeadPiece::Markup {
+            body: std::mem::take(markup),
+            label: self.label.clone(),
+            line,
+            column,
+        });
+    }
+
+    /// Reads an element of a `<bails:head>`, which holds plain HTML and `<bails:message>`s.
+    fn head_markup(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        if element.is(MESSAGE) {
+            return self.message(element, out);
+        }
+        let not_plain = |offset, what: &str| Error {
+            offset,
+            message: format!("a <bails:head> holds plain HTML and <bails:message>s, not {what}"),
+        };
+        if is_bails(&element.name) {
+            return Err(not_plain(element.start, &format!("<{}>", element.name)));
+        }
+        if let Some(attribute) = element.attributes.iter().find(|a| is_bails(&a.name)) {
+            return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
+        }
+        push_text(out, &self.source[element.start..element.start_tag_end]);
+        for node in &element.children {
+            match node {
+                Node::Text { start, end } => push_text(out, &self.source[*start..*end]),
+                Node::Element(child) => self.head_markup(child, out)?,
+            }
+        }
+        if let Some((start, end)) = element.end_tag {
+            push_text(out, &self.source[start..end]);
+        }
+        Ok(())
+    }
+}
+
+/// The style sheet or module an element of a `<bails:head>` asks for, when it is a plain one, as a component asks:
+/// `<link rel="stylesheet" href="…">` or `<script type="module" src="…"></script>`, with no other attributes.
+fn item(element: &Element) -> Option<HeadPiece> {
+    let value = |name: &str| {
+        element
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case(name))
+            .and_then(|attribute| attribute.value.as_deref())
+    };
+    if element.attributes.len() != 2 {
+        return None;
+    }
+    if element.is("link") && value("rel").is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet")) {
+        return value("href").and_then(unescape).map(HeadPiece::Style);
+    }
+    if element.is("script")
+        && element.children.is_empty()
+        && value("type").is_some_and(|kind| kind.eq_ignore_ascii_case("module"))
+    {
+        return value("src").and_then(unescape).map(HeadPiece::Script);
+    }
+    None
+}
+
+/// The URL an attribute's value writes, its character references replaced; `None` when it is empty or holds one this
+/// does not know, so the element stays markup.
+fn unescape(value: &str) -> Option<String> {
+    const REFERENCES: [(&str, char); 7] = [
+        ("&amp;", '&'),
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&quot;", '"'),
+        ("&#39;", '\''),
+        ("&#x27;", '\''),
+        ("&apos;", '\''),
+    ];
+    let mut url = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(at) = rest.find('&') {
+        url.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some((reference, c)) = REFERENCES.iter().find(|(reference, _)| rest.starts_with(reference)) {
+            url.push(*c);
+            rest = &rest[reference.len()..];
+        } else {
+            let name = rest[1..]
+                .bytes()
+                .take_while(|byte| byte.is_ascii_alphanumeric() || *byte == b'#')
+                .count();
+            if name > 0 && rest[1 + name..].starts_with(';') {
+                return None;
+            }
+            url.push('&');
+            rest = &rest[1..];
+        }
+    }
+    url.push_str(rest);
+    (!url.is_empty()).then_some(url)
 }
 
 /// Where the first `bails:` element or attribute among `nodes` and what they hold starts.
@@ -361,18 +704,44 @@ mod tests {
     use super::*;
 
     fn texts_and_ids(slot: &Slot) -> Vec<String> {
-        slot.body
-            .iter()
+        pieces(&slot.body)
+    }
+
+    fn pieces(body: &[Piece]) -> Vec<String> {
+        body.iter()
             .map(|piece| match piece {
                 Piece::Text(text) => text.clone(),
                 Piece::Slot(slot) => format!("[{}]", slot.id),
-                Piece::Message { key, line, column } => format!("{{{key} at {line}:{column}}}"),
+                Piece::Message { key, line, column, .. } => format!("{{{key} at {line}:{column}}}"),
+                Piece::Child => "<child>".to_owned(),
             })
             .collect()
     }
 
+    /// The body of a template.
+    fn read(source: &str) -> Result<Slot, Error> {
+        template(source).map(|template| template.root)
+    }
+
+    fn template(source: &str) -> Result<Template, Error> {
+        super::read(source, "t.html")
+    }
+
     fn refused(source: &str) -> String {
-        read(source).expect_err("the template should be refused").message
+        template(source).expect_err("the template should be refused").message
+    }
+
+    fn head(source: &str) -> Vec<String> {
+        template(source)
+            .unwrap()
+            .head
+            .iter()
+            .map(|piece| match piece {
+                HeadPiece::Style(url) => format!("style {url}"),
+                HeadPiece::Script(url) => format!("script {url}"),
+                HeadPiece::Markup { body, line, column, .. } => format!("{line}:{column} {}", pieces(body).join("|")),
+            })
+            .collect()
     }
 
     #[test]
@@ -463,7 +832,8 @@ mod tests {
         assert!(refused(r#"<b bails:foo="x"></b>"#).starts_with("unknown attribute `bails:foo`"));
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
-            "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message> and <bails:panel>"
+            "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
+             <bails:extend>, <bails:child> and <bails:head>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
@@ -534,5 +904,138 @@ mod tests {
                 "{holding}"
             );
         }
+    }
+
+    #[test]
+    fn a_template_that_extends_a_layout_is_what_its_bails_extend_holds() {
+        let template = template(
+            "<html><bails:head><title>Home</title></bails:head><body>\n\
+             <bails:extend layout=\"../layout.html\"><h1 bails:id=\"title\">Hi</h1></bails:extend></body></html>",
+        )
+        .unwrap();
+
+        assert_eq!(
+            template.layout.as_ref().map(|(path, _)| path.as_str()),
+            Some("../layout.html")
+        );
+        assert_eq!(texts_and_ids(&template.root), ["[title]"]);
+        assert_eq!(template.root.children().next().unwrap().label.as_ref(), "t.html");
+        assert_eq!(template.child, None);
+    }
+
+    #[test]
+    fn a_layout_marks_where_the_content_goes_with_bails_child() {
+        let template = template(
+            "<body><nav bails:id=\"menu\"></nav><main><bails:child/></main>\n<bails:child></bails:child></body>",
+        )
+        .unwrap_err();
+        assert_eq!(
+            template.message,
+            "a template holds at most one <bails:child/>; the first is at line 1, column 40"
+        );
+
+        let layout = super::read(
+            "<body><nav bails:id=\"menu\"></nav><main><bails:child/></main></body>",
+            "l.html",
+        )
+        .unwrap();
+        assert_eq!(
+            texts_and_ids(&layout.root),
+            ["<body>", "[menu]", "<main>", "<child>", "</main></body>"]
+        );
+        assert_eq!(layout.child, Some(39));
+        assert_eq!(layout.root.children().count(), 1, "the child is not a slot");
+    }
+
+    #[test]
+    fn bad_extends_and_children_are_refused() {
+        assert_eq!(
+            refused("<bails:extend></bails:extend>"),
+            "<bails:extend> needs the `layout` it extends: the path of the layout's file, next to this one"
+        );
+        assert_eq!(
+            refused("<bails:extend layout=\"\"></bails:extend>"),
+            "<bails:extend> needs the `layout` it extends: the path of the layout's file, next to this one"
+        );
+        assert_eq!(
+            refused("<bails:extend layout=\"l.html\" class=\"x\"></bails:extend>"),
+            "<bails:extend> takes only `layout`, not `class`"
+        );
+        assert_eq!(
+            refused("<bails:extend layout=\"a.html\"></bails:extend><bails:extend layout=\"b.html\"></bails:extend>"),
+            "a template holds at most one <bails:extend>"
+        );
+        assert!(
+            refused("<bails:panel></bails:panel><bails:extend layout=\"l.html\"></bails:extend>")
+                .starts_with("a template holds a <bails:panel> or a <bails:extend>, not both")
+        );
+        assert!(
+            refused("<div bails:id=\"wrap\"><bails:child/></div>")
+                .starts_with("<bails:child/> cannot be inside an element with a bails:id")
+        );
+        assert_eq!(
+            refused("<bails:child class=\"x\"/>"),
+            "<bails:child/> takes no attributes"
+        );
+        assert!(refused("<bails:child>x</bails:child>").starts_with("<bails:child/> holds nothing"));
+    }
+
+    #[test]
+    fn a_head_is_read_wherever_it_is_with_its_style_sheets_and_modules_apart() {
+        let source = "<html><head><bails:head>\n\
+            <title><bails:message key=\"title\">Home</bails:message> · Shop</title>\n\
+            <link rel=\"stylesheet\" href=\"/shop.css?v=1&amp;x=2\">\n\
+            <meta name=\"description\" content=\"A shop\">\n\
+            <link rel=\"stylesheet\" href=\"/print.css\" media=\"print\">\n\
+            <script type=\"module\" src=\"/shop.js\"></script>\n\
+            </bails:head></head><body><bails:panel><b bails:id=\"x\"></b>\
+            <bails:head><link rel=\"stylesheet\" href=\"/panel.css\"></bails:head></bails:panel></body></html>";
+
+        assert_eq!(
+            head(source),
+            [
+                "2:1 <title>|{title at 2:8}| · Shop</title>",
+                "style /shop.css?v=1&x=2",
+                "4:1 <meta name=\"description\" content=\"A shop\">\n<link rel=\"stylesheet\" href=\"/print.css\" media=\"print\">",
+                "script /shop.js",
+                "style /panel.css",
+            ]
+        );
+        assert_eq!(
+            texts_and_ids(&read(source).unwrap()),
+            ["[x]"],
+            "the heads are not in the body"
+        );
+        assert!(head("<p>x</p>").is_empty());
+        assert_eq!(head("<bails:head> </bails:head>"), Vec::<String>::new());
+        assert_eq!(
+            head("<bails:head><link rel=\"stylesheet\" href=\"/a&eacute;.css\"></bails:head>"),
+            ["1:13 <link rel=\"stylesheet\" href=\"/a&eacute;.css\">"],
+            "a reference it does not know keeps the element as markup"
+        );
+    }
+
+    #[test]
+    fn bad_heads_are_refused() {
+        assert!(
+            refused("<div bails:id=\"a\"><bails:head></bails:head></div>")
+                .starts_with("a <bails:head> cannot be inside an element with a bails:id")
+        );
+        assert!(
+            refused("<bails:head><bails:head></bails:head></bails:head>")
+                .starts_with("a <bails:head> holds plain HTML and <bails:message>s, not <bails:head>")
+        );
+        assert_eq!(
+            refused("<bails:head><b bails:id=\"x\"></b></bails:head>"),
+            "a <bails:head> holds plain HTML and <bails:message>s, not `bails:id`"
+        );
+        assert_eq!(
+            refused("<bails:head id=\"x\"></bails:head>"),
+            "<bails:head> takes no attributes"
+        );
+        assert!(
+            refused("<bails:message key=\"a\"><bails:head></bails:head></bails:message>")
+                .starts_with("a <bails:head> cannot be inside a <bails:message>")
+        );
     }
 }

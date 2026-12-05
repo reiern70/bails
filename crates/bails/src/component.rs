@@ -20,7 +20,7 @@ use std::future::ready;
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 pub use crate::markup::Markup;
-use crate::markup::{ElementKind, Node};
+use crate::markup::{ElementKind, HeadPart, Node};
 use crate::text::Scope;
 use crate::{
     Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter,
@@ -544,6 +544,12 @@ impl<'r> RenderContext<'r> {
         self.head.items()
     }
 
+    /// The head the components and templates rendered so far asked for: their items and the templates' markup (#36),
+    /// for the page to write into its `<head>`.
+    pub(crate) fn take_head(&mut self) -> Head<'r> {
+        std::mem::take(&mut self.head)
+    }
+
     /// The path of the component being rendered.
     pub fn path(&self) -> &ComponentPath {
         &self.path
@@ -686,16 +692,68 @@ impl<'r> RenderContext<'r> {
     ///
     /// The body of a template's root is the template's: what it renders finds its texts in the template's bundle
     /// (#11). A `<bails:message>` is a text of the component being rendered, the one whose markup holds it.
+    ///
+    /// The root of a template brings what its `<bails:head>`s, and its layouts', add to the page's head (#36), as a
+    /// component's [`head`](Component::head) does: the markup of each once, however many times the template renders.
     pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
         let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
         if template {
             self.scope.enter(markup);
         }
-        let result = self.render_nodes(markup, children, state);
+        let result = if template {
+            self.render_head(markup)
+                .and_then(|()| self.render_nodes(markup, children, state))
+        } else {
+            self.render_nodes(markup, children, state)
+        };
         if template {
-            self.scope.leave();
+            self.scope.leave(markup);
         }
         result
+    }
+
+    /// Asks the head for what the `<bails:head>`s of the template whose root is `markup` add (#36): its style sheets
+    /// and modules as items, and its markup, with its texts, those of the template's component.
+    fn render_head(&mut self, markup: &Markup) -> Result<()> {
+        for part in markup.head() {
+            match part {
+                HeadPart::Style(url) => {
+                    self.head.style(*url);
+                }
+                HeadPart::Script(url) => {
+                    self.head.script(*url);
+                }
+                HeadPart::Markup { body, location } => {
+                    if self.head.has_markup(location) {
+                        continue;
+                    }
+                    let mut out = HtmlWriter::new();
+                    for node in *body {
+                        match node {
+                            Node::Text(text) => out.markup(text),
+                            Node::Message(message) => {
+                                let text = self.text(message.key()).map_err(|error| {
+                                    Error::new(error.kind(), format!("at {}: {}", message.location(), error.message()))
+                                })?;
+                                out.text(&text);
+                            }
+                            Node::Child(child) => {
+                                return Err(Error::new(
+                                    ErrorKind::Internal,
+                                    format!(
+                                        "a <bails:head> holds no bails:id, but `{}` is at {}",
+                                        child.id(),
+                                        child.location()
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    self.head.add_markup(location, out.into_string());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn render_nodes<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {

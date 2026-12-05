@@ -11,6 +11,10 @@
 //! Items are URLs, never inline code, so pages keep a strict Content Security Policy. A mounted resource (#26) gives
 //! the URL ([`Head::url_of_resource`]), best with a hash of its content in it, so browsers keep it for long.
 //!
+//! A template adds to the head too, with `<bails:head>` (#36): its style sheets and modules are items as these, and the
+//! rest, such as the page's `<title>`, is markup the page writes among the items, in the order first asked, once per
+//! template however many times it renders. An Ajax answer brings only the items.
+//!
 //! ```
 //! use bails::{Component, Head, Markup, RenderContext, Result};
 //!
@@ -48,8 +52,21 @@ use crate::{Error, ErrorKind, HtmlWriter, Resource, Result};
 #[derive(Clone, Default)]
 pub struct Head<'r> {
     items: Vec<HeadItem>,
+    /// The markup of the templates' `<bails:head>`s (#36): each with its key, and how many items were asked for before
+    /// it, so the page writes it among them in the order first asked.
+    markup: Vec<HeadMarkup>,
     /// Where the application's resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
+}
+
+/// Markup of a template's `<bails:head>` (#36).
+#[derive(Clone, Debug)]
+struct HeadMarkup {
+    /// Where it is in its template, `layout.html:4:1`: the page writes it once.
+    key: &'static str,
+    html: String,
+    /// How many items come before it.
+    after: usize,
 }
 
 impl<'r> Head<'r> {
@@ -98,6 +115,34 @@ impl<'r> Head<'r> {
         routes.url_of_resource::<R>(params)
     }
 
+    /// Whether the head has the markup of the `<bails:head>` at `key`, `layout.html:4:1` (#36).
+    pub(crate) fn has_markup(&self, key: &str) -> bool {
+        self.markup.iter().any(|markup| markup.key == key)
+    }
+
+    /// Adds `html`, the markup of the `<bails:head>` at `key` rendered, after the items asked for so far; nothing
+    /// changes when the head has that markup already (#36).
+    pub(crate) fn add_markup(&mut self, key: &'static str, html: String) {
+        if !self.has_markup(key) {
+            let after = self.items.len();
+            self.markup.push(HeadMarkup { key, html, after });
+        }
+    }
+
+    /// Writes the items and the templates' markup, in the order first asked, as the page's `<head>` has them.
+    pub(crate) fn write(&self, out: &mut HtmlWriter) {
+        let mut markup = self.markup.iter().peekable();
+        for (index, item) in self.items.iter().enumerate() {
+            while let Some(part) = markup.next_if(|part| part.after == index) {
+                out.push_raw(&part.html);
+            }
+            item.write(out);
+        }
+        for part in markup {
+            out.push_raw(&part.html);
+        }
+    }
+
     /// The items, each URL once, in the order first asked.
     pub fn items(&self) -> &[HeadItem] {
         &self.items
@@ -118,6 +163,7 @@ impl std::fmt::Debug for Head<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Head")
             .field("items", &self.items)
+            .field("markup", &self.markup)
             .finish_non_exhaustive()
     }
 }
@@ -203,6 +249,28 @@ mod tests {
                 HeadItem::script("/b.js")
             ]
         );
+    }
+
+    #[test]
+    fn the_templates_markup_is_written_among_the_items_once_each() {
+        let mut head = Head::new();
+        head.add_markup("layout.html:3:1", "<title>Orders</title>".to_owned());
+        head.style("/a.css");
+        head.add_markup("panel.html:1:1", "<meta name=\"x\" content=\"1\">".to_owned());
+        head.add_markup("layout.html:3:1", "<title>Again</title>".to_owned());
+        head.script("/a.js");
+        head.add_markup("panel.html:9:1", "<!-- last -->".to_owned());
+
+        let mut out = HtmlWriter::new();
+        head.write(&mut out);
+
+        assert_eq!(
+            out.as_str(),
+            "<title>Orders</title><link rel=\"stylesheet\" href=\"/a.css\" data-bails-head=\"/a.css\">\
+             <meta name=\"x\" content=\"1\"><script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script>\
+             <!-- last -->"
+        );
+        assert_eq!(head.items().len(), 2, "the markup is not an item");
     }
 
     #[test]

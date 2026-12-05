@@ -1,0 +1,5 @@
+error: child_inside_component.html:2:25: <bails:child/> cannot be inside an element with a bails:id: the components of the templates that extend this one would belong to that element's component
+ --> tests/ui/child_inside_component.rs:1:19
+  |
+1 | #[bails::template("child_inside_component.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

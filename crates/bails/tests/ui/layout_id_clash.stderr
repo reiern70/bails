@@ -1,0 +1,5 @@
+error: layout_id_clash.html:3:1: bails:id `menu` is the layout's too, at menu_layout.html:3:1: a template and the layouts it extends have ids of their own
+ --> tests/ui/layout_id_clash.rs:1:19
+  |
+1 | #[bails::template("layout_id_clash.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^

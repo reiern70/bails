@@ -19,7 +19,7 @@ use crate::form::{Feedback, FormPart};
 use crate::resource::STATE_HEADER;
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
-    HeadItem, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
+    Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
     StateKey, StateToken, StoredState,
 };
 
@@ -458,7 +458,7 @@ fn render<P: DataPage>(
         .with_feedback(feedback)
         .with_page(PageContext::new(exchange));
     cx.render_root(root.as_ref(), page)?;
-    let head = cx.head().to_vec();
+    let head = cx.take_head();
     let request_token = security::request_token(&app.secret, &exchange.session_id());
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
@@ -467,10 +467,11 @@ fn render<P: DataPage>(
 }
 
 /// Puts the page's state token, the session's request token, the calls the page makes once loaded (#63), the
-/// JavaScript client's `<script>` and the `head` items of its components (#60) into the page's `<head>`: before
+/// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
+/// `<bails:head>`s (#36) into the page's `<head>`: before
 /// `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The client's script
 /// is not deferred, so the page's scripts after it find `window.Bails`.
-fn with_meta(mut html: String, state: &str, request_token: &str, calls: &[Call], head: &[HeadItem]) -> String {
+fn with_meta(mut html: String, state: &str, request_token: &str, calls: &[Call], head: &Head<'_>) -> String {
     let mut meta = HtmlWriter::new();
     let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
     let metas = [
@@ -490,9 +491,7 @@ fn with_meta(mut html: String, state: &str, request_token: &str, calls: &[Call],
     meta.markup("<script");
     meta.attribute("src", client_url());
     meta.markup("></script>");
-    for item in head {
-        item.write(&mut meta);
-    }
+    head.write(&mut meta);
     let lower = html.to_ascii_lowercase();
     let at = lower.find("</head>").unwrap_or_else(|| {
         let start = lower.len() - lower.trim_start().len();
@@ -570,7 +569,7 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", &[], &[]);
+        let html = with_meta(page.to_owned(), "1.2", "t&k", &[], &Head::new());
 
         assert_eq!(
             html,
@@ -595,7 +594,7 @@ mod tests {
             },
         ];
 
-        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &calls, &[]);
+        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &calls, &Head::new());
 
         assert_eq!(
             html,
@@ -611,7 +610,8 @@ mod tests {
 
     #[test]
     fn the_head_items_follow_the_client() {
-        let head = [HeadItem::style("/a.css"), HeadItem::script("/a.js")];
+        let mut head = Head::new();
+        head.style("/a.css").script("/a.js");
 
         let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &[], &head);
 
@@ -629,14 +629,14 @@ mod tests {
     #[test]
     fn without_a_head_the_tokens_and_the_client_go_after_the_doctype() {
         assert_eq!(
-            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[], &[]),
+            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[], &Head::new()),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", &[], &[]),
+            with_meta("<p>x</p>".to_owned(), "1", "t", &[], &Head::new()),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

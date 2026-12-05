@@ -6,6 +6,11 @@
 //!
 //! A `<bails:message key="…">` becomes a [`Message`] node: the text `key`, in the page's language, of the component
 //! whose markup holds it (#11).
+//!
+//! A template that extends a layout with `<bails:extend layout="…">` is merged with its layouts at compile time (#36): its
+//! markup is the layouts' with its own content where `<bails:child/>` was, and each [`Markup`] of it knows the
+//! [`TemplateInfo`] of the template it belongs to: the template's file, its layouts' and what their `<bails:head>`s
+//! add to the page's head ([`HeadPart`]).
 
 use std::fmt;
 
@@ -16,7 +21,51 @@ pub struct Markup {
     element: Option<Element>,
     body: &'static [Node],
     location: &'static str,
+    template: Option<&'static TemplateInfo>,
 }
+
+/// The template a [`Markup`] belongs to, as the `#[template]` macro read it (#36): its file, the layouts it extends,
+/// and what the `<bails:head>`s of the layouts and of the template add to the page's `<head>`.
+#[derive(Debug)]
+pub struct TemplateInfo {
+    location: &'static str,
+    layouts: &'static [&'static str],
+    head: &'static [HeadPart],
+}
+
+/// A part of a template's `<bails:head>` (#36): what it adds to the page's `<head>` when the template renders.
+///
+/// A plain `<link rel="stylesheet" href="…">` and a plain `<script type="module" src="…"></script>` are a style sheet
+/// and a module, asked for as components ask for theirs ([`Head`](crate::Head)): each URL once, and brought by an Ajax
+/// answer too. The rest is markup, written into the page's `<head>` once however many times the template renders, and
+/// left out of Ajax answers.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum HeadPart {
+    /// The style sheet at a URL.
+    Style(&'static str),
+    /// The ES module at a URL.
+    Script(&'static str),
+    /// Markup: static chunks of HTML and `<bails:message>`s, the texts of the template's component. `location` is where
+    /// it starts in its template, `layout.html:4:1`, and its key: the page writes it once.
+    Markup {
+        /// The markup.
+        body: &'static [Node],
+        /// Where it starts in its template.
+        location: &'static str,
+    },
+}
+
+/// What the struct the `#[template]` macro writes for a layout implements, `FILE` being the key of the layout's file
+/// (#36): a template that extends the layout holds, in its field `layout`, a value of that struct, the layout's own
+/// components.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not the struct of the layout this template extends",
+    label = "not the layout's struct",
+    note = "a template that extends a layout with `<bails:extend layout=\"…\">` holds, in its field `layout`, the struct \
+            that `#[template]` writes for the layout's file"
+)]
+pub trait LayoutOf<const FILE: u64> {}
 
 /// A piece of a body: a static chunk of HTML, or the markup of a nested `bails:id`.
 #[derive(Debug)]
@@ -77,6 +126,7 @@ impl Markup {
             element: None,
             body,
             location,
+            template: None,
         }
     }
 
@@ -87,6 +137,15 @@ impl Markup {
             element: Some(element),
             body,
             location,
+            template: None,
+        }
+    }
+
+    /// The markup, belonging to `template` (#36).
+    pub const fn of(self, template: &'static TemplateInfo) -> Self {
+        Self {
+            template: Some(template),
+            ..self
         }
     }
 
@@ -114,6 +173,29 @@ impl Markup {
     /// Where the element starts in its template, `counter.html:3:5`; the template file for the root.
     pub fn location(&self) -> &'static str {
         self.location
+    }
+
+    /// The template the markup belongs to, when the `#[template]` macro wrote it (#36).
+    pub fn template(&self) -> Option<&'static TemplateInfo> {
+        self.template
+    }
+
+    /// The file of the template the markup belongs to, `templates/home.html`: the one the template's struct names, for
+    /// the markup of its layouts too (#36).
+    pub fn template_file(&self) -> &'static str {
+        match self.template {
+            Some(template) => template.location,
+            None => file_of(self.location),
+        }
+    }
+
+    /// What the `<bails:head>`s of the template add to the page's `<head>`, from its outermost layout in (#36): for the
+    /// root of a template.
+    pub fn head(&self) -> &'static [HeadPart] {
+        match self.template {
+            Some(template) if self.element.is_none() => template.head,
+            _ => &[],
+        }
     }
 
     /// The markup of the nested `bails:id` `id`, among this markup's direct children.
@@ -152,6 +234,53 @@ impl fmt::Debug for Markup {
             .field("location", &self.location)
             .finish_non_exhaustive()
     }
+}
+
+impl TemplateInfo {
+    /// The template of the file at `location`, `templates/home.html`, which extends `layouts`, from the one it names
+    /// out, and whose `<bails:head>`s and its layouts' add `head` to the page, from the outermost layout in.
+    pub const fn new(location: &'static str, layouts: &'static [&'static str], head: &'static [HeadPart]) -> Self {
+        Self {
+            location,
+            layouts,
+            head,
+        }
+    }
+
+    /// The template's file, `templates/home.html`.
+    pub fn location(&self) -> &'static str {
+        self.location
+    }
+
+    /// The files of the layouts the template extends: the one it names, then the one that one extends, and so on.
+    pub fn layouts(&self) -> &'static [&'static str] {
+        self.layouts
+    }
+
+    /// The template's file, then its layouts', in the order of [`layouts`](Self::layouts).
+    pub fn files(&self) -> impl Iterator<Item = &'static str> + use<> {
+        std::iter::once(self.location).chain(self.layouts.iter().copied())
+    }
+
+    /// What the `<bails:head>`s of the template and of its layouts add to the page's `<head>`, from the outermost
+    /// layout in.
+    pub fn head(&self) -> &'static [HeadPart] {
+        self.head
+    }
+}
+
+/// The file of a location: `templates/address.html` of `templates/address.html:3:5`.
+pub(crate) fn file_of(location: &'static str) -> &'static str {
+    let mut rest = location;
+    for _ in 0..2 {
+        match rest.rsplit_once(':') {
+            Some((before, number)) if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) => {
+                rest = before;
+            }
+            _ => return location,
+        }
+    }
+    rest
 }
 
 impl Element {
