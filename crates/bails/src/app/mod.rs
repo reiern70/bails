@@ -52,6 +52,7 @@
 
 pub(crate) mod client;
 mod errors;
+mod multipart;
 mod pages;
 pub(crate) mod resources;
 pub(crate) mod routes;
@@ -79,6 +80,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
+use crate::form::FileParts;
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
@@ -163,6 +165,8 @@ pub struct AppBuilder {
     session_absolute: Duration,
     assets: Assets,
     extensions: Vec<AddExtension>,
+    file_parts: Option<Box<dyn FileParts>>,
+    file_limit: u64,
 }
 
 /// Puts a value into a request's extensions.
@@ -187,6 +191,8 @@ impl Default for AppBuilder {
             session_absolute: Duration::from_secs(12 * 60 * 60),
             assets: Assets::new(),
             extensions: Vec::new(),
+            file_parts: None,
+            file_limit: 100 * 1024 * 1024,
         }
     }
 }
@@ -299,9 +305,33 @@ impl AppBuilder {
         self
     }
 
-    /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413.
+    /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413. In a
+    /// submit that brings files (`multipart/form-data`, #66), its fields together; the files have their
+    /// [own limit](Self::file_limit).
     pub fn body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
+        self
+    }
+
+    /// Takes the files the forms' submits bring with `file_parts` (#66): see [`FileParts`]. Without, a submit that
+    /// brings a file is a bad request.
+    ///
+    /// # Panics
+    ///
+    /// When the application takes its files with other `FileParts` already: it has one.
+    pub fn file_parts(mut self, file_parts: impl FileParts) -> Self {
+        assert!(
+            self.file_parts.is_none(),
+            "the application takes the files of its forms with other `FileParts` already"
+        );
+        self.file_parts = Some(Box::new(file_parts));
+        self
+    }
+
+    /// The largest the files a submit brings may be together, in bytes, those the application refuses too; 100 MiB by
+    /// default (#66). A larger body is answered with 413, and the files it brought are dropped.
+    pub fn file_limit(mut self, bytes: u64) -> Self {
+        self.file_limit = bytes;
         self
     }
 
@@ -373,6 +403,8 @@ impl AppBuilder {
                 texts: self.texts,
                 assets: self.assets,
                 extensions: self.extensions,
+                file_parts: self.file_parts,
+                file_limit: self.file_limit,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -422,6 +454,9 @@ pub(crate) struct Inner {
     assets: Assets,
     /// What [`AppBuilder::extension`] puts into every request's extensions.
     extensions: Vec<AddExtension>,
+    /// What takes the files of the forms' submits (#66).
+    file_parts: Option<Box<dyn FileParts>>,
+    file_limit: u64,
 }
 
 /// A request being answered.
@@ -612,7 +647,13 @@ impl Inner {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
         let (target, name) = parse_target(event, "event")?;
-        let form = self.read_form(&exchange.parts, body).await?;
+        let (form, refused) = match multipart::boundary(&exchange.parts) {
+            Some(boundary) => {
+                let submitted = self.read_multipart(exchange, body, boundary).await?;
+                (submitted.fields, submitted.refused)
+            }
+            None => (self.read_form(&exchange.parts, body).await?, Vec::new()),
+        };
         if exchange.new_session() {
             return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
         }
@@ -631,7 +672,9 @@ impl Inner {
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
         let stored = self.load(exchange, &StateToken::new(token)).await?;
         let params: Params = query.iter().chain(&form).cloned().collect();
-        let event = Event::new(name, params).with_form(form.into_iter().collect());
+        let event = Event::new(name, params)
+            .with_form(form.into_iter().collect())
+            .with_refused_files(refused);
         Ok(page.event(self, route, exchange, stored, target, event).await?)
     }
 

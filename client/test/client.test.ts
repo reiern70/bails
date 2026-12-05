@@ -125,6 +125,63 @@ describe('events', () => {
 		expect(server.requests).toHaveLength(0);
 	});
 
+	test('a submit whose form holds a file sends it as multipart/form-data, the tokens first (#66)', () => {
+		page(
+			'<form data-bails-on-submit="/p?e=form.submit">' +
+				'<input name="title" value="Trip"><input type="file" name="photo"><input type="file" name="none">' +
+				'<input type="hidden" name="kept" value="0a1b"><button name="go" value="save">Save</button></form>'
+		);
+		const photo = new File(['PNG!'], 'beach.png', { type: 'image/png' });
+		const input = document.querySelector<HTMLInputElement>('input[name="photo"]')!;
+		Object.defineProperty(input, 'files', { value: [photo], configurable: true });
+		const data = window.FormData;
+		vi.spyOn(window, 'FormData').mockImplementation(function (form?: HTMLFormElement) {
+			const made = new data(form);
+			if (form) {
+				made.set('photo', photo);
+			}
+			return made;
+		} as unknown as typeof FormData);
+
+		click('button[value="save"]');
+
+		const { init } = server.requests[0];
+		expect(init.headers).toEqual({ 'Bails-Ajax': '1', Accept: 'application/json' });
+		const body = init.body as FormData;
+		expect(body).toBeInstanceOf(data);
+		const sent = Array.from(body.entries()).map(([name, value]) => [
+			name,
+			typeof value === 'string' ? value : `file ${value.name} ${value.size}`
+		]);
+		expect(sent).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['title', 'Trip'],
+			['photo', 'file beach.png 4'],
+			['kept', '0a1b'],
+			['go', 'save']
+		]);
+	});
+
+	test('a submit whose file inputs hold no file stays a urlencoded form', () => {
+		page(
+			'<form data-bails-on-submit="/p?e=form.submit">' +
+				'<input name="title" value="Trip"><input type="file" name="photo"><button name="go" value="save">Save</button></form>'
+		);
+
+		click('button[value="save"]');
+
+		expect(server.requests[0].init.headers).toMatchObject({
+			'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+		});
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok'],
+			['title', 'Trip'],
+			['go', 'save']
+		]);
+	});
+
 	test('a submit sends the form\'s fields and the button that submitted it', () => {
 		page(
 			'<form data-bails-on-submit="/p?e=form.submit">' +

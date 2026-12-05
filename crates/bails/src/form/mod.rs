@@ -83,6 +83,17 @@
 //! too, unless the form's [`on_error`](Form::on_error) handler adds the components that show it, such as the form and
 //! its feedback panel (#63).
 //!
+//! # Files
+//!
+//! A submit whose form holds a file goes as `multipart/form-data` (#66). Bails reads its body as it comes: its text
+//! parts are the fields, as in any submit, and each file goes, once the request token before it proved where the
+//! request comes from, to the application's [`FileParts`] ([`AppBuilder::file_parts`](crate::AppBuilder::file_parts)),
+//! which keeps its bytes as they come and gives the text the field reads as its input in place of the file, such as
+//! the id it keeps the file under. A file the application refuses, as too large, is its field's error (step 3), and a
+//! file is kept only when the whole body came, within the application's limits
+//! ([`file_limit`](crate::AppBuilder::file_limit)). A field tells the values made for it by its path
+//! ([`PageContext::field_path`](crate::PageContext::field_path)).
+//!
 //! # A field's change
 //!
 //! A field can take its input on its own, before the form is submitted, when the page shows its value elsewhere at
@@ -126,6 +137,7 @@
 mod convert;
 mod feedback;
 mod fields;
+mod files;
 mod process;
 mod validate;
 
@@ -139,6 +151,7 @@ use crate::{
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
+pub use files::{FilePart, FileParts, FileSink};
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{Length, Range, ValidationError, Validator};

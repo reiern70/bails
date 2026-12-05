@@ -75,8 +75,10 @@ this.#queue.push(request);this.#busy.start();this.#next();}
 #next(){if(this.#current||this.#leaving){return;}
 const request=this.#queue.shift();if(!request){this.#busy.stop();return;}
 this.#current=request;void this.#send(request);}
-async#send(request){const body=new URLSearchParams();body.append(STATE_FIELD,meta(this.#document,STATE_FIELD));body.append(TOKEN_FIELD,meta(this.#document,TOKEN_FIELD));for(const[name,value]of request.fields){body.append(name,value);}
-const since=this.#editCount;const controller=new AbortController();const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
+async#send(request){const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const files=request.fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}
+const since=this.#editCount;const controller=new AbortController();const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
+?{[AJAX_HEADER]:'1',Accept:'application/json'}
+:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
 answer=await response.json();}catch(error){this.#fail(status,error);return;}finally{clearTimeout(timer);}
 try{await this.#apply(answer,since);}catch(error){this.#fail(status,error);return;}
 this.#current=null;this.#next();}
@@ -115,7 +117,7 @@ return tag==='input'&&['submit','button','image','reset'].includes((element).typ
 function isNamedControl(target){if(!isElement(target)||!['input','select','textarea'].includes(target.localName)){return false;}
 return(target).name!=='';}
 function isTyped(control){return(control.localName==='textarea'||(control.localName==='input'&&!NOT_TYPED.has((control).type)));}
-function formFields(form,submitter){const fields=[];const window=form.ownerDocument.defaultView;const data=window?new window.FormData(form):new FormData(form);for(const[name,value]of data){if(typeof value==='string'){fields.push([name,value]);}}
+function formFields(form,submitter){const fields=[];const window=form.ownerDocument.defaultView;const data=window?new window.FormData(form):new FormData(form);for(const[name,value]of data){if(typeof value==='string'){fields.push([name,value]);}else if(value.name!==''||value.size>0){fields.push([name,value]);}}
 const button=submitter;if(button?.name&&!button.disabled){fields.push([button.name,button.value]);}
 return fields;}
 function controlFields(control){const name=(control).name;if(control.localName==='select'){return Array.from((control).selectedOptions,(option)=>[name,option.value]);}
