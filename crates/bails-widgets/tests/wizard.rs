@@ -6,7 +6,7 @@
 
 use bails::form::ValidationError;
 use bails::{
-    App, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result, TextArea,
+    App, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result, TextArea,
     TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -423,30 +423,43 @@ impl Page for OrderInFormPage {
                         street: TextField::new(lens!(Order => street)).required(),
                     }),
                 }),
+                save: Button::new(|order: &mut Order, _| order.done = true),
+            }),
+            done: Label::new(|order: &Order| {
+                if order.done {
+                    format!("{} {}", order.name, order.city)
+                } else {
+                    "Not yet.".to_owned()
+                }
             }),
         })
     }
+}
+
+async fn order_in_form(javascript: bool) -> Tester {
+    let app = App::builder()
+        .mount::<OrderInFormPage>("/order")
+        .widgets()
+        .texts(
+            Texts::builder()
+                .add("en", TEXTS)
+                .widget_texts(&["en"])
+                .build()
+                .expect("the texts read"),
+        )
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<OrderInFormPage>(()).await;
+    tester.set_javascript(javascript);
+    tester
 }
 
 #[tokio::test]
 async fn a_wizard_in_a_form_names_its_fields_and_buttons_from_the_outer_form() {
     let shows = |tester: &Tester, key: &str| tester.element(&format!("page:wizard:form:body:{key}")).is_some();
     for javascript in [true, false] {
-        let app = App::builder()
-            .mount::<OrderInFormPage>("/order")
-            .widgets()
-            .texts(
-                Texts::builder()
-                    .add("en", TEXTS)
-                    .widget_texts(&["en"])
-                    .build()
-                    .expect("the texts read"),
-            )
-            .mode(Mode::Development)
-            .build();
-        let mut tester = Tester::new(app);
-        tester.start::<OrderInFormPage>(()).await;
-        tester.set_javascript(javascript);
+        let mut tester = order_in_form(javascript).await;
 
         // The wizard's form is inside the page's (#142): its hidden default button too is named from the outer form,
         // and posts it to the wizard's form.
@@ -485,5 +498,42 @@ async fn a_wizard_in_a_form_names_its_fields_and_buttons_from_the_outer_form() {
         tester.form("page:wizard:form").submit_with("next").await;
         assert!(shows(&tester, "delivery"));
         tester.assert_value("page:wizard:form:body:delivery:street", "1 Sea Road");
+    }
+}
+
+#[tokio::test]
+async fn a_wizard_in_a_form_is_processed_with_the_outer_form_by_its_button() {
+    let shows = |tester: &Tester, key: &str| tester.element(&format!("page:wizard:form:body:{key}")).is_some();
+    for javascript in [true, false] {
+        let mut tester = order_in_form(javascript).await;
+
+        // The outer form's button: the wizard's form is processed with it (#163), and the step shown refuses its
+        // empty field, which the wizard shows; the wizard updates itself.
+        tester
+            .form("page")
+            .fill("code", "Lima")
+            .fill("wizard:form:body:customer:name", "")
+            .submit_with("save")
+            .await;
+        tester
+            .assert_text("done", "Not yet.")
+            .assert_feedback("page:wizard:form:feedback", &["name is required."])
+            .assert_attribute("page:wizard:form:body:customer:name", "aria-invalid", "true");
+        if javascript {
+            tester.assert_updated("page:wizard");
+        }
+        assert!(shows(&tester, "customer"));
+
+        // Filled, the step's field is written with the outer form's, and the wizard stays on its step.
+        tester
+            .form("page")
+            .fill("code", "Lima")
+            .fill("wizard:form:body:customer:name", "Ana")
+            .submit_with("save")
+            .await;
+        tester
+            .assert_text("done", "Ana Lima")
+            .assert_feedback("page:wizard:form:feedback", &[]);
+        assert!(shows(&tester, "customer"));
     }
 }

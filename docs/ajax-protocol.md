@@ -590,9 +590,10 @@ server reads such a body as it reads the client's.
 
 A form inside another (#142) is a `<div>` without `action`, `method`, `enctype` or tokens, which the outer `<form>`
 has, a file of the inner form making it multipart. Its buttons have `formaction` set to its `submit` URL, so the
-browser posts the whole outer `<form>` to it, and the server processes the inner form alone. Enter in a field is the
-browser's: it submits the outer `<form>` with its first button, so the form that button belongs to processes it, or
-the outer form when the `<form>` has no button.
+browser posts the whole outer `<form>` to it, and the server processes the inner form, without the form around it. A
+submit of the outer form processes the forms inside it too, unless one is independent (#163): the whole `<form>`'s
+fields are what the browser posts either way. Enter in a field is the browser's: it submits the outer `<form>` with its
+first button, so the form that button belongs to processes it, or the outer form when the `<form>` has no button.
 
 ### Links
 
