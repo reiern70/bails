@@ -83,6 +83,27 @@
 //! of their content in their URLs and a year of caching ([`bails::asset`]), once its builder is told so:
 //! `App::builder().widgets()` ([`WidgetsExt`]). A widget of another crate adds its own with
 //! [`AppBuilder::assets`].
+//!
+//! # The texts
+//!
+//! The widgets' texts, such as a table's «Next page», are Fluent messages (#11) whose keys start with `antilia-` and
+//! the widget's name: `antilia-table-next`. This crate has them in English, German, Spanish and French, worded as
+//! Advanced Widgets words them, and the application adds those of its languages to its own texts with
+//! [`WidgetTextsExt::widget_texts`]. In another language it writes them itself, with the same keys. A page or a panel words one of them its own way in its template's bundle, as it does
+//! any text (#11): `orders-antilia-table-next` for the table `orders`.
+//!
+//! ```
+//! use bails_widgets::WidgetTextsExt;
+//!
+//! let texts = bails::Texts::builder()
+//!     .add("en", "title = Orders")
+//!     .add("es", "title = Pedidos")
+//!     .widget_texts(&["en", "es"])
+//!     .default_language("en")
+//!     .build()
+//!     .unwrap();
+//! texts.check().unwrap();
+//! ```
 
 pub mod table;
 
@@ -135,7 +156,7 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     AppBuilder, Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, RenderContext, Result,
-    WithChildren,
+    TextsBuilder, WithChildren,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -324,6 +345,38 @@ pub trait WidgetsExt {
 impl WidgetsExt for AppBuilder {
     fn widgets(self) -> Self {
         self.assets(assets().iter().copied())
+    }
+}
+
+/// The texts of this crate's widgets, as Fluent sources, by language.
+const TEXTS: &[(&str, &str)] = &[
+    ("en", include_str!("../texts/en.ftl")),
+    ("de", include_str!("../texts/de.ftl")),
+    ("es", include_str!("../texts/es.ftl")),
+    ("fr", include_str!("../texts/fr.ftl")),
+];
+
+/// The languages this crate's widgets have their texts in: `en`, `de`, `es` and `fr`.
+pub fn text_languages() -> impl Iterator<Item = &'static str> {
+    TEXTS.iter().map(|(language, _)| *language)
+}
+
+/// Adds the texts of this crate's widgets to an application's: see [the texts](crate#the-texts).
+pub trait WidgetTextsExt {
+    /// Adds the texts of this crate's widgets in each of `languages` that they have ([`text_languages`]), as
+    /// `["en", "es"]`, to the application's texts in that language. The application writes them itself in its other
+    /// languages, which [`Texts::check`](bails::Texts::check) finds lacking.
+    fn widget_texts(self, languages: &[&str]) -> Self;
+}
+
+impl WidgetTextsExt for TextsBuilder {
+    fn widget_texts(mut self, languages: &[&str]) -> Self {
+        for (language, ftl) in TEXTS {
+            if languages.contains(language) {
+                self = self.add(language, *ftl);
+            }
+        }
+        self
     }
 }
 
