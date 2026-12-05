@@ -111,6 +111,7 @@ pub(crate) fn submit<S>(
             cx.message_for(refusal.path, Level::Error, text);
         }
         cx.reject(input);
+        handler.refuse(state, cx);
         return Ok(());
     }
     if let Some(button) = button {

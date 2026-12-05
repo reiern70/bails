@@ -64,7 +64,7 @@
 //!    into it, so one can compare several fields.
 //! 5. When something failed, the state goes back to what it was before the event, each failure becomes an error
 //!    message of its field, or of the form, and the fields keep the input they were sent, which they show again in
-//!    place of their values. No handler runs.
+//!    place of their values. Only the form's [`on_error`](Form::on_error) handler runs, if it has one.
 //! 6. Otherwise the button's handler runs, then the form's own ([`Form::on_submit`]), then the form's Ajax behavior
 //!    for `submit`, when it has one ([`ComponentExt::on`](crate::ComponentExt::on)), which adds the components the
 //!    Ajax answer updates (#10).
@@ -78,8 +78,9 @@
 //! context acts for the button: its [`path`](EventContext::path) is the button's, and so are its texts.
 //!
 //! The JavaScript client sends a submit by Ajax, and it goes through the same steps. When no handler adds components
-//! to update, and always when the form refused the input, the browser loads the page's new version whole, as it does
-//! without JavaScript.
+//! to update, the browser loads the page's new version whole, as it does without JavaScript: after a refused input
+//! too, unless the form's [`on_error`](Form::on_error) handler adds the components that show it, such as the form and
+//! its feedback panel (#63).
 //!
 //! # Names
 //!
@@ -152,6 +153,12 @@ pub trait FormHandler<S>: Send + Sync {
 
     /// Runs when the input passed every check, after the handler of the button that submitted the form.
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+
+    /// Runs when the form refused the input, once its messages were added, with the state as the fields left it;
+    /// what it changes in the state is dropped with the input (#63). Nothing by default.
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        let _ = (state, cx);
+    }
 }
 
 /// A field: a component whose form control the browser sends, which the form reads on a submit.
@@ -185,6 +192,7 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 pub struct Form<S, C = ()> {
     children: C,
     on_submit: Option<Handler<S>>,
+    on_error: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
 }
 
@@ -194,6 +202,7 @@ impl<S, C> Form<S, C> {
         Self {
             children,
             on_submit: None,
+            on_error: None,
             validators: Vec::new(),
         }
     }
@@ -202,6 +211,28 @@ impl<S, C> Form<S, C> {
     /// the only handler when no button did, as when the user pressed Enter in a form without buttons.
     pub fn on_submit(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.on_submit = Some(Box::new(handler));
+        self
+    }
+
+    /// Runs `handler` when the form refused the input, once the messages of what it refused were added, as Wicket's
+    /// `onError` (#63). With the JavaScript client, a handler that adds components keeps the page: the Ajax answer
+    /// updates them with the messages and the input the fields were sent, as the form in an open dialog, its fields
+    /// and its feedback panel, and the rest of the page stays as it is. Without it, or when it adds nothing, the
+    /// browser loads the page's new version whole, as it does without JavaScript.
+    ///
+    /// The handler sees the state as the fields left it; what it changes is dropped with the input.
+    ///
+    /// ```
+    /// # use bails::{Form, ComponentExt};
+    /// # struct Person { name: String }
+    /// # fn person<C>(children: C) -> Form<Person, C> {
+    /// Form::new(children).on_error(|_person: &mut Person, cx| {
+    ///     cx.add("dialog:form");
+    /// })
+    /// # }
+    /// ```
+    pub fn on_error(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        self.on_error = Some(Box::new(handler));
         self
     }
 
@@ -289,6 +320,12 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
         if let Some(handler) = &self.on_submit {
+            handler(state, cx);
+        }
+    }
+
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.on_error {
             handler(state, cx);
         }
     }

@@ -841,6 +841,107 @@ async fn an_ajax_submit_the_form_refuses_loads_the_page_with_its_messages() {
         .assert_text("count", "0");
 }
 
+/// The notes, whose form answers a refused input by Ajax, with the form and the messages (#63).
+struct RemarksPage;
+
+impl Page for RemarksPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
+        Ok(Notes::default())
+    }
+
+    fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
+        Box::new(NotesView {
+            messages: FeedbackPanel::new(),
+            count: Label::new(|notes: &Notes| notes.notes.len()),
+            clear: Link::new(|notes: &mut Notes, _| notes.text.clear()),
+            form: Form::new(notes_view::Form {
+                text: TextField::new(lens!(Notes => text))
+                    .required()
+                    .validator(Length::max(10)),
+                add: Button::new(|notes: &mut Notes, cx| {
+                    let text = std::mem::take(&mut notes.text);
+                    notes.notes.push(text);
+                    cx.success("Added.");
+                }),
+            })
+            .on_error(|notes: &mut Notes, cx| {
+                // Dropped with the input.
+                notes.notes.push("refused".into());
+                cx.add("form");
+                cx.add("messages");
+            })
+            .on("submit", |_: &mut Notes, cx| {
+                cx.add("form");
+                cx.add("count");
+                cx.add("messages");
+            }),
+        })
+    }
+}
+
+async fn remarks() -> Tester {
+    let app = App::builder()
+        .mount::<RemarksPage>("/remarks")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<RemarksPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn an_ajax_submit_the_form_refuses_updates_what_its_error_handler_adds_and_keeps_the_page() {
+    let mut tester = remarks().await;
+
+    tester
+        .form("form")
+        .fill("text", "Far too long")
+        .submit_with("add")
+        .await;
+
+    let answer = tester.ajax_answer().unwrap();
+    assert_eq!(answer.redirect, None, "the page stays");
+    assert!(answer.url.as_deref().is_some_and(|url| url.contains("s=")));
+    tester
+        .assert_updated("form")
+        .assert_updated("messages")
+        .assert_not_updated("count")
+        .assert_feedback("messages", &["text must be at most 10 characters long."])
+        .assert_value("form:text", "Far too long")
+        .assert_attribute("form:text", "aria-invalid", "true")
+        .assert_text("count", "0");
+
+    tester.reload().await;
+    tester
+        .assert_feedback("messages", &["text must be at most 10 characters long."])
+        .assert_value("form:text", "Far too long")
+        .assert_text("count", "0");
+
+    tester.form("form").fill("text", "Milk").submit_with("add").await;
+    tester
+        .assert_updated("count")
+        .assert_text("count", "1")
+        .assert_feedback("messages", &["Added."])
+        .assert_value("form:text", "");
+}
+
+#[tokio::test]
+async fn without_javascript_a_refused_submit_loads_the_page_though_the_form_has_an_error_handler() {
+    let mut tester = remarks().await;
+    tester.set_javascript(false);
+
+    tester.form("form").submit_with("add").await;
+
+    assert!(tester.ajax_answer().is_none());
+    tester
+        .assert_feedback("messages", &["text is required."])
+        .assert_attribute("form:text", "aria-invalid", "true")
+        .assert_text("count", "0");
+}
+
 #[tokio::test]
 async fn a_field_updated_alone_by_ajax_keeps_the_name_it_has_in_its_form() {
     let mut tester = notes().await;
