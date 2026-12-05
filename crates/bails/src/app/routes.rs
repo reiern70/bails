@@ -68,6 +68,8 @@ pub(crate) struct Routes {
 /// A page or a resource mounted at a path.
 pub(crate) struct Route {
     pattern: String,
+    /// The type of the page or resource, for the log (#156).
+    name: &'static str,
     segments: Vec<Segment>,
     pub(crate) target: Target,
     /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
@@ -121,6 +123,7 @@ impl Routes {
         }
         self.routes.push(Route {
             pattern: pattern.to_owned(),
+            name: type_name::<T>(),
             segments,
             target,
             rendered: AtomicUsize::new(0),
@@ -220,6 +223,11 @@ impl Route {
     /// Its page answered with `size` bytes of HTML.
     pub(crate) fn rendered(&self, size: usize) {
         self.rendered.store(size.min(MAX_SIZE_HINT), Ordering::Relaxed);
+    }
+
+    /// The type of the page or resource: `shop::CustomerPage`.
+    pub(crate) fn name(&self) -> &'static str {
+        self.name
     }
 
     /// Whether a resource is mounted there, not a page.
@@ -511,6 +519,7 @@ mod tests {
     fn route(pattern: &str) -> Route {
         Route {
             pattern: pattern.to_owned(),
+            name: "page",
             segments: parse_pattern(pattern).unwrap(),
             target: Target::Page(Box::new(())),
             rendered: AtomicUsize::new(0),

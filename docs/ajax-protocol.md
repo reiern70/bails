@@ -131,6 +131,12 @@ or changed the language (#28). A state that is gone is answered with `reload`.
 Any other status, or no answer at all, is an error: the client leaves the page as it is, drops the requests that wait,
 takes the veil away and shows a message.
 
+A handler, a page's `init`, `load` or `build`, a listener or a resource that panics is answered as an internal error
+(#156): `500`, with the text `Internal Server Error`, which in development adds the panic's message and location. The
+page's state is not stored, so the page goes on from the version it had; the session the request changed is not kept,
+and what the handler pushed is not sent. A program built with `panic = "abort"` cannot catch a panic: its connection
+drops, which the client takes as no answer.
+
 ## The client
 
 The application serves the client itself, at `/_bails/client-<hash>.js` (`bails::ajax::client_url()`), where `<hash>`
@@ -501,7 +507,8 @@ Every frame is a text frame of one JSON object. The server sends first:
 - The answer to an event, `{ "re": 7, "answer": { ... } }`: `re`, the number the page gave the event, and the
   [answer](#answer) the server would have given it by Ajax.
 - An event that failed, `{ "re": 7, "error": 403, "text": "Forbidden" }`: the status the Ajax request would have had,
-  and its text, at most 1 KiB, which names the cause in development; the page takes it as it takes an Ajax error.
+  and its text, at most 1 KiB, which names the cause in development; the page takes it as it takes an Ajax error. An
+  event whose handler panicked gets `500` (#156), and the socket stays open for the next.
 - `{ "events": false }`: the page sends its events by Ajax from now on, as when an answer made the session one the
   browser carries in a cookie.
 

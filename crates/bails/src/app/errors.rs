@@ -44,7 +44,8 @@ impl<'a> ErrorPage<'a> {
         self.kind
     }
 
-    /// The error and its causes, for the developer; only in [`Mode::Development`](crate::Mode::Development).
+    /// The error and its causes, for the developer; only in [`Mode::Development`](crate::Mode::Development). Text, which
+    /// the page escapes as any text: the message of a panic (#156) may hold what a user typed.
     pub fn details(&self) -> Option<&'a str> {
         self.details
     }

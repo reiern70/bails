@@ -70,6 +70,11 @@ impl Page for ChatPage {
                 cx.session::<Visit>().expect("the session").user = Some("ana".into());
             }),
             logout: Link::new(|_: &mut Chat, cx| cx.end_session()),
+            fail: Link::new(|chat: &mut Chat, cx| {
+                chat.count += 100;
+                cx.push(Audience::topic("chat"), Push::new().message(json!("lost")));
+                panic!("the chat failed");
+            }),
         })
     }
 }
@@ -438,6 +443,38 @@ async fn an_event_that_fails_is_answered_with_the_status_ajax_would_have() {
     socket.receive(&page.click(8, "send", &state)).unwrap();
     let answer = frame(&mut socket).await;
     assert_eq!(answer["re"], 8, "the socket stays open");
+}
+
+#[tokio::test]
+async fn an_event_that_panics_gets_a_failed_call_and_the_socket_stays_open_for_the_next() {
+    let app = app();
+    let page = Opened::new(&app).await;
+    let mut socket = page.socket(&app).await;
+    frame(&mut socket).await;
+    let state = page.meta(STATE_FIELD);
+
+    socket.receive(&page.click(1, "fail", &state)).unwrap();
+
+    let failed = frame(&mut socket).await;
+    assert_eq!(failed["re"], 1);
+    assert_eq!(failed["error"], 500);
+    let text = failed["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Internal Server Error: panicked at ") && text.contains("the chat failed"),
+        "development: {text}"
+    );
+    assert!(quiet(&mut socket), "what the handler pushed is not sent");
+
+    socket.receive(&page.click(2, "send", &state)).unwrap();
+    let mut frames = [frame(&mut socket).await, frame(&mut socket).await];
+    frames.sort_by_key(|frame| frame.get("push").is_some());
+    let [answer, push] = frames;
+    assert_eq!(answer["re"], 2, "the socket stays open");
+    assert!(
+        answer["answer"]["updates"][0]["html"].as_str().unwrap().contains(">1<"),
+        "from the state before: {answer}"
+    );
+    assert_eq!(push["push"]["messages"], json!(["sent"]));
 }
 
 #[tokio::test]
