@@ -84,6 +84,9 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
   the address bar follows what the page shows; else the one the page was opened with.
+- `mark` (string): the page's push mark (#139), when the components the answer updates subscribe the page to topics.
+  A page that rendered without subscriptions has none, and takes this one for the `bails-push-mark` meta element, so
+  its connection [catches up](#catching-up) from it; a page that has one keeps it.
 - `head` (array of `{ "kind": "script" | "style", "url" }`): the scripts (ES modules) and style sheets of the components
   the answer updates (#60), each URL once, in the order first asked; the server sends them whether or not the page has
   them. The client adds to the page's `<head>` those that no element's `data-bails-head` names, as the page writes
@@ -169,16 +172,21 @@ fire.
 A page that has elements with `data-bails-push` opens a connection, with `EventSource`:
 
 ```
-GET /_bails/push?t=<token>&t=<token>[&last=<id>]
+GET /_bails/push?t=<token>&t=<token>[&mark=<mark>][&last=<id>]
 Accept: text/event-stream
 ```
 
 - `t`: the tokens of the page's elements, each once, in the order of the page. They name the topics the page
   subscribes to, and the page, which they must all name; the server checks their signatures against the session the
   request brings (its cookie), so a token another browser copied subscribes nothing.
+- `mark`: the page's push mark (#139), the content of its `<meta name="bails-push-mark">`, which a page that
+  subscribes to topics has: where the server's pushes stood when the page began to render, signed for the page and its
+  session. With it, the server sends first what was pushed to the page since: see [catching up](#catching-up). The
+  page sends it with every connection.
 - `last`: the id of the last push the page got, when it opens the connection again: the server sends first what the
   page missed since, as far as it kept it. A browser that opens it again by itself sends the header `Last-Event-ID`
-  instead.
+  instead. It counts only with `mark`, and moves the start on from the mark, never back before it: the id is not
+  signed.
 - It must come from the page's own site (`Origin`, or `Sec-Fetch-Site`).
 
 The answer is `200` with `Content-Type: text/event-stream`, kept open. Each push is an event with an `id` and one line
@@ -192,8 +200,9 @@ data: {"v":1,"fire":[{"topic":"people"}]}
 
 While nothing is pushed, the server sends a comment now and then, `:` and an empty line, a heartbeat that keeps
 proxies from closing the connection. Other answers: `400` without tokens or with more than 64, or with tokens that are
-malformed or name more than one page; `403` from another site, or with tokens of another session; `405` for another method; `503` when the
-server holds as many connections as it may, so the page tries later.
+malformed or name more than one page; `403` from another site, with tokens of another session, or with a mark that is
+not the page's, of another page or session; `405` for another method; `503` when the server holds as many connections
+as it may, so the page tries later.
 
 The page connects again when its elements change its tokens, with `last`, and closes the connection when it goes
 (`pagehide`), or its client stops; it connects again, with `last`, when the browser shows it again from its cache. When
@@ -205,10 +214,48 @@ A server keeps a session's connections to a limit: a new one past it ends the ol
 `end` when the session ends, at a logout, or when the store no longer keeps a session it kept when the page rendered
 (the `k` of the token).
 
+### Catching up
+
+A page that loads again (the new version of a page after an event, a reload, the back button, a link to the same
+page) is a new page, which opens its connection once it has loaded: what is pushed meanwhile would be lost to it, as
+the old page's connection closed when it went (#139). So the server takes, before the page reads its data, where its
+pushes stand: the push mark, `<run>.<count>.<id>~<mac>`, the run of the server, the count of pushes it got and the
+id of the last of them, with a keyed hash of the page's session and instance and the mark. It writes it into the page
+when the page subscribes to topics, or into the answer that shows the page's first subscribed component (`mark`):
+
+```html
+<meta name="bails-push-mark" content="5e0c9b1d2a7f4e36.2a.3f1a9c0d5e7b2468~q3NnFQyG0aDsI8wm3Hh2kA">
+```
+
+The page's connection brings it in `mark`, and gets first, before what comes, what was pushed to the page after the
+mark, or after its `last` push, when that came later: the pushes to its topics, its session and itself, and no others.
+The server that rendered the page finds the mark by its count; another, or one that restarted, by the id of its push.
+A mark of another page or session is refused, `403`, so a mark copied from another browser catches up nothing.
+
+The server keeps the last pushes whole (256, `push_replay`), and remembers whom the last 4096 were for. When a push
+the page wanted is no longer kept, or the server no longer knows what came after the mark, as when the page connects
+to a server that restarted, the first push is a reload, without an id:
+
+```json
+{ "v": 1, "reload": true }
+```
+
+and the page loads again, its data read anew. Pushes to others that the server dropped do not count.
+
+As the mark is taken before the page reads its data, a push the page's data already shows may come again: `fire`
+renders the components from the page's state and data, so it shows the same; messages and calls should do no harm
+when they come twice, or carry an id the page's script skips.
+
+A connection that fails before it opens may have been refused: the page shown again from the browser's cache after a
+login or a logout has tokens of the session that was. An `EventSource` cannot tell, so the page asks: it sends the same
+request with `fetch`, the first time the connection fails since it was last open, and reads its status alone. On `403`,
+it loads again, with tokens and a mark of its own; once a minute at most in a tab (the session storage's
+`bails-push-refused`), so a page that keeps being refused never loops, but keeps trying.
+
 ### What is pushed
 
-A `Push` is the [answer](#answer) without `state` and `url`, which a push never sends, with these keys besides; all
-but `v` may be missing:
+A `Push` is the [answer](#answer) without `state`, `url` and `mark`, which a push never sends, with these keys
+besides; all but `v` may be missing:
 
 - `messages` (array of any JSON): for the page's scripts, `Bails.onMessage` listeners, in order: the messages of
   Advanced Widgets' data table, for one.
@@ -258,7 +305,7 @@ Ajax, as above.
 ### The handshake
 
 ```
-GET /_bails/socket?t=<token>&t=<token>[&last=<id>]
+GET /_bails/socket?t=<token>&t=<token>[&mark=<mark>][&last=<id>]
 Upgrade: websocket
 Connection: Upgrade
 Origin: https://shop.example
@@ -275,8 +322,8 @@ no upgrade gets `426`; an application that does not take sockets, `404`; and one
 (the core of Bails runs on any server: `bails-axum` upgrades).
 
 Socket and server-sent events share the server's connections: the same limits per session and per server, the same
-pushes kept for those that connect again, the same heartbeats, which a socket sends as pings, and the same end, when
-the session ends.
+pushes kept for those that connect again, the same [catching up](#catching-up), the same heartbeats, which a socket
+sends as pings, and the same end, when the session ends.
 
 ### Frames
 

@@ -1,12 +1,19 @@
 //! Server push (#13) in a browser: the page connects for what the server pushes, a push updates it and gives its
 //! messages to the page's scripts, the topics it fires run the handlers of the components subscribed to them, by Ajax,
-//! and the page connects anew for its new session after a logout.
+//! and the page connects anew for its new session after a logout. A page that loads again gets what was pushed while
+//! it loaded, or loads again when the server no longer keeps it (#139).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use axum::Router;
-use bails::push::{Audience, Push};
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use bails::push::{Audience, PUSH_PATH, Push};
 use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -50,6 +57,8 @@ impl Page for NotesPage {
                 cx.keep_page();
             }),
             logout: Link::new(|_: &mut Notes, cx| cx.end_session()),
+            // It adds no component: the page loads its new version (#139).
+            again: Link::new(|_: &mut Notes, _| {}),
         })
     }
 }
@@ -125,5 +134,106 @@ async fn after_a_logout_the_page_connects_for_its_new_session() {
         .send(Audience::topic("notes"), Push::new().message(json!("again")));
     tab.wait_for("window.got.length === 1 && window.got[0] === 'again'")
         .await;
+    browser.close().await;
+}
+
+/// Holds the pages' connections while it is closed, as a page that has loaded and not connected yet (#139).
+#[derive(Clone, Default)]
+struct Gate(Arc<AtomicBool>);
+
+impl Gate {
+    fn close(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    fn open(&self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+
+    /// `router`, whose connections the gate holds.
+    fn around(&self, router: Router) -> Router {
+        let gate = self.clone();
+        router.layer(from_fn(move |request: Request, next: Next| {
+            let gate = gate.clone();
+            async move {
+                if request.uri().path() == PUSH_PATH {
+                    while gate.0.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                }
+                next.run(request).await
+            }
+        }))
+    }
+}
+
+/// The application with `replay` pushes kept, behind a gate, and a browser.
+async fn gated(replay: usize) -> (App, Server, Gate, Browser) {
+    let app = App::builder()
+        .mount::<NotesPage>("/notes")
+        .mode(Mode::Production)
+        .push_replay(replay)
+        .build();
+    let gate = Gate::default();
+    let server = Server::start(gate.around(Router::new().bails(app.clone()))).await;
+    let browser = Browser::launch().await;
+    (app, server, gate, browser)
+}
+
+/// Clicks the link whose page loads again, behind the closed gate, and waits until the new page asks to connect.
+async fn load_again(tab: &Tab, server: &Server, gate: &Gate) {
+    server.wait_for_connections(1).await;
+    gate.close();
+    tab.click("#bails-again").await;
+    eventually(
+        "the new page's connection",
+        || async { (server.connections().len() == 2).then_some(()) },
+        || format!("{:#?}", server.connections()),
+    )
+    .await;
+    tab.wait_for("window.Bails !== undefined").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_that_loads_again_after_an_event_gets_what_was_pushed_while_it_loaded() {
+    let (app, server, gate, browser) = gated(256).await;
+    let tab = page(&browser, &server).await;
+    load_again(&tab, &server, &gate).await;
+    let mark = &server.connections()[1].uri;
+    assert!(mark.contains("mark="), "{mark}");
+
+    app.pusher().send(
+        Audience::topic("notes"),
+        Push::new().fire("notes", json!({ "from": "Ana" })),
+    );
+    gate.open();
+
+    tab.wait_for("document.getElementById('bails-notes:count').textContent === '1'")
+        .await;
+    assert_eq!(tab.text(&by_id("bails-notes:last")).await, "Ana");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_reloads_when_the_server_no_longer_keeps_what_was_pushed_while_it_loaded() {
+    let (app, server, gate, browser) = gated(1).await;
+    let tab = page(&browser, &server).await;
+    load_again(&tab, &server, &gate).await;
+    tab.run("window.before = true").await;
+
+    // The server keeps the last push alone: the page's is dropped.
+    app.pusher().send(
+        Audience::topic("notes"),
+        Push::new().fire("notes", json!({ "from": "Ana" })),
+    );
+    app.pusher()
+        .send(Audience::topic("others"), Push::new().message(json!("not for it")));
+    gate.open();
+
+    tab.wait_for("window.Bails !== undefined && window.before === undefined")
+        .await;
+    server.wait_for_connections(3).await;
     browser.close().await;
 }

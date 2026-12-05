@@ -3,6 +3,10 @@
 //!
 //! A connection is a [`Connection`]: a queue of the pushes for one page, which the hub fills and the transport empties.
 //! Server-sent events write each as an event; WebSockets (#14) can write them as messages.
+//!
+//! A page catches up (#139) from its [`Mark`], where the hub stood when the page began to render, signed for its
+//! session and instance: its first connection gets what the hub kept of what was pushed to it since, and every later
+//! one what came after the last push it got. When the hub no longer keeps a push the page wanted, the page reloads.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
@@ -19,7 +23,7 @@ use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
 use http_body::Frame;
 
 use super::{Inner, security};
-use crate::push::{Audience, LAST_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
+use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
 use crate::{Body, BoxFuture, InstanceId, SessionId, SessionKey};
 
 /// The most pushes a connection keeps waiting for its page to read them: past it, the page is too slow, or gone, and
@@ -28,6 +32,10 @@ const MAX_WAITING: usize = 1024;
 
 /// The most subscriptions a page's connection may name.
 const MAX_TOKENS: usize = 64;
+
+/// How many of the last pushes the hub remembers whom they were for, besides those it keeps whole: so a page that
+/// catches up knows whether it lost one of its own, and reloads only then (#139).
+const LOGGED: usize = 4096;
 
 /// A push as the hub keeps it: what it is, and its JSON, written once for every connection.
 pub(crate) struct Entry {
@@ -38,10 +46,19 @@ pub(crate) struct Entry {
 impl Entry {
     /// The push that ends a connection, made by this server for it alone: it has no id.
     fn end() -> Self {
+        Self::own(Push::end())
+    }
+
+    /// The push that reloads a page that lost pushes it wanted (#139), made by this server for its connection alone.
+    fn reload() -> Self {
+        Self::own(Push::reload())
+    }
+
+    fn own(push: Push) -> Self {
         Self::new(Arc::new(Pushed {
             id: String::new(),
             to: Audience::Page(PageKey::new(String::new())),
-            push: Push::end(),
+            push,
         }))
     }
 
@@ -71,9 +88,51 @@ impl Subscriber {
     }
 }
 
+/// Where a hub stood when a page began to render (#139): the hub, its count of pushes, and the id of the last of them,
+/// which another hub knows it by. Written `<run>.<count>.<id>`, in hexadecimal but the id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    /// The hub: random for each run of the server.
+    run: u64,
+    /// How many pushes the hub had got.
+    count: u64,
+    /// The id of the last of them; empty before the first.
+    id: String,
+}
+
+impl Mark {
+    /// The mark written as `text`; `None` when it is not one.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split('.');
+        let (run, count, id) = (parts.next()?, parts.next()?, parts.next()?);
+        if parts.next().is_some() || id.len() > 64 {
+            return None;
+        }
+        Some(Self {
+            run: u64::from_str_radix(run, 16).ok()?,
+            count: u64::from_str_radix(count, 16).ok()?,
+            id: id.to_owned(),
+        })
+    }
+}
+
+impl fmt::Display for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:x}.{:x}.{}", self.run, self.count, self.id)
+    }
+}
+
+/// Where a page's connection starts (#139): the page's [`Mark`], and the id of the last push it got, if any.
+pub(crate) struct Since {
+    pub(crate) mark: Mark,
+    pub(crate) last: Option<String>,
+}
+
 /// This server's connections, and the last pushes the bus brought, for those that connect again.
 pub(crate) struct Hub {
     state: Mutex<HubState>,
+    /// This run of the hub, which its marks name.
+    run: u64,
     per_session: usize,
     per_server: usize,
     replay: usize,
@@ -83,7 +142,20 @@ pub(crate) struct Hub {
 struct HubState {
     next: u64,
     connections: HashMap<u64, Held>,
-    recent: VecDeque<Arc<Entry>>,
+    /// How many pushes the hub got.
+    count: u64,
+    /// The last pushes, numbered by `count`, oldest first: whom each was for, and the newest `replay` of them whole.
+    log: VecDeque<Logged>,
+}
+
+/// A push the hub remembers.
+struct Logged {
+    /// Its number: the hub's count of pushes once it came.
+    count: u64,
+    id: String,
+    to: Audience,
+    /// The push, while the hub keeps it whole.
+    entry: Option<Arc<Entry>>,
 }
 
 struct Held {
@@ -94,10 +166,19 @@ struct Held {
 /// Why the hub takes no new connection.
 pub(crate) struct Full;
 
+/// What a connection that catches up gets first (#139).
+enum CatchUp {
+    /// The pushes it missed, in order.
+    Missed(Vec<Arc<Entry>>),
+    /// A push it wanted is lost: the page reloads.
+    Lost,
+}
+
 impl Hub {
     pub(crate) fn new(per_session: usize, per_server: usize, replay: usize) -> Self {
         Self {
             state: Mutex::default(),
+            run: u64::from_le_bytes(crate::state::random_bytes::<8>()),
             per_session,
             per_server,
             replay,
@@ -108,15 +189,34 @@ impl Hub {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Where the hub stands now (#139).
+    pub(crate) fn mark(&self) -> Mark {
+        let state = self.lock();
+        Mark {
+            run: self.run,
+            count: state.count,
+            id: state.log.back().map(|logged| logged.id.clone()).unwrap_or_default(),
+        }
+    }
+
     /// Hands `pushed` to the connections it is for, and keeps it for those that connect again.
     pub(crate) fn deliver(&self, pushed: Arc<Pushed>) {
         let entry = Arc::new(Entry::new(pushed));
         let mut state = self.lock();
-        if self.replay > 0 {
-            if state.recent.len() == self.replay {
-                state.recent.pop_front();
-            }
-            state.recent.push_back(Arc::clone(&entry));
+        state.count += 1;
+        let logged = Logged {
+            count: state.count,
+            id: entry.pushed.id.clone(),
+            to: entry.pushed.to.clone(),
+            entry: (self.replay > 0).then(|| Arc::clone(&entry)),
+        };
+        state.log.push_back(logged);
+        let len = state.log.len();
+        if self.replay > 0 && len > self.replay {
+            state.log[len - 1 - self.replay].entry = None;
+        }
+        if len > LOGGED.max(self.replay) {
+            state.log.pop_front();
         }
         let mut gone = Vec::new();
         for (id, held) in &state.connections {
@@ -129,9 +229,10 @@ impl Hub {
         }
     }
 
-    /// A connection of `subscriber`, which gets first what the hub kept after the push `last`, when it kept that one.
-    /// Past the session's limit, its oldest connection ends; past the server's, none is made.
-    pub(crate) fn connect(self: &Arc<Self>, subscriber: Subscriber, last: Option<&str>) -> Result<Connection, Full> {
+    /// A connection of `subscriber`, which gets first what was pushed to it `since` a page's mark and its last push,
+    /// or, when the hub no longer keeps all of that, a push that reloads the page (#139). Past the session's limit, its
+    /// oldest connection ends; past the server's, none is made.
+    pub(crate) fn connect(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
         let mut state = self.lock();
         let mut session: Vec<u64> = state
             .connections
@@ -150,12 +251,15 @@ impl Hub {
             return Err(Full);
         }
         let mailbox = Arc::new(Mailbox::default());
-        if let Some(last) = last
-            && let Some(at) = state.recent.iter().position(|entry| entry.pushed.id == last)
-        {
-            for entry in state.recent.iter().skip(at + 1) {
-                if subscriber.wants(&entry.pushed.to) {
-                    mailbox.put(Arc::clone(entry));
+        if let Some(since) = since {
+            match self.catch_up(&state, &subscriber, since) {
+                CatchUp::Missed(missed) => {
+                    for entry in missed {
+                        mailbox.put(entry);
+                    }
+                }
+                CatchUp::Lost => {
+                    mailbox.put(Arc::new(Entry::reload()));
                 }
             }
         }
@@ -175,6 +279,48 @@ impl Hub {
         })
     }
 
+    /// What `subscriber` missed `since` its page's mark and its last push (#139). It starts at the later of the two:
+    /// the last push only moves it on from the mark, never back, as its id is not signed. On this run of the hub the
+    /// mark says where by its count; on another, a server that restarted or another server, by its push's id. When
+    /// the hub knows neither, it starts at the hub's first push, if it remembers all since; else the page reloads, as
+    /// it does when the hub no longer keeps a push it wanted.
+    fn catch_up(&self, state: &HubState, subscriber: &Subscriber, since: &Since) -> CatchUp {
+        let count_of = |id: &str| {
+            (!id.is_empty())
+                .then(|| state.log.iter().rev().find(|logged| logged.id == id))
+                .flatten()
+                .map(|logged| logged.count)
+        };
+        let mark = if since.mark.run == self.run {
+            Some(since.mark.count.min(state.count))
+        } else {
+            count_of(&since.mark.id)
+        };
+        let last = since.last.as_deref().and_then(count_of);
+        let first = state.log.front().map_or(state.count + 1, |logged| logged.count);
+        let from = match (mark, last) {
+            (Some(mark), Some(last)) => mark.max(last),
+            (Some(from), None) | (None, Some(from)) => from,
+            (None, None) if first == 1 => 0,
+            (None, None) => return CatchUp::Lost,
+        };
+        // The hub forgot the pushes before `first`.
+        if from + 1 < first {
+            return CatchUp::Lost;
+        }
+        let mut missed = Vec::new();
+        let skip = usize::try_from(from + 1 - first).unwrap_or(usize::MAX);
+        for logged in state.log.iter().skip(skip) {
+            if subscriber.wants(&logged.to) {
+                match &logged.entry {
+                    Some(entry) => missed.push(Arc::clone(entry)),
+                    None => return CatchUp::Lost,
+                }
+            }
+        }
+        CatchUp::Missed(missed)
+    }
+
     /// How many connections the hub holds.
     #[cfg(test)]
     fn len(&self) -> usize {
@@ -187,8 +333,8 @@ impl fmt::Debug for Hub {
         let state = self.lock();
         f.debug_struct("Hub")
             .field("connections", &state.connections.len())
-            .field("recent", &state.recent.len())
-            .finish()
+            .field("count", &state.count)
+            .finish_non_exhaustive()
     }
 }
 
@@ -430,8 +576,8 @@ impl http_body::Body for EventStream {
 /// Who a page's connection is for, as its request says, for both transports.
 pub(crate) struct Subscribed {
     pub(crate) subscriber: Subscriber,
-    /// The id of the last push the page got.
-    pub(crate) last: Option<String>,
+    /// Where it starts, when the page brought its mark (#139).
+    pub(crate) since: Option<Since>,
     /// Whether the store kept the session when the page rendered, so the connection ends once it no longer does.
     pub(crate) kept: bool,
 }
@@ -464,7 +610,8 @@ impl Inner {
 
     /// Who the request for a page's connection is for, by either transport (#13, #14): a `GET` from the page's own site,
     /// with the session's cookie and 1 to 64 tokens of the page's subscriptions, all of one page and signed for that
-    /// session; otherwise its refusal: `405`, `403` or `400`.
+    /// session, and the page's mark, signed for both, if any (#139); otherwise its refusal: `405`, `403` or `400`. The
+    /// id of the last push the page got counts only with the mark.
     pub(crate) fn subscribed(&self, parts: &Parts) -> Result<Subscribed, Response<Body>> {
         if parts.method != Method::GET {
             let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
@@ -506,24 +653,35 @@ impl Inner {
         let Some(instance) = page else {
             return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
         };
-        let last = query
-            .iter()
-            .find(|(name, _)| name == LAST_PARAM)
-            .map(|(_, value)| value.clone())
-            .or_else(|| {
-                parts
-                    .headers
-                    .get("last-event-id")
-                    .and_then(|value| value.to_str().ok())
-                    .map(str::to_owned)
-            });
+        let since = match query.iter().find(|(name, _)| name == MARK_PARAM) {
+            Some((_, signed)) => {
+                let Some(mark) =
+                    security::read_push_mark(&self.secret, &session, instance, signed).and_then(Mark::parse)
+                else {
+                    return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
+                };
+                let last = query
+                    .iter()
+                    .find(|(name, _)| name == LAST_PARAM)
+                    .map(|(_, value)| value.clone())
+                    .or_else(|| {
+                        parts
+                            .headers
+                            .get("last-event-id")
+                            .and_then(|value| value.to_str().ok())
+                            .map(str::to_owned)
+                    });
+                Some(Since { mark, last })
+            }
+            None => None,
+        };
         Ok(Subscribed {
             subscriber: Subscriber {
                 page: security::page_key(&self.secret, &session, instance),
                 session,
                 topics,
             },
-            last,
+            since,
             kept,
         })
     }
@@ -536,8 +694,12 @@ impl Inner {
         parts: &Parts,
         subscribed: Subscribed,
     ) -> Result<(Connection, Pulse), Response<Body>> {
-        let Subscribed { subscriber, last, kept } = subscribed;
-        let Ok(connection) = self.hub.connect(subscriber, last.as_deref()) else {
+        let Subscribed {
+            subscriber,
+            since,
+            kept,
+        } = subscribed;
+        let Ok(connection) = self.hub.connect(subscriber, since.as_ref()) else {
             return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"));
         };
         if kept && !self.session_lives(&parts.headers).await {
@@ -607,6 +769,7 @@ mod tests {
         loop {
             match connection.poll_next(&mut cx) {
                 Poll::Ready(Some(entry)) if entry.pushed.push.end => got.push("end".to_owned()),
+                Poll::Ready(Some(entry)) if entry.pushed.push.answer.reload => got.push("reload".to_owned()),
                 Poll::Ready(Some(entry)) => got.push(entry.pushed.push.messages[0].as_str().unwrap().to_owned()),
                 Poll::Ready(None) => return (got, true),
                 Poll::Pending => return (got, false),
@@ -638,35 +801,167 @@ mod tests {
         assert_eq!(drain(&ana2), (vec!["news".into(), "ana".into()], false));
     }
 
-    #[test]
-    fn a_connection_that_comes_again_gets_what_it_missed_since_its_last_push() {
-        let hub = Arc::new(Hub::new(8, 100, 3));
-        let first = pushed(Audience::topic("people"), "1");
-        for push in [
-            Arc::clone(&first),
-            pushed(Audience::topic("news"), "2"),
-            pushed(Audience::topic("people"), "3"),
-        ] {
-            hub.deliver(push);
+    /// Where a connection starts: from `mark`, and after the push `last`.
+    fn since(mark: &Mark, last: Option<&Arc<Pushed>>) -> Since {
+        Since {
+            mark: mark.clone(),
+            last: last.map(|pushed| pushed.id.clone()),
         }
-        let again = hub
-            .connect(subscriber("ana", "p", &["people"]), Some(&first.id))
-            .ok()
-            .unwrap();
-        assert_eq!(drain(&again).0, ["3"]);
+    }
 
-        // What the hub no longer keeps, or never had, is lost.
-        hub.deliver(pushed(Audience::topic("people"), "4"));
-        let late = hub
-            .connect(subscriber("ana", "q", &["people"]), Some(&first.id))
+    /// The messages a new connection of a page subscribed to `people` gets first, `since`.
+    fn caught_up(hub: &Arc<Hub>, since: &Since) -> Vec<String> {
+        drain(
+            &hub.connect(subscriber("ana", "p", &["people"]), Some(since))
+                .ok()
+                .unwrap(),
+        )
+        .0
+    }
+
+    #[test]
+    fn a_page_gets_first_what_was_pushed_to_it_since_its_mark() {
+        let hub = Arc::new(Hub::new(8, 100, 16));
+        hub.deliver(pushed(Audience::topic("people"), "before"));
+        let mark = hub.mark();
+        hub.deliver(pushed(Audience::topic("people"), "1"));
+        hub.deliver(pushed(Audience::topic("news"), "2"));
+        hub.deliver(pushed(SessionKey::new("ana".into()).into(), "3"));
+        hub.deliver(pushed(SessionKey::new("bea".into()).into(), "4"));
+
+        assert_eq!(caught_up(&hub, &since(&mark, None)), ["1", "3"]);
+        assert!(caught_up(&hub, &since(&hub.mark(), None)).is_empty());
+        assert!(
+            drain(&hub.connect(subscriber("ana", "p", &["people"]), None).ok().unwrap())
+                .0
+                .is_empty(),
+            "without a mark, nothing"
+        );
+    }
+
+    #[test]
+    fn a_connection_that_comes_again_gets_what_it_missed_since_its_last_push_and_never_before_its_mark() {
+        let hub = Arc::new(Hub::new(8, 100, 16));
+        let old = pushed(Audience::topic("people"), "old");
+        hub.deliver(Arc::clone(&old));
+        let mark = hub.mark();
+        let first = pushed(Audience::topic("people"), "1");
+        hub.deliver(Arc::clone(&first));
+        hub.deliver(pushed(Audience::topic("people"), "2"));
+
+        assert_eq!(caught_up(&hub, &since(&mark, Some(&first))), ["2"]);
+        // The id of the last push is not signed: one from before the mark, or unknown, starts at the mark.
+        assert_eq!(caught_up(&hub, &since(&mark, Some(&old))), ["1", "2"]);
+        let unknown = Since {
+            mark: mark.clone(),
+            last: Some("nothing".into()),
+        };
+        assert_eq!(caught_up(&hub, &unknown), ["1", "2"]);
+    }
+
+    #[test]
+    fn a_page_reloads_when_the_hub_no_longer_keeps_a_push_it_wanted() {
+        let hub = Arc::new(Hub::new(8, 100, 2));
+        let mark = hub.mark();
+        hub.deliver(pushed(Audience::topic("news"), "1"));
+        hub.deliver(pushed(Audience::topic("news"), "2"));
+        hub.deliver(pushed(Audience::topic("people"), "3"));
+        // The ring dropped two pushes, not for the page: it misses nothing.
+        assert_eq!(caught_up(&hub, &since(&mark, None)), ["3"]);
+
+        hub.deliver(pushed(Audience::topic("news"), "4"));
+        hub.deliver(pushed(Audience::topic("news"), "5"));
+        assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
+        let connection = hub
+            .connect(subscriber("ana", "p", &["people"]), Some(&since(&mark, None)))
             .ok()
             .unwrap();
-        assert!(drain(&late).0.is_empty());
-        let unknown = hub
-            .connect(subscriber("ana", "r", &["people"]), Some("nothing"))
-            .ok()
-            .unwrap();
-        assert!(drain(&unknown).0.is_empty());
+        hub.deliver(pushed(Audience::topic("people"), "6"));
+        assert_eq!(
+            drain(&connection),
+            (vec!["reload".into(), "6".into()], false),
+            "the reload has no id, and the connection goes on"
+        );
+    }
+
+    #[test]
+    fn a_page_reloads_when_the_hub_forgot_whom_the_pushes_since_its_mark_were_for() {
+        let hub = Arc::new(Hub::new(8, 100, 1));
+        let mark = hub.mark();
+        for _ in 0..LOGGED {
+            hub.deliver(pushed(Audience::topic("news"), "x"));
+        }
+        assert!(caught_up(&hub, &since(&mark, None)).is_empty());
+
+        hub.deliver(pushed(Audience::topic("news"), "x"));
+        assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
+    }
+
+    #[test]
+    fn a_hub_that_keeps_no_push_reloads_the_pages_that_missed_one() {
+        let hub = Arc::new(Hub::new(8, 100, 0));
+        let mark = hub.mark();
+        hub.deliver(pushed(Audience::topic("news"), "1"));
+        assert!(caught_up(&hub, &since(&mark, None)).is_empty());
+
+        hub.deliver(pushed(Audience::topic("people"), "2"));
+        assert_eq!(caught_up(&hub, &since(&mark, None)), ["reload"]);
+        assert!(caught_up(&hub, &since(&hub.mark(), None)).is_empty());
+    }
+
+    #[test]
+    fn another_hub_finds_a_mark_by_its_push() {
+        let (one, two) = (Arc::new(Hub::new(8, 100, 16)), Arc::new(Hub::new(8, 100, 16)));
+        let both = |push: Arc<Pushed>| {
+            one.deliver(Arc::clone(&push));
+            two.deliver(push);
+        };
+        both(pushed(Audience::topic("people"), "0"));
+        let mark = one.mark();
+        both(pushed(Audience::topic("people"), "1"));
+        assert_eq!(caught_up(&two, &since(&mark, None)), ["1"]);
+
+        // A mark whose push this hub never got, as one of a server that restarted: from this hub's first push, when
+        // it remembers all since.
+        let other = Arc::new(Hub::new(8, 100, 16));
+        let lost = other.mark();
+        other.deliver(pushed(Audience::topic("people"), "x"));
+        let restarted = Mark {
+            run: other.run,
+            count: 1,
+            id: "nothing".into(),
+        };
+        assert_eq!(caught_up(&two, &since(&lost, None)), ["0", "1"]);
+        assert_eq!(caught_up(&two, &since(&restarted, None)), ["0", "1"]);
+
+        let forgetful = Arc::new(Hub::new(8, 100, 1));
+        for _ in 0..=LOGGED {
+            forgetful.deliver(pushed(Audience::topic("news"), "x"));
+        }
+        assert_eq!(caught_up(&forgetful, &since(&restarted, None)), ["reload"]);
+    }
+
+    #[test]
+    fn a_mark_is_written_and_read_back() {
+        let hub = Hub::new(8, 100, 16);
+        let empty = hub.mark();
+        assert_eq!(Mark::parse(&empty.to_string()), Some(empty.clone()));
+        assert!(empty.to_string().ends_with(".0."), "{empty}");
+        let push = pushed(Audience::topic("people"), "1");
+        hub.deliver(Arc::clone(&push));
+        let mark = hub.mark();
+        assert!(mark.to_string().ends_with(&format!(".1.{}", push.id)), "{mark}");
+        assert_eq!(Mark::parse(&mark.to_string()), Some(mark));
+        for bad in [
+            "",
+            "1.2",
+            "1.2.3.4",
+            "x.2.3",
+            "1.x.3",
+            &format!("1.2.{}", "a".repeat(65)),
+        ] {
+            assert_eq!(Mark::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

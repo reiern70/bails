@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { Client, type Environment } from '../src/client.ts';
+import { Client, REFUSED_KEY, REFUSED_WAIT, type Environment } from '../src/client.ts';
 import { FIRST_WAIT, LONGEST_WAIT } from '../src/push.ts';
 
 function json(answer: unknown): Response {
@@ -54,6 +54,11 @@ class Events {
 		return this.url.searchParams.get('last');
 	}
 
+	/** The page's push mark it was opened with (#139). */
+	get mark(): string | null {
+		return this.url.searchParams.get('mark');
+	}
+
 	open(): void {
 		this.#emit(new Event('open'));
 	}
@@ -82,6 +87,7 @@ class Events {
 
 let server: Server;
 let opened: Events[];
+let environment: Environment;
 let client: Client;
 let stop: () => void;
 
@@ -96,7 +102,9 @@ async function settle(): Promise<void> {
 
 /** Shows a page of `body`, and starts its client, which connects once the page has loaded. */
 function page(body: string): void {
-	document.head.innerHTML = '<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">';
+	document.head.innerHTML =
+		'<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">' +
+		'<meta name="bails-push-mark" content="1f.2a.~mk">';
 	document.body.innerHTML = body;
 	stop = client.listen();
 }
@@ -114,7 +122,8 @@ beforeEach(() => {
 	vi.spyOn(Math, 'random').mockReturnValue(1);
 	server = new Server();
 	opened = [];
-	const environment: Environment = {
+	sessionStorage.clear();
+	environment = {
 		window,
 		fetch: server.fetch,
 		assign: vi.fn(),
@@ -153,6 +162,7 @@ describe('the connection', () => {
 		expect(opened).toHaveLength(1);
 		expect(events().url.pathname).toBe('/_bails/push');
 		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2']);
+		expect(events().mark).toBe('1f.2a.~mk');
 		expect(events().last).toBeNull();
 	});
 
@@ -177,6 +187,7 @@ describe('the connection', () => {
 		await vi.advanceTimersByTimeAsync(1);
 		expect(opened).toHaveLength(2);
 		expect(events().last).toBe('a1');
+		expect(events().mark, 'the page\'s mark goes with every connection').toBe('1f.2a.~mk');
 
 		events().break();
 		await vi.advanceTimersByTimeAsync(2 * FIRST_WAIT);
@@ -222,6 +233,27 @@ describe('the connection', () => {
 		expect(opened[0].closed).toBe(true);
 		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2', 'user:1~0a~m3']);
 		expect(events().last).toBe('a1');
+	});
+
+	test('of a page that subscribes only once an answer showed a component brings the answer\'s mark (#139)', async () => {
+		page('<p id="bails-badge">New</p><a id="bails-post" href="#" data-bails-on-click="/board?e=post.click">Post</a>');
+		document.querySelector('meta[name="bails-push-mark"]')!.remove();
+		await settle();
+		expect(opened).toHaveLength(0);
+
+		document.getElementById('bails-post')!.click();
+		const badge = '<p id="bails-badge" data-bails-push="news~0a~m2">New</p>';
+		server.requests[0].answer(json({ v: 1, mark: '1f.2b.~new', updates: [{ id: 'bails-badge', html: badge }] }));
+		await settle();
+		expect(events().mark).toBe('1f.2b.~new');
+
+		// A page that has a mark keeps it, and a push brings none.
+		document.getElementById('bails-post')!.click();
+		server.requests[1].answer(json({ v: 1, mark: '1f.2c.~newer' }));
+		await settle();
+		events().push({ v: 1, mark: '1f.2d.~pushed' });
+		await settle();
+		expect(document.querySelector('meta[name="bails-push-mark"]')!.getAttribute('content')).toBe('1f.2b.~new');
 	});
 
 	test('stays as it is when an answer leaves the subscriptions as they were', async () => {
@@ -308,6 +340,67 @@ describe('the connection', () => {
 		await settle();
 
 		expect(events().closed).toBe(true);
+	});
+});
+
+describe('a connection that fails before it opens (#139)', () => {
+	/** Breaks the connection before it opened, and answers the request that asks why with `status`. */
+	async function refuse(status: number): Promise<void> {
+		page(BOARD);
+		await settle();
+		events().break();
+		expect(server.requests).toHaveLength(1);
+		const asked = server.requests[0];
+		expect(asked.url).toBe(`${events().url.pathname}${events().url.search}`);
+		expect(new Headers(asked.init.headers).get('Accept')).toBe('text/event-stream');
+		asked.answer(new Response(null, { status }));
+		await settle();
+	}
+
+	test('loads the page again when the server refused it, as it refuses tokens of a session that ended', async () => {
+		await refuse(403);
+
+		expect(environment.reload).toHaveBeenCalledTimes(1);
+		expect(server.requests[0].init.signal!.aborted, 'nothing more of it is read').toBe(true);
+		expect(vi.getTimerCount(), 'it does not try again').toBe(0);
+		expect(Number(sessionStorage.getItem(REFUSED_KEY))).toBe(Date.now());
+	});
+
+	test('does not load the page again a minute after a page of the tab did, so a page never loops', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		sessionStorage.setItem(REFUSED_KEY, String(Date.now() - REFUSED_WAIT + 1));
+
+		await refuse(403);
+
+		expect(environment.reload).not.toHaveBeenCalled();
+		expect(error).toHaveBeenCalledWith('Bails: the server refused the connection for pushes, so the page gets none');
+		expect(vi.getTimerCount(), 'it keeps trying').toBe(1);
+	});
+
+	test('keeps trying when the server did not refuse it, and asks once until one opens', async () => {
+		await refuse(503);
+
+		expect(environment.reload).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		expect(opened).toHaveLength(2);
+		events().break();
+		expect(server.requests).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(2 * FIRST_WAIT);
+		events().open();
+		events().break();
+		expect(server.requests, 'one that opened and broke is no refusal').toHaveLength(1);
+	});
+
+	test('asks nothing more once the client stopped', async () => {
+		page(BOARD);
+		await settle();
+		events().break();
+
+		stop();
+
+		expect(server.requests[0].init.signal!.aborted).toBe(true);
+		await settle();
+		expect(environment.reload).not.toHaveBeenCalled();
 	});
 });
 

@@ -72,6 +72,11 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 
+    /// The page's push mark (#139), when the components the answer updates subscribe the page to topics: a page that
+    /// rendered without subscriptions, and so without a mark, takes it, and its connection catches up from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+
     /// The scripts and style sheets of the components the answer updates (#60), each URL once: the client adds those
     /// the page lacks and waits for them to load before it applies the updates and the calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -104,6 +109,7 @@ impl Default for AjaxResponse {
             version: PROTOCOL_VERSION,
             state: None,
             url: None,
+            mark: None,
             head: Vec::new(),
             updates: Vec::new(),
             focus: None,

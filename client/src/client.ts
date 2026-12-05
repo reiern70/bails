@@ -15,6 +15,7 @@ import {
 	EVENT_PARAM,
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
+	MARK_META,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
@@ -32,6 +33,12 @@ import {
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { Busy } from './veil.ts';
+
+/** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
+export const REFUSED_KEY = 'bails-push-refused';
+
+/** The milliseconds after such a load in which a refused connection loads no page again, so a page never loops. */
+export const REFUSED_WAIT = 60_000;
 
 /** The events the client listens for; an element names one with `data-bails-on-<event>`. */
 export const EVENTS = ['click', 'dblclick', 'change', 'input', 'submit', 'keydown', 'keyup', 'focusin', 'focusout'];
@@ -138,13 +145,22 @@ export class Client {
 	#editCount = 0;
 	/** The connection for what the server pushes (#13). */
 	readonly #push: PushConnection | null;
+	/** Aborts the request that asks why the connection failed (#139). */
+	#probe: AbortController | null = null;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 		const events = environment.events;
-		this.#push = events ? new PushConnection(events, (push) => this.#pushed(push), environment.socket) : null;
+		this.#push = events
+			? new PushConnection(
+					events,
+					(push) => this.#pushed(push),
+					environment.socket,
+					(url) => void this.#refused(url)
+				)
+			: null;
 	}
 
 	/**
@@ -493,7 +509,7 @@ export class Client {
 		this.#controller = controller;
 		const push = item.push;
 		try {
-			await this.#apply({ ...push, state: undefined, url: undefined }, item.since, controller.signal);
+			await this.#apply({ ...push, state: undefined, url: undefined, mark: undefined }, item.since, controller.signal);
 			if (this.#current === item && !this.#leaving) {
 				for (const message of list<unknown>(push.messages)) {
 					this.messages.notify(message);
@@ -545,7 +561,44 @@ export class Client {
 				}
 			}
 		}
-		this.#push.update(tokens, this.#socketUrl());
+		this.#push.update(tokens, this.#socketUrl(), meta(this.#document, MARK_META));
+	}
+
+	/**
+	 * The connection at `url` failed before it opened (#139): when the server refused it, as it refuses a page shown
+	 * again from the browser's cache after a login or a logout, whose tokens are of the session that was, the page
+	 * loads again, with tokens of its own, unless a page of the tab did so a minute ago. Else it keeps trying.
+	 */
+	async #refused(url: string): Promise<void> {
+		this.#probe?.abort();
+		const probe = new AbortController();
+		this.#probe = probe;
+		let status: number;
+		try {
+			const response = await this.#environment.fetch(url, {
+				headers: { Accept: 'text/event-stream' },
+				credentials: 'same-origin',
+				signal: probe.signal
+			});
+			status = response.status;
+		} catch {
+			return;
+		} finally {
+			// What a connection that opened now would send is not read.
+			probe.abort();
+			if (this.#probe === probe) {
+				this.#probe = null;
+			}
+		}
+		if (status !== 403 || this.#stopped || this.#leaving) {
+			return;
+		}
+		if (!mayLoadAgain(this.#environment.window)) {
+			console.error('Bails: the server refused the connection for pushes, so the page gets none');
+			return;
+		}
+		this.#leave();
+		this.#environment.reload();
 	}
 
 	/** The URL of the page's WebSocket (#14), when the application takes them and the page's scripts did not refuse. */
@@ -565,6 +618,8 @@ export class Client {
 	#halt(): void {
 		this.#stopped = true;
 		this.#push?.close();
+		this.#probe?.abort();
+		this.#probe = null;
 		this.#queue = [];
 		this.#current = null;
 		const controller = this.#controller;
@@ -605,6 +660,10 @@ export class Client {
 		if (typeof answer.state === 'string') {
 			setMeta(this.#document, STATE_FIELD, answer.state);
 			keepVersion(this.#document, answer.state);
+		}
+		// A page that subscribes only now catches up from the mark of the answer; one that had a mark keeps it (#139).
+		if (typeof answer.mark === 'string' && meta(this.#document, MARK_META) === '') {
+			setMeta(this.#document, MARK_META, answer.mark);
 		}
 		if (typeof answer.url === 'string') {
 			const history = this.#environment.window.history;
@@ -882,6 +941,22 @@ function loaded(element: HTMLElement, url: string, signal: AbortSignal): Promise
 			{ once: true, signal }
 		);
 	});
+}
+
+/** Whether a page of the tab may load again for a refused connection, which it notes; not without storage (#139). */
+function mayLoadAgain(window: Window): boolean {
+	try {
+		const storage = window.sessionStorage;
+		const now = Date.now();
+		const then = Number(storage.getItem(REFUSED_KEY));
+		if (then > 0 && now - then < REFUSED_WAIT) {
+			return false;
+		}
+		storage.setItem(REFUSED_KEY, String(now));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function meta(document: Document, name: string): string {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::ajax::{STATE_FIELD, TOKEN_FIELD};
-use bails::push::{Audience, PUSH_ATTRIBUTE, Push, TOKEN_PARAM, Timer};
+use bails::push::{Audience, MARK_META, MARK_PARAM, PUSH_ATTRIBUTE, Push, TOKEN_PARAM, Timer};
 use bails::session::SESSION_DATA_COOKIE;
 use bails::socket::{Accepted, COOKIE_FIELD, COOKIE_PATH, Close, Outgoing, SOCKET_META, SOCKET_PATH, Socket, Upgrades};
 use bails::state::{SESSION_COOKIE, SealingKey};
@@ -104,7 +104,7 @@ impl Opened {
         html[at..at + html[at..].find('"').unwrap()].to_owned()
     }
 
-    /// The query of the page's connection.
+    /// The query of the page's connection, with its mark (#139).
     fn query(&self) -> String {
         let tokens = self
             .tester
@@ -115,6 +115,7 @@ impl Opened {
         for token in tokens.split(' ') {
             query.append_pair(TOKEN_PARAM, token);
         }
+        query.append_pair(MARK_PARAM, &self.meta(MARK_META));
         query.finish()
     }
 
@@ -341,6 +342,19 @@ async fn pushes_come_over_the_socket_with_their_ids_and_again_after_the_last_one
     frame(&mut again).await;
     assert_eq!(frame(&mut again).await["push"]["messages"], json!(["two"]));
     assert!(quiet(&mut again));
+}
+
+#[tokio::test]
+async fn a_socket_gets_first_what_was_pushed_to_its_page_since_the_page_rendered() {
+    let app = app();
+    let page = Opened::new(&app).await;
+    app.pusher()
+        .send(Audience::topic("chat"), Push::new().message(json!("meanwhile")));
+
+    let mut socket = page.socket(&app).await;
+    frame(&mut socket).await;
+    assert_eq!(frame(&mut socket).await["push"]["messages"], json!(["meanwhile"]));
+    assert!(quiet(&mut socket));
 }
 
 #[tokio::test]

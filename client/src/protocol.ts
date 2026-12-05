@@ -61,6 +61,8 @@ export interface Answer {
 	reload?: boolean;
 	state?: string;
 	url?: string;
+	/** The page's push mark (#139), which a page without one takes. */
+	mark?: string;
 	head?: HeadItem[];
 	updates?: Update[];
 	focus?: string;
@@ -88,6 +90,12 @@ export const TOKEN_PARAM = 't';
 /** The query parameter of the push connection that holds the id of the last push the page got. */
 export const LAST_PARAM = 'last';
 
+/** The query parameter of the push connection that holds the page's push mark (#139), the content of its `MARK_META`. */
+export const MARK_PARAM = 'mark';
+
+/** The meta element whose content is the page's push mark (#139): where the server's pushes stood when it rendered. */
+export const MARK_META = 'bails-push-mark';
+
 /** The most tokens a push connection takes. */
 export const MAX_PUSH_TOKENS = 64;
 
@@ -107,7 +115,7 @@ export interface Fire {
 }
 
 /** What the server pushes: an answer without state and URL, messages for the page's scripts, and topics to fire. */
-export interface Push extends Omit<Answer, 'state' | 'url'> {
+export interface Push extends Omit<Answer, 'state' | 'url' | 'mark'> {
 	messages?: unknown[];
 	fire?: Fire[];
 	end?: boolean;

@@ -162,6 +162,7 @@ use bails::ajax::{
     AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
     STATE_FIELD, TOKEN_FIELD,
 };
+use bails::push::MARK_META;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
@@ -1123,6 +1124,14 @@ impl Tester {
                     page.body.replace_range(at, &markup::escape(&value));
                 }
             }
+        }
+        // A page that subscribes only now takes the answer's push mark; one that had a mark keeps it (#139).
+        if let Some(mark) = &ajax.mark
+            && markup::meta(&page.body, MARK_META).is_none()
+            && let Some(at) = markup::head_end(&page.body)
+        {
+            let meta = format!("<meta name=\"{MARK_META}\" content=\"{}\">", markup::escape(mark));
+            page.body.insert_str(at, &meta);
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);

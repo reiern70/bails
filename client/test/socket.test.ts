@@ -119,6 +119,7 @@ const BOARD =
 function page(body = BOARD, socketMeta = true): void {
 	document.head.innerHTML =
 		'<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">' +
+		'<meta name="bails-push-mark" content="1f.2a.~mk">' +
 		(socketMeta ? '<meta name="bails-socket" content="/_bails/socket">' : '');
 	document.body.innerHTML = body;
 	stop = client.listen();
@@ -183,7 +184,7 @@ describe('the socket', () => {
 
 		expect(sources).toHaveLength(0);
 		expect(sockets).toHaveLength(1);
-		expect(socket().url.href).toBe(`ws://${location.host}/_bails/socket?t=notes%7E0a%7Em1`);
+		expect(socket().url.href).toBe(`ws://${location.host}/_bails/socket?t=notes%7E0a%7Em1&mark=1f.2a.%7Emk`);
 		expect(socket().tokens).toEqual(['notes~0a~m1']);
 	});
 
@@ -360,6 +361,9 @@ describe('the socket', () => {
 		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
 		expect(sockets).toHaveLength(2);
 		expect(socket().last).toBe('p1');
+		expect(socket().url.searchParams.get('mark'), 'the page\'s mark, as over server-sent events (#139)').toBe(
+			'1f.2a.~mk'
+		);
 		expect(sources).toHaveLength(0);
 	});
 

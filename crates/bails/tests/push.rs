@@ -2,17 +2,18 @@
 //! topic runs the handlers of its components as Ajax events; handlers push once their events are handled, through the
 //! application's bus, as anything else does with its pusher.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bails::push::{
-    Audience, Deliver, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, PushBus, Pushed, Pusher, TOKEN_PARAM, Timer,
-    Topic,
+    Audience, Deliver, LAST_PARAM, MARK_META, MARK_PARAM, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, PushBus,
+    Pushed, Pusher, TOKEN_PARAM, Timer, Topic,
 };
 use bails::state::SESSION_COOKIE;
 use bails::{
-    App, Body, Button, Component, ComponentExt, Container, Form, Label, Link, MemorySessionStore, Mode, Page,
-    PageContext, Result, SessionId, SessionStore, TextField, lens, template,
+    App, Body, Button, Component, ComponentExt, Container, DataPage, Form, Label, Link, Loaded, MemorySessionStore,
+    Mode, Page, PageContext, Result, SessionId, SessionStore, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::header::HOST;
@@ -78,6 +79,8 @@ impl Page for BoardPage {
                 board.locked = true;
                 cx.add("notes");
             }),
+            // It adds no component: the page loads its new version (#139).
+            again: Link::new(|board: &mut Board, _| board.count += 10),
             login: Link::new(|_: &mut Board, cx| {
                 cx.renew_session();
                 cx.session::<Visit>().expect("the session").user = Some("ana".into());
@@ -616,4 +619,271 @@ async fn a_quiet_connection_beats_and_ends_once_the_store_lost_its_session() {
         "the session timed out, or another server ended it"
     );
     assert!(!ana.is_connected());
+}
+
+/// The content of the current page's `<meta>` element `name`.
+fn meta(tester: &Tester, name: &str) -> String {
+    let start = format!("<meta name=\"{name}\" content=\"");
+    let html = tester.html();
+    let at = html.find(&start).unwrap_or_else(|| panic!("no meta {name}")) + start.len();
+    html[at..at + html[at..].find('"').unwrap()].to_owned()
+}
+
+/// What a connection with `query` and the session's `cookie` sends within a moment.
+async fn events(app: &App, query: &str, cookie: &str) -> String {
+    let request = Request::builder()
+        .uri(format!("{PUSH_PATH}?{query}"))
+        .header(HOST, "bails.test")
+        .header("cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().call(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = std::pin::pin!(response.into_body());
+    let mut text = String::new();
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(
+        Duration::from_millis(100),
+        std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)),
+    )
+    .await
+    {
+        text.push_str(&String::from_utf8_lossy(&frame.into_data().unwrap()));
+    }
+    text
+}
+
+#[tokio::test]
+async fn a_page_that_loads_again_after_an_event_gets_what_was_pushed_while_it_loaded() {
+    let app = server();
+    let (mut ana, mut bea) = (Tester::new(app.clone()), Tester::new(app));
+    ana.start::<BoardPage>(()).await;
+    bea.start::<BoardPage>(()).await;
+    bea.connect().await;
+
+    // Bea's event loads the page's new version, which has a mark of its own; Ana posts before its connection opens.
+    bea.click("again").await;
+    bea.assert_text("notes:count", "10");
+    assert!(!bea.is_connected(), "the page that went closed its connection");
+    assert!(bea.html().contains(MARK_META));
+    ana.click("post").await;
+    bea.connect().await;
+
+    bea.receive().await;
+    bea.assert_text("notes:count", "11").assert_text("notes:last", "Ana");
+    bea.assert_no_push();
+}
+
+#[tokio::test]
+async fn a_page_reloads_when_the_server_no_longer_keeps_a_push_it_missed() {
+    let app = App::builder()
+        .mount::<BoardPage>("/board")
+        .mode(Mode::Development)
+        .session::<Visit>()
+        .push_replay(1)
+        .build();
+    let (mut ana, mut bea) = (Tester::new(app.clone()), Tester::new(app));
+    ana.start::<BoardPage>(()).await;
+    bea.start::<BoardPage>(()).await;
+    bea.click("again").await;
+
+    // Ana's post pushes to the topic, then to her own page: the server keeps the last alone.
+    ana.click("post").await;
+    bea.connect().await;
+    bea.receive().await;
+
+    assert!(bea.pushed().unwrap().answer.reload, "{:?}", bea.pushed());
+    bea.assert_text("notes:count", "10");
+    // The page loaded again catches up from its own mark.
+    bea.connect().await;
+    bea.assert_no_push();
+    ana.click("post").await;
+    bea.receive().await;
+    bea.assert_text("notes:count", "11");
+}
+
+#[tokio::test]
+async fn a_mark_of_another_page_or_session_is_refused_and_a_last_push_without_one_catches_up_nothing() {
+    let bus = Arc::new(Recording::default());
+    let app = app(Arc::clone(&bus));
+    let (mut ana, mut bea) = (Tester::new(app.clone()), Tester::new(app.clone()));
+    app.pusher()
+        .send(Audience::topic("notes"), Push::new().message(json!("before")));
+    ana.start::<BoardPage>(()).await;
+    bea.start::<BoardPage>(()).await;
+    let (subscribed, own) = (tokens(&ana, "notes"), meta(&ana, MARK_META));
+    let session = cookie(&ana);
+    let with = |mark: &str| {
+        let mut query = form_urlencoded::Serializer::new(query(&subscribed));
+        query.append_pair(MARK_PARAM, mark);
+        query.finish()
+    };
+
+    let another_session = meta(&bea, MARK_META);
+    ana.start::<BoardPage>(()).await;
+    let another_page = meta(&ana, MARK_META);
+    let changed = own.replacen('.', "0.", 1);
+    for (mark, why) in [
+        (another_session.as_str(), "another session's"),
+        (another_page.as_str(), "another page's"),
+        (changed.as_str(), "changed"),
+        ("0.0.~AAAAAAAAAAAAAAAAAAAAAA", "not signed"),
+        ("", "empty"),
+    ] {
+        let (status, _, _) = open(&app, Method::GET, &with(mark), &[("cookie", &session)]).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{why}");
+    }
+
+    // A push before the page rendered, and one after: the id of the first, which is not signed, gets nothing
+    // without the page's mark, and the second with it.
+    let before = bus.taken()[0].id.clone();
+    bea.click("post").await;
+    let mut since = form_urlencoded::Serializer::new(query(&subscribed));
+    since.append_pair(LAST_PARAM, &before);
+    let since = since.finish();
+    assert_eq!(events(&app, &since, &session).await, ":\n\n");
+    let marked = format!("{}&{LAST_PARAM}={before}", with(&own));
+    let caught = events(&app, &marked, &session).await;
+    assert!(caught.contains("Ana") && !caught.contains("before"), "{caught}");
+}
+
+/// A tally every page shows from the application's data, and renders again when a push fires `tally`.
+#[derive(Clone, Default)]
+struct Tally {
+    count: Arc<AtomicU32>,
+    /// Whether the next load adds one, and pushes it, as another user would while the page reads its data.
+    meanwhile: Arc<AtomicBool>,
+}
+
+#[template("templates/tally.html")]
+struct TallyView;
+
+type TallyLoaded = Loaded<(), u32>;
+
+struct TallyPage;
+
+impl DataPage for TallyPage {
+    type Params = ();
+    type State = ();
+    type Data = u32;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    async fn load(_state: &(), cx: &PageContext<'_>) -> Result<u32> {
+        let tally = cx.extension::<Tally>().expect("the tally");
+        if tally.meanwhile.swap(false, Ordering::SeqCst) {
+            tally.count.fetch_add(1, Ordering::SeqCst);
+            let pusher = cx.extension::<Pusher>().expect("the pusher");
+            pusher.send(
+                Audience::topic("tally"),
+                Push::new().message(json!("added")).fire("tally", json!(null)),
+            );
+        }
+        Ok(tally.count.load(Ordering::SeqCst))
+    }
+
+    fn build(_page: &TallyLoaded) -> Box<dyn Component<TallyLoaded>> {
+        Box::new(TallyView {
+            tally: Container::new(tally_view::Tally {
+                count: Label::new(|page: &TallyLoaded| *page.data()),
+            })
+            .on_push("tally", |_: &mut TallyLoaded, cx, _| cx.add("tally")),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_push_the_page_s_data_already_shows_may_come_again_and_a_fire_renders_the_same() {
+    let tally = Tally::default();
+    let app = App::builder()
+        .mount::<TallyPage>("/tally")
+        .mode(Mode::Development)
+        .session::<Visit>()
+        .extension(tally.clone())
+        .build();
+    let mut bea = Tester::new(app);
+    bea.start::<TallyPage>(()).await;
+    bea.connect().await;
+
+    // The page, opened again, is marked before it reads its data, which already has what is pushed meanwhile.
+    tally.meanwhile.store(true, Ordering::SeqCst);
+    bea.start::<TallyPage>(()).await;
+    bea.assert_text("tally:count", "1");
+    bea.connect().await;
+
+    bea.receive().await;
+    assert_eq!(bea.pushed().unwrap().messages, [json!("added")]);
+    bea.assert_text("tally:count", "1");
+    bea.assert_no_push();
+}
+
+#[template("templates/late.html")]
+struct LateView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Late {
+    shown: bool,
+    count: u32,
+}
+
+/// A page whose notes, hidden at first, subscribe it to `notes` once an Ajax answer shows them.
+struct LatePage;
+
+impl Page for LatePage {
+    type Params = ();
+    type State = Late;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Late> {
+        Ok(Late::default())
+    }
+
+    fn build(_late: &Late) -> Box<dyn Component<Late>> {
+        Box::new(LateView {
+            notes: Container::new(late_view::Notes {
+                count: Label::new(|late: &Late| late.count),
+            })
+            .on_push("notes", |late: &mut Late, cx, _| {
+                late.count += 1;
+                cx.add("notes");
+            })
+            .visible_when(|late: &Late| late.shown)
+            .with_placeholder(),
+            show: Link::new(|late: &mut Late, cx| {
+                late.shown = true;
+                cx.add("notes");
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_subscribes_only_once_an_answer_shows_a_component_takes_the_answer_s_mark() {
+    let app = App::builder()
+        .mount::<LatePage>("/late")
+        .mode(Mode::Development)
+        .session::<Visit>()
+        .build();
+    let mut bea = Tester::new(app.clone());
+    bea.start::<LatePage>(()).await;
+    assert!(
+        !bea.html().contains(MARK_META),
+        "a page that subscribes to nothing has no mark"
+    );
+
+    bea.click("show").await;
+    let mark = meta(&bea, MARK_META);
+    app.pusher()
+        .send(Audience::topic("notes"), Push::new().fire("notes", json!(null)));
+    bea.connect().await;
+    bea.receive().await;
+    bea.assert_text("notes:count", "1");
+
+    // A page that has a mark keeps it.
+    bea.click("show").await;
+    assert_eq!(meta(&bea, MARK_META), mark);
+    assert!(
+        bea.ajax_answer().unwrap().mark.is_some(),
+        "the answer has one all the same"
+    );
 }
