@@ -332,6 +332,10 @@ pub trait Field<S>: Send + Sync {
     /// auto-complete's chosen customer, finds the value by it in the database whose pool the application put into the
     /// request's extensions, and refuses a key that names none, or one the user may not see (#64). The form awaits
     /// its fields one after the other, in the order of the markup.
+    ///
+    /// It runs at a submit, at a field's own Ajax behavior, and, in a [validating](Form::validating) form, at every pause
+    /// in the user's typing, whose writes are dropped: it does nothing besides writing the state, no database writes and
+    /// no sends, and a lookup it makes runs as often.
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -450,7 +454,8 @@ impl<S, C> Form<S, C> {
     /// runs no button's or form's handler. Each field it refused gets its error message, and every field keeps the input
     /// it was sent, which it shows again; then `handler` runs, which adds the components that show them, as the form's
     /// feedback panel, or the form itself, whose fields keep the focus and what the user typed since. What it changes
-    /// in the state is dropped. The answer updates the page; it is not loaded again, whatever the handler adds.
+    /// in the state is dropped with the rest, as the fields' writes are: it only adds components. The answer updates the
+    /// page; it is not loaded again, whatever the handler adds.
     ///
     /// ```
     /// # use bails::{Form, ComponentExt};
@@ -471,6 +476,12 @@ impl<S, C> Form<S, C> {
     /// out: their files go with a submit. Every check is made at each call, so a field the user has not reached yet
     /// may be refused as missing; a handler that adds only the fields it wants shown leaves the others as they were.
     /// Without JavaScript nothing is sent: the form checks its input when it is submitted.
+    ///
+    /// Each field's [`update`](Field::update) and each validator then runs at every pause in the typing, not only at a
+    /// submit: they must do nothing but convert, check and write into the state, never write to a database or send
+    /// anything, and a check that looks something up, as whether a name is taken, runs that often. What limits an
+    /// application's requests, as the examples' site's limit per address (#204), limits these too; and such a check
+    /// tells whoever types what exists, as it would at a submit, only faster.
     pub fn validating(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.validating = Some(Box::new(handler));
         self
