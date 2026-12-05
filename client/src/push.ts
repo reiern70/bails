@@ -1,12 +1,17 @@
 /*
  * The page's connection for what the server pushes (#13): server-sent events, opened with the tokens of the page's
- * subscriptions, opened again after a while that grows with each failure, from the last push the page got.
+ * subscriptions, opened again after a while that grows with each failure, from the last push the page got. Or a
+ * WebSocket (#14), when the application takes them, over which the page sends its events too; when the socket does not
+ * open, server-sent events.
  */
 
 import { LAST_PARAM, MAX_PUSH_TOKENS, PROTOCOL_VERSION, PUSH_PATH, TOKEN_PARAM, type Push } from './protocol.ts';
 
 /** Opens a connection to the URL, as `new EventSource(url)` does; the tests give their own. */
 export type OpenEvents = (url: string) => EventSource;
+
+/** Opens a WebSocket to the URL, as `new WebSocket(url)` does; the tests give their own. */
+export type OpenSocket = (url: string) => WebSocket;
 
 /** The wait before the first try again, in milliseconds; it doubles with each failure. */
 export const FIRST_WAIT = 1_000;
@@ -15,13 +20,45 @@ export const FIRST_WAIT = 1_000;
 export const LONGEST_WAIT = 30_000;
 
 /**
+ * What the socket answers to an event the page sent over it: the Ajax answer, or the status of the error the request
+ * would have had and its text; and the cookies the answer set, sealed, for the page to set before it applies it.
+ */
+export interface Reply {
+	answer?: unknown;
+	error?: number;
+	text?: string;
+	cookie?: string;
+}
+
+/** The event on its way over the socket. */
+interface Pending {
+	re: number;
+	resolve(reply: Reply): void;
+	reject(error: unknown): void;
+}
+
+/**
  * The page's connection. It is opened by {@link update} with the page's tokens, opened again with the id of the last
  * push when it breaks, and ended by a push that says so, until the tokens change.
  */
 export class PushConnection {
 	readonly #open: OpenEvents;
+	readonly #openSocket: OpenSocket | null;
 	readonly #receive: (push: Push) => void;
 	#source: EventSource | null = null;
+	#socket: WebSocket | null = null;
+	/** Whether the socket sent its first frame: it is open, and of this version of the protocol. */
+	#greeted = false;
+	/** Whether the page's events go over the socket. */
+	#events = false;
+	/** The URL of the page's socket, without its query; empty for server-sent events. */
+	#socketUrl = '';
+	/** Whether a socket did not open: the page keeps to server-sent events. */
+	#refused = false;
+	/** The event on its way over the socket. */
+	#pending: Pending | null = null;
+	/** The number of the last event sent over the socket. */
+	#sent = 0;
 	/** The tokens the connection is for. */
 	#tokens: string[] = [];
 	/** The id of the last push. */
@@ -33,25 +70,29 @@ export class PushConnection {
 	#ended = false;
 
 	/**
-	 * @param open opens the connection
+	 * @param open opens the connection of server-sent events
 	 * @param receive gets each push, in order
+	 * @param openSocket opens a WebSocket; without it, the page keeps to server-sent events
 	 */
-	constructor(open: OpenEvents, receive: (push: Push) => void) {
+	constructor(open: OpenEvents, receive: (push: Push) => void, openSocket?: OpenSocket) {
 		this.#open = open;
 		this.#receive = receive;
+		this.#openSocket = openSocket ?? null;
 	}
 
 	/**
 	 * Opens the connection for `tokens`, the tokens of the page's subscriptions, unless it is open for them, or waits to
-	 * be, or was ended for them; with none, closes it.
+	 * be, or was ended for them; with none, closes it. With `socket`, the URL of the page's WebSocket, it opens a socket,
+	 * unless one did not open before.
 	 */
-	update(tokens: string[]): void {
+	update(tokens: string[], socket = ''): void {
 		const same = tokens.length === this.#tokens.length && tokens.every((token, i) => token === this.#tokens[i]);
-		if (same && (this.#source !== null || this.#timer !== undefined || this.#ended)) {
+		if (same && (this.#source !== null || this.#socket !== null || this.#timer !== undefined || this.#ended)) {
 			return;
 		}
 		this.close();
 		this.#tokens = tokens;
+		this.#socketUrl = this.#openSocket && !this.#refused ? socket : '';
 		this.#ended = false;
 		this.#failures = 0;
 		if (tokens.length > MAX_PUSH_TOKENS) {
@@ -64,14 +105,57 @@ export class PushConnection {
 
 	/**
 	 * Closes the connection, and leaves no timer behind: when the page goes, or the client stops (#72). {@link update}
-	 * opens it again.
+	 * opens it again. An event on its way over the socket fails.
 	 */
 	close(): void {
 		const source = this.#source;
 		this.#source = null;
 		source?.close();
+		const socket = this.#socket;
+		this.#socket = null;
+		this.#greeted = false;
+		this.#events = false;
+		socket?.close();
+		this.#fail(new Error('the socket closed'));
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
+	}
+
+	/** Whether the page's events go over the socket now: it is open, takes them, and no event is on its way. */
+	get events(): boolean {
+		return this.#socket !== null && this.#greeted && this.#events && this.#pending === null;
+	}
+
+	/**
+	 * Sends an event over the socket, `url` and `body` as the Ajax request would post them (#14). It settles with the
+	 * socket's reply; it fails when the socket closes first, or `signal` aborts.
+	 */
+	send(url: string, body: string, signal: AbortSignal): Promise<Reply> {
+		const socket = this.#socket;
+		if (!socket || !this.events) {
+			return Promise.reject(new Error('the socket takes no events'));
+		}
+		const re = ++this.#sent;
+		return new Promise<Reply>((resolve, reject) => {
+			const pending: Pending = { re, resolve, reject };
+			this.#pending = pending;
+			signal.addEventListener(
+				'abort',
+				() => {
+					if (this.#pending === pending) {
+						this.#pending = null;
+						reject(new DOMException('aborted', 'AbortError'));
+					}
+				},
+				{ once: true }
+			);
+			try {
+				socket.send(JSON.stringify({ event: re, url, body }));
+			} catch (error) {
+				this.#pending = null;
+				reject(error);
+			}
+		});
 	}
 
 	#connect(): void {
@@ -81,6 +165,10 @@ export class PushConnection {
 		}
 		if (this.#last !== '') {
 			query.append(LAST_PARAM, this.#last);
+		}
+		if (this.#socketUrl !== '') {
+			this.#connectSocket(`${this.#socketUrl}?${query}`);
+			return;
 		}
 		let source: EventSource;
 		try {
@@ -98,7 +186,10 @@ export class PushConnection {
 		});
 		source.addEventListener('message', (event: MessageEvent) => {
 			if (this.#source === source) {
-				this.#message(event);
+				if (typeof event.lastEventId === 'string' && event.lastEventId !== '') {
+					this.#last = event.lastEventId;
+				}
+				this.#message(event.data);
 			}
 		});
 		source.addEventListener('error', () => {
@@ -110,17 +201,104 @@ export class PushConnection {
 		});
 	}
 
-	#message(event: MessageEvent): void {
-		if (typeof event.lastEventId === 'string' && event.lastEventId !== '') {
-			this.#last = event.lastEventId;
+	#connectSocket(url: string): void {
+		let socket: WebSocket;
+		try {
+			socket = this.#openSocket!(url);
+		} catch (error) {
+			console.error('Bails: the socket could not be opened', error);
+			this.#fallBack();
+			return;
 		}
+		this.#socket = socket;
+		socket.addEventListener('message', (event: MessageEvent) => {
+			if (this.#socket === socket) {
+				this.#frame(event.data);
+			}
+		});
+		// An error is followed by the close.
+		socket.addEventListener('close', () => {
+			if (this.#socket === socket) {
+				this.#lost();
+			}
+		});
+	}
+
+	/** A frame of the socket: its first, then pushes, replies to the page's events, or the end of its events. */
+	#frame(data: unknown): void {
+		let frame: Record<string, unknown>;
+		try {
+			frame = JSON.parse(String(data));
+		} catch (error) {
+			console.error('Bails: the socket sent what is not JSON', error);
+			return;
+		}
+		if (typeof frame !== 'object' || frame === null) {
+			return;
+		}
+		if (!this.#greeted) {
+			if (frame.v !== PROTOCOL_VERSION) {
+				console.error('Bails: the socket is not of this version of the protocol, so the page keeps to server-sent events');
+				this.#fallBack();
+				return;
+			}
+			this.#greeted = true;
+			this.#failures = 0;
+			this.#events = frame.events === true;
+		} else if ('push' in frame) {
+			if (typeof frame.id === 'string' && frame.id !== '') {
+				this.#last = frame.id;
+			}
+			this.#pushed(frame.push);
+		} else if (typeof frame.re === 'number') {
+			const pending = this.#pending;
+			if (pending?.re === frame.re) {
+				this.#pending = null;
+				pending.resolve(frame as Reply);
+			}
+		} else if (frame.events === false) {
+			this.#events = false;
+		}
+	}
+
+	/** The socket closed by itself: it opens again, unless it never opened, when the page keeps to server-sent events. */
+	#lost(): void {
+		const greeted = this.#greeted;
+		this.close();
+		if (greeted) {
+			this.#retry();
+		} else {
+			this.#fallBack();
+		}
+	}
+
+	/** The socket did not open: server-sent events, at once, until the page is loaded again. */
+	#fallBack(): void {
+		this.close();
+		this.#refused = true;
+		this.#socketUrl = '';
+		this.#connect();
+	}
+
+	/** Fails the event on its way over the socket. */
+	#fail(error: unknown): void {
+		const pending = this.#pending;
+		this.#pending = null;
+		pending?.reject(error);
+	}
+
+	#message(data: unknown): void {
 		let push: unknown;
 		try {
-			push = JSON.parse(String(event.data));
+			push = JSON.parse(String(data));
 		} catch (error) {
 			console.error('Bails: the server pushed what is not JSON', error);
 			return;
 		}
+		this.#pushed(push);
+	}
+
+	#pushed(push: unknown): void {
 		if (typeof push !== 'object' || push === null || (push as Push).v !== PROTOCOL_VERSION) {
 			console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');
 			this.#end();

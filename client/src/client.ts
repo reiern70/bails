@@ -8,12 +8,15 @@ import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
 	CALLS_META,
+	COOKIE_FIELD,
+	COOKIE_PATH,
 	DATA_FIELD,
 	EVENT_ATTRIBUTE_PREFIX,
 	HEAD_ATTRIBUTE,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
+	SOCKET_META,
 	STATE_FIELD,
 	TOKEN_FIELD,
 	TOPIC_FIELD,
@@ -24,7 +27,7 @@ import {
 	type Push,
 	type Update
 } from './protocol.ts';
-import { PushConnection, type OpenEvents } from './push.ts';
+import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { Busy } from './veil.ts';
 
 /** The events the client listens for; an element names one with `data-bails-on-<event>`. */
@@ -38,6 +41,8 @@ export interface Options {
 	timeout: number;
 	/** The message of an error. */
 	errorText: string;
+	/** Whether the page connects by WebSocket when the application takes them (#14). */
+	websocket: boolean;
 }
 
 /** What the client needs of the browser; the tests give their own. */
@@ -50,6 +55,8 @@ export interface Environment {
 	reload(): void;
 	/** Opens the connection for what the server pushes (#13), as `new EventSource(url)`; without it, the page gets none. */
 	events?: OpenEvents;
+	/** Opens a WebSocket (#14), as `new WebSocket(url)`; without it, the page keeps to server-sent events and Ajax. */
+	socket?: OpenSocket;
 }
 
 /**
@@ -105,7 +112,8 @@ export class Client {
 	readonly options: Options = {
 		veilDelay: 300,
 		timeout: 60_000,
-		errorText: 'The page could not be updated. Please try again.'
+		errorText: 'The page could not be updated. Please try again.',
+		websocket: true
 	};
 	readonly added = new Listeners<Element>('the elements added');
 	readonly removing = new Listeners<Element>('the elements removed');
@@ -133,7 +141,7 @@ export class Client {
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 		const events = environment.events;
-		this.#push = events ? new PushConnection(events, (push) => this.#pushed(push)) : null;
+		this.#push = events ? new PushConnection(events, (push) => this.#pushed(push), environment.socket) : null;
 	}
 
 	/**
@@ -240,7 +248,7 @@ export class Client {
 
 	/** Changes the options given; the others stay. */
 	configure(options: Partial<Options>): void {
-		const { veilDelay, timeout, errorText } = options ?? {};
+		const { veilDelay, timeout, errorText, websocket } = options ?? {};
 		if (typeof veilDelay === 'number' && !Number.isNaN(veilDelay)) {
 			this.options.veilDelay = veilDelay;
 		}
@@ -249,6 +257,9 @@ export class Client {
 		}
 		if (typeof errorText === 'string') {
 			this.options.errorText = errorText;
+		}
+		if (typeof websocket === 'boolean') {
+			this.options.websocket = websocket;
 		}
 	}
 
@@ -364,6 +375,31 @@ export class Client {
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
+		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
+		const push = this.#push;
+		if (push?.events === true && !files) {
+			try {
+				const reply = await push.send(request.url, body.toString(), controller.signal);
+				if (typeof reply.cookie === 'string') {
+					await this.#setCookies(reply.cookie, token, controller.signal);
+				}
+				if (typeof reply.error === 'number') {
+					status = reply.error;
+					throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);
+				}
+				status = 200;
+				answer = reply.answer;
+			} catch (error) {
+				if (this.#current === request) {
+					this.#fail(status, error);
+				}
+				return;
+			} finally {
+				clearTimeout(timer);
+			}
+			await this.#answered(request, answer, since, controller, status);
+			return;
+		}
 		try {
 			const response = await this.#environment.fetch(request.url, {
 				method: 'POST',
@@ -391,6 +427,11 @@ export class Client {
 		} finally {
 			clearTimeout(timer);
 		}
+		await this.#answered(request, answer, since, controller, status);
+	}
+
+	/** Applies the answer to `request`, then sends the next request. */
+	async #answered(request: Request, answer: unknown, since: number, controller: AbortController, status: number): Promise<void> {
 		// A client stopped while the request was on its way applies nothing of its answer.
 		if (this.#current !== request) {
 			return;
@@ -408,6 +449,26 @@ export class Client {
 			this.#controller = null;
 			this.#subscribe();
 			this.#next();
+		}
+	}
+
+	/**
+	 * Sets the cookies the answer to an event sent over the socket set, which a socket's frame cannot (#14): it posts
+	 * them, as the frame brought them sealed, to the server, which sets them.
+	 */
+	async #setCookies(sealed: string, token: string, signal: AbortSignal): Promise<void> {
+		const body = new URLSearchParams();
+		body.append(COOKIE_FIELD, sealed);
+		body.append(TOKEN_FIELD, token);
+		const response = await this.#environment.fetch(COOKIE_PATH, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+			body: body.toString(),
+			credentials: 'same-origin',
+			signal
+		});
+		if (response.status !== 204) {
+			throw new Error(`the cookies of the answer were not set (${response.status})`);
 		}
 	}
 
@@ -481,7 +542,20 @@ export class Client {
 				}
 			}
 		}
-		this.#push.update(tokens);
+		this.#push.update(tokens, this.#socketUrl());
+	}
+
+	/** The URL of the page's WebSocket (#14), when the application takes them and the page's scripts did not refuse. */
+	#socketUrl(): string {
+		const path = this.options.websocket ? meta(this.#document, SOCKET_META) : '';
+		if (path === '') {
+			return '';
+		}
+		const url = new URL(path, this.#environment.window.location.href);
+		url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+		url.search = '';
+		url.hash = '';
+		return url.href;
 	}
 
 	/** Stops the client: what waits is dropped, what is on its way aborted, and the page is no longer busy. */

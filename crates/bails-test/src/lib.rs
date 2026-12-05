@@ -140,6 +140,12 @@
 //! form's submit then goes as `multipart/form-data`, as the client sends it (#66), and its files reach the
 //! application's [`FileParts`](bails::form::FileParts).
 //!
+//! What the server pushes to the current page (#13) comes once the tester [connects](Tester::connect) it, as the client
+//! connects it, and is applied as the client applies it, one push at each [`receive`](Tester::receive). In an
+//! application that takes WebSockets (#14) the connection is a socket, unless [`set_websocket`](Tester::set_websocket)
+//! says otherwise: the page's events go over it then, and the cookies their answers set reach the tester as they reach a
+//! browser, sealed, through the cookie path.
+//!
 //! A [`StateStore`](bails::state::StateStore) is checked with the [`stores`] suite (#15), which every store passes.
 
 use std::any::type_name;
@@ -164,6 +170,7 @@ pub use http::StatusCode;
 
 mod markup;
 mod push;
+mod socket;
 pub mod stores;
 
 /// The host the tester's requests are sent to: their `Host` header.
@@ -196,6 +203,8 @@ pub struct Tester {
     push_last: Option<String>,
     /// The last push received.
     pushed: Option<bails::push::Push>,
+    /// Whether the page connects by WebSocket when it offers one (#14).
+    websocket: bool,
 }
 
 /// Puts a value into a request's extensions.
@@ -246,6 +255,7 @@ impl Tester {
             push: None,
             push_last: None,
             pushed: None,
+            websocket: true,
         }
     }
 
@@ -274,6 +284,14 @@ impl Tester {
     /// plain `POST`, whose answer sends the browser to the page's new version. By Ajax at first.
     pub fn set_javascript(&mut self, on: bool) -> &mut Self {
         self.javascript = on;
+        self
+    }
+
+    /// Connects the pages that offer a WebSocket by socket (#14), as the client does, or, with `false`, by server-sent
+    /// events, with their events by Ajax, as a client configured with `websocket: false` or a browser whose socket does
+    /// not open: from the next [`connect`](Self::connect). By socket at first.
+    pub fn set_websocket(&mut self, on: bool) -> &mut Self {
+        self.websocket = on;
         self
     }
 
@@ -962,36 +980,59 @@ impl Tester {
         self
     }
 
-    /// Posts an event to `url` with `body`, whose fields start with the page's tokens: by Ajax, and applies the answer
-    /// to the current page, or without JavaScript, and keeps where the answer sends the browser. A form's submit (#9)
-    /// brings its fields here, and its files (#66).
+    /// Posts an event to `url` with `body`, whose fields start with the page's tokens: by Ajax, or over the page's
+    /// socket when it has one that takes its events (#14), and applies the answer to the current page, or without
+    /// JavaScript, and keeps where the answer sends the browser. A form's submit (#9) brings its fields here, and its
+    /// files (#66), which go by Ajax.
     async fn post_event(&mut self, url: String, body: Posted) {
         self.ajax = None;
         if !self.javascript {
             self.navigate(Method::POST, url, Some(body)).await;
             return;
         }
-        let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
-        let answer = Answer {
-            url: url.clone(),
-            status,
-            headers,
-            body: String::from_utf8_lossy(&body).into_owned(),
+        let ajax = match self.send_by_socket(&url, &body).await {
+            Some(socket::Reply::Answer(answer, _)) => serde_json::from_value(answer).unwrap_or_else(|error| {
+                panic!("the socket's answer to `{url}` is no answer of the Ajax protocol: {error}")
+            }),
+            Some(socket::Reply::Error(status, text)) => {
+                self.current = Some(Answer {
+                    url,
+                    status,
+                    headers: HeaderMap::new(),
+                    body: text,
+                });
+                return;
+            }
+            None => {
+                let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
+                let answer = Answer {
+                    url: url.clone(),
+                    status,
+                    headers,
+                    body: String::from_utf8_lossy(&body).into_owned(),
+                };
+                let is_json = answer
+                    .headers
+                    .get(CONTENT_TYPE)
+                    .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+                if answer.status != StatusCode::OK || !is_json {
+                    self.current = Some(answer);
+                    return;
+                }
+                serde_json::from_str(&answer.body).unwrap_or_else(|error| {
+                    panic!(
+                        "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
+                        answer.body
+                    )
+                })
+            }
         };
-        let is_json = answer
-            .headers
-            .get(CONTENT_TYPE)
-            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
-        if answer.status != StatusCode::OK || !is_json {
-            self.current = Some(answer);
-            return;
-        }
-        let ajax: AjaxResponse = serde_json::from_str(&answer.body).unwrap_or_else(|error| {
-            panic!(
-                "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
-                answer.body
-            )
-        });
+        self.answered(&url, ajax).await;
+    }
+
+    /// Follows the Ajax answer `ajax` to the event sent to `url`: where it sends the browser, or the page it reloads, or
+    /// the updates it brings to the current page.
+    async fn answered(&mut self, url: &str, ajax: AjaxResponse) {
         if ajax.version != PROTOCOL_VERSION {
             panic!(
                 "the answer to `{url}` is of version {} of the Ajax protocol, not {PROTOCOL_VERSION}",
@@ -1077,13 +1118,34 @@ impl Tester {
         form: Option<Posted>,
         ajax: bool,
     ) -> (StatusCode, HeaderMap, Vec<u8>) {
-        let mut request = Request::builder()
-            .method(method.clone())
-            .uri(url)
-            .header(HOST, HOST_NAME);
+        let mut request = self.request(method.clone(), url);
         if ajax {
             request = request.header(AJAX_HEADER, "1");
         }
+        let body = match form {
+            Some(form) => {
+                request = request
+                    .header(CONTENT_TYPE, form.content_type)
+                    .header(ORIGIN, ORIGIN_URL);
+                Body::from(form.bytes)
+            }
+            None => Body::empty(),
+        };
+        let request = request
+            .body(body)
+            .unwrap_or_else(|error| panic!("cannot send a request to `{url}`: {error}"));
+        let (parts, body) = self.call(request).await;
+        let body = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(never) => match never {},
+        };
+        (parts.status, parts.headers, body.to_vec())
+    }
+
+    /// A request to `url`, as the browser sends it: to the tester's host, with the headers the test set and the
+    /// cookies.
+    pub(crate) fn request(&self, method: Method, url: &str) -> http::request::Builder {
+        let mut request = Request::builder().method(method).uri(url).header(HOST, HOST_NAME);
         for (name, value) in &self.headers {
             request = request.header(name, value);
         }
@@ -1095,22 +1157,15 @@ impl Tester {
                 .collect();
             request = request.header(COOKIE, cookies.join("; "));
         }
-        let body = match form {
-            Some(form) => {
-                request = request
-                    .header(CONTENT_TYPE, form.content_type)
-                    .header(ORIGIN, ORIGIN_URL);
-                Body::from(form.bytes)
-            }
-            None => Body::empty(),
-        };
-        let mut request = request
-            .body(body)
-            .unwrap_or_else(|error| panic!("cannot send a request to `{url}`: {error}"));
+        request
+    }
+
+    /// Sends `request` through the application, with the extensions the test puts into every request, and keeps the
+    /// cookies of its answer: the answer's head and body.
+    pub(crate) async fn call(&mut self, mut request: Request<Body>) -> (http::response::Parts, Body) {
         for extend in &self.extensions {
             extend(request.extensions_mut());
         }
-
         let app = &mut self.app;
         let response = match poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx)).await {
             Ok(()) => app.call(request).await,
@@ -1123,11 +1178,7 @@ impl Tester {
         for cookie in parts.headers.get_all(SET_COOKIE) {
             self.keep_cookie(cookie);
         }
-        let body = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(never) => match never {},
-        };
-        (parts.status, parts.headers, body.to_vec())
+        (parts, body)
     }
 
     /// Keeps the cookie a `Set-Cookie` header sets, or forgets it when the header removes it (`Max-Age=0`). The

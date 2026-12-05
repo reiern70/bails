@@ -16,7 +16,8 @@ if (!window.Bails) {
 		fetch: (url, init) => window.fetch(url, init),
 		assign: (url) => window.location.assign(url),
 		reload: () => window.location.reload(),
-		events: (url) => new EventSource(url)
+		events: (url) => new EventSource(url),
+		socket: (url) => new WebSocket(url)
 	});
 	client.listen();
 	window.Bails = client.api();

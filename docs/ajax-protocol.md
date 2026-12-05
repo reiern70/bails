@@ -148,7 +148,9 @@ The page's own scripts reach the client as `window.Bails`:
 - `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes (#13), a push's `messages`,
   in order. It returns a function that stops listening.
 - `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
-  after which a request with no answer is an error (60 000); `errorText`, the message of an error.
+  after which a request with no answer is an error (60 000); `errorText`, the message of an error; `websocket`, whether
+  a page of an application that takes WebSockets connects by socket (`true`), or by server-sent events, with its events
+  by Ajax (`false`, see "WebSocket").
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.

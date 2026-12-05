@@ -1,27 +1,76 @@
 //! The tester's side of server push (#13): the current page's connection, opened as the JavaScript client opens it, and
-//! the pushes it brings, applied as the client applies them.
+//! the pushes it brings, applied as the client applies them. The connection is one of server-sent events, or a
+//! WebSocket ([`crate::socket`], #14).
 
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::task::Poll;
 use std::time::Duration;
 
+use bails::Body;
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, PROTOCOL_VERSION};
 use bails::push::{DATA_FIELD, LAST_PARAM, PUSH_ATTRIBUTE, PUSH_EVENT, PUSH_PATH, Push, TOKEN_PARAM, TOPIC_FIELD};
-use bails::{App, Body};
-use http::header::{ACCEPT, CONTENT_TYPE, COOKIE, HOST, SET_COOKIE};
-use http::{Method, Request, StatusCode};
+use bails::socket::SOCKET_META;
+use http::header::{ACCEPT, CONTENT_TYPE};
+use http::{Method, StatusCode};
 use http_body::Body as _;
 use scraper::{ElementRef, Html};
-use tower_service::Service;
 
-use crate::{HOST_NAME, Posted, Tester, resolve};
+use crate::{Posted, Tester, markup, resolve};
 
-/// How long [`Tester::receive`] waits for a push.
-const WAIT: Duration = Duration::from_secs(5);
+/// How long [`Tester::receive`] waits for a push, and an event sent over a socket for its answer.
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 
-/// The current page's connection: its events as they come, and the id of the last push it brought.
-pub(crate) struct Connection {
+/// The current page's connection.
+pub(crate) enum Connection {
+    Events(Events),
+    Socket(Box<crate::socket::Connection>),
+}
+
+impl Connection {
+    /// The next push of what came so far, with its id.
+    fn next_event(&mut self) -> Option<(Option<String>, String)> {
+        match self {
+            Self::Events(events) => events.next_event(),
+            Self::Socket(socket) => socket.next_push(),
+        }
+    }
+
+    /// Whether what came so far holds a push not received yet.
+    fn has_event(&self) -> bool {
+        match self {
+            Self::Events(events) => events.has_event(),
+            Self::Socket(socket) => socket.has_push(),
+        }
+    }
+
+    /// Reads what the connection has now, without waiting; whether it brought anything or ended.
+    fn read_now(&mut self) -> bool {
+        match self {
+            Self::Events(events) => events.read_now(),
+            Self::Socket(socket) => socket.read_now(),
+        }
+    }
+
+    /// Waits for what comes next; `false` when the connection ended.
+    async fn read(&mut self) -> bool {
+        match self {
+            Self::Events(events) => events.read().await,
+            Self::Socket(socket) => socket.read().await,
+        }
+    }
+
+    /// Whether the connection ended.
+    fn ended(&self) -> bool {
+        match self {
+            Self::Events(events) => events.ended,
+            Self::Socket(socket) => socket.ended(),
+        }
+    }
+}
+
+/// A connection of server-sent events: its events as they come.
+pub(crate) struct Events {
     body: Pin<Box<Body>>,
     /// What came of the body and was not read yet.
     text: String,
@@ -29,7 +78,7 @@ pub(crate) struct Connection {
     ended: bool,
 }
 
-impl Connection {
+impl Events {
     /// The next push of the events read so far, with its id.
     fn next_event(&mut self) -> Option<(Option<String>, String)> {
         loop {
@@ -115,7 +164,7 @@ impl Connection {
 /// What opening a connection answered.
 pub(crate) struct Opened {
     pub(crate) status: StatusCode,
-    pub(crate) connection: Option<Connection>,
+    pub(crate) connection: Option<Events>,
 }
 
 impl Tester {
@@ -123,6 +172,11 @@ impl Tester {
     /// client opens it: when the page has elements subscribed to topics, with their tokens, and with the id of the last
     /// push the tester got, if any, so the server sends first what it missed. [`receive`](Self::receive) waits for
     /// the pushes and applies them. A connection opened before is closed first.
+    ///
+    /// When the application takes WebSockets (#14), and so the page has the `<meta name="bails-socket">` element, the
+    /// connection is a socket, as the client opens it, unless [`set_websocket`](Self::set_websocket) says otherwise:
+    /// the page's events go over it then, as [`events_by_socket`](Self::events_by_socket) tells, and are answered as by
+    /// Ajax. When the server refuses the socket, the tester connects with server-sent events, as the client does.
     ///
     /// # Panics
     ///
@@ -137,10 +191,16 @@ impl Tester {
         }
         self.push = None;
         let last = self.push_last.clone();
+        let socket = self.websocket && markup::meta(self.html(), SOCKET_META).is_some();
         async move {
+            // When the socket does not open, server-sent events, as the client falls back to them.
+            if socket && let Ok(connection) = self.open_socket(&tokens, last.as_deref()).await {
+                self.push = Some(Connection::Socket(Box::new(connection)));
+                return self;
+            }
             let opened = self.open_push(&tokens, last.as_deref()).await;
             match opened.connection {
-                Some(connection) => self.push = Some(connection),
+                Some(connection) => self.push = Some(Connection::Events(connection)),
                 None => panic!("the server refused the page's connection: {}", opened.status),
             }
             self
@@ -213,7 +273,7 @@ impl Tester {
             return false;
         };
         connection.read_now();
-        if connection.ended && !connection.has_event() {
+        if connection.ended() && !connection.has_event() {
             self.push = None;
             return false;
         }
@@ -247,53 +307,18 @@ impl Tester {
 
     /// Opens a connection with `tokens`, after the push `last`.
     pub(crate) async fn open_push(&mut self, tokens: &[String], last: Option<&str>) -> Opened {
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        for token in tokens {
-            query.append_pair(TOKEN_PARAM, token);
-        }
-        if let Some(last) = last {
-            query.append_pair(LAST_PARAM, last);
-        }
-        let url = format!("{PUSH_PATH}?{}", query.finish());
-        let mut request = Request::builder()
-            .method(Method::GET)
-            .uri(&url)
-            .header(HOST, HOST_NAME)
-            .header(ACCEPT, "text/event-stream");
-        for (name, value) in &self.headers {
-            request = request.header(name, value);
-        }
-        if !self.cookies.is_empty() {
-            let cookies: Vec<String> = self
-                .cookies
-                .iter()
-                .map(|(name, value)| format!("{name}={value}"))
-                .collect();
-            request = request.header(COOKIE, cookies.join("; "));
-        }
-        let mut request = request
+        let url = format!("{PUSH_PATH}?{}", push_query(tokens, last));
+        let request = self
+            .request(Method::GET, &url)
+            .header(ACCEPT, "text/event-stream")
             .body(Body::empty())
             .unwrap_or_else(|error| panic!("cannot open a connection at `{url}`: {error}"));
-        for extend in &self.extensions {
-            extend(request.extensions_mut());
-        }
-        let app = &mut self.app;
-        let response = match poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx)).await {
-            Ok(()) => app.call(request).await,
-            Err(never) => match never {},
-        };
-        let (parts, body) = match response {
-            Ok(response) => response.into_parts(),
-            Err(never) => match never {},
-        };
-        for cookie in parts.headers.get_all(SET_COOKIE) {
-            self.keep_cookie(cookie);
-        }
+        let (parts, body) = self.call(request).await;
         let events = parts
             .headers
             .get(CONTENT_TYPE)
             .is_some_and(|value| value.as_bytes().starts_with(b"text/event-stream"));
-        let connection = (parts.status == StatusCode::OK && events).then(|| Connection {
+        let connection = (parts.status == StatusCode::OK && events).then(|| Events {
             body: Box::pin(body),
             text: String::new(),
             ended: false,
@@ -367,4 +392,16 @@ impl Tester {
             .filter_map(|element| element.value().attr(&attribute).map(str::to_owned))
             .collect()
     }
+}
+
+/// The query of a page's connection: its `tokens`, and the id of the `last` push it got.
+pub(crate) fn push_query(tokens: &[String], last: Option<&str>) -> String {
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    for token in tokens {
+        query.append_pair(TOKEN_PARAM, token);
+    }
+    if let Some(last) = last {
+        query.append_pair(LAST_PARAM, last);
+    }
+    query.finish()
 }

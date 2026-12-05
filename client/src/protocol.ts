@@ -82,6 +82,15 @@ export const LAST_PARAM = 'last';
 /** The most tokens a push connection takes. */
 export const MAX_PUSH_TOKENS = 64;
 
+/** The meta element whose content is the path of the page's WebSocket, when the application takes them (#14). */
+export const SOCKET_META = 'bails-socket';
+
+/** The path that sets the cookies the answer to an event sent over a socket set, sealed in the field `c` (#14). */
+export const COOKIE_PATH = '/_bails/cookie';
+
+/** The field of a request to the cookie path that holds the sealed cookies. */
+export const COOKIE_FIELD = 'c';
+
 /** A topic a push fires, with its data. */
 export interface Fire {
 	topic: string;
