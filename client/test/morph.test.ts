@@ -40,6 +40,14 @@ describe('parse', () => {
 		expect(parse('<tr id="r"><td>1</td></tr>', 'r', document)?.outerHTML).toBe('<tr id="r"><td>1</td></tr>');
 	});
 
+	test('reads a body as a body, with its attributes', () => {
+		expect(parse(' <body id="b" class="dark"><p>a</p></body>', 'b', document)?.outerHTML).toBe(
+			'<body id="b" class="dark"><p>a</p></body>'
+		);
+		expect(parse('<body>', 'b', document)?.outerHTML).toBe('<body></body>');
+		expect(parse('<bodyguard id="b"></bodyguard>', 'b', document)?.localName).toBe('bodyguard');
+	});
+
 	test('runs no script', () => {
 		const script = parse('<div id="d"><script>window.ran = true</script></div>', 'd', document)!;
 		document.body.append(script);
@@ -48,6 +56,21 @@ describe('parse', () => {
 });
 
 describe('morph', () => {
+	test("keeps the page's body, and changes its attributes and children", () => {
+		const { cx } = context();
+		const body = document.body;
+		body.id = 'b';
+		body.innerHTML = '<p>old</p>';
+
+		morph(body, parse('<body id="b" class="dark"><p>new</p></body>', 'b', document)!, cx);
+
+		expect(document.body).toBe(body);
+		expect(body.className).toBe('dark');
+		expect(body.innerHTML).toBe('<p>new</p>');
+		body.removeAttribute('id');
+		body.removeAttribute('class');
+	});
+
 	test('changes the attributes and the text, and keeps the element', () => {
 		const { cx, log } = context();
 		document.body.innerHTML = '<p id="p" class="a" title="t">old <b>bold</b></p>';

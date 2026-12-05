@@ -4,7 +4,8 @@ const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PR
 add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
 const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
 notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
-const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';function parse(html,id,document){const template=document.createElement('template');template.innerHTML=html;const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
+const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=html;return page.body;}
+const template=document.createElement('template');template.innerHTML=html;const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
 function morph(target,next,cx){morphNode(target,next,cx);}
 function morphNode(from,to,cx){if(from.nodeType!==to.nodeType){replace(from,to,cx);return;}
 if(from.nodeType!==ELEMENT_NODE){if(from.nodeValue!==to.nodeValue){from.nodeValue=to.nodeValue;}
