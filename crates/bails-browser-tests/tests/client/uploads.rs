@@ -43,7 +43,7 @@ async fn choose(tab: &Tab, of: &str, name: &str, head: &[u8], size: usize) {
 
 /// Lets the browser send `bytes` a second at most, or as many as it can for `None`: by rule, or as a Chrome older than
 /// those rules does.
-async fn throttle(tab: &Tab, bytes: Option<f64>) {
+pub(crate) async fn throttle(tab: &Tab, bytes: Option<f64>) {
     let page = tab.page();
     page.execute(EnableParams::default()).await.expect("the network domain");
     let upload = bytes.unwrap_or(-1.0);

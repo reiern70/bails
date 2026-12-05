@@ -146,6 +146,16 @@
 //! when the whole body came, within the application's limits: the [fields'](crate::AppBuilder::body_limit), the
 //! [files'](crate::AppBuilder::file_limit) and their [number](crate::AppBuilder::file_count_limit).
 //!
+//! While an Ajax submit sends its files, an [`UploadProgress`] in the form, on a `<progress>`, shows how much of them
+//! went, as Wicket's `UploadProgressBar`; the page's veil waits for the last byte, so that it covers no bar. The page's
+//! scripts hear the same as the topic `/ajax/call/progress` and the `progress` of their Ajax call listeners.
+//!
+//! These fields send their files whole, with the form. For large files over a slow or broken connection, the resumable
+//! upload field of `bails-widgets` (`UploadField`) sends them in pieces before the form is submitted, which pause,
+//! resume and go on where they stopped; it needs the widgets' scripts and a store of its pieces. A photo or a few
+//! documents of a few megabytes are this module's fields' to take; a video, or files that must survive a train
+//! going into a tunnel, the uploader's.
+//!
 //! # A field's change
 //!
 //! A field can take its input on its own, before the form is submitted, when the page shows its value elsewhere at
@@ -241,7 +251,7 @@ use crate::{
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
-pub use file_fields::{FileField, FileTextsExt, FilesField, file_text_languages};
+pub use file_fields::{FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use uploaded::UploadedFile;

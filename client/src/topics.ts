@@ -1,7 +1,8 @@
 /*
  * The topics the client publishes (#152), which the page's scripts subscribe to with Bails.Event.subscribe: the
  * moments of an Ajax call, the elements an update adds and takes out, and the page's connections for its pushes. Their
- * names and strings are those Apache Wicket's client gives its own, so that a Wicket developer knows them.
+ * names and strings are those Apache Wicket's client gives its own, so that a Wicket developer knows them, but for the
+ * progress of a call's files (#177), which is Bails' own.
  */
 
 /** Stops a subscription. */
@@ -27,6 +28,11 @@ export const Topic = Object.freeze({
 	AJAX_CALL_BEFORE_SEND: '/ajax/call/beforeSend',
 	/** The call was sent, and its answer did not come yet: `(event, attrs)`. */
 	AJAX_CALL_AFTER: '/ajax/call/after',
+	/**
+	 * A call that sends files sent more of their bytes (#177): `(event, attrs, loaded, total)`, the bytes of its body sent
+	 * so far and all of them, or 0 while the browser does not know. Bails' own: Wicket's client has no such topic.
+	 */
+	AJAX_CALL_PROGRESS: '/ajax/call/progress',
 	/** The call's answer was applied: `(event, attrs, answer, status)`. */
 	AJAX_CALL_SUCCESS: '/ajax/call/success',
 	/** The call failed: `(event, attrs, error, status)`. */

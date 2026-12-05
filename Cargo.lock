@@ -760,6 +760,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "claims"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "favicon",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

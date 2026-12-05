@@ -1,11 +1,13 @@
 //! The file fields (#177): [`FileField`], one file, and [`FilesField`], several, each an `<input type="file">` whose
-//! files Bails keeps for the request that brings them ([`UploadedFile`]).
+//! files Bails keeps for the request that brings them ([`UploadedFile`]); and [`UploadProgress`], the bar that shows
+//! how much of a form's files went.
 
 use std::future::ready;
 
 use super::fields::{control_name, expect_element, mark};
 use super::uploaded::{FileLimits, human_size, keys};
 use super::{Field, FileType, FormPart, UploadedFile, ValidationError, Validator};
+use crate::ajax::UPLOAD_PROGRESS_ATTRIBUTE;
 use crate::{BoxFuture, Component, Error, ErrorKind, Lens, Markup, PageContext, RenderContext, Result, TextsBuilder};
 
 /// What separates a file field's name from its grant in the name of its control: `photo~<grant>`.
@@ -354,6 +356,35 @@ where
             Ok(())
         });
         Box::pin(ready(result))
+    }
+}
+
+/// A bar that shows how much of its form's files went while an Ajax submit sends them (#177), on a `<progress>` inside
+/// the form: `<progress wicket:id="sent" aria-label="Sending"></progress>`. Bails writes it hidden; the JavaScript
+/// client shows it when the form's files start to go, fills it as their bytes go, and hides it again when the answer
+/// came. Meanwhile the page's veil waits for the last byte, so that it covers no bar. Without JavaScript it stays
+/// hidden, and the browser shows how the request goes its own way. The bar's label is the template's, as its
+/// `aria-label`; its content, which a browser without `<progress>` shows, too.
+///
+/// The client publishes the same progress to the page's scripts, as the topic `/ajax/call/progress` and the `progress`
+/// of the call's Ajax call listeners, with the bytes sent and their total, for a bar of their own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UploadProgress;
+
+impl UploadProgress {
+    /// A bar of the progress of its form's files.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl<S> Component<S> for UploadProgress {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["progress"], "an UploadProgress")?;
+        cx.set_flag(UPLOAD_PROGRESS_ATTRIBUTE);
+        cx.set_flag("hidden");
+        cx.remove_attribute("value");
+        cx.render_element(markup, &(), state)
     }
 }
 

@@ -45,6 +45,11 @@ pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
 /// scripts registered under each name with `Bails.ajaxCallListener` around every Ajax call of the element.
 pub const CALL_LISTENERS_ATTRIBUTE: &str = "data-bails-call-listeners";
 
+/// The attribute of a form's `<progress>` elements that show how much of the files of its Ajax submit went (#177),
+/// written by [`UploadProgress`](crate::form::UploadProgress): `data-bails-upload-progress`. The client shows them while
+/// the files go, fills them as their bytes go, and hides them again.
+pub const UPLOAD_PROGRESS_ATTRIBUTE: &str = "data-bails-upload-progress";
+
 /// The attribute of the elements of a page's `<head>` that its components asked for (#60), a script or a style sheet:
 /// `data-bails-head="<key>"`, the item's key, its URL. The client adds an answer's [`head`](AjaxResponse::head) items
 /// that no element of the page names.

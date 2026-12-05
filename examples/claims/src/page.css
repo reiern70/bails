@@ -1,0 +1,49 @@
+/* The page of the claims. */
+body {
+	max-width: 44em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+.field {
+	margin: 0.8em 0;
+}
+
+.field label {
+	display: block;
+}
+
+.hint {
+	display: block;
+	font-size: 0.9em;
+	opacity: 0.75;
+}
+
+input[type='text'] {
+	padding: 0.3em 0.5em;
+	border: 1px solid #c9cfdb;
+	border-radius: 0.4em;
+	font: inherit;
+}
+
+.bails-invalid,
+input.bails-invalid {
+	outline: 2px solid #c62828;
+	outline-offset: 2px;
+}
+
+.send {
+	display: flex;
+	align-items: center;
+	gap: 1em;
+}
+
+.send progress {
+	flex: 1;
+}
+
+.messages,
+.claims {
+	padding-left: 1.2em;
+}

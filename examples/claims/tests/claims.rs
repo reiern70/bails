@@ -1,0 +1,154 @@
+//! The claims, driven by the tester, with the client and without it: the fields write their controls with what they
+//! take, a claim without a photo or with a file the fields do not take is refused with the field's text, and a claim
+//! with its photo and attachments is sent, its files kept under the handler's own names; the bar of how much of them
+//! went is tested in a browser in `bails-browser-tests`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use bails::Mode;
+use bails_test::{StatusCode, Tester};
+use claims::ClaimsPage;
+
+/// The first bytes of a PNG image, and a few more.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
+
+/// A new, empty folder for a test's files, deleted at its end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "bails-claims-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&folder);
+        Self(folder)
+    }
+
+    /// The names of the files kept, in order.
+    fn kept(&self) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn claims(folder: &Path, javascript: bool) -> Tester {
+    let mut tester = Tester::new(claims::app(Mode::Development, folder).unwrap());
+    tester.set_javascript(javascript);
+    tester.start::<ClaimsPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn the_fields_take_what_their_limits_say_and_the_bar_waits_hidden() {
+    let folder = Folder::new();
+    let tester = claims(&folder.0, true).await;
+
+    let photo = tester.element("page:form:photo").unwrap();
+    assert_eq!(photo.attribute("type"), Some("file"));
+    assert_eq!(photo.attribute("accept"), Some("image/png,.png,image/jpeg,.jpg,.jpeg"));
+    assert_eq!(photo.attribute("aria-required"), Some("true"));
+    let attachments = tester.element("page:form:attachments").unwrap();
+    assert_eq!(attachments.attribute("multiple"), Some(""));
+    assert!(attachments.attribute("name").unwrap().starts_with("attachments~"));
+    tester
+        .assert_attribute("page:form", "enctype", "multipart/form-data")
+        .assert_attribute("page:form:sent", "hidden", "")
+        .assert_attribute("page:form:sent", "data-bails-upload-progress", "")
+        .assert_text("page:claims:none", "No claim yet.");
+}
+
+#[tokio::test]
+async fn a_claim_with_its_photo_and_attachments_is_sent_and_its_files_kept() {
+    for javascript in [true, false] {
+        let folder = Folder::new();
+        let mut tester = claims(&folder.0, javascript).await;
+
+        tester
+            .form("page:form")
+            .fill("what", "The kitchen window")
+            .attach("photo", "C:\\photos\\window.png", "image/png", PNG)
+            .attach(
+                "attachments",
+                "estimate.pdf",
+                "application/pdf",
+                "%PDF-1.7\n".repeat(200),
+            )
+            .attach("attachments", "notes.txt", "text/plain", "It broke on Monday.")
+            .submit_with("save")
+            .await;
+
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_feedback("page:messages", &["The claim was sent."])
+            .assert_text(
+                "page:claims:rows:0:files",
+                "window.png (PNG, 33 B), estimate.pdf (PDF, 2 KB), notes.txt (text, 19 B)",
+            )
+            .assert_text("page:claims:rows:0:what", "The kitchen window");
+        assert_eq!(
+            folder.kept(),
+            ["claim-1-0.png", "claim-1-1.pdf", "claim-1-2.txt"],
+            "{javascript}"
+        );
+        assert_eq!(fs::read(folder.0.join("claim-1-0.png")).unwrap(), PNG);
+    }
+}
+
+#[tokio::test]
+async fn a_claim_without_a_photo_or_with_a_file_the_fields_do_not_take_is_refused() {
+    for javascript in [true, false] {
+        let folder = Folder::new();
+        let mut tester = claims(&folder.0, javascript).await;
+
+        tester
+            .form("page:form")
+            .fill("what", "A door")
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &["Please add a photo of it."]);
+
+        tester
+            .form("page:form")
+            .fill("what", "A door")
+            .attach(
+                "photo",
+                "door.png",
+                "image/png",
+                b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0".as_slice(),
+            )
+            .attach(
+                "attachments",
+                "run.exe",
+                "application/pdf",
+                b"MZ\x90\0\x03\0\0\0\x04\0\0\0\xff\xff".as_slice(),
+            )
+            .submit_with("save")
+            .await;
+        tester.assert_feedback(
+            "page:messages",
+            &[
+                "The photo does not take files of the kind of door.png.",
+                "The attachments does not take files of the kind of run.exe.",
+            ],
+        );
+        tester.assert_text("page:claims:none", "No claim yet.");
+        assert_eq!(folder.kept(), Vec::<String>::new(), "{javascript}");
+    }
+}

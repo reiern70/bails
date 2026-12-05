@@ -137,7 +137,8 @@ pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, 
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use form::{
-    Button, CheckBox, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, TextArea, TextField, UploadedFile,
+    Button, CheckBox, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, TextArea, TextField, UploadProgress,
+    UploadedFile,
 };
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;

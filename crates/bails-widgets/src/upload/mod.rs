@@ -11,6 +11,11 @@
 //!   submit, as `multipart/form-data`: [`Uploads`] takes them too, as the application's
 //!   [`FileParts`](bails::form::FileParts), into the same store and within the same limits.
 //!
+//! Bails' own file fields, [`FileField`](bails::form::FileField) and [`FilesField`](bails::form::FilesField) (#177),
+//! send their files whole with the form, with a bar of how much went ([`UploadProgress`](bails::form::UploadProgress)),
+//! and need nothing but Bails: they suit a photo or a few documents. This field suits large files, or users on a poor
+//! connection, whose uploads must survive a broken one.
+//!
 //! ```no_run
 //! use bails::{App, Button, Component, Form, Page, PageContext, Result, lens, template};
 //! use bails_widgets::upload::{FileType, Upload, UploadField, Uploads, UploadsExt};

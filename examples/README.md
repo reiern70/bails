@@ -35,6 +35,10 @@ rest of the workspace's.
   tus: each file shows its progress, pauses, resumes where the server says it got, and is refused, with the field's
   text, when it is too large, of a type the field does not take, told by its content, or one too many; the form saves
   the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
+- [`claims`](claims/): a repair claim with a photo and attachments in Bails' own file fields, without Advanced
+  Widgets: each field's limits and kinds are checked as the bytes come, a file refused says why beside its field, the
+  handler moves the files it takes into the claims' folder under names of its own, and while an Ajax submit sends
+  them, a bar shows how much went. It posts with or without the client.
 - [`tasks`](tasks/): a list of tasks shared by everyone who opens it: what one visitor adds, finishes or removes, the
   server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
   its own session, and says who did what with a notification of Advanced Widgets; or, with `BAILS_WEBSOCKETS=1`, over
@@ -62,13 +66,14 @@ cargo run --example contacts
 cargo run --example booking
 cargo run --example account
 cargo run --example album
+cargo run --example claims
 cargo run --example notes
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p notes
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
