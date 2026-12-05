@@ -4,7 +4,8 @@
 //!
 //! The headers of the name and the city sort the rows, up and then down; the buttons of the navigation turn the pages;
 //! the form keeps the people whose name or city holds what the user typed; the rows' check boxes select them, kept in
-//! the page's state; a row's button greets its person. The footer tells how many people the search keeps.
+//! the page's state; a row's button greets its person. The footer tells how many people the search keeps. The export
+//! downloads the people the search keeps as a spreadsheet without leaving the page (#179), and says how it went.
 //!
 //! The same people are at `/table` too, rendered on the server by Bails' own data table (#32), without a script of
 //! their own: [`server`].
@@ -16,8 +17,8 @@ use std::sync::LazyLock;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
-    App, AppBuilder, Button, Component, Form, Keyed, Label, Link, Mode, Page, PageContext, Result, TextField, Texts,
-    lens, template,
+    Answer, App, AppBuilder, Button, Component, ComponentExt, Download, Form, Keyed, Label, Link, Mode, Page,
+    PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
 use bails_widgets::{WidgetTextsExt, WidgetsExt, fields};
@@ -172,6 +173,29 @@ impl DataProvider for Everyone {
     }
 }
 
+/// `people` as CSV: a line of headers, then a line for each person.
+pub fn csv(people: &[Person]) -> String {
+    let mut csv = String::from("number,name,city\n");
+    for person in people {
+        csv.push_str(&format!(
+            "{},{},{}\n",
+            person.id,
+            csv_field(&person.name),
+            csv_field(&person.city)
+        ));
+    }
+    csv
+}
+
+/// `value` as a field of CSV: in quotes, with its quotes doubled, when it holds a comma, a quote or a line's end.
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
 /// How many people the search keeps, for the table's footer.
 struct Counted;
 
@@ -190,6 +214,8 @@ pub struct Directory {
     pub search: String,
     /// The name of the last person greeted.
     pub greeted: Option<String>,
+    /// How the last export went.
+    pub exported: Option<String>,
 }
 
 /// The page, at `/`.
@@ -234,6 +260,25 @@ impl Page for PeoplePage {
             }),
             count: Link::new(|_directory: &mut Directory, cx| cx.add("selected")),
             selected: Label::new(|directory: &Directory| directory.people.selected().len()),
+            // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
+            export: Link::new(|_directory: &mut Directory, cx| {
+                cx.download(Download::resource("export", "csv"))
+                    .expect("the export has its resource");
+            })
+            .with_resource("csv", |_params, directory: &mut Directory, _cx| {
+                let people = found(directory.people.filter());
+                Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
+            })
+            .on_downloaded(|directory: &mut Directory, cx| {
+                let count = found(directory.people.filter()).len();
+                directory.exported = Some(format!("Exported {count} people to people.csv."));
+                cx.add("exported");
+            })
+            .on_download_failed(|directory: &mut Directory, cx, failure| {
+                directory.exported = Some(format!("The export failed: {}", failure.text()));
+                cx.add("exported");
+            }),
+            exported: Label::new(|directory: &Directory| directory.exported.clone().unwrap_or_default()),
         })
     }
 }

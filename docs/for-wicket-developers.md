@@ -34,6 +34,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
+| `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `bails_widgets::crud::Crud` over `Records` |
@@ -697,6 +698,39 @@ let orders = Container::empty().with_resource("rows", |_params, orders: &mut Ord
 ```
 
 From the documentation of `ComponentExt::with_resource`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
+
+### Downloads by Ajax
+
+Wicket's `AjaxDownloadBehavior` lets an Ajax handler hand the browser a file without leaving the page, and tells the
+component how it went. In Bails the handler orders it with `cx.download`, of a component's resource or a mounted one,
+and the component hears the outcome by Ajax (#179):
+
+```rust
+export: Link::new(|_directory: &mut Directory, cx| {
+    cx.download(Download::resource("export", "csv"))
+        .expect("the export has its resource");
+})
+.with_resource("csv", |_params, directory: &mut Directory, _cx| {
+    let people = found(directory.people.filter());
+    Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
+})
+.on_downloaded(|directory: &mut Directory, cx| {
+    let count = found(directory.people.filter()).len();
+    directory.exported = Some(format!("Exported {count} people to people.csv."));
+    cx.add("exported");
+})
+.on_download_failed(|directory: &mut Directory, cx, failure| {
+    directory.exported = Some(format!("The export failed: {}", failure.text()));
+    cx.add("exported");
+}),
+```
+
+From [`examples/people/src/lib.rs`](../examples/people/src/lib.rs). The modes are Wicket's: `DownloadMode::Blob`, the
+default, read whole and saved, never saved when it failed; `Frame`, for large files, since a blob holds the veil and the
+Ajax queue until its last byte came; `NewWindow` and `SameWindow`, for a file the browser shows. The URL the client fetches is good for one use, by the same session and page, for a minute,
+and never reaches the history. Without the client, the event's answer is the file itself, saved as an attachment, and
+the browser stays on the page; the component then hears nothing. The tester follows a download as the client does
+(`tester.downloaded()`). The [protocol](ajax-protocol.md) has the details.
 
 ## `ListView` and `RepeatingView`
 

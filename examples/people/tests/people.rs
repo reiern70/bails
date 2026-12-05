@@ -219,3 +219,43 @@ async fn the_people_selected_are_kept_in_the_page() {
         .collect();
     assert_eq!(selected, [7, 12]);
 }
+
+#[tokio::test]
+async fn the_export_downloads_the_people_the_search_keeps_without_leaving_the_page() {
+    let mut tester = people().await;
+    tester.click("export").await;
+
+    let file = tester.downloaded().expect("the export downloads a file").clone();
+    assert_eq!(file.file_name().as_deref(), Some("people.csv"));
+    assert_eq!(file.content_type(), Some("text/csv; charset=utf-8"));
+    assert_eq!(file.text(), people::csv(&found("")));
+    assert!(
+        file.text()
+            .starts_with(&format!("number,name,city\n1,{},{}\n", person(1).name, person(1).city))
+    );
+    tester
+        .assert_updated("exported")
+        .assert_text("exported", &format!("Exported {COUNT} people to people.csv."));
+
+    tester.form("search").fill("text", "lima").submit_with("find").await;
+    tester.click("export").await;
+    let file = tester.downloaded().expect("the export downloads a file");
+    assert_eq!(file.text(), people::csv(&found("lima")));
+    tester.assert_text(
+        "exported",
+        &format!("Exported {} people to people.csv.", found("lima").len()),
+    );
+}
+
+#[tokio::test]
+async fn without_javascript_the_export_is_the_answer_and_the_page_stays() {
+    let mut tester = people().await;
+    tester.set_javascript(false);
+    let url = tester.url().to_owned();
+    tester.click("export").await;
+
+    let file = tester.downloaded().expect("the export downloads a file");
+    assert_eq!(file.file_name().as_deref(), Some("people.csv"));
+    assert_eq!(file.text(), people::csv(&found("")));
+    assert_eq!(tester.url(), url);
+}

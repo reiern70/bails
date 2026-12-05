@@ -452,6 +452,9 @@ struct Record {
     spent: Vec<(u64, [u8; 16])>,
 }
 
+/// How many spent download tickets a session keeps at most (#179).
+const SPENT_LIMIT: usize = 64;
+
 /// The session of the request being answered.
 pub(crate) struct RequestSession {
     ty: Option<SessionType>,
@@ -550,11 +553,16 @@ impl RequestSession {
     }
 
     /// Spends the download ticket `id`, which expires at `expires`, at `now`, both in milliseconds since the Unix epoch
-    /// (#179): `false` when the session spent it before. The session keeps it until it expires, whatever the answer.
+    /// (#179): `false` when the session spent it before. The session keeps it until it expires, whatever the answer, and
+    /// keeps the last [`SPENT_LIMIT`] alone, so a page that downloads in a loop does not grow the session's record: one
+    /// forgotten early lets the session download again what it could order again anyway.
     pub(crate) fn spend(&mut self, id: [u8; 16], expires: u64, now: u64) -> bool {
         self.spent.retain(|(until, _)| *until > now);
         if self.spent.iter().any(|(_, spent)| *spent == id) {
             return false;
+        }
+        if self.spent.len() >= SPENT_LIMIT {
+            self.spent.drain(..=self.spent.len() - SPENT_LIMIT);
         }
         self.spent.push((expires, id));
         self.spends = true;
@@ -1235,6 +1243,23 @@ mod tests {
         assert!(session.spend(two, 3_000, 1_500));
         assert!(session.spend(one, 4_000, 2_000), "expired, and forgotten");
         assert_eq!(session.spent, [(3_000, two), (4_000, one)]);
+    }
+
+    #[test]
+    fn a_session_keeps_the_last_spent_tickets_alone() {
+        let mut session = RequestSession::new(None, Some(SessionId::generate()), false);
+        let id = |n: usize| {
+            let mut id = [0; 16];
+            id[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            id
+        };
+        for n in 0..SPENT_LIMIT + 10 {
+            assert!(session.spend(id(n), 61_000, 1_000));
+        }
+        assert_eq!(session.spent.len(), SPENT_LIMIT);
+        assert_eq!(session.spent[0].1, id(10), "the oldest went first");
+        assert!(!session.spend(id(SPENT_LIMIT + 9), 61_000, 1_000), "the last are kept");
+        assert!(session.spend(id(0), 61_000, 1_000), "forgotten early");
     }
 
     #[test]

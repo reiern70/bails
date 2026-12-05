@@ -165,7 +165,9 @@ What works:
   in a fixed order, and update themselves, without either knowing the other.
 - **Resources** mounted beside the pages (files, downloads and JSON at URLs of their own, answered with `304` to a
   conditional `GET`), and resources of a component, at URLs that answer from the page's state (a table's rows as JSON,
-  an export, an upload).
+  an export, an upload). An Ajax handler hands the browser a file without leaving the page, the component hearing
+  how it went (`cx.download`, `.on_downloaded(…)`, `.on_download_failed(…)`), at a URL good for one use, in a blob, a
+  hidden frame, a new window or the same window; without the client, the event's answer is the file.
 - **Data**: data providers that read a table's rows a page at a time, sorted and filtered, for each request
   (`bails::data::DataProvider`), and the data table rendered on the server from such a provider
   (`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
