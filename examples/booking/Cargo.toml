@@ -1,0 +1,32 @@
+[package]
+name = "booking"
+description = "A Bails example: a booking form with the inputs of Advanced Widgets, a drop-down, a date picker, chips and an auto-complete"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `booking`, run with `cargo run --example booking`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "booking"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bails-widgets.workspace = true
+chrono.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

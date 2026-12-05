@@ -1,0 +1,41 @@
+/* The page of the booking form, in the colors of the look its body has (bails_widgets::Look). */
+body {
+	max-width: 40em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+	background: var(--antilia-theme-page, #ffffff);
+	color: var(--antilia-theme-text, #1c2333);
+}
+
+a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+.field {
+	display: grid;
+	grid-template-columns: 9em 1fr;
+	align-items: center;
+	gap: 0.5em;
+	margin: 0.6em 0;
+}
+
+.messages {
+	padding-left: 1.2em;
+}
+
+.bails-invalid,
+.antilia-dropdown:has(.bails-invalid) button,
+.antilia-datepicker:has(.bails-invalid) input,
+.antilia-autocomplete:has(.bails-invalid) .antilia-autocomplete-field {
+	outline: 2px solid #c62828;
+}
+
+button {
+	padding: 0.3em 1em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: 0.4em;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: inherit;
+	font: inherit;
+}

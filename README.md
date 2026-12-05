@@ -135,7 +135,9 @@ lenses (`TextField`, `TextArea`, `CheckBox`, `DropDownChoice`), conversion, vali
 buttons, feedback messages by component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax
 too when its error handler adds the form (`Form::on_error`), fields that convert with the request's context, so a key
 finds its value in the database, a field's change by Ajax taken into the state before its handler runs
-(`.on_update("change", …)`), and forms filled and submitted in the tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the
+(`.on_update("change", …)`), the inputs of Advanced Widgets as form fields (`bails-widgets`: drop-downs, date pickers,
+chips, and auto-completes whose choices the server finds as the user types), and forms filled and submitted in the
+tester (`tester.form("form").fill("name", "Ana").submit_with("save")`). The rest of the
 interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
 [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
@@ -149,8 +151,9 @@ Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from
 <http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
 The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
-them, the first widget of Advanced Widgets, a thousand people in its data table, and contacts added in its dialogs,
-with notifications, show more, each with its tests:
+them, the first widget of Advanced Widgets, a thousand people in its data table, contacts added in its dialogs, with
+notifications, and a booking form with its drop-downs, date pickers, chips and auto-completes, show more, each with its
+tests:
 
 ```sh
 cargo run --example counter
@@ -158,6 +161,7 @@ cargo run --example guestbook
 cargo run --example coupons
 cargo run --example people
 cargo run --example contacts
+cargo run --example booking
 ```
 
 The work toward the first version is tracked in the milestone

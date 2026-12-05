@@ -2,8 +2,11 @@
 // edit, run `npm run build` in `widgets/`.
 
 assets! {
+    style AUTOCOMPLETE_CSS "autocomplete.css";
+    script AUTOCOMPLETE_JS "autocomplete.js";
     style CHIPS_CSS "chips.css";
     script CHIPS_JS "chips.js";
+    chunk CHUNK_5VCVC7KI_JS "chunk-5VCVC7KI.js";
     chunk CHUNK_EMM32TWC_JS "chunk-EMM32TWC.js";
     chunk CHUNK_FOZS5DWL_JS "chunk-FOZS5DWL.js";
     chunk CHUNK_LK7HWVRE_JS "chunk-LK7HWVRE.js";

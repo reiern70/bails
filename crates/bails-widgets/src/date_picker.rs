@@ -52,10 +52,11 @@ pub struct DatePickerOptions {
     /// Whether it picks a time too: the template's `type="datetime-local"`.
     #[serde(default)]
     pub time: bool,
-    /// The first date that can be chosen, ISO text.
+    /// The first date that can be chosen, ISO text: the calendar's, which a validator of the field checks on the
+    /// server, as [`Range::min`](bails::form::Range::min).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min: Option<String>,
-    /// The last date that can be chosen, ISO text.
+    /// The last date that can be chosen, ISO text, as [`min`](Self::min).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<String>,
     /// The minutes the minute field steps by; 1 when `None`.
@@ -235,16 +236,11 @@ where
             Some(input) => input.first().cloned().unwrap_or_default(),
             None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
         };
-        let limits: Vec<(&'static str, &str)> = [("min", &options.min), ("max", &options.max)]
-            .into_iter()
-            .filter_map(|(name, limit)| limit.as_deref().map(|limit| (name, limit)))
-            .collect();
         let control = Control {
             name,
             required: self.required,
             kind: None,
             value: Some(&value),
-            attributes: &limits,
             flags: &[],
             content: "",
         };

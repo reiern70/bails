@@ -187,7 +187,6 @@ impl<M, R, G> Choices<M, R, G> {
             required: self.required,
             kind: None,
             value: None,
-            attributes: &[],
             flags: if multiple { &["multiple"] } else { &[] },
             content: &content,
         };

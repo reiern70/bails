@@ -11,6 +11,10 @@
 //! `aria-required`, and with an error message `aria-invalid="true"` and the class
 //! [`INVALID_CLASS`](bails::form::INVALID_CLASS).
 //!
+//! The control is hidden while the widget draws, so it carries no constraint of the browser's own, `required`, `min`,
+//! `max` or `pattern`, which would stop the form without a word: the field checks its input on the server, and the
+//! widget's options tell the widget, as a date picker's first date.
+//!
 //! The version of the wrapper's `data-bails-widget` holds what the server writes inside it, its value, choices and
 //! marks: an Ajax update leaves the widget alone while they stay, and replaces it whole when the server changed them.
 
@@ -53,8 +57,6 @@ pub(crate) struct Control<'a> {
     pub(crate) kind: Option<&'a str>,
     /// The control's `value`, for an `<input>`.
     pub(crate) value: Option<&'a str>,
-    /// Other attributes of the control, as `min`, and its flags, as `multiple`.
-    pub(crate) attributes: &'a [(&'static str, &'a str)],
     /// Flags of the control, as `multiple`.
     pub(crate) flags: &'a [&'static str],
     /// What else the server writes inside the wrapper, such as a `<select>`'s options, for the widget's version.
@@ -122,9 +124,6 @@ pub(crate) fn open<W: Widget>(
         if enabled { "" } else { "disabled" },
         if invalid { "invalid" } else { "" },
     ];
-    for (name, value) in control.attributes {
-        version.extend([*name, *value]);
-    }
     version.extend(control.flags);
     let version = version.join("\0");
     mark_versioned::<W>(cx, options, &version)?;
@@ -138,9 +137,6 @@ pub(crate) fn open<W: Widget>(
     cx.set_attribute("name", &control.name);
     if let Some(value) = control.value {
         cx.set_attribute("value", value);
-    }
-    for (name, value) in control.attributes {
-        cx.set_attribute(*name, value);
     }
     for flag in control.flags {
         cx.set_flag(*flag);
@@ -174,33 +170,73 @@ pub(crate) fn close(cx: &mut RenderContext<'_>, markup: &Markup, wrapper: &Marku
 /// auto-complete keeps in its hidden input; none for empty input. Other input is what a form sends without the widget:
 /// the values apart by commas, for an input of `several`, else one value.
 pub(crate) fn values_of(input: &[String], several: bool) -> std::result::Result<Vec<String>, ValidationError> {
-    let mut values: Vec<String> = Vec::new();
-    let mut add = |value: String| {
-        if !value.is_empty() && !values.contains(&value) {
-            values.push(value);
+    Ok(sent(input, several)?.into_iter().map(|(value, _)| value).collect())
+}
+
+/// [`values_of`], each with its label when the input has it: an auto-complete's form sends each value it holds as
+/// `{"id":"7","label":"Ana"}`, so a page that refuses the form shows the values it keeps with their labels.
+pub(crate) fn sent(
+    input: &[String],
+    several: bool,
+) -> std::result::Result<Vec<(String, Option<String>)>, ValidationError> {
+    let mut values: Vec<(String, Option<String>)> = Vec::new();
+    let mut add = |value: String, label: Option<String>| {
+        if !value.is_empty() && !values.iter().any(|(known, _)| *known == value) {
+            values.push((value, label));
         }
+    };
+    let text = |value: serde_json::Value| match value {
+        serde_json::Value::String(text) => Ok(text),
+        serde_json::Value::Number(number) => Ok(number.to_string()),
+        _ => Err(ValidationError::new("not-a-choice")),
     };
     for sent in input {
         let sent = sent.trim();
         if !sent.starts_with('[') {
             if several {
-                sent.split(',').for_each(|value| add(value.trim().to_owned()));
+                sent.split(',').for_each(|value| add(value.trim().to_owned(), None));
             } else {
-                add(sent.to_owned());
+                add(sent.to_owned(), None);
             }
             continue;
         }
         let array: Vec<serde_json::Value> =
             serde_json::from_str(sent).map_err(|_| ValidationError::new("not-a-choice"))?;
         for value in array {
-            add(match value {
-                serde_json::Value::String(text) => text,
-                serde_json::Value::Number(number) => number.to_string(),
-                _ => return Err(ValidationError::new("not-a-choice")),
-            });
+            match value {
+                serde_json::Value::Object(mut object) => {
+                    let id = object
+                        .remove("id")
+                        .ok_or_else(|| ValidationError::new("not-a-choice"))?;
+                    let label = object.remove("label").map(text).transpose()?;
+                    add(text(id)?, label);
+                }
+                value => add(text(value)?, None),
+            }
         }
     }
     Ok(values)
+}
+
+/// The parameter of a page's URL that holds the token of its state.
+const STATE_PARAM: &str = "s";
+
+/// `url` without its parameter `s`, the token of the page's state, which the browser side adds as the page has it
+/// when it asks: the URL of a component's resource stays the same from one version of the state to the next, and so
+/// does the widget.
+pub(crate) fn without_state(url: &str) -> String {
+    let Some((path, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|pair| pair.split('=').next() != Some(STATE_PARAM))
+        .collect();
+    if kept.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{}", kept.join("&"))
+    }
 }
 
 /// The error of a required field left empty: `required`, as Bails' own fields say it.
@@ -219,6 +255,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_url_of_a_resource_loses_the_token_of_the_state() {
+        assert_eq!(
+            without_state("/invoice?s=7f3a.4&r=form:customer.choices"),
+            "/invoice?r=form:customer.choices"
+        );
+        assert_eq!(
+            without_state("/invoice?id=4&s=1&r=x.choices"),
+            "/invoice?id=4&r=x.choices"
+        );
+        assert_eq!(without_state("?r=x.choices"), "?r=x.choices");
+    }
+
+    #[test]
     fn several_values_come_as_a_json_array_or_as_they_are() {
         let input = |texts: &[&str]| texts.iter().map(|text| (*text).to_owned()).collect::<Vec<_>>();
 
@@ -234,6 +283,18 @@ mod tests {
         assert_eq!(
             values_of(&input(&["[{}]"]), true).unwrap_err().key(),
             Some("not-a-choice")
+        );
+        assert_eq!(
+            values_of(&input(&["[[1]]"]), true).unwrap_err().key(),
+            Some("not-a-choice")
+        );
+        assert_eq!(
+            sent(&input(&[r#"[{"id":7,"label":"Ana"},{"id":"8"},"9"]"#]), true).unwrap(),
+            [
+                ("7".to_owned(), Some("Ana".to_owned())),
+                ("8".to_owned(), None),
+                ("9".to_owned(), None)
+            ]
         );
         assert_eq!(
             values_of(&input(&["[1"]), true).unwrap_err().key(),

@@ -2,7 +2,7 @@
 //! typed, the veil, the guard against double submits, expired state, the protocol's fixtures, the scripts and style
 //! sheets components bring (#60), the events scripts fire (#62), the calls kept for the next page the browser
 //! shows (#63), the examples, and the widgets of Advanced Widgets (#61): the copy buttons, the data table (#62), and
-//! the dialog and the notifications (#63).
+//! the dialog and the notifications (#63), and the inputs (#64).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -15,6 +15,7 @@ mod expired;
 mod fire;
 mod fixtures;
 mod head;
+mod inputs;
 mod morph;
 mod queue;
 mod submit;
