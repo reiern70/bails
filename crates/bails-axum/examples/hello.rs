@@ -9,7 +9,7 @@
 //! machine.
 //!
 //! The link "Once more" greets once more by Ajax (#10): the JavaScript client (#18) sends the click, and the answer
-//! updates the greeting alone. Forms need #9. The counter and guestbook examples of #12 come with them.
+//! updates the greeting alone. The counter and the guestbook, in `examples/`, show more: panels, Ajax, forms, texts.
 
 use axum::Router;
 use bails::{
