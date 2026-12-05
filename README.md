@@ -234,6 +234,13 @@ The shared interfaces (the `Component` trait and its render context, `ComponentP
 `Page` and `DataPage`, `DataProvider`, the application's service and the Ajax protocol) change only through a pull
 request of their own, merged before the lanes that need the change go on.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rules every change follows: a client in plain JavaScript, nothing ported
+from Wicket and no "Wicket" in a name, Rust's naming without an `I` before a trait, how Wicket's interfaces and
+classes become traits, structs and closures, the checks before a pull request, and how a change to Advanced Widgets
+reaches Bails.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.

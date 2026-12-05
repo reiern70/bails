@@ -885,6 +885,31 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
 Replacing one part of a ready-made panel without building all of it again, and a guide page for each of these ways,
 are [#37](https://github.com/reiern70/bails/issues/37).
 
+## Wicket's interfaces and Bails' traits
+
+Wicket's interfaces are Bails' traits, named without the `I`. Where Wicket has an abstract class to extend, Bails has a
+trait with default methods; where one method is enough, a closure implements it. [CONTRIBUTING.md](../CONTRIBUTING.md)
+says how Bails names them, and how inheritance maps to Rust.
+
+| Wicket | Bails |
+|---|---|
+| `IModel<T>` | `Model<S>` reads a value from the page's state `S`, `Lens<S>` reads and writes a place in it; any `Fn(&S) -> T` is a `Model` |
+| `IDataProvider<T>` | `DataProvider`, its rows an associated type |
+| `ISortableDataProvider<T, S>` | `DataProvider` too: the `Query` its `rows` gets holds the sort |
+| `IValidator<T>`, `IFormValidator` | `Validator<T>`; a form's validator is a `Validator<S>` of the state, given to `Form::validator` |
+| `IFormSubmitter` | `Submitter<S>` |
+| `IResource` | `Resource`, mounted by its type |
+| `IRequestCycleListener` | None yet: [#181](https://github.com/reiern70/bails/issues/181) |
+| `ISessionStore` | `SessionStore` |
+| `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
+| `IHeaderContributor` | No trait: `Component::head`, a method every component has |
+| `IAjaxCallListener` | No trait: the handlers a script registers with `Bails.ajaxCallListener(name, { … })`, named by `ComponentExt::ajax_call_listener(name)` |
+| `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
+| `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
+| `IConverter<C>` | `Convert`, implemented by the value's type itself |
+| `IColumn<T, S>` | `Column<S, R>` |
+| `IAuthorizationStrategy` | None yet: [#160](https://github.com/reiern70/bails/issues/160) |
+
 ## What has no equivalent, and why
 
 - **The serialized component tree.** Wicket keeps the page, its components and their models, and serializes it at
