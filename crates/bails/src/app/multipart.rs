@@ -1,5 +1,8 @@
 //! The `multipart/form-data` body of a submit that brings files (#66): its text parts are the form's fields, and its
-//! file parts go to the application's [`FileParts`](crate::form::FileParts) as their bytes come.
+//! file parts go, as their bytes come, to Bails' own file fields (#177) or to the application's
+//! [`FileParts`](crate::form::FileParts).
+
+use std::collections::HashMap;
 
 use bytes::Bytes;
 use http::StatusCode;
@@ -9,8 +12,12 @@ use http_body_util::BodyExt;
 
 use super::{Exchange, Failure, Inner, security};
 use crate::ajax::TOKEN_FIELD;
-use crate::form::{FilePart, FileSink, ValidationError};
-use crate::{BoxError, Error, ErrorKind, SessionKey};
+use crate::form::uploaded_human_size as human_size;
+use crate::form::{
+    FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
+};
+use crate::state::{hex, random_bytes};
+use crate::{BoxError, Error, ErrorKind, InstanceId, SessionKey};
 
 /// The most parts a body may have.
 const MAX_PARTS: usize = 1000;
@@ -19,10 +26,25 @@ const MAX_PARTS: usize = 1000;
 const HEADROOM: u64 = 1024 * 1024;
 
 /// What a `multipart/form-data` body brought: its fields, a file's field with the text the application gave in its
-/// place, and the files the application refused, by their fields' names.
+/// place, or the id of the file Bails keeps for its file field (#177), the files the application or the fields' limits
+/// refused, by their fields' names, the files kept for Bails' file fields, and the page instances their grants name.
 pub(crate) struct Submitted {
     pub(crate) fields: Vec<(String, String)>,
     pub(crate) refused: Vec<(String, ValidationError)>,
+    pub(crate) files: UploadedFiles,
+    pub(crate) instances: Vec<InstanceId>,
+}
+
+impl Submitted {
+    /// What a form body brought: its fields alone.
+    pub(crate) fn form(fields: Vec<(String, String)>) -> Self {
+        Self {
+            fields,
+            refused: Vec::new(),
+            files: UploadedFiles::default(),
+            instances: Vec::new(),
+        }
+    }
 }
 
 /// The boundary of the request's body, when it is `multipart/form-data`.
@@ -31,13 +53,34 @@ pub(crate) fn boundary(parts: &Parts) -> Option<String> {
     multer::parse_boundary(kind).ok()
 }
 
+/// Where the bytes of a file part go: to the application's [`FileSink`], to a file of Bails' own file field (#177), or
+/// nowhere, for a file refused.
+enum Sink<'s> {
+    Application(Box<dyn FileSink>),
+    Field {
+        field: String,
+        limits: FileLimits,
+        spool: Box<Spool<'s>>,
+    },
+    Nowhere,
+}
+
+/// How many files a file field has, and their bytes, so far.
+#[derive(Default)]
+struct Tally {
+    files: u32,
+    bytes: u64,
+}
+
 impl Inner {
     /// Reads a `multipart/form-data` body as it comes: its text parts, together no larger than the
     /// [body limit](crate::AppBuilder::body_limit), and its files, together no larger than the
-    /// [file limit](crate::AppBuilder::file_limit), each to the application's
-    /// [`FileParts`](crate::form::FileParts) once the request proved,
-    /// with the session's request token among the fields before it, that it comes from one of the application's
-    /// pages. The files are kept only once the whole body came: a failure drops them.
+    /// [file limit](crate::AppBuilder::file_limit) and no more than the [number](crate::AppBuilder::file_count_limit)
+    /// it takes, once the request proved, with the session's request token among the fields before them, that it
+    /// comes from one of the application's pages. The file of a control named with a file field's grant (#177),
+    /// `photo~<grant>`, is kept by Bails, within the limits the grant carries, as its bytes come; any other goes to the
+    /// application's [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a
+    /// failure, or the request's future dropped, drops them.
     pub(super) async fn read_multipart<B>(
         &self,
         exchange: &Exchange,
@@ -56,12 +99,16 @@ impl Inner {
         let constraints = multer::Constraints::new().size_limit(multer::SizeLimit::new().whole_stream(whole));
         let mut multipart = multer::Multipart::with_constraints(stream, boundary, constraints);
         let mut fields: Vec<(String, String)> = Vec::new();
-        let mut refused = Vec::new();
+        let mut refused: Vec<(String, ValidationError)> = Vec::new();
         // The files kept once the whole body came, each with the place of its field's text among the fields.
         let mut pending: Vec<(usize, Box<dyn FileSink>)> = Vec::new();
+        let mut spooled: Vec<(usize, Box<Spool<'_>>)> = Vec::new();
+        let mut tallies: HashMap<String, Tally> = HashMap::new();
+        let mut instances: Vec<InstanceId> = Vec::new();
         let mut text = 0usize;
         let mut files = 0u64;
         let mut count = 0usize;
+        let mut file_count = 0usize;
         let mut session: Option<SessionKey> = None;
 
         while let Some(mut part) = multipart.next_field().await.map_err(malformed)? {
@@ -99,27 +146,69 @@ impl Inner {
                 // A file input with no file chosen.
                 continue;
             }
+            file_count += 1;
+            if file_count > self.file_count_limit {
+                return Err(too_large(format!(
+                    "the body has more files than the application's limit of {}",
+                    self.file_count_limit
+                )));
+            }
             let key = match &session {
                 Some(key) => key.clone(),
                 None => session.insert(self.prove(exchange, &fields)?).clone(),
             };
-            let handler = self
-                .file_parts
-                .as_deref()
-                .ok_or_else(|| bad_request("the application takes no files"))?;
-            let started = handler.start(&FilePart {
-                name: &name,
-                file_name: &file_name,
-                content_type: content_type.as_deref(),
-                fields: &fields,
-                session: &key,
-                extensions: &exchange.parts.extensions,
-            });
-            let mut sink = match started {
-                Ok(sink) => Some(sink),
-                Err(error) => {
-                    refused.push((name.clone(), error));
-                    None
+            let mut sink = match name.split_once(GRANT_SEPARATOR) {
+                Some((field, grant)) => {
+                    let granted = security::open_file_grant(&self.secret, &key, field, grant)
+                        .and_then(|(instance, limits)| Some((instance, FileLimits::decode(limits)?)));
+                    let field = field.to_owned();
+                    match granted {
+                        None => {
+                            refused.push((field, ValidationError::new(file_keys::GRANT)));
+                            Sink::Nowhere
+                        }
+                        // A file of a field refused already goes nowhere.
+                        Some(_) if refused.iter().any(|(name, _)| *name == field) => Sink::Nowhere,
+                        Some((instance, limits)) => {
+                            instances.push(instance);
+                            let tally = tallies.entry(field.clone()).or_default();
+                            tally.files += 1;
+                            match limits.max_files {
+                                Some(most) if tally.files > most => {
+                                    let error = ValidationError::new(file_keys::TOO_MANY).with("count", most);
+                                    refused.push((field, error));
+                                    Sink::Nowhere
+                                }
+                                _ => {
+                                    let most = limits.max_size.unwrap_or(u64::MAX).min(self.file_limit);
+                                    let spool =
+                                        Box::new(self.uploads.spool(&file_name, content_type.as_deref(), most, limits));
+                                    Sink::Field { field, limits, spool }
+                                }
+                            }
+                        }
+                    }
+                }
+                None => {
+                    let handler = self
+                        .file_parts
+                        .as_deref()
+                        .ok_or_else(|| bad_request("the application takes no files"))?;
+                    let started = handler.start(&FilePart {
+                        name: &name,
+                        file_name: &file_name,
+                        content_type: content_type.as_deref(),
+                        fields: &fields,
+                        session: &key,
+                        extensions: &exchange.parts.extensions,
+                    });
+                    match started {
+                        Ok(sink) => Sink::Application(sink),
+                        Err(error) => {
+                            refused.push((name.clone(), error));
+                            Sink::Nowhere
+                        }
+                    }
                 }
             };
             let mut chunk = first;
@@ -131,22 +220,50 @@ impl Inner {
                         self.file_limit
                     )));
                 }
-                if let Some(writing) = sink.as_mut()
-                    && let Err(error) = writing.write(&bytes)
-                {
-                    refused.push((name.clone(), error));
-                    sink = None;
+                let stopped = match &mut sink {
+                    Sink::Application(writing) => writing.write(&bytes).map_err(|error| (name.clone(), error)),
+                    Sink::Field { field, limits, spool } => {
+                        let tally = tallies.entry(field.clone()).or_default();
+                        tally.bytes += bytes.len() as u64;
+                        match limits.max_total {
+                            Some(most) if tally.bytes > most => Err((
+                                field.clone(),
+                                ValidationError::new(file_keys::TOO_LARGE_TOGETHER).with("size", human_size(most)),
+                            )),
+                            _ => match spool.write(&bytes) {
+                                Ok(()) => Ok(()),
+                                Err(stop) => refusal(field, stop)?,
+                            },
+                        }
+                    }
+                    Sink::Nowhere => Ok(()),
+                };
+                if let Err(refusal) = stopped {
+                    refused.push(refusal);
+                    sink = Sink::Nowhere;
                 }
                 chunk = part.chunk().await.map_err(malformed)?;
             }
-            if let Some(mut sink) = sink {
-                match sink.end() {
+            match sink {
+                Sink::Application(mut sink) => match sink.end() {
                     Ok(()) => {
                         fields.push((name, String::new()));
                         pending.push((fields.len() - 1, sink));
                     }
                     Err(error) => refused.push((name, error)),
-                }
+                },
+                Sink::Field { field, mut spool, .. } => match spool.end() {
+                    Ok(()) => {
+                        fields.push((field, String::new()));
+                        spooled.push((fields.len() - 1, spool));
+                    }
+                    Err(stop) => {
+                        if let Err(refused_file) = refusal(&field, stop)? {
+                            refused.push(refused_file);
+                        }
+                    }
+                },
+                Sink::Nowhere => {}
             }
         }
 
@@ -155,7 +272,18 @@ impl Inner {
                 Error::new(ErrorKind::Internal, "a file of the body could not be kept").with_source(error)
             })?;
         }
-        Ok(Submitted { fields, refused })
+        let mut kept = Vec::with_capacity(spooled.len());
+        for (at, spool) in spooled {
+            let id = hex(&random_bytes::<16>());
+            fields[at].1.clone_from(&id);
+            kept.push((id, (*spool).finish()));
+        }
+        Ok(Submitted {
+            fields,
+            refused,
+            files: UploadedFiles::new(kept),
+            instances,
+        })
     }
 
     /// Checks, before the first file of a body goes anywhere, that the request brought its session and the session's
@@ -179,6 +307,16 @@ impl Inner {
             .session
             .key()
             .ok_or_else(|| Error::new(ErrorKind::Expired, "the request brought no session").into())
+    }
+}
+
+/// The refusal a file field's spool stopped with, as the field's error; a failure of the server fails the request.
+fn refusal(field: &str, stop: Stop) -> Result<Result<(), (String, ValidationError)>, Failure> {
+    match stop {
+        Stop::Refused(error) => Ok(Err((field.to_owned(), error))),
+        Stop::Failed(error) => Err(Error::new(ErrorKind::Internal, "a file of the body could not be kept")
+            .with_source(error)
+            .into()),
     }
 }
 

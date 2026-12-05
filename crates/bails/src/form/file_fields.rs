@@ -1,0 +1,398 @@
+//! The file fields (#177): [`FileField`], one file, and [`FilesField`], several, each an `<input type="file">` whose
+//! files Bails keeps for the request that brings them ([`UploadedFile`]).
+
+use std::future::ready;
+
+use super::fields::{control_name, expect_element, mark};
+use super::uploaded::{FileLimits, human_size, keys};
+use super::{Field, FileType, FormPart, UploadedFile, ValidationError, Validator};
+use crate::{BoxFuture, Component, Error, ErrorKind, Lens, Markup, PageContext, RenderContext, Result, TextsBuilder};
+
+/// What separates a file field's name from its grant in the name of its control: `photo~<grant>`.
+pub(crate) const GRANT_SEPARATOR: char = '~';
+
+/// The messages of the file fields in each language they are written in.
+const TEXTS: &[(&str, &str)] = &[
+    ("en", include_str!("../../texts/files/en.ftl")),
+    ("de", include_str!("../../texts/files/de.ftl")),
+    ("es", include_str!("../../texts/files/es.ftl")),
+    ("fr", include_str!("../../texts/files/fr.ftl")),
+];
+
+/// The languages the file fields' messages are written in: `en`, `de`, `es` and `fr`.
+pub fn file_text_languages() -> impl Iterator<Item = &'static str> {
+    TEXTS.iter().map(|(language, _)| *language)
+}
+
+/// Adds the messages of the file fields ([`FileField`], [`FilesField`]) to an application's texts.
+pub trait FileTextsExt {
+    /// Adds the file fields' messages in each of `languages` that they are written in ([`file_text_languages`]), as
+    /// `["es"]`, to the application's texts in that language. In English they are Bails' default messages too, which a
+    /// field shows when the application's texts have none; the application words them its own way in its own
+    /// bundles, added after these.
+    fn file_texts(self, languages: &[&str]) -> Self;
+}
+
+impl FileTextsExt for TextsBuilder {
+    fn file_texts(mut self, languages: &[&str]) -> Self {
+        for (language, ftl) in TEXTS {
+            if languages.contains(language) {
+                self = self.add(language, *ftl);
+            }
+        }
+        self
+    }
+}
+
+/// What the two file fields share: whether they are required, and what files they take.
+struct FileInput {
+    required: bool,
+    limits: FileLimits,
+}
+
+impl FileInput {
+    fn new(max_files: Option<u32>) -> Self {
+        Self {
+            required: false,
+            limits: FileLimits {
+                max_files,
+                ..FileLimits::default()
+            },
+        }
+    }
+
+    fn render(&self, markup: &Markup, multiple: bool, what: &str, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["input"], what)?;
+        if let Some(kind) = markup.element().and_then(|element| element.attribute("type"))
+            && !kind.eq_ignore_ascii_case("file")
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{what} needs <input type=\"file\">, but {} has type=\"{kind}\"",
+                    markup.location()
+                ),
+            ));
+        }
+        let name = control_name(cx, markup)?;
+        let control = cx.file_control_name(&name, &self.limits);
+        cx.set_attribute("type", "file");
+        cx.set_attribute("name", &control);
+        cx.remove_attribute("value");
+        if multiple {
+            cx.set_flag("multiple");
+        } else {
+            cx.remove_attribute("multiple");
+        }
+        let types = self.limits.types();
+        if !types.is_empty() {
+            let accept: Vec<&str> = types.into_iter().map(FileType::accept).collect();
+            cx.set_attribute("accept", &accept.join(","));
+        }
+        mark(cx, self.required);
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    /// The files `input` names, the ids Bails gave the files the request brought for the field, checked against the
+    /// field's limits once more; an error for an id that names none, as one made up.
+    fn files(&self, input: &[String], cx: &PageContext<'_>) -> std::result::Result<Vec<UploadedFile>, ValidationError> {
+        let files = input
+            .iter()
+            .filter(|id| !id.is_empty())
+            .map(|id| cx.uploaded_file(id).ok_or_else(|| ValidationError::new(keys::GRANT)))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let limits = &self.limits;
+        if let Some(most) = limits.max_files
+            && files.len() > most as usize
+        {
+            return Err(ValidationError::new(keys::TOO_MANY).with("count", most));
+        }
+        for file in &files {
+            if let Some(most) = limits.max_size
+                && file.size() > most
+            {
+                return Err(ValidationError::new(keys::TOO_LARGE)
+                    .with("file", file.file_name())
+                    .with("size", human_size(most)));
+            }
+            if !limits.takes(file.file_type()) {
+                return Err(ValidationError::new(keys::WRONG_TYPE).with("file", file.file_name()));
+            }
+        }
+        if let Some(most) = limits.max_total
+            && files.iter().map(UploadedFile::size).sum::<u64>() > most
+        {
+            return Err(ValidationError::new(keys::TOO_LARGE_TOGETHER).with("size", human_size(most)));
+        }
+        if files.is_empty() && self.required {
+            return Err(ValidationError::required());
+        }
+        Ok(files)
+    }
+}
+
+/// A file field: an `<input type="file">` whose file is an `Option<`[`UploadedFile`]`>` in the state, through a lens,
+/// as Wicket's `FileUploadField`; `None` when no file was chosen.
+///
+/// It sets the element's `type="file"`, its `name`, `accept` from its [types](Self::types), `aria-required="true"`
+/// when it is [required](Self::required), and `disabled` when it is disabled; the form around it takes files
+/// (`multipart/form-data`), with the JavaScript client and without.
+///
+/// Its limits travel with its control, signed for the session and the page, so Bails refuses a file as its bytes come:
+/// one larger than [`max_size`](Self::max_size) when its bytes pass it, one whose first bytes show a kind it does not
+/// take, without keeping the rest; besides, each submit's files are within the application's
+/// [file limit](crate::AppBuilder::file_limit) and [number of files](crate::AppBuilder::file_count_limit). A file
+/// refused is the field's error, which the form shows as any refused input. The file lives for the request: the
+/// handler that takes it [persists](UploadedFile::persist) it, or reads its bytes.
+///
+/// ```
+/// use bails::form::{FileField, FileType, UploadedFile};
+/// use bails::lens;
+///
+/// #[derive(Default, serde::Serialize, serde::Deserialize)]
+/// struct Profile {
+///     photo: Option<UploadedFile>,
+/// }
+///
+/// let photo = FileField::new(lens!(Profile => photo))
+///     .required()
+///     .max_size(2 * 1024 * 1024)
+///     .types(&[FileType::Jpeg, FileType::Png]);
+/// # fn of<C: bails::Component<Profile>>(_: C) {}
+/// # of(photo);
+/// ```
+pub struct FileField<L> {
+    lens: L,
+    input: FileInput,
+    validators: Vec<Box<dyn Validator<UploadedFile>>>,
+}
+
+impl<L> FileField<L> {
+    /// A file field of the `Option<UploadedFile>` `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self {
+            lens,
+            input: FileInput::new(Some(1)),
+            validators: Vec::new(),
+        }
+    }
+
+    /// The same field, which must be sent a file: `required`.
+    pub fn required(mut self) -> Self {
+        self.input.required = true;
+        self
+    }
+
+    /// The same field, which takes a file of at most `bytes`: `file-too-large`, with `$file` and `$size`.
+    pub fn max_size(mut self, bytes: u64) -> Self {
+        self.input.limits.max_size = Some(bytes).filter(|bytes| *bytes > 0);
+        self
+    }
+
+    /// The same field, which takes a file of the kinds `types` alone, as its bytes show them: `file-wrong-type`, with
+    /// `$file`. The file dialog offers those kinds (`accept`). All kinds, and the files of none, by default.
+    pub fn types(mut self, types: &[FileType]) -> Self {
+        self.input.limits.types = types.iter().fold(0, |bits, kind| bits | kind.bit());
+        self
+    }
+
+    /// The same field, which also checks its file with `validator`, after those it has, as one that reads an image's
+    /// size; the first that fails gives the field's error.
+    pub fn validator(mut self, validator: impl Validator<UploadedFile> + 'static) -> Self {
+        self.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, L> Component<S> for FileField<L>
+where
+    L: Lens<S, Target = Option<UploadedFile>>,
+{
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.input.render(markup, false, "a FileField", cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L> Field<S> for FileField<L>
+where
+    L: Lens<S, Target = Option<UploadedFile>>,
+{
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        let result = self.input.files(input, cx).and_then(|files| {
+            let file = files.into_iter().next();
+            if let Some(file) = &file {
+                for validator in &self.validators {
+                    validator.validate(file)?;
+                }
+            }
+            self.lens.set(state, file);
+            Ok(())
+        });
+        Box::pin(ready(result))
+    }
+}
+
+/// A field of several files: an `<input type="file" multiple>` whose files are a `Vec<`[`UploadedFile`]`>` in the
+/// state, through a lens, as Wicket's `MultiFileUploadField`; empty when none was chosen.
+///
+/// It is a [`FileField`] that takes several files, with the same limits for each, and its own for all of them:
+/// [`max_files`](Self::max_files), `too-many-files` with `$count`, and [`max_total`](Self::max_total),
+/// `files-too-large` with `$size`, checked as the files come.
+///
+/// ```
+/// use bails::form::{FilesField, FileType, UploadedFile};
+/// use bails::lens;
+///
+/// #[derive(Default, serde::Serialize, serde::Deserialize)]
+/// struct Claim {
+///     attachments: Vec<UploadedFile>,
+/// }
+///
+/// let attachments = FilesField::new(lens!(Claim => attachments))
+///     .max_files(5)
+///     .max_size(10 * 1024 * 1024)
+///     .max_total(20 * 1024 * 1024)
+///     .types(&[FileType::Pdf, FileType::Jpeg, FileType::Png]);
+/// # fn of<C: bails::Component<Claim>>(_: C) {}
+/// # of(attachments);
+/// ```
+pub struct FilesField<L> {
+    lens: L,
+    input: FileInput,
+    validators: Vec<Box<dyn Validator<[UploadedFile]>>>,
+}
+
+impl<L> FilesField<L> {
+    /// A field of the `Vec<UploadedFile>` `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self {
+            lens,
+            input: FileInput::new(None),
+            validators: Vec::new(),
+        }
+    }
+
+    /// The same field, which must be sent a file at least.
+    pub fn required(mut self) -> Self {
+        self.input.required = true;
+        self
+    }
+
+    /// The same field, which takes files of at most `bytes` each: `file-too-large`, with `$file` and `$size`.
+    pub fn max_size(mut self, bytes: u64) -> Self {
+        self.input.limits.max_size = Some(bytes).filter(|bytes| *bytes > 0);
+        self
+    }
+
+    /// The same field, which takes at most `count` files: `too-many-files`, with `$count`.
+    pub fn max_files(mut self, count: usize) -> Self {
+        self.input.limits.max_files = Some(u32::try_from(count).unwrap_or(u32::MAX)).filter(|count| *count > 0);
+        self
+    }
+
+    /// The same field, which takes files of at most `bytes` together: `files-too-large`, with `$size`.
+    pub fn max_total(mut self, bytes: u64) -> Self {
+        self.input.limits.max_total = Some(bytes).filter(|bytes| *bytes > 0);
+        self
+    }
+
+    /// The same field, which takes files of the kinds `types` alone: see [`FileField::types`].
+    pub fn types(mut self, types: &[FileType]) -> Self {
+        self.input.limits.types = types.iter().fold(0, |bits, kind| bits | kind.bit());
+        self
+    }
+
+    /// The same field, which also checks its files with `validator`, after those it has: a closure of
+    /// `&[UploadedFile]`.
+    pub fn validator(mut self, validator: impl Validator<[UploadedFile]> + 'static) -> Self {
+        self.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, L> Component<S> for FilesField<L>
+where
+    L: Lens<S, Target = Vec<UploadedFile>>,
+{
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.input.render(markup, true, "a FilesField", cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L> Field<S> for FilesField<L>
+where
+    L: Lens<S, Target = Vec<UploadedFile>>,
+{
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        let result = self.input.files(input, cx).and_then(|files| {
+            if !files.is_empty() {
+                for validator in &self.validators {
+                    validator.validate(&files)?;
+                }
+            }
+            self.lens.set(state, files);
+            Ok(())
+        });
+        Box::pin(ready(result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Args, ComponentPath, Language, Texts};
+
+    #[test]
+    fn the_messages_are_written_in_four_languages_with_the_same_keys() {
+        let keys = |ftl: &str| -> Vec<String> {
+            ftl.lines()
+                .filter_map(|line| line.split_once(" = ").map(|(key, _)| key.to_owned()))
+                .collect()
+        };
+        let english = keys(TEXTS[0].1);
+        assert_eq!(english.len(), 6);
+        let args = Args::new()
+            .with("label", "Photo")
+            .with("file", "a.png")
+            .with("size", "2 MB")
+            .with("count", 1);
+        for (language, ftl) in TEXTS {
+            assert_eq!(keys(ftl), english, "{language}");
+            let texts = Texts::builder().file_texts(&[language]).build().unwrap();
+            for key in &english {
+                let text = texts
+                    .try_find(
+                        &Language::parse(language).unwrap(),
+                        &crate::text::Scope::default(),
+                        &ComponentPath::root(),
+                        key,
+                        Some(&args),
+                    )
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("{language}: {key}"));
+                assert!(text.starts_with("Photo "), "{language}: {text}");
+            }
+        }
+        assert_eq!(file_text_languages().collect::<Vec<_>>(), ["en", "de", "es", "fr"]);
+    }
+}

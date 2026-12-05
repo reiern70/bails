@@ -22,7 +22,8 @@ use crate::SessionKey;
 /// A file the application refuses, as too large or of a type the field does not take, gives the field an error
 /// ([`ValidationError`]), which the form shows as it shows any refused input; the rest of its bytes are dropped.
 ///
-/// Without `FileParts`, a submit that brings a file is a bad request.
+/// The files of Bails' own file fields ([`FileField`](super::FileField), #177) never come here: Bails keeps them
+/// itself. Without `FileParts`, a submit that brings another file is a bad request.
 pub trait FileParts: Send + Sync + 'static {
     /// A file part begins: where its bytes go, or why the file is refused at once.
     fn start(&self, part: &FilePart<'_>) -> Result<Box<dyn FileSink>, ValidationError>;

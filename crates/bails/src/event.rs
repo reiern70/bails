@@ -5,7 +5,7 @@ use http::request::Parts;
 use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
-use crate::form::{Feedback, Level, Message, ValidationError};
+use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
@@ -21,6 +21,7 @@ pub struct Event {
     params: Params,
     form: Params,
     refused: RefusedFiles,
+    files: UploadedFiles,
 }
 
 /// The files of a submit the application refused (#66), by their fields' names.
@@ -38,6 +39,7 @@ impl Event {
             params,
             form: Params::new(),
             refused: RefusedFiles::default(),
+            files: UploadedFiles::default(),
         }
     }
 
@@ -51,6 +53,17 @@ impl Event {
     pub(crate) fn with_refused_files(mut self, refused: Vec<(String, ValidationError)>) -> Self {
         self.refused = RefusedFiles(refused);
         self
+    }
+
+    /// The same event, with the files its submit brought for Bails' file fields (#177), which go with it.
+    pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
+        self.files = files;
+        self
+    }
+
+    /// The files the submit brought for Bails' file fields (#177).
+    pub(crate) fn files(&self) -> &UploadedFiles {
+        &self.files
     }
 
     /// Why the application refused the file the submit brought for the field `name`, as too large

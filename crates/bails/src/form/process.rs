@@ -167,7 +167,10 @@ pub(crate) async fn submit<S: Send + Sync>(
         let result = match event.refused_file(&part.name) {
             // A file the application refused as it came (#66).
             Some(error) => Some(Err(error.clone())),
-            None => update(form, markup, state, &part.segments, &values, &page.for_field(&path)).await,
+            None => {
+                let cx = page.for_field(&path, event.files());
+                update(form, markup, state, &part.segments, &values, &cx).await
+            }
         };
         if let Some(Err(error)) = result {
             refusals.push(Refusal {
@@ -261,7 +264,9 @@ pub(crate) async fn update_field<S: Send>(
         None => {
             let path = cx.path().clone();
             let page = cx.page_context();
-            field.update(&values, state, &page.for_field(&path)).await
+            field
+                .update(&values, state, &page.for_field(&path, event.files()))
+                .await
         }
     };
     let Err(error) = result else {

@@ -123,6 +123,64 @@ pub(crate) fn is_link_key(
     })
 }
 
+/// The MAC of a file field's grant (#177): over the session's key, the page instance, as 16 hexadecimal digits, the
+/// name of the field's control and its limits, each framed with its length, so no two inputs read alike.
+fn file_grant_mac(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    instance: InstanceId,
+    control: &str,
+    limits: &str,
+) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails file grant\0");
+    let page = push_page(instance, false);
+    for part in [session.as_str(), &page, control, limits] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    mac
+}
+
+/// The grant of the file field whose control is named `control` on the page `instance` of the session of key
+/// `session` (#177): `<limits>.<instance>.<mac>`, the limits as the field writes them, the instance in 16 hexadecimal
+/// digits, and 16 bytes of an HMAC as 22 characters of URL-safe base64. Another session, page, field or limits make
+/// it worth nothing.
+pub(crate) fn file_grant(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    instance: InstanceId,
+    control: &str,
+    limits: &str,
+) -> String {
+    let tag = file_grant_mac(secret, session, instance, control, limits)
+        .finalize()
+        .into_bytes();
+    format!("{limits}.{:016x}.{}", instance.0, URL_SAFE_NO_PAD.encode(&tag[..16]))
+}
+
+/// The page instance and the limits `grant` names, when it is the [`file_grant`] of the field whose control is named
+/// `control` in the session of key `session`, compared in constant time; `None` otherwise.
+pub(crate) fn open_file_grant<'g>(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    control: &str,
+    grant: &'g str,
+) -> Option<(InstanceId, &'g str)> {
+    let mut parts = grant.rsplitn(3, '.');
+    let (tag, page, limits) = (parts.next()?, parts.next()?, parts.next()?);
+    if page.len() != 16 || !page.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let instance = InstanceId(u64::from_str_radix(page, 16).ok()?);
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let valid = tag.len() == 16
+        && file_grant_mac(secret, session, instance, control, limits)
+            .verify_truncated_left(&tag)
+            .is_ok();
+    valid.then_some((instance, limits))
+}
+
 /// Whether the request is a browser's prefetch or prerender of a URL, not a user's visit (#131): `Sec-Purpose` (or the
 /// older `Purpose`, `X-Purpose` and `X-Moz`) names a prefetch or a preview. A link's event never runs for one.
 pub(crate) fn is_prefetch(parts: &Parts) -> bool {
@@ -373,6 +431,54 @@ mod tests {
         );
         assert_eq!(session_key(&secret, &session), session_key(&secret, &session));
         assert_ne!(session_key(&secret, &session), session_key(&[2; 32], &session));
+    }
+
+    #[test]
+    fn a_file_grant_names_its_field_its_limits_and_its_page_for_its_session_alone() {
+        let (secret, instance) = ([1; 32], InstanceId(0x0123_4567_89ab_cdef));
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+
+        let grant = file_grant(&secret, &session, instance, "photo", "1024-1-0-3");
+        assert!(grant.starts_with("1024-1-0-3.0123456789abcdef."), "{grant}");
+        assert_eq!(
+            open_file_grant(&secret, &session, "photo", &grant),
+            Some((instance, "1024-1-0-3"))
+        );
+
+        assert_eq!(
+            open_file_grant(&secret, &other, "photo", &grant),
+            None,
+            "another session's"
+        );
+        assert_eq!(
+            open_file_grant(&[2; 32], &session, "photo", &grant),
+            None,
+            "another secret's"
+        );
+        assert_eq!(
+            open_file_grant(&secret, &session, "cv", &grant),
+            None,
+            "another field's"
+        );
+        let tag = grant.rsplit('.').next().unwrap();
+        for forged in [
+            format!("9999-1-0-3.0123456789abcdef.{tag}"),
+            format!("1024-1-0-3.0123456789abcdee.{tag}"),
+            format!("1024-1-0-3.123456789abcdef.{tag}"),
+            "1024-1-0-3.0123456789abcdef.".to_owned(),
+            "1024-1-0-3".to_owned(),
+            String::new(),
+        ] {
+            assert_eq!(open_file_grant(&secret, &session, "photo", &forged), None, "{forged}");
+        }
+        let tag = |control: &str, limits: &str| {
+            file_grant(&secret, &session, instance, control, limits)
+                .rsplit('.')
+                .next()
+                .map(str::to_owned)
+        };
+        assert_ne!(tag("a", "b-c"), tag("ab", "-c"), "each part is framed");
     }
 
     #[test]

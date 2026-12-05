@@ -47,8 +47,9 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
   (#131).
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
-  again; fields that update by Ajax (#64); forms inside forms (#142); files, sent in pieces that pause and resume
-  (#66, #124).
+  again; fields that update by Ajax (#64); forms inside forms (#142); file fields of one file or several, whose
+  limits and kinds are checked as their bytes come and whose files live for their request unless a handler keeps
+  them (#177); files, sent in pieces that pause and resume (#66, #124).
 - **Data** (#32, #62, #135, #151, #155): data providers that read a page of rows, sorted and filtered; a data table
   rendered on the server, with sorting, paging and filters. The tables sort only by their columns' keys, never by one
   the browser made up. Records that are also inserted, updated and deleted, at the version they were read at and

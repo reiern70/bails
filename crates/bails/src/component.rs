@@ -391,6 +391,15 @@ pub trait EventUrls: Send + Sync {
         ""
     }
 
+    /// The grant that lets the file field whose control is named `control` bring files within `limits`, as its field
+    /// writes them (#177): signed for the page and its session, so Bails refuses a file past them as its bytes come.
+    /// `None` by default, outside a page, as in tests of components: the field's files then go to the application's
+    /// [`FileParts`](crate::form::FileParts).
+    fn file_grant(&self, control: &str, limits: &str) -> Option<String> {
+        let _ = (control, limits);
+        None
+    }
+
     /// The token of the page's subscription to `topic` (#13), which the element of a component subscribed to it holds
     /// in its [`PUSH_ATTRIBUTE`](crate::push::PUSH_ATTRIBUTE): signed for the page and its session. `None` by default,
     /// outside a page, as in tests of components.
@@ -793,6 +802,15 @@ impl<'r> RenderContext<'r> {
     /// The session's request token, which a form writes for a post without the client (#131); `None` outside a page.
     pub(crate) fn request_token(&self) -> Option<&str> {
         self.urls.request_token()
+    }
+
+    /// The name of the control of the file field named `name`, which takes files within `limits` (#177):
+    /// `<name>~<grant>`, its grant signed for the page and its session; `name` alone outside a page.
+    pub(crate) fn file_control_name(&self, name: &str, limits: &crate::form::FileLimits) -> String {
+        match self.urls.file_grant(name, &limits.encode()) {
+            Some(grant) => format!("{name}{}{grant}", crate::form::GRANT_SEPARATOR),
+            None => name.to_owned(),
+        }
     }
 
     /// The URL of the page being rendered without Bails' own parameters (#65): the URL of the parameters its state
