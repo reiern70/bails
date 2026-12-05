@@ -80,6 +80,11 @@ at `7bbfc2f`, Wicket 11.0.0, Jetty 12.1.14. The results of the run quoted here, 
 | Startup to the first answer | 16 ms | 1,501 ms | 94× |
 | The page's HTML, gzipped | 43.4 KB | 31.0 KB | 0.7× |
 
+These are Bails at `7bbfc2f`. Later, with the links' keys of [#131](https://github.com/reiern70/bails/issues/131),
+the escaping of [#141](https://github.com/reiern70/bails/issues/141) and the keys made cheap by
+[#168](https://github.com/reiern70/bails/issues/168), the first GET takes 2.92 ms, the Ajax update of the whole list
+3.20 ms and the GET after an action 2.71 ms ([The links' keys](#the-links-keys-168)).
+
 What the issue guessed, against what was measured: CPU per request 3 to 10 times lower (measured 7 to 8 times for the
 renders, 42 times for the Ajax click on a row); memory per session 10 to 100 times smaller (measured about 100 times
 for the state, and none at all on the server with the sealed store); startup in milliseconds instead of seconds
@@ -320,12 +325,57 @@ busy during some of the after side's runs (a median of 3 to 5 for the row, the l
 with four, against 1.2 to 1.4 before), which shows in their p99s; the p50s and the CPU per request moved together.
 
 In the flame graphs of the first GET, escaping went from 26% of the samples to 5.5%, growing strings from 8% to 3%,
-and making the components' ids from 7% to 3%; the links' keys of #168 are now 45%. After #141:
+and making the components' ids from 7% to 3%; the links' keys of #168 are now 45% (see
+[The links' keys](#the-links-keys-168)). After #141:
 [first GET](benchmarks/flame/bails-new-141.svg), [Ajax, whole list](benchmarks/flame/bails-list-141.svg). Every
 number is in the results, [before](../bench/results/2026-12-05-141/before/summary.md) and
 [after](../bench/results/2026-12-05-141/after/summary.md), taken with
 `SERVERS=bails-memory SCENARIOS="new row list get" USERS="1 4" RUNS=3 WARMUP=8 SECS=15 bench/run.sh build latency`
 and the `alloc` and `profile` steps for Bails alone.
+
+## The links' keys (#168)
+
+Since [#131](https://github.com/reiern70/bails/issues/131), each link of a page writes into its `href` a key that
+lets a browser without the client follow it: an HMAC of the session's key, the page instance and the link's event.
+Each link derived the session's key again, an HMAC of its own, then started a new HMAC for its key, about ten blocks of
+SHA-256 per link, and wrote its URL twice. Since [#168](https://github.com/reiern70/bails/issues/168), a page derives
+the session's key once, feeds the HMAC what all its links share (its key schedule, the session's key and the instance)
+once, at its first link, and each link clones that state and feeds it its target alone: two or three blocks. Each link
+writes its URL once, into a buffer of its size. The keys are the same byte for byte, and bound to the same session,
+page and event; the HMAC's state lives as long as the render, within the request.
+
+Before is `main` at `c945836` (#141 included), after is #168 on it: Bails with the memory store, one after the other
+on the same machine, with the settings above.
+
+| Server time p50 (p99), ms | 1 user, before | 1 user, after | 4 users, before | 4 users, after |
+|---|---:|---:|---:|---:|
+| First GET | 4.80 (5.49) | 2.92 (5.92) | 5.09 (8.77) | 3.15 (6.15) |
+| Ajax: one row | 0.18 (0.28) | 0.19 (0.31) | 0.20 (0.38) | 0.20 (0.43) |
+| Ajax: whole list | 5.45 (11.55) | 3.20 (3.63) | 6.03 (12.37) | 3.45 (7.23) |
+| GET after an action | 4.60 (6.99) | 2.71 (3.48) | 5.22 (10.46) | 3.19 (6.68) |
+
+| One user, per request | CPU, before | CPU, after | Allocations, before | Allocations, after | Bytes, before | Bytes, after |
+|---|---:|---:|---:|---:|---:|---:|
+| First GET | 5.14 ms | 3.42 ms | 80,230 | 52,083 | 4.7 MB | 4.2 MB |
+| Ajax: one row | 0.24 ms | 0.26 ms | 2,471 | 2,471 | 103 KB | 103 KB |
+| Ajax: whole list | 6.09 ms | 3.47 ms | 80,140 | 52,141 | 5.9 MB | 5.3 MB |
+| GET after an action | 4.94 ms | 3.00 ms | 80,092 | 52,078 | 4.5 MB | 4.0 MB |
+
+The first GET takes 39% less time and 33% less CPU, the Ajax update of the whole list 41% less time and 43% less CPU,
+the `GET` after an action 41% less time and 39% less CPU, each with 35% fewer allocations: 14 fewer for each of the
+page's 2,001 links. The click on a row renders one cell and no link: the same, within the noise. With the links' keys,
+and the escaping of #141, the first GET now takes 2.92 ms, against the 4.26 ms of `7bbfc2f` before #131, which wrote no
+keys. Other builds kept the machine busy during these runs (a 1-minute load of 4 to 19); before each run the
+benchmark waited until fewer than 6 CPUs were busy elsewhere, and the runs kept a median of 1.2 to 5.3 of them busy.
+One run of the whole list with one user, before, kept the one it had at its third try, 8.2: the highest of its three,
+not their median.
+
+In the flame graphs of the first GET, writing the links' URLs went from 44% of the samples to 23%: the HMACs from 25%
+(the session's key alone 11%) to 11%, percent-encoding and building the URLs from 10% to 6%, and allocating them from
+7% to under 1%. After #168: [first GET](benchmarks/flame/bails-new-168.svg),
+[Ajax, whole list](benchmarks/flame/bails-list-168.svg). Every number is in the results,
+[before](../bench/results/2026-12-05-168/before/summary.md) and
+[after](../bench/results/2026-12-05-168/after/summary.md), taken with the same commands as #141's.
 
 ## The page's HTML
 
