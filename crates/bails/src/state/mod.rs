@@ -130,8 +130,8 @@ pub struct StoredState {
 
 /// Keeps the versions of pages' states between requests.
 ///
-/// Bails' stores: in memory and in the page itself (#5), in a SQL database (the crate `bails-sqlx`), and Redis to come
-/// (#15). Each passes the suite in `bails_test::stores`.
+/// Bails' stores: in memory and in the page itself (#5), in a SQL database (the crate `bails-sqlx`) and in Redis
+/// (`bails-redis`, #15). Each passes the suite in `bails_test::stores`.
 pub trait StateStore: Send + Sync {
     /// Keeps `state` under `key` for at least `ttl`, and gives back the token that finds it again.
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>>;

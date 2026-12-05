@@ -1,0 +1,26 @@
+[package]
+name = "bails-redis"
+description = "Keeps Bails' page states in Redis, on one node or a cluster"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The tests against Redis in Docker, through testcontainers; without it they need `BAILS_REDIS_URL`.
+containers = ["dep:testcontainers-modules"]
+
+[dependencies]
+bails.workspace = true
+bytes.workspace = true
+redis.workspace = true
+testcontainers-modules = { workspace = true, optional = true, features = ["redis"] }
+
+[dev-dependencies]
+bails-test.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
