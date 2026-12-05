@@ -430,8 +430,23 @@ pub(crate) fn base_url(uri: &Uri) -> String {
 
 /// `url` with one of Bails' own query parameters added.
 pub(crate) fn with_param(url: &str, name: &str, value: &str) -> String {
-    let separator = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{separator}{name}={}", utf8_percent_encode(value, QUERY_VALUE))
+    let mut out = String::with_capacity(url.len() + name.len() + value.len() + 2);
+    out.push_str(url);
+    push_param(&mut out, name, &[value]);
+    out
+}
+
+/// Adds one of Bails' own query parameters to `url`, in place: `name`, and the value made of `parts`, one after the
+/// other, each percent-encoded as [`with_param`] encodes the whole, so a value need not be made first (#168).
+pub(crate) fn push_param(url: &mut String, name: &str, parts: &[&str]) {
+    url.push(if url.contains('?') { '&' } else { '?' });
+    url.push_str(name);
+    url.push('=');
+    for part in parts {
+        for chunk in utf8_percent_encode(part, QUERY_VALUE) {
+            url.push_str(chunk);
+        }
+    }
 }
 
 /// Reads a page's parameters with `serde_urlencoded`, but takes `()` and unit structs whatever the query holds: a page
@@ -698,5 +713,29 @@ mod tests {
             "/counter?e=form:save.submit"
         );
         assert_eq!(base_url(&"/counter?s=1.0".parse().unwrap()), "/counter");
+    }
+
+    #[test]
+    fn a_parameter_added_in_parts_reads_as_the_whole_one() {
+        for url in ["/counter", "/search?q=shoes", "/a%20b?c=d%26e"] {
+            for parts in [
+                &["form:save", ".", "submit"][..],
+                &["rows:7:name", ".", "click", "~", "Ab-_09"],
+                &["a b", "&", "c=d", "#", "%", "+", "<>\"`", "año", "\u{7f}\n"],
+                &[],
+                &[""],
+            ] {
+                // As `with_param` wrote it before #168.
+                let separator = if url.contains('?') { '&' } else { '?' };
+                let whole = format!(
+                    "{url}{separator}e={}",
+                    utf8_percent_encode(&parts.concat(), QUERY_VALUE)
+                );
+                let mut added = url.to_owned();
+                push_param(&mut added, EVENT_PARAM, parts);
+                assert_eq!(added, whole, "{url} {parts:?}");
+                assert_eq!(with_param(url, EVENT_PARAM, &parts.concat()), whole, "{url} {parts:?}");
+            }
+        }
     }
 }

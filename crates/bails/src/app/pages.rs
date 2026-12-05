@@ -7,13 +7,15 @@
 
 use std::future::ready;
 use std::marker::PhantomData;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http::{HeaderValue, Method, Response, StatusCode};
 
 use super::push::Mark;
-use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param};
+use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
+use super::security::LinkKeys;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
@@ -471,6 +473,8 @@ struct PageUrls<'a> {
     instance: InstanceId,
     /// The session's request token, which the forms write for a post without the client (#131).
     request: String,
+    /// The keys of the page's links (#131), made at its first link and dropped with the render (#168).
+    links: OnceLock<LinkKeys>,
     /// Whether the page subscribes to a topic: it made a push token (#139).
     subscribes: AtomicBool,
 }
@@ -483,6 +487,7 @@ impl<'a> PageUrls<'a> {
             session,
             instance,
             request: session.request_token(),
+            links: OnceLock::new(),
             subscribes: AtomicBool::new(false),
         }
     }
@@ -490,14 +495,24 @@ impl<'a> PageUrls<'a> {
 
 impl EventUrls for PageUrls<'_> {
     fn event_url(&self, path: &ComponentPath, event: &str) -> String {
-        with_param(self.base, EVENT_PARAM, &format!("{path}.{event}"))
+        let path = path.as_ref();
+        let mut url = String::with_capacity(self.base.len() + path.len() + event.len() + 4);
+        url.push_str(self.base);
+        push_param(&mut url, EVENT_PARAM, &[path, ".", event]);
+        url
     }
 
+    /// Written once, into a buffer of its size: the separator and the key need no percent-encoding (#168).
     fn link_url(&self, path: &ComponentPath, event: &str) -> String {
-        let target = format!("{path}.{event}");
-        let key = self.session.link_key(self.instance, &target);
-        let url = with_param(self.base, STATE_PARAM, self.state);
-        with_param(&url, EVENT_PARAM, &format!("{target}{LINK_KEY_SEPARATOR}{key}"))
+        let links = self.links.get_or_init(|| self.session.link_keys(self.instance));
+        let path = path.as_ref();
+        let mut url = String::with_capacity(self.base.len() + self.state.len() + path.len() + event.len() + 32);
+        url.push_str(self.base);
+        push_param(&mut url, STATE_PARAM, &[self.state]);
+        push_param(&mut url, EVENT_PARAM, &[path, ".", event]);
+        url.push(LINK_KEY_SEPARATOR);
+        links.write_key(path, event, &mut url);
+        url
     }
 
     fn request_token(&self) -> Option<&str> {
@@ -872,5 +887,32 @@ mod tests {
                 script()
             )
         );
+    }
+
+    #[test]
+    fn a_link_and_an_event_url_are_written_as_before_168_in_one_buffer() {
+        let secret = [5; 32];
+        let session = crate::session::for_tests::<()>().keyed(secret, true);
+        let instance = InstanceId::generate();
+        let key = SessionKey::new(security::session_key(&secret, session.lock().id()));
+        let links = LinkKeys::new(&secret, &key, instance);
+        for base in ["/counter", "/customers/7?tab=orders", "/a%20b?q=x%26y"] {
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance);
+            for (path, event) in [("increment", "click"), ("rows:1999:cells:4:link", "click"), ("a", "b")] {
+                let path: ComponentPath = path.parse().unwrap();
+                let target = format!("{path}.{event}");
+                let mut key = String::new();
+                links.write_key(path.as_ref(), event, &mut key);
+                // As #131 wrote them: a URL with the state, then a second one with the event and its key.
+                let link = with_param(
+                    &with_param(base, STATE_PARAM, "7f3a.4"),
+                    EVENT_PARAM,
+                    &format!("{target}{LINK_KEY_SEPARATOR}{key}"),
+                );
+                assert_eq!(urls.link_url(&path, event), link);
+                assert_eq!(urls.event_url(&path, event), with_param(base, EVENT_PARAM, &target));
+                assert!(session.link_keys(instance).is_key(&target, &key), "{target}");
+            }
+        }
     }
 }

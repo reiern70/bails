@@ -85,42 +85,59 @@ pub(crate) fn push_token(
     format!("{topic}~{page}~{mac}")
 }
 
-/// The MAC of a link's key (#131): over the session's key, the page instance, as 16 hexadecimal digits, and the event's
-/// target, `<path>.<event>`, each framed with its length, so no two inputs read alike.
-fn link_mac(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> HmacSha256 {
-    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
-    mac.update(b"bails link key\0");
-    let page = push_page(instance, false);
-    for part in [session.as_str(), &page, target] {
-        mac.update(&(part.len() as u64).to_be_bytes());
-        mac.update(part.as_bytes());
+/// The keys of the links of the page `instance` of the session of key `session` (#131).
+///
+/// A link's key lets a `GET` without the client send its event's target, `<path>.<event>`, to a version of the page:
+/// the first 16 bytes of an HMAC, keyed with the application's secret, of `bails link key\0`, then the session's key,
+/// the page instance, as 16 hexadecimal digits, and the target, each framed with its length as 8 bytes, big-endian, so
+/// no two inputs read alike; as 22 characters of URL-safe base64. It names one event of one page, and is worth nothing
+/// to another session or page. It does not name the version, which the URL's `s` does, so the client keeps a link's
+/// URL at the page's version by changing `s` alone.
+///
+/// What the keys of a page share, the HMAC's key schedule, the marker, the session's key and the instance, is fed to
+/// the HMAC once, when the page renders its first link (#168); each key clones that state and feeds it its target
+/// alone, for the same bytes. The state lives as long as the render or the check of a link that made it, within the
+/// request: never in the page's state, the session or a store, and never in `Debug` output, which it has none of.
+pub(crate) struct LinkKeys {
+    /// The HMAC, fed everything but the target.
+    mac: HmacSha256,
+}
+
+impl LinkKeys {
+    pub(crate) fn new(secret: &[u8; 32], session: &SessionKey, instance: InstanceId) -> Self {
+        let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        mac.update(b"bails link key\0");
+        for part in [session.as_str(), &push_page(instance, false)] {
+            mac.update(&(part.len() as u64).to_be_bytes());
+            mac.update(part.as_bytes());
+        }
+        Self { mac }
     }
-    mac
-}
 
-/// The key of a link's event (#131), which lets a `GET` without the client send `target`, `<path>.<event>`, to a
-/// version of the page `instance` of the session of key `session`: 16 bytes of an HMAC, as 22 characters of URL-safe
-/// base64. It names one event of one page, and is worth nothing to another session or page. It does not name the
-/// version, which the URL's `s` does, so the client keeps a link's URL at the page's version by changing `s` alone.
-pub(crate) fn link_key(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> String {
-    URL_SAFE_NO_PAD.encode(&link_mac(secret, session, instance, target).finalize().into_bytes()[..16])
-}
+    /// The HMAC of the target made of `parts`, framed as one part: the length of all of them, then each.
+    fn target_mac(&self, parts: &[&str]) -> HmacSha256 {
+        let mut mac = self.mac.clone();
+        let len: usize = parts.iter().map(|part| part.len()).sum();
+        mac.update(&(len as u64).to_be_bytes());
+        for part in parts {
+            mac.update(part.as_bytes());
+        }
+        mac
+    }
 
-/// Whether `key` is the [`link_key`] of `target` on the page `instance` of the session of key `session`, compared in
-/// constant time.
-pub(crate) fn is_link_key(
-    secret: &[u8; 32],
-    session: &SessionKey,
-    instance: InstanceId,
-    target: &str,
-    key: &str,
-) -> bool {
-    URL_SAFE_NO_PAD.decode(key).is_ok_and(|tag| {
-        tag.len() == 16
-            && link_mac(secret, session, instance, target)
-                .verify_truncated_left(&tag)
-                .is_ok()
-    })
+    /// Writes the key of the event `event` of the component at `path`, of target `<path>.<event>`, at the end of
+    /// `out`.
+    pub(crate) fn write_key(&self, path: &str, event: &str, out: &mut String) {
+        let mac = self.target_mac(&[path, ".", event]).finalize().into_bytes();
+        URL_SAFE_NO_PAD.encode_string(&mac[..16], out);
+    }
+
+    /// Whether `key` is the key of `target`, `<path>.<event>`, compared in constant time.
+    pub(crate) fn is_key(&self, target: &str, key: &str) -> bool {
+        URL_SAFE_NO_PAD
+            .decode(key)
+            .is_ok_and(|tag| tag.len() == 16 && self.target_mac(&[target]).verify_truncated_left(&tag).is_ok())
+    }
 }
 
 /// The MAC of a file field's grant (#177): over the session's key, the page instance, as 16 hexadecimal digits, the
@@ -528,6 +545,121 @@ mod tests {
         assert_eq!(page, page_key(&secret, &session, instance));
         assert_ne!(page, page_key(&secret, &other, instance));
         assert_ne!(page, page_key(&secret, &session, InstanceId(1)));
+    }
+
+    /// A link's key as #131 made it, before #168 fed what a page's links share once: a new HMAC for each key.
+    fn key_of_131(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> String {
+        let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        mac.update(b"bails link key\0");
+        let page = push_page(instance, false);
+        for part in [session.as_str(), &page, target] {
+            mac.update(&(part.len() as u64).to_be_bytes());
+            mac.update(part.as_bytes());
+        }
+        URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16])
+    }
+
+    /// The key that `links` writes for `target`, `<path>.<event>`.
+    fn key(links: &LinkKeys, target: &str) -> String {
+        let (path, event) = target.rsplit_once('.').unwrap();
+        let mut key = String::from("before ");
+        links.write_key(path, event, &mut key);
+        key.strip_prefix("before ").unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_links_key_is_the_same_byte_for_byte_as_before_168() {
+        // Taken from `main` at c945836, before #168.
+        let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let session = SessionKey::new(session_key(
+            &secret,
+            &SessionId::new("0123456789abcdef0123456789abcdef"),
+        ));
+        assert_eq!(session.as_str(), "0qV-s1RYGrQsh0IzEC1GEH_tgq-XtZkHzv2Jj3mLOmY");
+        for (instance, target, expected) in [
+            (0, "link.click", "sPb6bKo8RUBExhZQ45bkjw"),
+            (1, "rows.0.name.click", "lp3FUlUrqbGjzWz8VD989g"),
+            (
+                0x0123_4567_89ab_cdef,
+                "rows.1999.cells.4.link.click",
+                "XvJwWPWjkvvreB1Bemm7BQ",
+            ),
+            (u64::MAX, "a.b", "RVjLm3KgjhMFe-pzc-qdsw"),
+            (42, "año.clic", "_boY4DaUJzF8tkUNCRZMUQ"),
+            (
+                7,
+                "a-very-long-path.with.many.segments.that.goes.past.one.block.of.sha.two.five.six.click",
+                "8OXwoaoOGHvbnrOpDRkTMQ",
+            ),
+        ] {
+            let links = LinkKeys::new(&secret, &session, InstanceId(instance));
+            assert_eq!(key(&links, target), expected, "{instance:#x} {target}");
+            assert!(links.is_key(target, expected), "{instance:#x} {target}");
+        }
+
+        // And the same as #131's for targets of every length around the blocks of SHA-256, on pages of any instance.
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        for instance in [InstanceId(0), InstanceId::generate(), InstanceId::generate()] {
+            let links = LinkKeys::new(&secret, &session, instance);
+            for len in 0..200 {
+                let target = format!("rows:{}.click", "x".repeat(len));
+                let expected = key_of_131(&secret, &session, instance, &target);
+                assert_eq!(key(&links, &target), expected, "{len}");
+                assert!(links.is_key(&target, &expected), "{len}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_links_key_is_good_for_its_session_page_and_target_alone() {
+        let secret = [3; 32];
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let instance = InstanceId(0x0123_4567_89ab_cdef);
+        let links = LinkKeys::new(&secret, &session, instance);
+        let target = "rows:7:name.click";
+        let good = key(&links, target);
+        assert_eq!(good.len(), 22);
+        assert!(links.is_key(target, &good));
+        assert!(
+            links.is_key(target, &good),
+            "the state is cloned for each key, never used up"
+        );
+        assert_eq!(key(&links, target), good, "the same key each time");
+
+        let full = URL_SAFE_NO_PAD.encode(links.target_mac(&[target]).finalize().into_bytes());
+        let mut changed = URL_SAFE_NO_PAD.decode(&good).unwrap();
+        changed[15] ^= 1;
+        for (links, target, key, why) in [
+            (
+                &LinkKeys::new(&secret, &other, instance),
+                target,
+                good.clone(),
+                "another session",
+            ),
+            (
+                &LinkKeys::new(&secret, &session, InstanceId(1)),
+                target,
+                good.clone(),
+                "another page",
+            ),
+            (
+                &LinkKeys::new(&[4; 32], &session, instance),
+                target,
+                good.clone(),
+                "another secret",
+            ),
+            (&links, "rows:7:name.change", good.clone(), "another event"),
+            (&links, "rows:8:name.click", good.clone(), "another component"),
+            (&links, target, URL_SAFE_NO_PAD.encode(&changed), "a changed key"),
+            (&links, target, good[..21].to_owned(), "a cut key"),
+            (&links, target, URL_SAFE_NO_PAD.encode(&changed[..15]), "15 bytes"),
+            (&links, target, full, "the whole MAC"),
+            (&links, target, format!("{good}="), "padded"),
+            (&links, target, String::new(), "no key"),
+        ] {
+            assert!(!links.is_key(target, &key), "{why}");
+        }
     }
 
     #[test]

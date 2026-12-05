@@ -88,13 +88,15 @@ developers](for-wicket-developers.md) maps them one by one. What it drops is the
 keeps a `serde` state, and the tree is built from it for each request.
 
 [Benchmarks](benchmarks.md) measures one page written in both: 2,000 rows of 10,000 components, on one machine. With
-one user, the server's time at the median:
+one user, the server's time at the median, Bails' times taken after
+[#141](https://github.com/reiern70/bails/issues/141) and [#168](https://github.com/reiern70/bails/issues/168) on the
+same machine ([The links' keys](benchmarks.md#the-links-keys-168)):
 
 | | Bails | Wicket |
 |---|---:|---:|
-| First GET | 4.26 ms | 28.11 ms |
-| Ajax click on one row | 0.18 ms | 9.07 ms |
-| Ajax update of all 2,000 rows | 4.38 ms | 34.77 ms |
+| First GET | 2.92 ms | 28.11 ms |
+| Ajax click on one row | 0.19 ms | 9.07 ms |
+| Ajax update of all 2,000 rows | 3.20 ms | 34.77 ms |
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
 | Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
@@ -107,8 +109,8 @@ the heap held about 1 MB per session ([Memory](benchmarks.md#memory), [Fairness]
 
 The last line is against Bails: its page is larger, as it writes an id on every component's element and each link's
 URL twice ([#140](https://github.com/reiern70/bails/issues/140)), where Wicket writes ids only where asked and a
-script per Ajax link. A third or more of Bails' render time goes to escaping HTML and growing the output buffer,
-both cheap to fix ([#141](https://github.com/reiern70/bails/issues/141)). The data is in memory on both sides;
+script per Ajax link. Escaping HTML and growing the output buffer, a third of Bails' render time, became cheap in
+#141, and the keys of the links that work without the client in #168. The data is in memory on both sides;
 with a database query in each request, the difference a user notices shrinks by the query's time. The benchmarks say
 [what they do not cover yet](benchmarks.md#what-this-part-does-not-cover-yet).
 
