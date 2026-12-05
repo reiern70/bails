@@ -62,7 +62,8 @@
 //! - [`page`]: the [`Page`] trait, and [`DataPage`] for pages with data loaded for each request and never stored, whose
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`data`]: the [`DataProvider`](data::DataProvider) of tables, which reads their rows a page at a time, sorted
-//!   and filtered, for each request (#62, #32).
+//!   and filtered, for each request (#62, #32), and the [`Records`](data::Records) a screen also writes, at the
+//!   version it read them at (#155).
 //! - [`table`]: the [`DataTable`](table::DataTable), the rows of a provider rendered on the server a page at a time,
 //!   with headers that sort them, a navigator and a filter row, by Ajax or without JavaScript (#32).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates

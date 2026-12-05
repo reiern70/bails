@@ -46,9 +46,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64); forms inside forms (#142); files, sent in pieces that pause and resume
   (#66, #124).
-- **Data** (#32, #62, #135, #151): data providers that read a page of rows, sorted and filtered; a data table rendered
-  on the server, with sorting, paging and filters. The tables sort only by their columns' keys, never by one the
-  browser made up.
+- **Data** (#32, #62, #135, #151, #155): data providers that read a page of rows, sorted and filtered; a data table
+  rendered on the server, with sorting, paging and filters. The tables sort only by their columns' keys, never by one
+  the browser made up. Records that are also inserted, updated and deleted, at the version they were read at and
+  within what the user may see, and records in memory for tests.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
