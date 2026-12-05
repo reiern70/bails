@@ -4,9 +4,10 @@
 
 use std::time::Duration;
 
+use bails::session::SessionStore;
 use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
 use bails_redis::{RedisStore, RedisStoreLimits};
-use bails_test::stores::StoreSuite;
+use bails_test::stores::{SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
@@ -126,6 +127,47 @@ async fn the_redis_store_with_a_cache_in_front_passes_the_store_suite() {
         .pages_per_session(limits.pages_per_session)
         .run()
         .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_store_passes_the_session_store_suite() {
+    let server = Server::start().await;
+    let store = server.store().await;
+
+    SessionStoreSuite::new(&store.sessions()).run().await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_session_is_kept_beside_its_pages_and_apart_from_them() {
+    let server = Server::start().await;
+    let store = server.store().await.prefix("shop-sessions");
+    let sessions = store.sessions();
+    let id = SessionId::new("0123456789abcdef0123456789abcdef");
+    sessions.remove(&id).await.unwrap();
+    store.remove_session(&id).await.unwrap();
+
+    sessions.save(&id, Bytes::from_static(b"visit"), HOUR).await.unwrap();
+    store
+        .save(&key(&id, 1, 1), Bytes::from_static(b"page"), HOUR)
+        .await
+        .unwrap();
+    store.remove_session(&id).await.unwrap();
+
+    assert_eq!(
+        server.keys("shop-sessions:*").await,
+        ["shop-sessions:{0123456789abcdef0123456789abcdef}:session"],
+        "removing a session's page states keeps the session"
+    );
+    sessions.remove(&id).await.unwrap();
+    assert!(server.keys("shop-sessions:*").await.is_empty());
 }
 
 #[tokio::test]

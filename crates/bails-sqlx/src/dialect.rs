@@ -1,5 +1,5 @@
-//! What sets one SQL database apart from another, for the [`DatabaseStore`](crate::DatabaseStore): the table, the
-//! upsert and the cleanup statement. Everything else the store writes once, in SQL every database takes.
+//! What sets one SQL database apart from another, for the [`DatabaseStore`](crate::DatabaseStore): the tables, the
+//! upserts and the cleanup statements. Everything else the store writes once, in SQL every database takes.
 
 use crate::sql::Sql;
 
@@ -30,6 +30,18 @@ pub trait Dialect: Send + Sync + 'static {
 
     /// Deletes up to a batch of rows whose `expires_at` is at or before a time: binds the time and the batch's size.
     fn delete_expired(table: &str) -> String;
+
+    /// The statements that create the sessions' table and its index on `expires_at`, unless they are there: the
+    /// columns are `session_id` (a string of up to 64 characters, the primary key), `data` (the bytes) and
+    /// `expires_at` (in milliseconds since the Unix epoch).
+    fn create_session_table(table: &str) -> Vec<String>;
+
+    /// Inserts a session, or replaces the one with its id: binds `session_id`, `data` and `expires_at`.
+    fn upsert_session(table: &str) -> String;
+
+    /// Deletes up to a batch of sessions whose `expires_at` is at or before a time: binds the time and the batch's
+    /// size.
+    fn delete_expired_sessions(table: &str) -> String;
 }
 
 /// The columns, which every dialect's table has, in this order.
@@ -66,6 +78,24 @@ impl Dialect for Postgres {
     fn delete_expired(table: &str) -> String {
         by_key(table)
     }
+
+    fn create_session_table(table: &str) -> Vec<String> {
+        vec![
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table} (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data BYTEA NOT NULL, \
+                 expires_at BIGINT NOT NULL)"
+            ),
+            format!("CREATE INDEX IF NOT EXISTS {table}_expires_at ON {table} (expires_at)"),
+        ]
+    }
+
+    fn upsert_session(table: &str) -> String {
+        session_on_conflict(table)
+    }
+
+    fn delete_expired_sessions(table: &str) -> String {
+        sessions_by_key(table)
+    }
 }
 
 /// SQLite: `BLOB` for the state, `ON CONFLICT` for the upsert. With a file, the store is embedded: no server, and the
@@ -95,6 +125,24 @@ impl Dialect for Sqlite {
 
     fn delete_expired(table: &str) -> String {
         by_key(table)
+    }
+
+    fn create_session_table(table: &str) -> Vec<String> {
+        vec![
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table} (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data BLOB NOT NULL, \
+                 expires_at BIGINT NOT NULL)"
+            ),
+            format!("CREATE INDEX IF NOT EXISTS {table}_expires_at ON {table} (expires_at)"),
+        ]
+    }
+
+    fn upsert_session(table: &str) -> String {
+        session_on_conflict(table)
+    }
+
+    fn delete_expired_sessions(table: &str) -> String {
+        sessions_by_key(table)
     }
 }
 
@@ -128,6 +176,24 @@ impl Dialect for MySql {
     fn delete_expired(table: &str) -> String {
         format!("DELETE FROM {table} WHERE expires_at <= ? LIMIT ?")
     }
+
+    fn create_session_table(table: &str) -> Vec<String> {
+        vec![format!(
+            "CREATE TABLE IF NOT EXISTS {table} (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data LONGBLOB NOT NULL, \
+             expires_at BIGINT NOT NULL, INDEX {table}_expires_at (expires_at))"
+        )]
+    }
+
+    fn upsert_session(table: &str) -> String {
+        format!(
+            "INSERT INTO {table} (session_id, data, expires_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE \
+             data = VALUES(data), expires_at = VALUES(expires_at)"
+        )
+    }
+
+    fn delete_expired_sessions(table: &str) -> String {
+        format!("DELETE FROM {table} WHERE expires_at <= ? LIMIT ?")
+    }
 }
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -144,4 +210,17 @@ fn by_key(table: &str) -> String {
         "DELETE FROM {table} WHERE (session_id, instance, version) IN \
          (SELECT session_id, instance, version FROM {table} WHERE expires_at <= ? LIMIT ?)"
     )
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn session_on_conflict(table: &str) -> String {
+    format!(
+        "INSERT INTO {table} (session_id, data, expires_at) VALUES (?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET \
+         data = excluded.data, expires_at = excluded.expires_at"
+    )
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn sessions_by_key(table: &str) -> String {
+    format!("DELETE FROM {table} WHERE session_id IN (SELECT session_id FROM {table} WHERE expires_at <= ? LIMIT ?)")
 }

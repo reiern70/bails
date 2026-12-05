@@ -9,7 +9,7 @@ use bails::state::{InstanceId, SessionId, StateKey, StateStore};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::{DatabaseStore, DatabaseStoreLimits, Dialect, MySqlStore, PostgresStore};
-use bails_test::stores::StoreSuite;
+use bails_test::stores::{SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
@@ -64,7 +64,8 @@ async fn the_mysql_store_passes_the_store_suite_on_mariadb() {
     check(MySqlStore::new(pool.clone()), MySqlStore::new(pool)).await;
 }
 
-/// The suite with the default and with tight limits, the cleanup, and the cleanup of two servers at once.
+/// The store suite with the default and with tight limits, the session store suite, the cleanup, and the cleanup of
+/// two servers at once.
 async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<D>) {
     store.create_table().await.unwrap();
     store
@@ -77,6 +78,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         .pages_per_session(limits.pages_per_session)
         .run()
         .await;
+    SessionStoreSuite::new(&store.sessions()).run().await;
 
     let tight = other_server.table("tight_states").limits(DatabaseStoreLimits {
         pages_per_session: 2,

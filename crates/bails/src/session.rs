@@ -43,10 +43,11 @@
 //!
 //! # Where it is kept
 //!
-//! In a [`SessionStore`]: in memory ([`MemorySessionStore`], the default), or sealed into a cookie of its own
-//! ([`SealedSessionStore`]); PostgreSQL and Redis follow (#15). A session is kept only when there is something to
-//! keep, data other than its default or a language the user chose, not on every visit, and written only when it
-//! changed, or to renew its idle timeout, at most once a minute.
+//! In a [`SessionStore`]: in memory ([`MemorySessionStore`], the default), sealed into a cookie of its own
+//! ([`SealedSessionStore`]), in a SQL database (`bails_sqlx::DatabaseStore::sessions`) or in Redis
+//! (`bails_redis::RedisStore::sessions`). A session is kept only when there is something to keep, data other than its
+//! default or a language the user chose, not on every visit, and written only when it changed, or to renew its idle
+//! timeout, at most once a minute.
 //!
 //! # Login and logout
 //!
@@ -103,8 +104,9 @@ pub trait SessionData: Serialize + DeserializeOwned + Default + Send + Sync + 's
 
 impl<T: Serialize + DeserializeOwned + Default + Send + Sync + 'static> SessionData for T {}
 
-/// Keeps sessions between requests, encoded by the application: [`MemorySessionStore`] on the server, or
-/// [`SealedSessionStore`] in the browser; PostgreSQL and Redis follow (#15).
+/// Keeps sessions between requests, encoded by the application: on the server in memory ([`MemorySessionStore`]), in a
+/// SQL database (the crate `bails-sqlx`) or in Redis (`bails-redis`), or in the browser ([`SealedSessionStore`]). Each
+/// passes the suite in `bails_test::stores`.
 ///
 /// A store on the server keeps each session under its id. A store in the browser seals it into a cookie of its own,
 /// [`SESSION_DATA_COOKIE`], bound to the id: [`save`](Self::save) gives back the cookie's value, and
