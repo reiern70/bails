@@ -35,6 +35,9 @@ rest of the workspace's.
   tus: each file shows its progress, pauses, resumes where the server says it got, and is refused, with the field's
   text, when it is too large, of a type the field does not take, told by its content, or one too many; the form saves
   the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
+- [`tasks`](tasks/): a list of tasks shared by everyone who opens it: what one visitor adds, finishes or removes, the
+  server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
+  its own session, and says who did what with a notification of Advanced Widgets.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages

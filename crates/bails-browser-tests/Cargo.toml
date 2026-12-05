@@ -32,6 +32,7 @@ coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
 http.workspace = true
 people = { path = "../../examples/people" }
+tasks = { path = "../../examples/tasks" }
 
 [lints]
 workspace = true

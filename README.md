@@ -169,8 +169,9 @@ Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from
 The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
 them, the first widget of Advanced Widgets, a thousand people in its data table and in Bails' own, rendered on the server, contacts added in its dialogs, with
 notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, an account's settings in its
-tabs, with a wizard that invites to its team, and an album whose photos go to the server in pieces that pause and
-resume, show more, each with its tests:
+tabs, with a wizard that invites to its team, an album whose photos go to the server in pieces that pause and
+resume, and a list of tasks whose changes the server pushes to every browser open on it, show more, each with its
+tests:
 
 ```sh
 cargo run --example counter
@@ -181,6 +182,7 @@ cargo run --example contacts
 cargo run --example booking
 cargo run --example account
 cargo run --example album
+cargo run --example tasks
 ```
 
 The work toward the first version is tracked in the milestone

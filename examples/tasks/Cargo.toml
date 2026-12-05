@@ -1,0 +1,32 @@
+[package]
+name = "tasks"
+description = "A Bails example: a list of tasks shared by everyone who opens it, which the server pushes to every page"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `tasks`, run with `cargo run --example tasks`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "tasks"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bails-widgets.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+bails-test.workspace = true
+favicon.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true
