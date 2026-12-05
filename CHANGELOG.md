@@ -39,9 +39,15 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   memory, sealed into the page, in a SQL database or in Redis; `DataPage` for data loaded for each request and never
   stored; post/redirect/get; expired and error pages. A page, a handler, a listener or a resource that panics is
   answered with the error page, by Ajax with an error the client reports, and over a socket with a failed call, and
-  is logged once (#156). The stores in memory, in a SQL database and in Redis spend a render with
-  `StateStore::spend` (#176): in one atomic step, it marks the render spent and gives the number of the version its
-  event makes, higher than every one of the page's.
+  is logged once (#156). Each render's events count once (#176): the state token a page's events bring carries the
+  render's id, signed for the session, which the server spends before the handler runs, so a double submit, a link
+  followed twice or an Ajax event sent again runs no handler and goes where the first went (or, after
+  `AppBuilder::stale_wait`, 10 seconds by default, to a copy of the page with a warning), and the versions that two
+  tabs or the back button make never overwrite each other. The stores in memory, in a SQL database and in Redis spend a
+  render with `StateStore::spend`: in one atomic step, it marks the render spent and gives the number of the version
+  its event makes, higher than every one of the page's; for other stores, as the sealed one, each server keeps the
+  spent renders in its memory. `bails-axum` runs each event on a task of its own, so an event whose browser stops
+  waiting runs to its end once its render is spent, up to `AppBuilder::detached_events` at once, 256 by default.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and

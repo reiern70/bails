@@ -39,6 +39,7 @@ mod no_client;
 mod panics;
 mod push;
 mod queue;
+mod renders;
 mod socket;
 mod submit;
 mod table;

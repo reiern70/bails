@@ -146,6 +146,8 @@ impl Inner {
             language,
             resource: true,
             instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
         };
 
         // A request another site sent, or a prefetch's, hears no more than its refusal: no cookie.

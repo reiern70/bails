@@ -28,7 +28,8 @@ the browser download without leaving the page (#179). The names are constants in
 - An event the browser does not have, such as a data table's row action (#62), is fired by a script with
   `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
-- The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state, and
+- The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state with
+  the id of its render (see [Each render's events count once](#each-renders-events-count-once)), and
   `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
   `<script>` follows them (see [The client](#the-client)), with the nonce of the page's Content Security Policy,
   `nonce="<nonce>"`, when it has one (see [Content Security Policy](#content-security-policy)).
@@ -106,8 +107,9 @@ the browser download without leaving the page (#179). The names are constants in
 - `redirect` (string): go to this URL, and apply nothing else.
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
   expired.
-- `state` (string): the page's new state token, for the `bails-state` meta element and the next request, and for the
-  links and forms that work without the client (see [Pages without the client](#pages-without-the-client)).
+- `state` (string): the page's new state token, with the id of the answer's render, for the `bails-state` meta element
+  and the next request, and for the links and forms that work without the client (see
+  [Pages without the client](#pages-without-the-client)).
 - `url` (string): the page's new URL, which replaces the current entry of the history (`history.replaceState`), so
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
@@ -158,6 +160,53 @@ A handler, a page's `init`, `load` or `build`, a listener or a resource that pan
 page's state is not stored, so the page goes on from the version it had; the session the request changed is not kept,
 and what the handler pushed is not sent. A program built with `panic = "abort"` cannot catch a panic: its connection
 drops, which the client takes as no answer.
+
+## Each render's events count once
+
+The state token a page's events bring (#176), in its `bails-state` meta element, its forms' hidden `bails-state`, its
+links' `s` and each Ajax answer's `state`, is the version's token, `~`, and the id of the render: 32 characters of
+base64url, 8 bytes of a random id and 16 of an HMAC, made with the application's secret, of the session's key, the
+version's token and the id. Each render of a page has an id of its own: the page loaded, reloaded or shown again by the
+back button, and each Ajax answer that keeps it. The address bar, an answer's `url` and the resources' URLs hold the
+version's token alone, so a reload, a bookmark or a copied URL renders the page anew, with a new id.
+
+The server checks the id first, then the link's key or the request token, then that the event's component is there,
+visible and enabled; then, before the handler runs, it spends the render. The render's first event runs, and makes a
+version with a number higher than every one of the page's: two events from two renders of one version, as after the
+back button or in two tabs, make two versions, and neither overwrites the other. A later event of the same render, a
+form or a link sent twice or an Ajax event sent again, runs no handler: the server waits for what the first made, for up
+to `AppBuilder::stale_wait`, 10 seconds by default, holding no lock and no connection to the store, and answers as the
+first did: a `303`, or `redirect`, to its version, or to where its handler sent the browser, another page or another
+site. A first event that takes longer gets the browser to a copy of the page as it was, saved as a version of its own,
+with the warning "Your earlier request is still being processed." (the text `still-processing`), from which the user
+may send the event again. A failed event runs again only when nothing of its handler was saved: one that failed before
+it saved its version, in its handler or before it, with an error, a panic or a refused input, leaves the page as it was
+as its version, marked as failed, and a later event of the render finds it at once and runs, as a try again, so after
+the error the page goes on as before. Only a submit with files sent again, which stopped before its files, goes to the
+page as it was. One that failed after it saved its version, as while its Ajax answer was made, did its handler's work:
+the next event of the render goes to that version, which the browser loads whole. A render's id that is missing, that
+is not the session's or that was forged is `410`, or `reload` to the client, as a page whose state is gone: so is a page
+whose session a login in another tab renewed.
+
+A browser that sends a form again before the first answer came drops the first request, and a server cancels what a
+dropped request was doing. An event whose render was spent runs to its end all the same, so the one sent again finds
+what it made: `bails-axum` runs each request that may send an event on a task of its own, in the request's tracing
+span, which the application detaches from the connection once the render's id was checked and the render spent, up to
+`AppBuilder::detached_events` at once, 256 by default. Past that, an event stops with its connection, as any request,
+and the one sent again gets the copy after the wait.
+
+A resource's `POST` spends no render of the page's: each makes a version of its own, whose state token, with a new
+render's id, comes in `Bails-State`. A `multipart/form-data` submit whose `bails-state` comes before its files, as the
+client and the forms send it, spends its render before it reads the first file: one sent again ends there, and no file
+of it is written.
+
+The client sends each render once: one request at a time, each with the state token of the answer before it, and the
+event a push fires (#13) after the answer to the request on its way.
+
+This guards against a double submit, not against a replay: a store keeps a page's last 64 spent renders, and the
+application, for a store that does not spend them, as the `SealedStore`, the last 16 of each session and 10 000 in all,
+in each server's memory. The guards against requests from other sites stay the request token, the links' keys, the
+checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
 
 ## The client
 
@@ -569,7 +618,7 @@ Every frame is a text frame of one JSON object. The server sends first:
 The page sends its events, one at a time, as it would post them by Ajax:
 
 ```json
-{ "event": 7, "url": "/people?e=people.action", "body": "bails-state=7f3a.4&bails-token=yED4Hs0n&action=greet&key=42" }
+{ "event": 7, "url": "/people?e=people.action", "body": "bails-state=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&bails-token=yED4Hs0n&action=greet&key=42" }
 ```
 
 `event`, a number of the page's, which the answer brings back; `url`, the URL of the event's attribute; `body`, the
@@ -655,10 +704,11 @@ A `Link` on an `<a>` has two URLs. `data-bails-on-click` is the event's URL, whi
 URL the browser follows without the client, a `GET` of the page's URL with the version and the event with a key:
 
 ```
-/counter?s=7f3a.4&e=increment.click~Xq3v9mJb2LkPq0aZ1yB7cQ
+/counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~Xq3v9mJb2LkPq0aZ1yB7cQ
 ```
 
-- `s`: the version the event goes to, as in the page's own URL.
+- `s`: the version the event goes to, as in the page's own URL, with the id of the page's render (see
+  [Each render's events count once](#each-renders-events-count-once)).
 - `e`: the component's path and the event, then `~` and the link's key: 16 bytes of an HMAC, made with the
   application's secret, of the session's key (a keyed hash of the session id, never the id), the page instance and
   `<path>.<event>`, each with its length. It stands for the request token, which a `GET` cannot carry in a body and
@@ -675,8 +725,9 @@ page sends no event. A `HEAD` sends none either (`405`). A `GET` of an event URL
 
 The key does not name the version, which `s` does: on each answer's `state` the client sets the `s` of every link
 with a key (`<a href>` with `data-bails-on-click` and an `e` holding `~`) to it, so a link opened in a new tab, or
-copied, goes to the version the page shows. A link followed twice, or from an old version, as after the back button,
-sends its event to the version in its URL each time: each makes a version from it, as two posts of that version do.
+copied, goes to the version the page shows. A link followed twice runs its event once: the second time, the browser
+goes where the first went, as after two posts of that render. The back button loads its version's page anew, whose
+links carry a render of their own: followed, each makes a version from it.
 Pages and answers carry the tokens and keys, so they are all `Cache-Control: no-store`.
 
 A key never reaches another site in a `Referer` (#188). The address bar never shows a link's URL, since the answer to
@@ -707,7 +758,7 @@ A component answers for itself at URLs of its own (#27), such as a data table's 
 writes them, the client or the page's own scripts fetch them. They are not events: the answer is the resource itself,
 not an Ajax answer, and the page in the browser stays as it is.
 
-- The URL is the page's, with the state token in `s` and the resource in `r`:
+- The URL is the page's, with the version's token in `s`, without its render's id, and the resource in `r`:
   `/orders?s=<state token>&r=<path>.<name>`, where `<path>` is the component's path, as in `list:3:rows`, and `<name>`
   the resource's. The page writes it with the token of the version it renders; an Ajax answer that updates the
   component writes the new version's.
@@ -717,7 +768,8 @@ not an Ajax answer, and the page in the browser stays as it is.
 - `POST` may change the state, as an upload does. It must come from the page's own site (`Origin`, or `Sec-Fetch-Site`)
   and bring the request token, in the header `Bails-Token` or in the field `bails-token` of a form's body; a form's
   `bails-state` field, when there is one, names the version instead of `s`. The state as the component leaves it is
-  saved as the page's next version, and the answer brings its token in the header `Bails-State`. The script that sent
+  saved as a version of its own, after every one of the page's, and the answer brings its token, with a new render's
+  id, in the header `Bails-State`. The script that sent
   the request puts it in the `bails-state` meta element, where the client reads the token of each event it sends, so the
   next event reads that version.
 - The request must bring the session the page belongs to. Without one the answer is `403`, and no session is begun;

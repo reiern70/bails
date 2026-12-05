@@ -8,7 +8,7 @@ use bails::{
     App, Button, Child, Children, Component, ComponentPath, EventContext, Form, Label, Link, Markup, Mode, Page,
     PageContext, RenderContext, Result, Template, TextField, form::FormPart, lens, template,
 };
-use bails_test::Tester;
+use bails_test::{Tester, without_renders};
 use serde::{Deserialize, Serialize};
 
 // The page.
@@ -201,7 +201,10 @@ async fn an_ajax_answer_puts_the_url_of_the_new_state_into_the_address_bar() {
     let url = answer.url.expect("the new version's URL");
     assert_eq!(without_token(&url), ("/finder?q=shoes&page=2", true));
     assert_eq!(tester.url(), url);
-    assert_eq!(answer.state.as_deref(), url.split_once("&s=").map(|(_, token)| token));
+    assert_eq!(
+        answer.state.as_deref().map(without_renders).as_deref(),
+        url.split_once("&s=").map(|(_, token)| token)
+    );
     // What the answer renders starts its URLs with the new version's.
     tester
         .assert_attribute("next", "data-bails-on-click", "/finder?q=shoes&page=2&e=next.click")

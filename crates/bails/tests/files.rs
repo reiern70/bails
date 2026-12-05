@@ -409,6 +409,37 @@ async fn a_file_goes_nowhere_before_the_request_token_proved_the_request() {
 }
 
 #[tokio::test]
+async fn a_submit_with_files_sent_again_runs_once_and_keeps_its_files_once() {
+    let log = Log::default();
+    let mut tester = attach(app(Some(&log), 1024)).await;
+    let (state, token) = tokens(&tester);
+    let parts = [
+        Part::Text("bails-state", &state),
+        Part::Text("bails-token", &token),
+        Part::Text("title", "Trip"),
+        Part::File("photo", "a.png", "image/png", b"PNG!"),
+        Part::Text("save", ""),
+    ];
+
+    let first = post(&mut tester, &parts).await;
+    let made = tester.url().to_owned();
+    // The same body again, as a double click sends it: its page's render was spent (#176), so it ends before its file,
+    // which goes nowhere, and the browser goes to the version the first made.
+    let again = post(&mut tester, &parts).await;
+
+    assert_eq!((first, again), (StatusCode::SEE_OTHER, StatusCode::SEE_OTHER));
+    assert_eq!(tester.url(), made);
+    tester.assert_text("got", "Trip | kept a.png (4 bytes) | form:where");
+    assert_eq!(
+        logged(&log),
+        [
+            "start photo a.png image/png after bails-state,bails-token,title",
+            "finish a.png",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_file_input_with_no_file_chosen_is_nothing() {
     let mut tester = attach(app(None, 1024)).await;
     let (state, token) = tokens(&tester);

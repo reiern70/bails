@@ -14,7 +14,7 @@ use bails::{
     InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
     TextField, Texts, keys, lens, template,
 };
-use bails_test::{StatusCode, Tester};
+use bails_test::{StatusCode, Tester, without_renders};
 use bytes::Bytes;
 use chrono::NaiveDate;
 use http::Request;
@@ -1404,9 +1404,10 @@ async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
     tester.assert_contains(&tokens(&tester));
     tester.form("form").fill("text", "Bread").submit_with("add").await;
     tester.assert_updated("form").assert_contains(&tokens(&tester));
-    let applied = tester.html().to_owned();
+    // Each render has an id of its own (#176), which the page's events bring.
+    let applied = without_renders(tester.html());
     tester.reload().await;
-    assert_eq!(tester.html(), applied);
+    assert_eq!(without_renders(tester.html()), applied);
 }
 
 #[derive(Default, Serialize, Deserialize)]

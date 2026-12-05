@@ -1,5 +1,6 @@
 //! The veil, which covers the page after a moment while a request waits and takes the clicks, and what an error
-//! leaves: no veil, no requests waiting, and a message.
+//! leaves: no veil, no requests waiting, and a message; after an error whose handler's version was saved, the next click
+//! loads that version (#176).
 
 use crate::board::{BoardTest, moment};
 
@@ -68,6 +69,14 @@ async fn an_error_drops_the_waiting_requests_and_shows_a_message() {
     test.tab
         .wait_for("document.querySelector('.bails-error') === null")
         .await;
+    // The broken link's handler ran, and its version was saved before its answer failed (#176): the page's next click
+    // goes to that version, which the browser loads whole, and the click after it runs.
+    test.tab.run("window.before = true").await;
+    test.tab.click("#bails-increment").await;
+    test.tab
+        .wait_for("window.Bails !== undefined && window.before === undefined && document.readyState === 'complete'")
+        .await;
+    assert_eq!(test.text("bails-count").await, "0");
     test.tab.click("#bails-increment").await;
     test.wait_for_text("bails-count", "1").await;
     test.close().await;

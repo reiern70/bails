@@ -17,6 +17,7 @@ bails.workspace = true
 http.workspace = true
 tokio = { workspace = true, features = ["time"] }
 tower-service.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
@@ -31,7 +32,7 @@ tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util", "
 tokio-tungstenite.workspace = true
 tower = { workspace = true, features = ["util"] }
 tower-http = { workspace = true, features = ["compression-gzip", "limit", "timeout", "trace"] }
-tracing.workspace = true
+tracing-core.workspace = true
 
 [lints]
 workspace = true

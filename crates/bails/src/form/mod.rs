@@ -613,12 +613,12 @@ where
 /// The names of the page's tokens in the request's body, which no field may take.
 const RESERVED_NAMES: [&str; 2] = [STATE_FIELD, TOKEN_FIELD];
 
-/// Writes the page's state token and the session's request token as the first fields of a form, hidden, so a browser
+/// Writes the state token of the render's events (#176) and the session's request token as the first fields of a form, hidden, so a browser
 /// without the JavaScript client posts them as the client does (#131): first, before any file of a
 /// `multipart/form-data` post, which the server takes only after the request token. Only the outermost form writes
 /// them, the one the browser submits, and only in a page, which has the tokens.
 fn write_tokens(cx: &mut RenderContext<'_>) {
-    let (Some(state), Some(token)) = (cx.state_token(), cx.request_token()) else {
+    let (Some(state), Some(token)) = (cx.event_state_token(), cx.request_token()) else {
         return;
     };
     let (state, token) = (state.to_owned(), token.to_owned());

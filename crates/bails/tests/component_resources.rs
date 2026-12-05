@@ -9,7 +9,7 @@ use bails::{
     Answer, App, BoxFuture, Component, ComponentExt, DataPage, Error, ErrorKind, Label, Link, Loaded, Markup, Mode,
     PageContext, Params, RenderContext, ResourceContext, Result, Texts, template,
 };
-use bails_test::Tester;
+use bails_test::{Tester, without_renders};
 use bytes::Bytes;
 use http::header::{ALLOW, CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -377,7 +377,11 @@ async fn a_post_changes_the_state_and_gives_the_new_token() {
     let page = browser.get("/customers/42").await;
     let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
     let url = page.attribute("data-notes-url");
-    assert_eq!(url, format!("/customers/42?s={state}&r=notes.notes"));
+    // A resource's URL names the version; the page's events bring its render too (#176).
+    assert_eq!(
+        url,
+        format!("/customers/42?s={}&r=notes.notes", without_renders(&state))
+    );
 
     let noted = browser.send(post(&url, &[("bails-token", &token)]), "buy milk").await;
     assert_eq!(noted.status, StatusCode::OK, "{}", noted.body);
@@ -387,6 +391,15 @@ async fn a_post_changes_the_state_and_gives_the_new_token() {
     );
     let next = noted.headers["bails-state"].to_str().unwrap().to_owned();
     assert_ne!(next, state);
+    // The same post again makes a version of its own, which overwrites none (#176).
+    let twice = browser.send(post(&url, &[("bails-token", &token)]), "buy milk").await;
+    assert_eq!(twice.status, StatusCode::OK, "{}", twice.body);
+    let other = twice.headers["bails-state"].to_str().unwrap().to_owned();
+    assert_ne!(without_renders(&other), without_renders(&next));
+    for made in [&next, &other] {
+        let shown = browser.get(&format!("/customers/42?s={}", without_renders(made))).await;
+        assert!(shown.body.contains(">1</span>"), "{}", shown.body);
+    }
 
     let form = format!("bails-token={token}&bails-state={next}&note=eggs");
     let again = browser
@@ -464,7 +477,7 @@ async fn an_ajax_update_writes_the_new_versions_resource_urls() {
 
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     let answer: Value = serde_json::from_str(&answer.body).unwrap();
-    let next = answer["state"].as_str().unwrap();
+    let next = without_renders(answer["state"].as_str().unwrap());
     let html = answer["updates"][0]["html"].as_str().unwrap();
     assert!(
         html.contains(&format!("data-rows-url=\"/customers/42?s={next}&amp;r=orders.rows\"")),

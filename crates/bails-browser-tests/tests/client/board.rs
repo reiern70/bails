@@ -8,7 +8,8 @@ use std::time::Duration;
 use axum::Router;
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, Container, Form, Label, Link, MemoryStore, Mode, Page,
-    PageContext, Result, SessionId, StateKey, StateStore, StateToken, StoredState, TextField, lens, template,
+    PageContext, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken, StoredState, TextField, lens,
+    template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
@@ -101,6 +102,15 @@ impl StateStore for Forgetful {
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
         let store = self.store();
         Box::pin(async move { store.load(session, token).await })
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        let store = self.store();
+        Box::pin(async move { store.spend(render, ttl).await })
     }
 }
 

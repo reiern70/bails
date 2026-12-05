@@ -14,7 +14,9 @@ use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::middleware::Next;
 use axum::response::Response;
-use bails::{BoxFuture, Error, ErrorKind, Result, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::{
+    BoxFuture, Error, ErrorKind, RenderKey, Result, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+};
 use bytes::Bytes;
 
 /// What the application did since the last reset.
@@ -183,6 +185,14 @@ impl<S: StateStore> StateStore for Counting<S> {
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         self.inner.remove_session(session)
+    }
+
+    fn spends_renders(&self) -> bool {
+        self.inner.spends_renders()
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        self.inner.spend(render, ttl)
     }
 }
 

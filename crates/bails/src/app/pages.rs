@@ -12,15 +12,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http::{HeaderValue, Method, Response, StatusCode};
+use serde::{Deserialize, Serialize};
 
 use super::downloads::ScriptlessDownload;
 use super::push::Mark;
+use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
 use super::security::LinkKeys;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
-use crate::form::{Feedback, FormPart};
+use crate::form::{Feedback, FormPart, Level, Message};
 use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
@@ -28,8 +30,42 @@ use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event,
     EventContext, EventUrls, Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext,
-    ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
+    RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
 };
+
+/// The render an event's state token names (#176), and whether the request spent it already.
+pub(crate) enum EventRender {
+    /// Not spent yet: the page spends it once it found the event's target, shown and enabled.
+    Unspent(u64),
+    /// Spent already, as a submit with files spends it before their bytes come (#177).
+    Spent(Spent),
+}
+
+/// What the event that made a version did besides its state (#176), sealed after the state: kept only when it did one
+/// of these.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Outcome {
+    /// It sent the browser to this address, where a double submit goes too.
+    Went(String),
+    /// It failed, with an error, a panic or a refusal, before it made its version: the version is the page as it
+    /// was, and a later event of the same render runs, as a try again.
+    Failed,
+}
+
+/// How an event whose render was spent before goes on (#176).
+enum Stale {
+    /// The browser goes to what the render's first event made, or to a copy of the page.
+    Answered(Response<Body>),
+    /// The render's first event failed: this one runs, and makes the version of this number in its stead.
+    Again(u32),
+}
+
+/// The key of the warning a double submit's copy of the page shows, when the first event takes longer than the
+/// [stale wait](crate::AppBuilder::stale_wait) (#176); [`STILL_PROCESSING`] unless the application's texts have it.
+pub(crate) const STILL_PROCESSING_KEY: &str = "still-processing";
+
+/// The warning a double submit's copy of the page shows, in English.
+const STILL_PROCESSING: &str = "Your earlier request is still being processed.";
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
 pub(crate) trait PageHandler: Send + Sync {
@@ -64,6 +100,11 @@ pub(crate) trait PageHandler: Send + Sync {
     ///
     /// After a login or a logout (#28), which give the session a new id and the page new tokens, or a change of the
     /// language, the browser goes on to the new version, by Ajax too: the whole page renders anew.
+    ///
+    /// The event spends `render` (#176) once its target is found, shown and enabled, before its handler runs: its first
+    /// event makes the version of the number the spend gives. A render spent before runs no handler: the browser goes
+    /// to what its first event made.
+    #[allow(clippy::too_many_arguments)]
     fn event<'a>(
         &'a self,
         app: &'a Inner,
@@ -72,11 +113,13 @@ pub(crate) trait PageHandler: Send + Sync {
         stored: StoredState,
         target: ComponentPath,
         event: Event,
+        render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
     /// A request for the resource `name` of the component at `target` (#27): its data is loaded, and the component
-    /// answers from the state and the data. By `GET` the state it changes is dropped; by `POST` it is stored as the
-    /// next version, whose token the answer carries in the `Bails-State` header.
+    /// answers from the state and the data. By `GET` the state it changes is dropped; by `POST` it is stored as a
+    /// new version, of a number higher than every one of the page's (#176), whose state token for events the answer
+    /// carries in the `Bails-State` header.
     #[allow(clippy::too_many_arguments)]
     fn resource<'a>(
         &'a self,
@@ -122,7 +165,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 version: 0,
             };
             let token = app
-                .save(&key, seal::<P>(route, &page.state, &Feedback::new(), app.state_limit)?)
+                .save(
+                    &key,
+                    seal::<P>(route, &page.state, &Feedback::new(), None, app.state_limit)?,
+                )
                 .await?;
             render::<P>(
                 app,
@@ -147,7 +193,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let mark = app.hub.mark();
-            let (state, feedback) = open::<P>(route, &stored.state)?;
+            let (state, feedback, _) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
             render::<P>(
                 app,
@@ -170,12 +216,53 @@ impl<P: DataPage> PageHandler for PageType<P> {
         stored: StoredState,
         target: ComponentPath,
         event: Event,
+        render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, _) = open::<P>(route, &stored.state)?;
+            if let EventRender::Spent(Spent::Again(again)) = &render {
+                // A submit with files that stopped before them cannot run again, even when the first failed.
+                return match stale::<P>(app, route, exchange, &stored, again, false).await? {
+                    Stale::Answered(response) => Ok(response),
+                    Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
+                };
+            }
+            let (state, _, _) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
+            // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
+            locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
+            let version = match render {
+                EventRender::Spent(Spent::First(version)) => version,
+                EventRender::Spent(Spent::Again(_)) => unreachable!("answered above"),
+                EventRender::Unspent(id) => {
+                    let (version, render) = match app.spend(&stored.key, id).await? {
+                        Spent::First(version) => {
+                            let render = RenderKey {
+                                session: stored.key.session.clone(),
+                                instance: stored.key.instance,
+                                version: stored.key.version,
+                                render: id,
+                            };
+                            (version, render)
+                        }
+                        Spent::Again(again) => match stale::<P>(app, route, exchange, &stored, &again, true).await? {
+                            Stale::Answered(response) => return Ok(response),
+                            // The first failed: this one tries again, and its version takes the place of the page as
+                            // it was, which the first left.
+                            Stale::Again(version) => (version, again.render),
+                        },
+                    };
+                    let key = StateKey {
+                        version,
+                        ..stored.key.clone()
+                    };
+                    app.unsaved(exchange, key, stored.state.clone(), render);
+                    // From now on, a double submit waits for what this event makes: it runs to its end.
+                    app.detach(exchange);
+                    version
+                }
+            };
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), event.params(), &app.texts)
                 .for_page(stored.key.instance);
             dispatch(
@@ -204,6 +291,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(url) = redirect {
                 // The page the browser goes to makes the calls that follow it (#63).
                 exchange.session.lock().keep_calls(kept_calls);
+                // The version the event made keeps where it sent the browser, so a double submit goes there too, to
+                // another site's page as well (#176).
+                let key = StateKey {
+                    session: exchange.session_id(),
+                    instance: stored.key.instance,
+                    version,
+                };
+                let went = Outcome::Went(url.clone());
+                let sealed = seal::<P>(route, &page.state, &feedback, Some(&went), app.state_limit)?;
+                app.save_made(exchange, &key, sealed, Some(&url)).await?;
                 app.push_all(pushes);
                 return app.redirect(exchange, &url);
             }
@@ -218,11 +315,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let key = StateKey {
                 session: exchange.session_id(),
                 instance: stored.key.instance,
-                version: stored.key.version.wrapping_add(1),
+                version,
             };
-            let token = app
-                .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
-                .await?;
+            let sealed = seal::<P>(route, &page.state, &feedback, None, app.state_limit)?;
+            let token = app.save_made(exchange, &key, sealed, None).await?;
             // The event is handled: what its handler pushed goes (#13).
             app.push_all(pushes);
             let base = base_url::<P>(route, exchange, &page.state)?;
@@ -274,7 +370,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.calls);
             let mut answer = AjaxResponse {
-                state: Some(token.as_str().to_owned()),
+                state: Some(urls.events.clone()),
                 url: Some(url),
                 mark: signed_mark(app, exchange, &urls, &mark),
                 calls,
@@ -303,7 +399,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
-            let (state, feedback) = open::<P>(route, &stored.state)?;
+            let (state, feedback, _) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
@@ -332,15 +428,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             let mut response = answer.into_response(&exchange.parts)?;
             if exchange.parts.method == Method::POST {
+                // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
                     session: exchange.session_id(),
                     instance: stored.key.instance,
-                    version: stored.key.version.wrapping_add(1),
+                    version: app.next_version(&stored.key).await?,
                 };
                 let token = app
-                    .save(&key, seal::<P>(route, &page.state, &feedback, app.state_limit)?)
+                    .save(&key, seal::<P>(route, &page.state, &feedback, None, app.state_limit)?)
                     .await?;
-                let token = HeaderValue::from_str(token.as_str())
+                let token = exchange.session.render_keys().event_token(token.as_str(), new_render());
+                let token = HeaderValue::from_str(&token)
                     .map_err(|error| Error::internal("a state token cannot be a header's value", error))?;
                 response.headers_mut().insert(STATE_HEADER, token);
             }
@@ -415,6 +513,83 @@ fn dispatch<'a, S: Send + Sync>(
     }
 }
 
+/// Walks from `component` down the `rest` of the path, as [`dispatch`] does, to the target of an event, without sending
+/// it: every component on the way, and the target, must be there, visible and enabled, before the event spends its
+/// render (#176).
+fn locate<S: Send + Sync>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    path: &ComponentPath,
+    rest: &[&str],
+    state: &S,
+) -> Result<()> {
+    if !component.is_visible(state) || !component.is_enabled(state) {
+        return Err(Error::new(
+            ErrorKind::Forbidden,
+            format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
+        ));
+    }
+    match rest.split_first() {
+        None => Ok(()),
+        Some((id, rest)) => match component.child(markup, state, id) {
+            Some(child) => locate(child.component(), child.markup(), path, rest, state),
+            None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
+        },
+    }
+}
+
+/// Answers an event whose render was spent before (#176), a double submit, without running its handler: the browser
+/// goes to what the render's first event made, or to where that event sent it. Should the first event take longer
+/// than the [stale wait](crate::AppBuilder::stale_wait), it goes to a copy of the page as it was, `stored`, with a
+/// warning that the earlier request is still being processed. Should the first have failed, this one runs, when it
+/// `may_run`, as a try again; else the browser goes to the page as it was.
+async fn stale<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+    again: &Again,
+    may_run: bool,
+) -> Result<Stale> {
+    let (state, token) = match app.made(exchange, again).await? {
+        Some(Made::Went(url)) => return Ok(Stale::Answered(app.redirect(exchange, &url)?)),
+        Some(Made::Version(token, made)) => {
+            let (state, _, outcome) = open::<P>(route, &made.state)?;
+            match outcome {
+                Some(Outcome::Went(url)) => return Ok(Stale::Answered(app.redirect(exchange, &url)?)),
+                Some(Outcome::Failed) if may_run => return Ok(Stale::Again(made.key.version)),
+                Some(Outcome::Failed) | None => (state, token),
+            }
+        }
+        None => {
+            let (state, mut feedback, _) = open::<P>(route, &stored.state)?;
+            let text = app
+                .texts
+                .try_find(
+                    &exchange.language,
+                    &Default::default(),
+                    &ComponentPath::root(),
+                    STILL_PROCESSING_KEY,
+                    None,
+                )?
+                .unwrap_or_else(|| STILL_PROCESSING.to_owned());
+            feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
+            let key = StateKey {
+                session: exchange.session_id(),
+                instance: stored.key.instance,
+                version: app.next_version(&stored.key).await?,
+            };
+            let token = app
+                .save(&key, seal::<P>(route, &state, &feedback, None, app.state_limit)?)
+                .await?;
+            (state, token)
+        }
+    };
+    let base = base_url::<P>(route, exchange, &state)?;
+    let url = with_param(&base, STATE_PARAM, token.as_str());
+    Ok(Stale::Answered(app.redirect(exchange, &url)?))
+}
+
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does for an event, and asks the component at
 /// its end for its resource `name`. Every component on the way, and the target, must be visible and enabled.
 #[allow(clippy::too_many_arguments)]
@@ -453,14 +628,32 @@ fn dispatch_resource<'a, S: Send + Sync>(
 }
 
 /// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
-/// state to another, then the feedback of the event that made it (#9). Its data is not.
-fn seal<P: DataPage>(route: &Route, state: &P::State, feedback: &Feedback, limit: usize) -> Result<Bytes> {
-    crate::state::encode(&(route.pattern(), state, feedback), limit)
+/// state to another, then the feedback of the event that made it (#9), then, only when that event sent the browser to
+/// another page, where to, for a double submit to go there too (#176). Its data is not.
+fn seal<P: DataPage>(
+    route: &Route,
+    state: &P::State,
+    feedback: &Feedback,
+    outcome: Option<&Outcome>,
+    limit: usize,
+) -> Result<Bytes> {
+    match outcome {
+        None => crate::state::encode(&(route.pattern(), state, feedback), limit),
+        Some(outcome) => crate::state::encode(&(route.pattern(), state, feedback, outcome), limit),
+    }
 }
 
-/// The state and the feedback that [`seal`] stored; an error of kind [`Expired`](ErrorKind::Expired) when they belong
-/// to another page or no longer fit the page's state.
-fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback)> {
+/// `sealed`, a version [`seal`] made, as the version of an event that failed (#176): the page as it was, which a later
+/// event of the same render runs from again.
+pub(crate) fn failed(sealed: &[u8]) -> Result<Bytes> {
+    let outcome =
+        postcard::to_allocvec(&Outcome::Failed).map_err(|error| Error::internal("cannot encode the outcome", error))?;
+    Ok(Bytes::from([sealed, &outcome].concat()))
+}
+
+/// The state, the feedback and what else the event that made it did, that [`seal`] stored; an error of kind
+/// [`Expired`](ErrorKind::Expired) when they belong to another page or no longer fit the page's state.
+fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback, Option<Outcome>)> {
     let other = || {
         Error::new(
             ErrorKind::Expired,
@@ -471,7 +664,14 @@ fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback)
     if page != route.pattern() {
         return Err(other());
     }
-    crate::state::decode(rest)
+    let unfit =
+        |error| Error::new(ErrorKind::Expired, "the stored state no longer fits the page's state").with_source(error);
+    let ((state, feedback), outcome): ((P::State, Feedback), &[u8]) = postcard::take_from_bytes(rest).map_err(unfit)?;
+    let outcome = match outcome {
+        [] => None,
+        outcome => Some(postcard::from_bytes(outcome).map_err(unfit)?),
+    };
+    Ok((state, feedback, outcome))
 }
 
 /// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
@@ -479,10 +679,15 @@ fn open<P: DataPage>(route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback)
 ///
 /// A component's resource URL holds the token of the version being rendered, as a `GET` must bring it:
 /// `/customers/42?s=7f3a.4&r=orders.rows` (#27).
+///
+/// The events of the render bring its state token for events (#176), `<state token>~<render>`: the page's meta, its
+/// forms' hidden fields and its links' URLs, which work without the client (#131), hold it.
 struct PageUrls<'a> {
     base: &'a str,
     /// The token of the version of the page's state being rendered.
     state: &'a str,
+    /// The state token of the render's events: the version's, with the render's id, signed for the session (#176).
+    events: String,
     /// The page's session, which its push tokens are signed for (#13).
     session: &'a SessionCell,
     /// The page instance, which its push tokens name (#13).
@@ -500,6 +705,7 @@ impl<'a> PageUrls<'a> {
         Self {
             base,
             state,
+            events: session.render_keys().event_token(state, new_render()),
             session,
             instance,
             request: session.request_token(),
@@ -522,9 +728,9 @@ impl EventUrls for PageUrls<'_> {
     fn link_url(&self, path: &ComponentPath, event: &str) -> String {
         let links = self.links.get_or_init(|| self.session.link_keys(self.instance));
         let path = path.as_ref();
-        let mut url = String::with_capacity(self.base.len() + self.state.len() + path.len() + event.len() + 32);
+        let mut url = String::with_capacity(self.base.len() + self.events.len() + path.len() + event.len() + 32);
         url.push_str(self.base);
-        push_param(&mut url, STATE_PARAM, &[self.state]);
+        push_param(&mut url, STATE_PARAM, &[&self.events]);
         push_param(&mut url, EVENT_PARAM, &[path, ".", event]);
         url.push(LINK_KEY_SEPARATOR);
         links.write_key(path, event, &mut url);
@@ -546,6 +752,10 @@ impl EventUrls for PageUrls<'_> {
 
     fn state_token(&self) -> Option<&str> {
         Some(self.state)
+    }
+
+    fn event_state_token(&self) -> Option<&str> {
+        Some(&self.events)
     }
 
     fn page_url(&self) -> &str {
@@ -588,7 +798,7 @@ fn render<P: DataPage>(
     let mark = signed_mark(app, exchange, &urls, mark);
     let html = with_meta(
         cx.finish(),
-        token.as_str(),
+        &urls.events,
         &urls.request,
         socket,
         mark.as_deref(),
@@ -609,7 +819,7 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
     })
 }
 
-/// Puts the page's state token, the session's request token, the path of its WebSocket when the application takes
+/// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), the
 /// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
 /// `<bails:head>`s (#36) into the page's `<head>`: before `</head>`; without one, after the doctype, where the browser
@@ -717,6 +927,7 @@ impl PageHandler for () {
         _: StoredState,
         _: ComponentPath,
         _: Event,
+        _: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }
@@ -931,9 +1142,10 @@ mod tests {
                 let target = format!("{path}.{event}");
                 let mut key = String::new();
                 links.write_key(path.as_ref(), event, &mut key);
-                // As #131 wrote them: a URL with the state, then a second one with the event and its key.
+                // As #131 wrote them: a URL with the state, then a second one with the event and its key; the state
+                // is that of the render's events since #176.
                 let link = with_param(
-                    &with_param(base, STATE_PARAM, "7f3a.4"),
+                    &with_param(base, STATE_PARAM, &urls.events),
                     EVENT_PARAM,
                     &format!("{target}{LINK_KEY_SEPARATOR}{key}"),
                 );
@@ -941,6 +1153,11 @@ mod tests {
                 assert_eq!(urls.event_url(&path, event), with_param(base, EVENT_PARAM, &target));
                 assert!(session.link_keys(instance).is_key(&target, &key), "{target}");
             }
+            assert!(urls.events.starts_with("7f3a.4~"), "{}", urls.events);
+            let (token, _) = session.render_keys().open(&urls.events).unwrap();
+            assert_eq!(token, "7f3a.4");
+            assert_eq!(urls.state_token(), Some("7f3a.4"));
+            assert_eq!(urls.event_state_token(), Some(urls.events.as_str()));
         }
     }
 }

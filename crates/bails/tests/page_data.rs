@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use bails::{
     App, BoxFuture, Child, Component, ComponentExt, Container, DataPage, Error, ErrorKind, InState, Label, Link,
-    ListView, Loaded, MemoryStore, Mode, PageContext, Result, SessionId, StateKey, StateStore, StateToken, StoredState,
-    lens, template,
+    ListView, Loaded, MemoryStore, Mode, PageContext, RenderKey, Result, SessionId, Spend, StateKey, StateStore,
+    StateToken, StoredState, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -198,6 +198,14 @@ impl StateStore for Recording {
 
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
         self.store.load(session, token)
+    }
+
+    fn spends_renders(&self) -> bool {
+        self.store.spends_renders()
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        self.store.spend(render, ttl)
     }
 }
 

@@ -10,14 +10,15 @@ use http::header::CONTENT_TYPE;
 use http::request::Parts;
 use http_body_util::BodyExt;
 
+use super::renders::Spent;
 use super::{Exchange, Failure, Inner, security};
-use crate::ajax::TOKEN_FIELD;
+use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::form::uploaded_human_size as human_size;
 use crate::form::{
     FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
 };
 use crate::state::{hex, random_bytes};
-use crate::{BoxError, Error, ErrorKind, InstanceId, SessionKey};
+use crate::{BoxError, Error, ErrorKind, InstanceId, RenderKey, SessionKey, StateKey, StoredState};
 
 /// The most parts a body may have.
 const MAX_PARTS: usize = 1000;
@@ -27,12 +28,20 @@ const HEADROOM: u64 = 1024 * 1024;
 
 /// What a `multipart/form-data` body brought: its fields, a file's field with the text the application gave in its
 /// place, or the id of the file Bails keeps for its file field (#177), the files the application or the fields' limits
-/// refused, by their fields' names, the files kept for Bails' file fields, and the page instances their grants name.
+/// refused, by their fields' names, the files kept for Bails' file fields, the page instances their grants name, and
+/// the render the body spent before its files came (#176).
 pub(crate) struct Submitted {
     pub(crate) fields: Vec<(String, String)>,
     pub(crate) refused: Vec<(String, ValidationError)>,
     pub(crate) files: UploadedFiles,
     pub(crate) instances: Vec<InstanceId>,
+    pub(crate) spent: Option<SpentEarly>,
+}
+
+/// The render a body with files spent before the files' bytes came (#176), with the version it is of.
+pub(crate) struct SpentEarly {
+    pub(crate) stored: StoredState,
+    pub(crate) spent: Spent,
 }
 
 impl Submitted {
@@ -43,6 +52,7 @@ impl Submitted {
             refused: Vec::new(),
             files: UploadedFiles::default(),
             instances: Vec::new(),
+            spent: None,
         }
     }
 }
@@ -81,6 +91,10 @@ impl Inner {
     /// `photo~<grant>`, is kept by Bails, within the limits the grant carries, as its bytes come; any other goes to the
     /// application's [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a
     /// failure, or the request's future dropped, drops them.
+    ///
+    /// When the page's state token came among the fields before the first file, as the client and the forms send it,
+    /// the request spends its render there (#176), before the files' bytes go anywhere: a render spent before, a double
+    /// submit, ends the body at once, with no file kept.
     pub(super) async fn read_multipart<B>(
         &self,
         exchange: &Exchange,
@@ -110,6 +124,7 @@ impl Inner {
         let mut count = 0usize;
         let mut file_count = 0usize;
         let mut session: Option<SessionKey> = None;
+        let mut spent: Option<SpentEarly> = None;
 
         while let Some(mut part) = multipart.next_field().await.map_err(malformed)? {
             count += 1;
@@ -155,7 +170,19 @@ impl Inner {
             }
             let key = match &session {
                 Some(key) => key.clone(),
-                None => session.insert(self.prove(exchange, &fields)?).clone(),
+                None => {
+                    let key = self.prove(exchange, &fields)?;
+                    if let Some(early) = self.spend_early(exchange, &fields).await? {
+                        if let Spent::Again(_) = early.spent {
+                            return Ok(Submitted {
+                                spent: Some(early),
+                                ..Submitted::form(fields)
+                            });
+                        }
+                        spent = Some(early);
+                    }
+                    session.insert(key).clone()
+                }
             };
             let mut sink = match name.split_once(GRANT_SEPARATOR) {
                 Some((field, grant)) => {
@@ -283,7 +310,39 @@ impl Inner {
             refused,
             files: UploadedFiles::new(kept),
             instances,
+            spent,
         })
+    }
+
+    /// Spends the render of the page's state token among `fields`, if it is there (#176), before the first file of the
+    /// body. The version the render's event makes is noted as unsaved, so it is saved as the page was should the body
+    /// or the event fail.
+    async fn spend_early(
+        &self,
+        exchange: &Exchange,
+        fields: &[(String, String)],
+    ) -> Result<Option<SpentEarly>, Failure> {
+        let Some((_, token)) = fields.iter().find(|(name, _)| name == STATE_FIELD) else {
+            return Ok(None);
+        };
+        let (token, render) = self.open_render(exchange, token)?;
+        let stored = self.load(exchange, &token).await?;
+        let spent = self.spend(&stored.key, render).await?;
+        if let Spent::First(version) = &spent {
+            let key = StateKey {
+                version: *version,
+                ..stored.key.clone()
+            };
+            let render = RenderKey {
+                session: stored.key.session.clone(),
+                instance: stored.key.instance,
+                version: stored.key.version,
+                render,
+            };
+            self.unsaved(exchange, key, stored.state.clone(), render);
+            self.detach(exchange);
+        }
+        Ok(Some(SpentEarly { stored, spent }))
     }
 
     /// Checks, before the first file of a body goes anywhere, that the request brought its session and the session's

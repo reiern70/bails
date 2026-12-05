@@ -303,8 +303,9 @@ async fn a_click_changes_the_state_and_shows_its_new_version() {
         .assert_attribute("increment", "data-bails-on-click", "/counter?e=increment.click");
     let once = tester.url().to_owned();
     assert!(once.starts_with("/counter?s="), "the URL names the new version: {once}");
+    // The page's events bring the version with the render's id (#176), which the address bar does not show.
     tester.assert_contains(&format!(
-        "<meta name=\"bails-state\" content=\"{}\">",
+        "<meta name=\"bails-state\" content=\"{}~",
         &once["/counter?s=".len()..]
     ));
 

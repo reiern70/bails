@@ -16,7 +16,7 @@ pub struct Counter {
 }
 
 /// A counter, with a link that counts.
-struct CounterPage;
+pub struct CounterPage;
 
 impl Page for CounterPage {
     type Params = ();

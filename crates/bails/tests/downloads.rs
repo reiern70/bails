@@ -300,6 +300,10 @@ async fn without_javascript_the_events_answer_is_the_file_and_the_page_stays() {
         "the browser stays on the page"
     );
 
+    // The page stays with its render spent (#176): its next event goes to the version the download's made, without
+    // running, and runs from there.
+    tester.click("break").await;
+    assert_ne!(tester.url(), url, "the version the download's event made");
     // A failure is the error page, never a file.
     tester.click("break").await;
     tester.click("blob").await;

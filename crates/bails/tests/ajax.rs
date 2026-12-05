@@ -11,7 +11,7 @@ use bails::{
     AjaxResponse, Answer, App, Children, Component, ComponentExt, Constant, Container, Label, Link, ListView, Markup,
     Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
-use bails_test::{StatusCode, Tester};
+use bails_test::{StatusCode, Tester, without_renders};
 use bytes::Bytes;
 use http::Request;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
@@ -211,18 +211,22 @@ async fn a_click_that_adds_components_updates_just_them() {
     let url = tester.url().to_owned();
     assert_ne!(url, first, "the page is at its new version");
     assert_eq!(answer.url.as_deref(), Some(url.as_str()));
-    assert_eq!(answer.state.as_deref(), Some(token(&url)));
+    // The events bring the new version's token with the render's id (#176), which the address bar does not show.
+    assert_eq!(
+        answer.state.as_deref().map(without_renders),
+        Some(token(&url).to_owned())
+    );
     assert_eq!((answer.focus, answer.calls, answer.redirect), (None, vec![], None));
-    tester.assert_contains(&format!("<meta name=\"bails-state\" content=\"{}\">", token(&url)));
+    tester.assert_contains(&format!("<meta name=\"bails-state\" content=\"{}~", token(&url)));
 
     // The next event goes with the new version's state, and a component shown by an update can be updated again.
     tester.click("increment").await;
     tester.assert_text("count", "2").assert_visible("warning");
 
-    // The page with its updates is the page of the version, as its full render shows it.
-    let applied = tester.html().to_owned();
+    // The page with its updates is the page of the version, as its full render shows it, but for its render's id (#176).
+    let applied = without_renders(tester.html());
     tester.reload().await;
-    assert_eq!(tester.html(), applied);
+    assert_eq!(without_renders(tester.html()), applied);
 
     tester.get(&first).await.assert_text("count", "0");
 }
@@ -335,7 +339,7 @@ async fn hiding_a_component_leaves_its_placeholder_to_show_it_again() {
         .unwrap()
         .to_owned();
     let version = format!("/board?s={}&e=panel:more.click~", token(tester.url()));
-    assert!(href.starts_with(&version), "{href}");
+    assert!(without_renders(&href).starts_with(&version), "{href}");
 }
 
 #[tokio::test]
@@ -350,9 +354,10 @@ async fn a_component_renders_alone_as_within_the_page() {
         .assert_attribute("panel:more", "aria-disabled", "true")
         .assert_no_attribute("panel:more", "href")
         .assert_no_attribute("panel:more", "data-bails-on-click");
-    let applied = tester.html().to_owned();
+    // Each render has an id of its own (#176), which the page's events bring.
+    let applied = without_renders(tester.html());
     tester.reload().await;
-    assert_eq!(tester.html(), applied);
+    assert_eq!(without_renders(tester.html()), applied);
 }
 
 #[tokio::test]
@@ -477,7 +482,7 @@ async fn an_input_brings_the_controls_value_and_its_answer_is_json() {
         json!({
             "v": 1,
             "state": state,
-            "url": format!("/board?s={state}"),
+            "url": format!("/board?s={}", without_renders(&state)),
             "updates": [{
                 "id": "bails-found",
                 "html": "<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\">Looking for &quot;pears &amp; plums&quot;</p>",
