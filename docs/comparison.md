@@ -114,8 +114,8 @@ with a database query in each request, the difference a user notices shrinks by 
 
 Wicket has what Bails does not: twenty years of use, a large set of components (and Wicketstuff's), books, a
 community, and the Java ecosystem around it. It reloads templates in development without a rebuild. Some of its
-features are still missing in Bails: fragments, enclosures, automatic links, an authorization strategy, a form inside
-a form ([the list](for-wicket-developers.md#what-is-still-missing)).
+features are still missing in Bails: fragments, enclosures, automatic links, an authorization strategy, an outer
+form's submit that processes the forms inside it ([the list](for-wicket-developers.md#what-is-still-missing)).
 
 ## Where Bails is worse
 

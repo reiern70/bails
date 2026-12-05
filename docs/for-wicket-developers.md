@@ -426,8 +426,10 @@ a `DataPage`'s `Loaded`.
   From the documentation of `ComponentExt::on_update`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
 
 The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
-`form.name.Required`, then `Required`. A form inside a form renders nested `<form>` tags today, where Wicket renders
-the inner one as a `<div>`: [#142](https://github.com/reiern70/bails/issues/142).
+`form.name.Required`, then `Required`. A form inside a form renders as a `<div>` in the outer `<form>`, as in Wicket,
+and its buttons submit it alone ([#142](https://github.com/reiern70/bails/issues/142)). A submit of the outer form
+leaves the inner forms out today, where Wicket processes them too:
+[#163](https://github.com/reiern70/bails/issues/163).
 
 ## Ajax: links, behaviors and `AjaxRequestTarget`
 
@@ -850,8 +852,8 @@ are [#37](https://github.com/reiern70/bails/issues/37).
   automatic links, [#159](https://github.com/reiern70/bails/issues/159).
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
-- A form inside a form, [#142](https://github.com/reiern70/bails/issues/142); fields bound to a getter and a setter,
-  as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- A submit of a form that also processes the forms inside it, [#163](https://github.com/reiern70/bails/issues/163);
+  fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Application-wide Ajax listeners and the browser's Ajax topics, [#152](https://github.com/reiern70/bails/issues/152).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
