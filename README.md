@@ -54,6 +54,7 @@ Dropped:
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each.
 - `bails-redis`: the state store in Redis, on one node or a cluster.
+- `bails-widgets`: the components of Advanced Widgets, drawn in the browser by their `@antilia/core` (#23).
 - `bails-browser-tests`: the JavaScript client's tests in a real Chrome or Chromium, not published.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
