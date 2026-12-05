@@ -54,6 +54,7 @@ Dropped:
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each.
 - `bails-redis`: the state store in Redis, on one node or a cluster.
+- `bails-browser-tests`: the JavaScript client's tests in a real Chrome or Chromium, not published.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node.
@@ -92,6 +93,14 @@ npm test        # its tests, and that the committed build is the build of the so
 npm run build   # after a change to its sources
 ```
 
+The client's tests in a browser need Chrome or Chromium, found on the `PATH` or at the path in `CHROME`, so the plain
+`cargo test --workspace` leaves them out (`#[ignore]`). They drive the client, headless, against Bails pages, the
+examples' among them, and against the protocol's fixtures:
+
+```sh
+cargo test -p bails-browser-tests -- --ignored
+```
+
 ## Status
 
 The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
@@ -105,7 +114,7 @@ answered with `304` to a conditional `GET`), resources of a component, at URLs t
 table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after
 Wicket's `LoadableDetachableModel`), the headless tester (`bails-test`), which drives the application in memory as a
 browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
-which sends the pages' events by Ajax and applies the answers, texts in [Fluent](https://projectfluent.org) bundles, the
+which sends the pages' events by Ajax and applies the answers, tested in a real browser, texts in [Fluent](https://projectfluent.org) bundles, the
 application's and each template's, one per language, looked up by component path in the language the user chose or the
 request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
 (`<bails:message key="title">`), with a check for the tests that every language has the same texts and the templates'

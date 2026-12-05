@@ -1,0 +1,56 @@
+//! The browser tests of the JavaScript client (#16): what `client/` does in a real Chrome or Chromium, against Bails
+//! pages served by Axum, the examples' among them, and against a server that answers with the protocol's fixtures
+//! (`docs/ajax/`).
+//!
+//! The tests are in `tests/client/`. They need a browser, so the plain `cargo test --workspace` leaves them out: they
+//! are `#[ignore]`d, and run with
+//!
+//! ```sh
+//! cargo test -p bails-browser-tests -- --ignored
+//! ```
+//!
+//! They look for the browser as `chromiumoxide` does: the path in the `CHROME` environment variable, else `chrome`,
+//! `google-chrome-stable`, `chromium` and the like on the `PATH`. Without one they fail, and say so. Each test starts
+//! a headless browser of its own, with a profile of its own, and serves its application on a free port of
+//! `127.0.0.1`; at most four browsers run at once.
+//!
+//! This library is what the tests share: a [`Browser`] and its [`Tab`]s, which click, type and wait as a user does,
+//! and a [`Server`], which serves an Axum router, logs each request with its answer ([`Exchange`]), and holds the Ajax
+//! requests until the test lets them go, so a test sees what the page does while it waits.
+
+mod browser;
+mod server;
+
+use std::future::Future;
+use std::time::Duration;
+
+pub use browser::{Browser, Tab, by_id};
+pub use server::{Exchange, Server};
+
+/// How long a test waits for something to happen before it fails.
+pub const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How often a test looks again while it waits.
+const POLL: Duration = Duration::from_millis(10);
+
+/// Waits until `check` gives a value, looking again every few milliseconds, and gives it.
+///
+/// # Panics
+///
+/// When it gives none within [`PATIENCE`]; the message names `what` was awaited, and what `last` says of the last look.
+pub async fn eventually<T, F, Fut>(what: &str, mut check: F, last: impl Fn() -> String) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<T>>,
+{
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    loop {
+        if let Some(value) = check().await {
+            return value;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("waited {PATIENCE:?} for {what}; {}", last());
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}

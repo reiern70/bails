@@ -20,6 +20,8 @@ axum = "0.8"
 base64 = "0.23"
 bytes = "1"
 chacha20poly1305 = "0.11"
+# The browser tests of the JavaScript client (#16) drive Chrome or Chromium over the DevTools protocol.
+chromiumoxide = { version = "0.9", default-features = false }
 # Dates for form fields (#9), behind the `chrono` feature of `bails`.
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 flate2 = "1"
@@ -27,6 +29,7 @@ fluent-bundle = "0.16"
 fluent-langneg = "0.13"
 fluent-syntax = "0.12"
 form_urlencoded = "1"
+futures-util = { version = "0.3", default-features = false }
 getrandom = "0.4"
 hmac = "0.13"
 http = "1"

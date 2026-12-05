@@ -1,0 +1,335 @@
+//! A headless Chrome or Chromium, driven over the DevTools protocol with `chromiumoxide`, and its tabs.
+
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use chromiumoxide::BrowserConfig;
+use chromiumoxide::cdp::browser_protocol::input::{DispatchKeyEventParams, DispatchKeyEventType};
+use chromiumoxide::cdp::js_protocol::runtime::EvaluateParams;
+use chromiumoxide::keys::USKEYBOARD_LAYOUT;
+use chromiumoxide::layout::Point;
+use chromiumoxide::page::Page;
+use chromiumoxide::types::ClickOptions;
+use futures_util::StreamExt;
+use serde::de::DeserializeOwned;
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::task::JoinHandle;
+
+use crate::eventually;
+
+/// What a test says when it finds no browser.
+const NO_BROWSER: &str = "the browser tests need Chrome or Chromium: install one, or set CHROME to its path";
+
+/// How many browsers run at once, across the tests of a binary.
+static SLOTS: Semaphore = Semaphore::const_new(4);
+
+/// Numbers the browsers' profiles.
+static PROFILES: AtomicUsize = AtomicUsize::new(0);
+
+/// A headless browser, with a profile of its own, which it removes when it is dropped.
+pub struct Browser {
+    browser: chromiumoxide::Browser,
+    handler: JoinHandle<()>,
+    profile: PathBuf,
+    _slot: SemaphorePermit<'static>,
+}
+
+impl Browser {
+    /// Starts a browser, once fewer than four others run.
+    ///
+    /// # Panics
+    ///
+    /// When there is no browser to start, or it does not start.
+    pub async fn launch() -> Self {
+        let slot = SLOTS.acquire().await.expect("the slots are never closed");
+        let profile = std::env::temp_dir().join(format!(
+            "bails-browser-{}-{}",
+            std::process::id(),
+            PROFILES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let config = BrowserConfig::builder()
+            .new_headless_mode()
+            // The tests open only their own pages, and the sandbox needs what CI's machines may not give.
+            .no_sandbox()
+            .user_data_dir(&profile)
+            .window_size(1024, 768)
+            .build()
+            .unwrap_or_else(|error| panic!("{NO_BROWSER} ({error})"));
+        let (browser, mut events) = chromiumoxide::Browser::launch(config)
+            .await
+            .unwrap_or_else(|error| panic!("the browser does not start ({error}); {NO_BROWSER}"));
+        let handler = tokio::spawn(async move {
+            while let Some(event) = events.next().await {
+                if event.is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            browser,
+            handler,
+            profile,
+            _slot: slot,
+        }
+    }
+
+    /// Opens `url` in a new tab, once it has loaded.
+    ///
+    /// # Panics
+    ///
+    /// When the tab cannot be opened.
+    pub async fn open(&self, url: &str) -> Tab {
+        let page = self
+            .browser
+            .new_page(url)
+            .await
+            .unwrap_or_else(|error| panic!("cannot open {url}: {error}"));
+        let tab = Tab { page };
+        tab.wait_for("document.readyState === 'complete'").await;
+        tab
+    }
+
+    /// Closes the browser and waits for it to end.
+    pub async fn close(mut self) {
+        // Closing a browser whose connection is gone fails: then it is killed when it is dropped.
+        if self.browser.close().await.is_ok() {
+            let _ = self.browser.wait().await;
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.handler.abort();
+        if let Some(child) = self.browser.get_mut_child() {
+            // A browser that was not closed, as when its test failed, is killed, and its profile removed once it ended.
+            let _ = child.inner.start_kill();
+            for _ in 0..200 {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
+}
+
+/// A tab of a [`Browser`]: what a user does in it, with real mouse and keyboard events, and what its page holds.
+pub struct Tab {
+    page: Page,
+}
+
+impl Tab {
+    /// The tab's page, for what this type does not offer.
+    pub fn page(&self) -> &Page {
+        &self.page
+    }
+
+    /// The value of the JavaScript expression `script`, awaited when it is a promise.
+    ///
+    /// # Panics
+    ///
+    /// When the expression throws, or its value is not a `T`.
+    pub async fn eval<T: DeserializeOwned>(&self, script: &str) -> T {
+        match self.try_eval(script).await {
+            Ok(value) => serde_json::from_value(value)
+                .unwrap_or_else(|error| panic!("the value of `{script}` does not read: {error}")),
+            Err(error) => panic!("`{script}` fails: {error}"),
+        }
+    }
+
+    /// Runs the JavaScript `script`, dropping its value.
+    ///
+    /// # Panics
+    ///
+    /// When it throws.
+    pub async fn run(&self, script: &str) {
+        if let Err(error) = self.evaluate(script, false).await {
+            panic!("`{script}` fails: {error}");
+        }
+    }
+
+    async fn try_eval(&self, script: &str) -> Result<serde_json::Value, String> {
+        self.evaluate(script, true).await
+    }
+
+    async fn evaluate(&self, script: &str, by_value: bool) -> Result<serde_json::Value, String> {
+        let params = EvaluateParams::builder()
+            .expression(script)
+            .await_promise(true)
+            .return_by_value(by_value)
+            .build()
+            .map_err(|error| error.to_string())?;
+        let result = self.page.evaluate(params).await.map_err(|error| error.to_string())?;
+        Ok(result.value().cloned().unwrap_or(serde_json::Value::Null))
+    }
+
+    /// Waits until the JavaScript expression `condition` is true, as the page changes or loads anew.
+    ///
+    /// # Panics
+    ///
+    /// When it is not within [`PATIENCE`](crate::PATIENCE); the message tells what the expression was at the last look.
+    pub async fn wait_for(&self, condition: &str) {
+        let script = format!("Boolean({condition})");
+        let last = Mutex::new(String::from("it was never read"));
+        eventually(
+            &format!("`{condition}`"),
+            || async {
+                match self.try_eval(&script).await {
+                    Ok(serde_json::Value::Bool(true)) => Some(()),
+                    Ok(value) => {
+                        *last.lock().unwrap() = format!("it was {value}");
+                        None
+                    }
+                    Err(error) => {
+                        *last.lock().unwrap() = format!("it failed: {error}");
+                        None
+                    }
+                }
+            },
+            || last.lock().unwrap().clone(),
+        )
+        .await;
+    }
+
+    /// Clicks the middle of the element `selector` names, scrolled into view, as the mouse does: whatever is on top
+    /// there takes the click.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element, or it has no box to click.
+    pub async fn click(&self, selector: &str) {
+        self.click_at(self.middle(selector).await, 1).await;
+    }
+
+    /// Double-clicks the middle of the element `selector` names: two clicks, then the `dblclick`.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element, or it has no box to click.
+    pub async fn double_click(&self, selector: &str) {
+        let point = self.middle(selector).await;
+        self.click_at(point, 1).await;
+        self.click_at(point, 2).await;
+    }
+
+    async fn middle(&self, selector: &str) -> Point {
+        let element = self
+            .page
+            .find_element(selector)
+            .await
+            .unwrap_or_else(|error| panic!("no element `{selector}`: {error}"));
+        element
+            .scroll_into_view()
+            .await
+            .unwrap_or_else(|error| panic!("cannot scroll to `{selector}`: {error}"));
+        element
+            .clickable_point()
+            .await
+            .unwrap_or_else(|error| panic!("cannot click `{selector}`: {error}"))
+    }
+
+    async fn click_at(&self, point: Point, count: i64) {
+        let options = ClickOptions::builder().click_count(count).build();
+        self.page
+            .click_with(point, options)
+            .await
+            .unwrap_or_else(|error| panic!("cannot click at {point:?}: {error}"));
+    }
+
+    /// Clicks into the element `selector` names, then types `text` into it, a key at a time.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element, or a character has no key.
+    pub async fn type_into(&self, selector: &str, text: &str) {
+        self.click(selector).await;
+        self.type_text(text).await;
+    }
+
+    /// Types `text` where the focus is, a key at a time.
+    ///
+    /// # Panics
+    ///
+    /// When a character has no key.
+    pub async fn type_text(&self, text: &str) {
+        for key in text.chars() {
+            self.press(&key.to_string()).await;
+        }
+    }
+
+    /// Presses and lets go of `key`, such as `a`, `Enter` or `ArrowLeft`, where the focus is.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such key.
+    pub async fn press(&self, key: &str) {
+        let definition = USKEYBOARD_LAYOUT
+            .iter()
+            .find(|definition| definition.key == key)
+            .unwrap_or_else(|| panic!("no key {key:?}"));
+        // As Puppeteer does: a key that types a character goes down with its text, the others raw.
+        let text = definition
+            .text
+            .or((definition.key.len() == 1).then_some(definition.key));
+        let event = DispatchKeyEventParams::builder()
+            .key(definition.key)
+            .code(definition.code)
+            .windows_virtual_key_code(definition.key_code)
+            .native_virtual_key_code(definition.key_code);
+        let down = match text {
+            Some(text) => event.clone().r#type(DispatchKeyEventType::KeyDown).text(text),
+            None => event.clone().r#type(DispatchKeyEventType::RawKeyDown),
+        };
+        for event in [down, event.r#type(DispatchKeyEventType::KeyUp)] {
+            let event = event.build().expect("a key event has its type");
+            self.page
+                .execute(event)
+                .await
+                .unwrap_or_else(|error| panic!("cannot press {key:?}: {error}"));
+        }
+    }
+
+    /// The text of the element `selector` names.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element.
+    pub async fn text(&self, selector: &str) -> String {
+        self.eval(&format!("{}.textContent", element(selector))).await
+    }
+
+    /// The value of the form control `selector` names.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element.
+    pub async fn value(&self, selector: &str) -> String {
+        self.eval(&format!("{}.value", element(selector))).await
+    }
+
+    /// Whether the page has an element that `selector` names.
+    pub async fn has(&self, selector: &str) -> bool {
+        self.eval(&format!("document.querySelector({}) !== null", quoted(selector)))
+            .await
+    }
+}
+
+/// The CSS selector of the element with the id `id`, which may hold characters such as `:`, as in `bails-form:name`.
+pub fn by_id(id: &str) -> String {
+    format!("[id={}]", quoted(id))
+}
+
+/// The JavaScript expression of the element `selector` names, which throws when there is none.
+fn element(selector: &str) -> String {
+    let selector = quoted(selector);
+    format!("(document.querySelector({selector}) ?? (() => {{ throw new Error('no element ' + {selector}); }})())")
+}
+
+/// `text` as a JavaScript string.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).expect("a string is JSON")
+}
