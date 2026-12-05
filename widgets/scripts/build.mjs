@@ -17,8 +17,11 @@ import { pathToFileURL } from 'node:url';
 
 /** The widgets: each its module, src/widgets/<widget>.ts, and the style sheets of @antilia/core it takes. */
 export const WIDGETS = [
+	{ name: 'chips', styles: ['autocomplete.css', 'chips.css', 'scrollbar.css'] },
 	{ name: 'clipboard', styles: ['clipboard.css'] },
-	{ name: 'data-table', styles: ['data-table.css'] }
+	{ name: 'data-table', styles: ['data-table.css'] },
+	{ name: 'date-picker', styles: ['date-picker.css'] },
+	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] }
 ];
 
 /** Where the files go. */
