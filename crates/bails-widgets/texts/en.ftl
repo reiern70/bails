@@ -73,3 +73,72 @@ antilia-notifications-success = Success
 antilia-notifications-error = Error
 antilia-notifications-warning = Warning
 antilia-notifications-info = Information
+
+## The uploader (#66).
+
+# What its list of files and its states say. Each { $sent } and { $size } is a size, { $rate } a size, { $time } a
+# duration, and { $file } a file's name.
+antilia-uploader-list = Uploads
+antilia-uploader-ready = Ready to send
+antilia-uploader-queued = Waiting for its turn
+antilia-uploader-starting = Starting…
+antilia-uploader-sent = { $sent } of { $size }
+antilia-uploader-rate = { $rate }/s
+antilia-uploader-remaining = { $time } left
+antilia-uploader-paused = Paused at { $sent } of { $size }
+antilia-uploader-retrying = The connection broke off, trying again in { $time }
+antilia-uploader-offline = Offline: goes on once the network is back
+antilia-uploader-interrupted = Stopped at { $sent } of { $size }: choose the file again to go on
+antilia-uploader-disconnected = Connection lost at { $sent } of { $size }: waiting for it
+antilia-uploader-done = Uploaded { $size }
+antilia-uploader-failed = The upload failed
+antilia-uploader-lost = The connection to the server broke off
+# { $status } is the HTTP status the server answered with.
+antilia-uploader-server-error = The server refused the upload ({ $status })
+antilia-uploader-canceled = Canceled
+antilia-uploader-too-large = Larger than { $size }, the most for a file
+# The labels of its buttons.
+antilia-uploader-start = Start { $file }
+antilia-uploader-pause = Pause { $file }
+antilia-uploader-resume = Resume { $file }
+antilia-uploader-cancel = Cancel { $file }
+antilia-uploader-remove = Remove { $file } from the list
+antilia-uploader-pause-all = Pause all
+antilia-uploader-resume-all = Resume all
+antilia-uploader-clear-finished = Clear finished
+# What it asks once the connection is back, or of the uploads an earlier visit left unfinished, and its answers.
+antilia-uploader-reconnected = The connection is back. Resume the uploads?
+antilia-uploader-recalled = Uploads you started earlier did not end. Continue them? Choose their files again.
+antilia-uploader-resume-uploads = Resume
+antilia-uploader-cancel-uploads = Cancel
+antilia-uploader-continue-uploads = Continue
+antilia-uploader-discard-uploads = Discard
+antilia-uploader-continue-file = Continue { $file }: choose it again
+# Its file picker: { $count } files, { $size } and { $most } sizes.
+antilia-picker-choose = Choose a file…
+antilia-picker-choose-many = Choose files…
+antilia-picker-drop = Drop a file here or
+antilia-picker-drop-many = Drop files here or
+antilia-picker-browse = browse
+antilia-picker-none = No file chosen
+antilia-picker-chosen = { $count } files, { $size }
+antilia-picker-clear = Clear
+antilia-picker-rejected = Not accepted: { $file }
+antilia-picker-too-large = { $file }: larger than { $most }, the most for a file
+antilia-picker-too-many = { $count } files, more than the { $most } sent at once
+antilia-picker-too-much = { $size } together, more than the { $most } sent at once
+antilia-picker-remove = Remove { $file }
+# The refusals of the server, and the errors of the field: { $size } is the most a file may weigh, { $count } the
+# most files.
+antilia-upload-too-large = Larger than { $size }, the most for a file.
+antilia-upload-too-many =
+    { $count ->
+        [one] One file at most: take it out first.
+       *[other] { $count } files at most: take one out first.
+    }
+antilia-upload-too-many-at-once = { $count } uploads at once at most: finish or cancel one first.
+antilia-upload-wrong-type = The file is not of a type this field takes.
+antilia-upload-grant = This page is too old to continue the upload: reload it.
+antilia-upload-no-room = The server has no room for the file now: try again later.
+antilia-upload-lost = The server no longer has the upload: choose the file again.
+antilia-upload-missing = An upload is not finished, or no longer there: choose its file again.

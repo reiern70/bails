@@ -1,0 +1,87 @@
+//! The grant an upload field writes into its page: what the uploads it starts may be, signed with the uploads' key
+//! and the session's, so the server takes it only from the session the page was rendered for.
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+use super::FileType;
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// What the uploads a field starts may be: the field's limits, until the grant expires.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Grant {
+    /// The path of the field, whose uploads count toward its number of files.
+    pub(crate) field: String,
+    /// The largest a file may be, in bytes.
+    pub(crate) max_size: u64,
+    /// How many files the field takes.
+    pub(crate) max_files: usize,
+    /// The types a file may be of; any when empty.
+    pub(crate) types: Vec<FileType>,
+    /// When the grant expires, in seconds since 1970.
+    pub(crate) expires: u64,
+}
+
+impl Grant {
+    /// The grant as the page holds it: its JSON and its signature, each in URL-safe base64, joined by a dot. The
+    /// signature is made with `key` over the JSON and `session`, the key of the session the page is rendered for,
+    /// which the page does not hold.
+    pub(crate) fn seal(&self, key: &[u8; 32], session: &str) -> String {
+        let json = serde_json::to_vec(self).expect("a grant is JSON");
+        let tag = mac(key, session, &json).finalize().into_bytes();
+        format!("{}.{}", URL_SAFE_NO_PAD.encode(&json), URL_SAFE_NO_PAD.encode(tag))
+    }
+
+    /// The grant `sealed` holds, when it was sealed with `key` for `session`; `None` otherwise, as for a grant made for
+    /// another session or changed.
+    pub(crate) fn open(sealed: &str, key: &[u8; 32], session: &str) -> Option<Self> {
+        let (json, tag) = sealed.split_once('.')?;
+        let json = URL_SAFE_NO_PAD.decode(json).ok()?;
+        let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+        mac(key, session, &json).verify_slice(&tag).ok()?;
+        serde_json::from_slice(&json).ok()
+    }
+}
+
+fn mac(key: &[u8; 32], session: &str, json: &[u8]) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC takes keys of any length");
+    mac.update(b"bails upload grant\0");
+    mac.update(session.as_bytes());
+    mac.update(b"\0");
+    mac.update(json);
+    mac
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grant_opens_only_with_its_key_and_its_session() {
+        let grant = Grant {
+            field: "form:photos".into(),
+            max_size: 1024,
+            max_files: 2,
+            types: vec![FileType::Png],
+            expires: 2_000_000_000,
+        };
+        let sealed = grant.seal(&[1; 32], "ana");
+        assert!(!sealed.contains("ana"), "the session is not in the page");
+        assert_eq!(Grant::open(&sealed, &[1; 32], "ana"), Some(grant.clone()));
+        assert_eq!(Grant::open(&sealed, &[1; 32], "luis"), None, "another session");
+        assert_eq!(Grant::open(&sealed, &[2; 32], "ana"), None, "another key");
+
+        let larger = Grant {
+            max_size: 1 << 40,
+            ..grant
+        };
+        let (_, tag) = sealed.split_once('.').unwrap();
+        let forged = format!("{}.{tag}", URL_SAFE_NO_PAD.encode(serde_json::to_vec(&larger).unwrap()));
+        assert_eq!(Grant::open(&forged, &[1; 32], "ana"), None, "changed limits");
+        assert_eq!(Grant::open("nonsense", &[1; 32], "ana"), None);
+    }
+}

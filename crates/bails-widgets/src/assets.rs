@@ -4,11 +4,11 @@
 assets! {
     style CHIPS_CSS "chips.css";
     script CHIPS_JS "chips.js";
-    chunk CHUNK_KBLGYRMK_JS "chunk-KBLGYRMK.js";
-    chunk CHUNK_RVXZMEOG_JS "chunk-RVXZMEOG.js";
-    chunk CHUNK_TJXH5KUI_JS "chunk-TJXH5KUI.js";
-    chunk CHUNK_YJOVDTHN_JS "chunk-YJOVDTHN.js";
-    chunk CHUNK_ZEA7V32Z_JS "chunk-ZEA7V32Z.js";
+    chunk CHUNK_EMM32TWC_JS "chunk-EMM32TWC.js";
+    chunk CHUNK_FOZS5DWL_JS "chunk-FOZS5DWL.js";
+    chunk CHUNK_LK7HWVRE_JS "chunk-LK7HWVRE.js";
+    chunk CHUNK_R2KG7SZD_JS "chunk-R2KG7SZD.js";
+    chunk CHUNK_ZDP7V325_JS "chunk-ZDP7V325.js";
     style CLIPBOARD_CSS "clipboard.css";
     script CLIPBOARD_JS "clipboard.js";
     style DATA_TABLE_CSS "data-table.css";
@@ -22,4 +22,6 @@ assets! {
     style LOOK_CSS "look.css";
     style NOTIFICATIONS_CSS "notifications.css";
     script NOTIFICATIONS_JS "notifications.js";
+    style UPLOADER_CSS "uploader.css";
+    script UPLOADER_JS "uploader.js";
 }

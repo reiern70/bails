@@ -67,3 +67,64 @@ antilia-notifications-success = Éxito
 antilia-notifications-error = Error
 antilia-notifications-warning = Advertencia
 antilia-notifications-info = Información
+
+## The uploader (#66).
+
+antilia-uploader-list = Subidas
+antilia-uploader-ready = Listo para enviar
+antilia-uploader-queued = Esperando su turno
+antilia-uploader-starting = Empezando…
+antilia-uploader-sent = { $sent } de { $size }
+antilia-uploader-rate = { $rate }/s
+antilia-uploader-remaining = quedan { $time }
+antilia-uploader-paused = En pausa en { $sent } de { $size }
+antilia-uploader-retrying = Se cortó la conexión, se reintenta en { $time }
+antilia-uploader-offline = Sin conexión: sigue en cuanto vuelva la red
+antilia-uploader-interrupted = Detenido en { $sent } de { $size }: elija el archivo otra vez para seguir
+antilia-uploader-disconnected = Conexión perdida en { $sent } de { $size }: esperando a que vuelva
+antilia-uploader-done = Subido { $size }
+antilia-uploader-failed = La subida falló
+antilia-uploader-lost = Se cortó la conexión con el servidor
+antilia-uploader-server-error = El servidor rechazó la subida ({ $status })
+antilia-uploader-canceled = Cancelado
+antilia-uploader-too-large = Mayor que { $size }, el máximo para un archivo
+antilia-uploader-start = Empezar { $file }
+antilia-uploader-pause = Pausar { $file }
+antilia-uploader-resume = Reanudar { $file }
+antilia-uploader-cancel = Cancelar { $file }
+antilia-uploader-remove = Quitar { $file } de la lista
+antilia-uploader-pause-all = Pausar todo
+antilia-uploader-resume-all = Reanudar todo
+antilia-uploader-clear-finished = Quitar los terminados
+antilia-uploader-reconnected = La conexión ha vuelto. ¿Reanudar las subidas?
+antilia-uploader-recalled = Las subidas que empezó antes no terminaron. ¿Continuarlas? Elija otra vez sus archivos.
+antilia-uploader-resume-uploads = Reanudar
+antilia-uploader-cancel-uploads = Cancelar
+antilia-uploader-continue-uploads = Continuar
+antilia-uploader-discard-uploads = Descartar
+antilia-uploader-continue-file = Continuar { $file }: elíjalo otra vez
+antilia-picker-choose = Elegir un archivo…
+antilia-picker-choose-many = Elegir archivos…
+antilia-picker-drop = Arrastre un archivo aquí o
+antilia-picker-drop-many = Arrastre archivos aquí o
+antilia-picker-browse = examine
+antilia-picker-none = Ningún archivo elegido
+antilia-picker-chosen = { $count } archivos, { $size }
+antilia-picker-clear = Quitar
+antilia-picker-rejected = No admitidos: { $file }
+antilia-picker-too-large = { $file }: más de { $most }, lo máximo por archivo
+antilia-picker-too-many = { $count } archivos, más de los { $most } que se envían de una vez
+antilia-picker-too-much = { $size } en total, más de los { $most } que se envían de una vez
+antilia-picker-remove = Quitar { $file }
+antilia-upload-too-large = Mayor que { $size }, el máximo para un archivo.
+antilia-upload-too-many =
+    { $count ->
+        [one] Un archivo como mucho: quítelo antes.
+       *[other] { $count } archivos como mucho: quite uno antes.
+    }
+antilia-upload-too-many-at-once = Como mucho { $count } subidas a la vez: termine o cancele una antes.
+antilia-upload-wrong-type = El archivo no es de un tipo que admita este campo.
+antilia-upload-grant = Esta página es demasiado antigua para continuar la subida: vuelva a cargarla.
+antilia-upload-no-room = El servidor no tiene sitio para el archivo ahora: inténtelo más tarde.
+antilia-upload-lost = El servidor ya no tiene la subida: elija el archivo otra vez.
+antilia-upload-missing = Una subida no terminó o ya no está: elija su archivo otra vez.

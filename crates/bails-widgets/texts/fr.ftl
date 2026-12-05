@@ -67,3 +67,64 @@ antilia-notifications-success = Succès
 antilia-notifications-error = Erreur
 antilia-notifications-warning = Avertissement
 antilia-notifications-info = Information
+
+## The uploader (#66).
+
+antilia-uploader-list = Importations
+antilia-uploader-ready = Prêt à envoyer
+antilia-uploader-queued = Attend son tour
+antilia-uploader-starting = Démarrage…
+antilia-uploader-sent = { $sent } sur { $size }
+antilia-uploader-rate = { $rate }/s
+antilia-uploader-remaining = encore { $time }
+antilia-uploader-paused = En pause à { $sent } sur { $size }
+antilia-uploader-retrying = La connexion a été interrompue, nouvel essai dans { $time }
+antilia-uploader-offline = Hors ligne : reprend dès que le réseau revient
+antilia-uploader-interrupted = Arrêté à { $sent } sur { $size } : choisissez de nouveau le fichier pour continuer
+antilia-uploader-disconnected = Connexion perdue à { $sent } sur { $size } : en attente
+antilia-uploader-done = { $size } importés
+antilia-uploader-failed = L’importation a échoué
+antilia-uploader-lost = La connexion au serveur a été interrompue
+antilia-uploader-server-error = Le serveur a refusé l’importation ({ $status })
+antilia-uploader-canceled = Annulé
+antilia-uploader-too-large = Plus de { $size }, le maximum pour un fichier
+antilia-uploader-start = Démarrer { $file }
+antilia-uploader-pause = Mettre { $file } en pause
+antilia-uploader-resume = Reprendre { $file }
+antilia-uploader-cancel = Annuler { $file }
+antilia-uploader-remove = Retirer { $file } de la liste
+antilia-uploader-pause-all = Tout mettre en pause
+antilia-uploader-resume-all = Tout reprendre
+antilia-uploader-clear-finished = Retirer les terminés
+antilia-uploader-reconnected = La connexion est revenue. Reprendre les importations ?
+antilia-uploader-recalled = Des importations commencées plus tôt ne sont pas terminées. Les continuer ? Choisissez de nouveau leurs fichiers.
+antilia-uploader-resume-uploads = Reprendre
+antilia-uploader-cancel-uploads = Annuler
+antilia-uploader-continue-uploads = Continuer
+antilia-uploader-discard-uploads = Abandonner
+antilia-uploader-continue-file = Continuer { $file } : le choisir de nouveau
+antilia-picker-choose = Choisir un fichier…
+antilia-picker-choose-many = Choisir des fichiers…
+antilia-picker-drop = Déposez un fichier ici ou
+antilia-picker-drop-many = Déposez des fichiers ici ou
+antilia-picker-browse = parcourez
+antilia-picker-none = Aucun fichier choisi
+antilia-picker-chosen = { $count } fichiers, { $size }
+antilia-picker-clear = Effacer
+antilia-picker-rejected = Non accepté : { $file }
+antilia-picker-too-large = { $file } : plus de { $most }, le maximum pour un fichier
+antilia-picker-too-many = { $count } fichiers, plus que les { $most } envoyés en une fois
+antilia-picker-too-much = { $size } au total, plus que les { $most } envoyés en une fois
+antilia-picker-remove = Retirer { $file }
+antilia-upload-too-large = Plus de { $size }, le maximum pour un fichier.
+antilia-upload-too-many =
+    { $count ->
+        [one] Un fichier au plus : retirez-le d’abord.
+       *[other] { $count } fichiers au plus : retirez-en un d’abord.
+    }
+antilia-upload-too-many-at-once = { $count } importations à la fois au plus : terminez-en ou annulez-en une d’abord.
+antilia-upload-wrong-type = Le fichier n’est pas d’un type que ce champ accepte.
+antilia-upload-grant = Cette page est trop ancienne pour poursuivre l’importation : rechargez-la.
+antilia-upload-no-room = Le serveur n’a pas de place pour le fichier en ce moment : réessayez plus tard.
+antilia-upload-lost = Le serveur n’a plus l’importation : choisissez à nouveau le fichier.
+antilia-upload-missing = Une importation n’est pas terminée ou n’est plus là : choisissez de nouveau son fichier.
