@@ -158,3 +158,81 @@ describe('the chips', () => {
 		expect(wrapper.querySelector('[data-id]')).toBeNull();
 	});
 });
+
+/**
+ * What a form sends: its FormData, with the formdata event a browser fires as it builds it, which jsdom does not.
+ */
+function sent(form: HTMLFormElement): FormData {
+	const data = new FormData(form);
+	form.dispatchEvent(Object.assign(new Event('formdata'), { formData: data }));
+	return data;
+}
+
+describe('the auto-complete', () => {
+	test('asks the resource for the choices of a text, with the token of the page state', async () => {
+		const { choicesUrl } = await import('../src/widgets/autocomplete.ts');
+		document.head.innerHTML = '<meta name="bails-state" content="42.7">';
+
+		const url = new URL(choicesUrl('/invoice?r=form:customer.choices', 'ana pé', document));
+
+		expect(url.pathname).toBe('/invoice');
+		expect(url.searchParams.get('r')).toBe('form:customer.choices');
+		expect(url.searchParams.get('s')).toBe('42.7');
+		expect(url.searchParams.get('term')).toBe('ana pé');
+		document.head.innerHTML = '';
+	});
+
+	test('sends the keys chosen with their labels, and nothing for none', async () => {
+		const { sentValue } = await import('../src/widgets/autocomplete.ts');
+
+		expect(sentValue([{ id: 7, label: 'Ana' }])).toBe('[{"id":"7","label":"Ana"}]');
+		expect(sentValue([])).toBe('');
+	});
+
+	test('starts next to the input inside its wrapper, shows the choices the resource answers, and its form sends their labels', async () => {
+		const fetch = vi.fn(
+			async () => new Response('[{"id":"1","label":"Ana Pérez"},{"id":"3","label":"Juana Ríos"}]', { status: 200 })
+		);
+		vi.stubGlobal('fetch', fetch);
+		document.head.innerHTML = '<meta name="bails-state" content="9.1">';
+		const { startAutocomplete } = await import('../src/widgets/autocomplete.ts');
+		const wrapper = page(
+			'<form id="form"><div class="antilia-autocomplete" id="customer">' +
+				'<input type="text" id="customer-control" name="customer" value="5"></div></form>',
+			'customer'
+		);
+
+		const started = startAutocomplete(wrapper, {
+			url: '/invoice?r=form:customer.choices',
+			chosen: [{ id: '5', label: 'Mariana Paz' }],
+			searching: 'Buscando…'
+		}) as Started;
+
+		const input = document.getElementById('customer-control') as HTMLInputElement;
+		expect(input.hidden).toBe(true);
+		expect(input.value).toBe('["5"]');
+		const form = document.getElementById('form') as HTMLFormElement;
+		expect(sent(form).get('customer')).toBe('[{"id":"5","label":"Mariana Paz"}]');
+
+		wrapper.querySelector<HTMLButtonElement>('[data-id="5"] button, [data-id="5"] [aria-label]')?.click();
+		const text = wrapper.querySelector<HTMLInputElement>('input[role="combobox"]')!;
+		text.value = 'an';
+		text.dispatchEvent(new Event('input', { bubbles: true }));
+		await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+		const asked = new URL((fetch.mock.calls[0] as unknown[])[0] as string);
+		expect(asked.searchParams.get('term')).toBe('an');
+		expect(asked.searchParams.get('s')).toBe('9.1');
+		await vi.waitFor(() =>
+			expect(Array.from(wrapper.querySelectorAll('[role="option"]')).map((option) => option.textContent)).toEqual([
+				'Ana Pérez',
+				'Juana Ríos'
+			])
+		);
+
+		started.destroy();
+		expect(input.hidden).toBe(false);
+		expect(sent(form).get('customer')).toBe(input.value);
+		vi.unstubAllGlobals();
+		document.head.innerHTML = '';
+	});
+});

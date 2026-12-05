@@ -212,7 +212,11 @@ async fn each_input_writes_its_wrapper_with_the_widget_around_the_control_the_fo
     assert_eq!(leaves_options["min"], "2027-01-01");
     assert_eq!(leaves_options["open"], "Choose date");
     assert_eq!(leaves_options["previousMonth"], "Previous month");
-    tester.assert_contains(r#"<input type="date" bails:id="leaves" id="bails-form:leaves-control" name="leaves" value="" min="2027-01-01""#);
+    tester
+        .assert_contains(
+            r#"<input type="date" bails:id="leaves" id="bails-form:leaves-control" name="leaves" value="""#,
+        )
+        .assert_not_contains(r#"min="2027-01-01""#);
     let returns_options = options(&tester, "form:returns");
     assert_eq!(returns_options["time"], true);
     assert_eq!(returns_options["open"], "Choose date and time");

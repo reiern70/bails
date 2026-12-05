@@ -19,6 +19,11 @@ rest of the workspace's.
   by the server and kept open in the page's state: its form refuses what it must by Ajax, in the dialog, which stays
   open; a name the book has opens a second dialog over the first; Escape, the close buttons, «Cancel» and «Back»
   close them, and the server follows; and notifications say what was added, removed, or not.
+- [`booking`](booking/): a booking form with the inputs of Advanced Widgets: the guest and the companions, chosen in
+  auto-completes among those the server finds as the user types; the country, in a drop-down of choices in groups;
+  the room, the extras, in a drop-down of several; the arrival and the airport pickup, in date pickers; and the wishes,
+  chips typed in or suggested. Each converts and checks what it is sent and shows its error, and the form posts with
+  or without the client.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Run one from
@@ -30,12 +35,13 @@ cargo run --example guestbook
 cargo run --example coupons
 cargo run --example people
 cargo run --example contacts
+cargo run --example booking
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

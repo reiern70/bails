@@ -80,6 +80,8 @@
 //!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many.
 //! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
 //!   `type="datetime-local"`, with a calendar in the page's language.
+//! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]
+//!   finds on the server as the user types, answered at the component's resource `choices` (#27).
 //! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list.
 //!
 //! # The look
@@ -165,6 +167,7 @@ macro_rules! assets {
 }
 
 mod assets;
+pub mod autocomplete;
 pub mod chips;
 mod clipboard;
 pub mod date_picker;
@@ -187,6 +190,7 @@ use bails::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, MultiAutocomplete};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
 pub use date_picker::{DatePicker, DatePickerOptions};

@@ -218,7 +218,6 @@ where
             required: self.required,
             kind: None,
             value: Some(&value),
-            attributes: &[],
             flags: &[],
             content: "",
         };
