@@ -174,8 +174,8 @@ The [examples](examples/), a counter, a guestbook in English and Spanish with a 
 them, the first widget of Advanced Widgets, a thousand people in its data table and in Bails' own, rendered on the server, contacts added in its dialogs, with
 notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, an account's settings in its
 tabs, with a wizard that invites to its team, an album whose photos go to the server in pieces that pause and
-resume, and a list of tasks whose changes the server pushes to every browser open on it, show more, each with its
-tests:
+resume, and a list of tasks whose changes the server pushes to every browser open on it, over server-sent events or,
+with `BAILS_WEBSOCKETS=1`, WebSockets, show more, each with its tests:
 
 ```sh
 cargo run --example counter

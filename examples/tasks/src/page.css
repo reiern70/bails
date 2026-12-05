@@ -10,8 +10,13 @@ a {
 	color: var(--antilia-theme-accent, #2f5bd3);
 }
 
-.who {
+.who,
+.transport {
 	color: var(--antilia-theme-muted, #5b6475);
+}
+
+.transport {
+	font-size: 0.9em;
 }
 
 button,
