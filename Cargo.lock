@@ -51,11 +51,9 @@ dependencies = [
  "bails-test",
  "bails-widgets",
  "favicon",
- "http",
  "serde",
  "serde_json",
  "tokio",
- "tower-service",
 ]
 
 [[package]]

@@ -136,6 +136,10 @@
 //! # }
 //! ```
 //!
+//! A file is attached to a form's file input with [`attach`](FormTester::attach), as a user who chooses it: the
+//! form's submit then goes as `multipart/form-data`, as the client sends it (#66), and its files reach the
+//! application's [`FileParts`](bails::form::FileParts).
+//!
 //! A [`StateStore`](bails::state::StateStore) is checked with the [`stores`] suite (#15), which every store passes.
 
 use std::any::type_name;
@@ -146,6 +150,7 @@ use bails::ajax::{
     AJAX_HEADER, CALLS_META, Call, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, TOKEN_FIELD,
 };
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
+use bytes::Bytes;
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
@@ -372,7 +377,7 @@ impl Tester {
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
         };
         async move {
-            self.post_event(url, sent).await;
+            self.post_event(url, Posted::form(&sent)).await;
             self
         }
     }
@@ -942,19 +947,16 @@ impl Tester {
         self
     }
 
-    /// Posts an event to `url` with `fields`, the page's tokens first: by Ajax, and applies the answer to the current
-    /// page, or without JavaScript, and keeps where the answer sends the browser. A form's submit (#9) brings its
-    /// fields here.
-    async fn post_event(&mut self, url: String, fields: Vec<(String, String)>) {
-        let form = form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(fields)
-            .finish();
+    /// Posts an event to `url` with `body`, whose fields start with the page's tokens: by Ajax, and applies the answer
+    /// to the current page, or without JavaScript, and keeps where the answer sends the browser. A form's submit (#9)
+    /// brings its fields here, and its files (#66).
+    async fn post_event(&mut self, url: String, body: Posted) {
         self.ajax = None;
         if !self.javascript {
-            self.navigate(Method::POST, url, Some(form)).await;
+            self.navigate(Method::POST, url, Some(body)).await;
             return;
         }
-        let (status, headers, body) = self.send(&Method::POST, &url, Some(form), true).await;
+        let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
         let answer = Answer {
             url: url.clone(),
             status,
@@ -1022,7 +1024,7 @@ impl Tester {
     }
 
     /// Sends a request and follows its redirects; where it arrives becomes the current page.
-    async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<String>) {
+    async fn navigate(&mut self, mut method: Method, mut url: String, mut form: Option<Posted>) {
         for _ in 0..=MAX_REDIRECTS {
             let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
             let answer = Answer {
@@ -1054,7 +1056,7 @@ impl Tester {
         &mut self,
         method: &Method,
         url: &str,
-        form: Option<String>,
+        form: Option<Posted>,
         ajax: bool,
     ) -> (StatusCode, HeaderMap, Vec<u8>) {
         let mut request = Request::builder()
@@ -1078,9 +1080,9 @@ impl Tester {
         let body = match form {
             Some(form) => {
                 request = request
-                    .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header(CONTENT_TYPE, form.content_type)
                     .header(ORIGIN, ORIGIN_URL);
-                Body::from(form)
+                Body::from(form.bytes)
             }
             None => Body::empty(),
         };
@@ -1151,10 +1153,15 @@ fn updated(answer: &AjaxResponse) -> Vec<&str> {
 ///
 /// It starts with the form's controls as the browser would send them: each named `<input>`, `<textarea>` and
 /// `<select>` in the `<form>` that is not disabled, with the value the page shows, a check box only when it is
-/// checked. The fields are named by their paths from the form, `name` for `form:name`, as the
-/// [`Form`](bails::Form) names them. Submitting sends the form's `submit` event with those fields, and the chosen
-/// button's name and value, as the JavaScript client does; then the tester follows the answer, and its page becomes
-/// the current one.
+/// checked, a file input only with the files the test [attaches](Self::attach) to it. The fields are named by their
+/// paths from the form, `name` for `form:name`, as the [`Form`](bails::Form) names them. Submitting sends the form's
+/// `submit` event with those fields, and the chosen button's name and value, as the JavaScript client does; then the
+/// tester follows the answer, and its page becomes the current one.
+///
+/// A submit with a file goes as `multipart/form-data` (#66), as the client sends it (`docs/ajax-protocol.md`): the
+/// page's state and request tokens first, then the form's fields in their order, each file a part with its file name
+/// and type in its input's place, then the button; with and without JavaScript. A submit without files goes as
+/// `application/x-www-form-urlencoded`.
 ///
 /// It sends only what a browser could: a field it fills must be shown, enabled and of the right kind, and a choice
 /// one of the options. A test that needs to send what no page offers builds its request itself.
@@ -1170,6 +1177,9 @@ pub struct FormTester<'t> {
 struct Control {
     /// Its component's path, when it is one.
     path: Option<String>,
+    /// The path of the component whose element holds it, its own when it is one: the file input an upload field
+    /// writes in its element (#66) is the field's.
+    within: Option<String>,
     name: String,
     kind: ControlKind,
     /// What it sends now, in order.
@@ -1185,8 +1195,34 @@ enum ControlKind {
     Check { value: String },
     /// A drop-down choice, with its options' values, and whether several of them can be chosen.
     Select { options: Vec<String>, multiple: bool },
+    /// A file input, with the files attached to it, and whether it holds several.
+    File { files: Vec<Attached>, multiple: bool },
     /// A button that submits the form, which sends `value` when it does.
     Button { value: String },
+}
+
+/// A file attached to a file input.
+#[derive(Clone)]
+struct Attached {
+    name: String,
+    content_type: String,
+    bytes: Bytes,
+}
+
+impl fmt::Debug for Attached {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Attached")
+            .field("name", &self.name)
+            .field("content_type", &self.content_type)
+            .field("length", &self.bytes.len())
+            .finish()
+    }
+}
+
+/// A field a form sends: a control's name with its value, or with a file.
+enum Entry {
+    Text(String, String),
+    File(String, Attached),
 }
 
 impl Control {
@@ -1207,7 +1243,14 @@ impl Control {
                     },
                     Vec::new(),
                 ),
-                "button" | "reset" | "file" => return None,
+                "file" => (
+                    ControlKind::File {
+                        files: Vec::new(),
+                        multiple: attr("multiple").is_some(),
+                    },
+                    Vec::new(),
+                ),
+                "button" | "reset" => return None,
                 _ => (ControlKind::Text, vec![attr("value").unwrap_or_default().to_owned()]),
             },
             "textarea" => (ControlKind::Text, vec![element.text().collect()]),
@@ -1257,8 +1300,13 @@ impl Control {
             },
             _ => return None,
         };
+        let within = std::iter::once(element)
+            .chain(element.ancestors().filter_map(ElementRef::wrap))
+            .find_map(|holder| holder.value().attr(PATH_ATTRIBUTE))
+            .map(str::to_owned);
         Some(Self {
             path: attr(PATH_ATTRIBUTE).map(str::to_owned),
+            within,
             name,
             kind,
             values,
@@ -1363,6 +1411,61 @@ impl<'t> FormTester<'t> {
         self
     }
 
+    /// Attaches the file `file_name` of type `content_type`, `image/png`, with `bytes`, to the file input at `field`, a
+    /// path from the form, as a user who chooses it does (#111): the component's own `<input type="file">`, or the one
+    /// in its element, as an upload field writes it. A file input of several files, `<input type="file" multiple>`,
+    /// takes each file attached to it, in order. An empty type is sent as `application/octet-stream`, as browsers do
+    /// for a file of a type they do not know. The input's `accept` is not checked: a user can choose any file.
+    ///
+    /// The form's submit then goes as `multipart/form-data`, each file in its input's place.
+    ///
+    /// # Panics
+    ///
+    /// When the form has no such file input, it is disabled, it holds a file already and takes only one,
+    /// `file_name` is empty, as a chosen file has a name, or `content_type` holds a control character.
+    #[track_caller]
+    pub fn attach(mut self, field: &str, file_name: &str, content_type: &str, bytes: impl AsRef<[u8]>) -> Self {
+        if file_name.is_empty() {
+            self.fail(format_args!("cannot attach a file without a name to `{field}`"));
+        }
+        if content_type.chars().any(char::is_control) {
+            self.fail(format_args!(
+                "cannot attach `{file_name}` to `{field}`: its type {content_type:?} holds a control character"
+            ));
+        }
+        let path = format!("{}:{field}", self.path);
+        let Some(at) = self.controls.iter().position(|control| {
+            matches!(control.kind, ControlKind::File { .. }) && control.within.as_deref() == Some(path.as_str())
+        }) else {
+            self.fail(format_args!(
+                "cannot attach a file to `{field}`: the form `{}` has no file input at `{path}`, nor in its element",
+                self.path
+            ))
+        };
+        if self.controls[at].disabled {
+            self.fail(format_args!("cannot attach a file to `{field}`: it is disabled"));
+        }
+        let ControlKind::File { files, multiple } = &mut self.controls[at].kind else {
+            unreachable!("the control found is a file input")
+        };
+        if !*multiple && !files.is_empty() {
+            self.fail(format_args!(
+                "cannot attach a second file to `{field}`: it holds one, as it is no <input type=\"file\" multiple>"
+            ));
+        }
+        let content_type = if content_type.is_empty() {
+            "application/octet-stream"
+        } else {
+            content_type
+        };
+        files.push(Attached {
+            name: file_name.to_owned(),
+            content_type: content_type.to_owned(),
+            bytes: Bytes::copy_from_slice(bytes.as_ref()),
+        });
+        self
+    }
+
     /// Submits the form without a button, as the browser does when the user presses Enter in a form without one:
     /// only the form's own handler runs.
     pub fn submit(self) -> impl Future<Output = &'t mut Tester> {
@@ -1386,28 +1489,53 @@ impl<'t> FormTester<'t> {
         self.send(fields)
     }
 
-    /// The fields the form sends, then the button's name and value.
-    fn fields(&self, button: Option<(String, String)>) -> Vec<(String, String)> {
-        let mut fields: Vec<(String, String)> = self
-            .controls
-            .iter()
-            .filter(|control| !control.disabled && !matches!(control.kind, ControlKind::Button { .. }))
-            .flat_map(|control| control.values.iter().map(|value| (control.name.clone(), value.clone())))
-            .collect();
-        fields.extend(button);
+    /// The fields the form sends, its files in their inputs' places, then the button's name and value.
+    fn fields(&self, button: Option<(String, String)>) -> Vec<Entry> {
+        let mut fields: Vec<Entry> = Vec::new();
+        for control in self.controls.iter().filter(|control| !control.disabled) {
+            match &control.kind {
+                ControlKind::Button { .. } => {}
+                ControlKind::File { files, .. } => {
+                    fields.extend(files.iter().map(|file| Entry::File(control.name.clone(), file.clone())))
+                }
+                _ => fields.extend(
+                    control
+                        .values
+                        .iter()
+                        .map(|value| Entry::Text(control.name.clone(), value.clone())),
+                ),
+            }
+        }
+        fields.extend(button.map(|(name, value)| Entry::Text(name, value)));
         fields
     }
 
+    /// Sends the form's `submit` with the page's tokens and `fields`: as `multipart/form-data` when they hold a file.
     #[track_caller]
-    fn send(self, fields: Vec<(String, String)>) -> impl Future<Output = &'t mut Tester> {
-        let mut all = match self.tester.tokens() {
-            Ok(tokens) => tokens,
+    fn send(self, fields: Vec<Entry>) -> impl Future<Output = &'t mut Tester> {
+        let mut all: Vec<Entry> = match self.tester.tokens() {
+            Ok(tokens) => tokens
+                .into_iter()
+                .map(|(name, value)| Entry::Text(name, value))
+                .collect(),
             Err(why) => self.fail(format_args!("cannot submit the form `{}`: {why}", self.path)),
         };
         all.extend(fields);
+        let body = if all.iter().any(|entry| matches!(entry, Entry::File(..))) {
+            Posted::multipart(&all)
+        } else {
+            let pairs: Vec<(String, String)> = all
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Text(name, value) => Some((name, value)),
+                    Entry::File(..) => None,
+                })
+                .collect();
+            Posted::form(&pairs)
+        };
         let FormTester { tester, url, .. } = self;
         async move {
-            tester.post_event(url, all).await;
+            tester.post_event(url, body).await;
             tester
         }
     }
@@ -1436,6 +1564,82 @@ impl<'t> FormTester<'t> {
     fn fail(&self, message: fmt::Arguments<'_>) -> ! {
         self.tester.fail(message)
     }
+}
+
+/// The body of a request, with its `Content-Type`.
+#[derive(Clone)]
+struct Posted {
+    content_type: String,
+    bytes: Bytes,
+}
+
+impl Posted {
+    /// `fields` as `application/x-www-form-urlencoded`.
+    fn form(fields: &[(String, String)]) -> Self {
+        let form = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        Self {
+            content_type: "application/x-www-form-urlencoded".to_owned(),
+            bytes: Bytes::from(form),
+        }
+    }
+
+    /// `fields` as `multipart/form-data`, as a browser writes it: each a part with its name, a file's with its file
+    /// name and type too, and in the names `"`, CR and LF as `%22`, `%0D` and `%0A`. The boundary is one that no field
+    /// holds.
+    fn multipart(fields: &[Entry]) -> Self {
+        let holds = |boundary: &str| {
+            fields.iter().any(|entry| {
+                let (name, content): (&str, &[u8]) = match entry {
+                    Entry::Text(name, value) => (name, value.as_bytes()),
+                    Entry::File(name, file) => (name, &file.bytes),
+                };
+                [name.as_bytes(), content]
+                    .iter()
+                    .any(|text| text.windows(boundary.len()).any(|window| window == boundary.as_bytes()))
+            })
+        };
+        let boundary = (0u32..)
+            .map(|n| format!("----BailsTesterBoundary{n:08x}"))
+            .find(|boundary| !holds(boundary))
+            .expect("a boundary that no field holds");
+        let mut body = Vec::new();
+        for entry in fields {
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            match entry {
+                Entry::Text(name, value) => {
+                    body.extend_from_slice(
+                        format!("Content-Disposition: form-data; name=\"{}\"\r\n\r\n", part_name(name)).as_bytes(),
+                    );
+                    body.extend_from_slice(value.as_bytes());
+                }
+                Entry::File(name, file) => {
+                    body.extend_from_slice(
+                        format!(
+                            "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                            part_name(name),
+                            part_name(&file.name),
+                            file.content_type
+                        )
+                        .as_bytes(),
+                    );
+                    body.extend_from_slice(&file.bytes);
+                }
+            }
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        Self {
+            content_type: format!("multipart/form-data; boundary={boundary}"),
+            bytes: Bytes::from(body),
+        }
+    }
+}
+
+/// A name in a part's `Content-Disposition`, as browsers write it: `"`, CR and LF as `%22`, `%0D` and `%0A`.
+fn part_name(name: &str) -> String {
+    name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A")
 }
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the
@@ -1651,6 +1855,50 @@ mod tests {
         assert_eq!(tester.cookie("a"), None);
         tester.keep_cookie(&HeaderValue::from_static("no pair"));
         assert_eq!(tester.cookies.len(), 1);
+    }
+
+    #[test]
+    fn a_multipart_body_is_written_as_a_browser_writes_it() {
+        let file = |name: &str, bytes: &'static [u8]| Attached {
+            name: name.to_owned(),
+            content_type: "image/png".to_owned(),
+            bytes: Bytes::from_static(bytes),
+        };
+        let posted = Posted::multipart(&[
+            Entry::Text("bails-token".to_owned(), "t".to_owned()),
+            Entry::File("photo".to_owned(), file("a \"b\"\r\n.png", b"PNG!")),
+            Entry::Text("save".to_owned(), String::new()),
+        ]);
+
+        assert_eq!(
+            posted.content_type,
+            "multipart/form-data; boundary=----BailsTesterBoundary00000000"
+        );
+        assert_eq!(
+            std::str::from_utf8(&posted.bytes).unwrap(),
+            "------BailsTesterBoundary00000000\r\nContent-Disposition: form-data; name=\"bails-token\"\r\n\r\nt\r\n\
+             ------BailsTesterBoundary00000000\r\nContent-Disposition: form-data; name=\"photo\"; \
+             filename=\"a %22b%22%0D%0A.png\"\r\nContent-Type: image/png\r\n\r\nPNG!\r\n\
+             ------BailsTesterBoundary00000000\r\nContent-Disposition: form-data; name=\"save\"\r\n\r\n\r\n\
+             ------BailsTesterBoundary00000000--\r\n"
+        );
+    }
+
+    #[test]
+    fn a_multipart_boundary_is_one_no_field_holds() {
+        let posted = Posted::multipart(&[Entry::File(
+            "photo".to_owned(),
+            Attached {
+                name: "a.txt".to_owned(),
+                content_type: "text/plain".to_owned(),
+                bytes: Bytes::from_static(b"----BailsTesterBoundary00000000 and ----BailsTesterBoundary00000001"),
+            },
+        )]);
+
+        assert_eq!(
+            posted.content_type,
+            "multipart/form-data; boundary=----BailsTesterBoundary00000002"
+        );
     }
 
     #[test]
