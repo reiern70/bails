@@ -15,6 +15,10 @@
 //! the page's links, which the session keeps, or else the one its `Accept-Language` asks for, English when it asks for
 //! neither.
 //!
+//! Visitors sign the guestbook with a form: their name and their message, both required and not too long. A submit the
+//! form refuses shows what is wrong next to what they typed; one it takes adds the entry, thanks them, and is answered
+//! by Ajax with the parts of the page that changed. The session keeps the name they signed with, for their next visits.
+//!
 //! The entries can also be downloaded as JSON, from [`EntriesJson`], a resource mounted at a URL of its own.
 //!
 //! `main.rs` serves the application on Axum, and `tests/guestbook.rs` drives it with the tester.
@@ -22,9 +26,11 @@
 mod store;
 mod text;
 
+use bails::form::Length;
 use bails::{
-    Answer, App, Args, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Label, Language, Link, ListView,
-    Loaded, Mode, PageContext, Resource, ResourceContext, Result, Texts, template,
+    Answer, App, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind, EventContext,
+    FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
+    ResourceContext, Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,11 +43,37 @@ pub const PER_PAGE: usize = 5;
 #[template("guestbook.html")]
 struct GuestbookView;
 
-/// What the page keeps between requests: which page of the entries it shows, `0` for the newest. Not the entries.
+/// The longest name the form takes, in characters.
+pub const NAME_LENGTH: usize = 40;
+
+/// The longest message the form takes, in characters.
+pub const MESSAGE_LENGTH: usize = 280;
+
+/// What the page keeps between requests: which page of the entries it shows, `0` for the newest, and what the visitor
+/// is writing. Not the entries.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Browsing {
     /// The page of the entries shown, from `0`, the newest.
     pub page: usize,
+    /// The entry the visitor is writing, which the form's fields write into.
+    pub draft: Draft,
+}
+
+/// The entry the visitor is writing.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Draft {
+    /// Who writes it.
+    pub name: String,
+    /// What they write.
+    pub message: String,
+}
+
+/// What the session keeps of the visitor: the name they signed with last, which fills the form's name on their next
+/// visits.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Visitor {
+    /// The name the visitor signed with last.
+    pub name: Option<String>,
 }
 
 /// What the page's tree reads: its state, with the entries loaded for it in this request.
@@ -55,8 +87,15 @@ impl DataPage for GuestbookPage {
     type State = Browsing;
     type Data = Listing;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Browsing> {
-        Ok(Browsing::default())
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Browsing> {
+        let name = cx.session::<Visitor>()?.name.clone().unwrap_or_default();
+        Ok(Browsing {
+            page: 0,
+            draft: Draft {
+                name,
+                message: String::new(),
+            },
+        })
     }
 
     async fn load(browsing: &Browsing, cx: &PageContext<'_>) -> Result<Listing> {
@@ -73,6 +112,24 @@ impl DataPage for GuestbookPage {
             languages: Container::new(guestbook_view::Languages {
                 en: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("en"))),
                 es: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("es"))),
+            }),
+            feedback: FeedbackPanel::new(),
+            // The fields write into the draft; once both passed their checks, the button adds the entry. A submit
+            // the form refuses loads the page whole, with the messages and what the visitor typed; one it takes is
+            // answered, by Ajax, with the form, its feedback and the book.
+            form: Form::new(guestbook_view::Form {
+                name: TextField::new(InState(lens!(Browsing => draft.name)))
+                    .required()
+                    .validator(Length::max(NAME_LENGTH)),
+                message: TextArea::new(InState(lens!(Browsing => draft.message)))
+                    .required()
+                    .validator(Length::max(MESSAGE_LENGTH)),
+                sign: Button::new(sign),
+            })
+            .on("submit", |_page: &mut View, cx| {
+                cx.add("feedback");
+                cx.add("form");
+                cx.add("book");
             }),
             book: Container::new(guestbook_view::Book {
                 count: Text::new("count", |page: &View| Args::new().with("count", page.data().total))
@@ -113,6 +170,23 @@ impl DataPage for GuestbookPage {
                 .visible_when(|page: &View| page.data().pages > 1),
             }),
         })
+    }
+}
+
+/// Adds the draft to the guestbook, once the form took it: the newest entry, on the first page. The name stays for the
+/// next entry, and the session keeps it for the visitor's next visits.
+fn sign(page: &mut View, cx: &mut EventContext<'_>) {
+    let Some(guestbook) = cx.extension::<Guestbook>() else {
+        return;
+    };
+    let name = page.draft.name.clone();
+    guestbook.add(name.clone(), std::mem::take(&mut page.draft.message));
+    page.page = 0;
+    if let Ok(mut visitor) = cx.session::<Visitor>() {
+        visitor.name = Some(name.clone());
+    }
+    if let Ok(thanks) = cx.text_with("thanks", &Args::new().with("name", name)) {
+        cx.success(thanks);
     }
 }
 
@@ -168,6 +242,7 @@ pub fn app(mode: Mode) -> App {
     App::builder()
         .mount::<GuestbookPage>("/")
         .mount_resource::<EntriesJson>("/entries.json")
+        .session::<Visitor>()
         .texts(texts())
         .mode(mode)
         .build()

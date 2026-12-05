@@ -1,10 +1,10 @@
 //! The guestbook, driven with the tester as a browser would drive it: its entries newest first, a page at a time,
-//! removing them, by Ajax and without JavaScript, its texts in English and Spanish, the language chosen, and the entries
-//! as JSON.
+//! signing it with the form and the form's checks, removing entries, by Ajax and without JavaScript, its texts in English
+//! and Spanish, the language chosen, the name the session keeps, and the entries as JSON.
 
 use bails::{ComponentPath, Mode};
 use bails_test::{StatusCode, Tester};
-use guestbook::{EntriesJson, Entry, Guestbook, GuestbookPage, PER_PAGE, app, texts};
+use guestbook::{EntriesJson, Entry, Guestbook, GuestbookPage, MESSAGE_LENGTH, NAME_LENGTH, PER_PAGE, app, texts};
 use http::header::ACCEPT_LANGUAGE;
 
 /// A tester whose requests carry `book` in their extensions, as the layer in front of the application puts it there.
@@ -224,6 +224,172 @@ async fn a_language_it_does_not_speak_gets_english() {
         .assert_text("book:count", "One entry")
         .assert_text("book:entries:1:remove", "Remove")
         .assert_contains("An example of Bails");
+}
+
+#[tokio::test]
+async fn signing_adds_the_entry_on_top_and_thanks_the_visitor() {
+    let book = book_of(PER_PAGE + 1);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+    tester.click("book:pager:older").await;
+
+    tester
+        .form("form")
+        .fill("name", "  Ana  ")
+        .fill("message", "Hello from Panama!")
+        .submit_with("sign")
+        .await;
+
+    tester
+        .assert_updated("feedback")
+        .assert_updated("form")
+        .assert_updated("book")
+        .assert_feedback("feedback", &["Thank you for writing, Ana!"])
+        .assert_text("book:count", "7 entries")
+        .assert_text("book:pager:position", "Page 1 of 2")
+        .assert_value("form:name", "Ana")
+        .assert_value("form:message", "");
+    let newest = &book.entries()[0];
+    assert_eq!(
+        (newest.name.as_str(), newest.message.as_str()),
+        ("Ana", "Hello from Panama!")
+    );
+    tester.assert_text(&format!("book:entries:{}:message", newest.id), "Hello from Panama!");
+}
+
+#[tokio::test]
+async fn the_form_refuses_an_entry_without_a_name_or_a_message() {
+    let book = book_of(1);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+
+    tester
+        .form("form")
+        .fill("message", "Who am I?")
+        .submit_with("sign")
+        .await;
+
+    tester
+        .assert_feedback("feedback", &["Please write your name."])
+        .assert_attribute("form:name", "aria-invalid", "true")
+        .assert_no_attribute("form:message", "aria-invalid")
+        .assert_value("form:message", "Who am I?")
+        .assert_text("book:count", "One entry");
+    assert_eq!(book.entries().len(), 1);
+
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("message", "")
+        .submit_with("sign")
+        .await;
+
+    tester.assert_feedback("feedback", &["Please write a message."]);
+    assert_eq!(book.entries().len(), 1);
+}
+
+#[tokio::test]
+async fn the_form_refuses_a_name_or_a_message_too_long() {
+    let book = Guestbook::new();
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+    let name = "N".repeat(NAME_LENGTH + 1);
+    let message = "M".repeat(MESSAGE_LENGTH + 1);
+
+    tester
+        .form("form")
+        .fill("name", &name)
+        .fill("message", &message)
+        .submit_with("sign")
+        .await;
+
+    tester
+        .assert_feedback(
+            "feedback",
+            &[
+                &format!("Name can be at most {NAME_LENGTH} characters long."),
+                &format!("Message can be at most {MESSAGE_LENGTH} characters long."),
+            ],
+        )
+        .assert_value("form:name", &name)
+        .assert_value("form:message", &message)
+        .assert_visible("book:empty");
+    assert!(book.entries().is_empty());
+}
+
+#[tokio::test]
+async fn the_forms_messages_speak_spanish_too() {
+    let book = Guestbook::new();
+    let mut tester = tester(&book);
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<GuestbookPage>(()).await;
+    tester
+        .assert_text("form:sign", "Firmar el libro de visitas")
+        .assert_contains(r#"<label for="name">Nombre</label>"#);
+
+    tester
+        .form("form")
+        .fill("name", &"N".repeat(NAME_LENGTH + 1))
+        .submit_with("sign")
+        .await;
+    tester.assert_feedback(
+        "feedback",
+        &[
+            &format!("Nombre admite como mucho {NAME_LENGTH} caracteres."),
+            "Escriba un mensaje.",
+        ],
+    );
+
+    tester
+        .form("form")
+        .fill("name", "Bruno")
+        .fill("message", "¡Hola!")
+        .submit_with("sign")
+        .await;
+    tester.assert_feedback("feedback", &["¡Gracias por escribir, Bruno!"]);
+}
+
+#[tokio::test]
+async fn the_session_keeps_the_name_for_the_next_visits() {
+    let book = Guestbook::new();
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+    tester.assert_value("form:name", "");
+    tester
+        .form("form")
+        .fill("name", "Ana")
+        .fill("message", "First")
+        .submit_with("sign")
+        .await;
+
+    tester.start::<GuestbookPage>(()).await;
+
+    tester
+        .assert_value("form:name", "Ana")
+        .assert_value("form:message", "")
+        .assert_feedback("feedback", &[]);
+}
+
+#[tokio::test]
+async fn without_javascript_the_form_works_too() {
+    let book = book_of(1);
+    let mut tester = tester(&book);
+    tester.set_javascript(false);
+    tester.start::<GuestbookPage>(()).await;
+
+    tester.form("form").fill("name", "Ana").submit_with("sign").await;
+    tester.assert_feedback("feedback", &["Please write a message."]);
+
+    tester
+        .form("form")
+        .fill("message", "No script here")
+        .submit_with("sign")
+        .await;
+    assert!(tester.ajax_answer().is_none());
+    tester
+        .assert_feedback("feedback", &["Thank you for writing, Ana!"])
+        .assert_text("book:count", "2 entries")
+        .assert_value("form:message", "");
 }
 
 #[tokio::test]

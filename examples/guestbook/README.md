@@ -1,14 +1,13 @@
 # Guestbook
 
-The messages visitors left, newest first, a page at a time, in English and Spanish.
+The messages visitors left, newest first, a page at a time, and a form to sign it, in English and Spanish.
 
 ```sh
 cargo run --example guestbook
 ```
 
 Then open <http://127.0.0.1:3000/>. The browser's languages choose between English and Spanish, any other getting
-English, until the links at the top choose one.
-`BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
+English, until the links at the top choose one. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
 
 ## What it shows
 
@@ -17,6 +16,16 @@ English, until the links at the top choose one.
   in front of the application puts it into every request's extensions, as it would a database pool. The page is a
   `DataPage` ([`src/lib.rs`](src/lib.rs)): its state keeps only which page of the entries it shows, and it loads those
   entries for each request. So the stored state stays small, and the page shows what the guestbook holds now.
+- A form, whose fields write through lenses into the page's state, the entry being written (`draft`): a `TextField`
+  for the name and a `TextArea` for the message, both required and with a `Length` at most, and a `Button` whose
+  handler adds the entry once both passed their checks. A submit the form refuses loads the page whole, the state as
+  it was, with the messages in the `FeedbackPanel` and each field showing what was typed, marked `aria-invalid`. One
+  it takes thanks the visitor with a success message, and is answered by Ajax with the feedback, the form and the
+  book, through the form's `on("submit", …)`.
+- The form's messages as texts: the labels (`form-name-label`), the messages of a field's own
+  (`form-name-required`), and one the application words for every form (`too-long`, in `en.ftl` and `es.ftl`).
+- A typed session (`AppBuilder::session::<Visitor>()`), which keeps the name the visitor signed with last, so a fresh
+  visit fills it in.
 - A list, a `ListView` with a row per entry, each row's path ending in its entry's id (`book:entries:42:name`), and a
   link in each row that removes its entry from the guestbook.
 - A pager, whose links are enabled only where there is a page to go to, shown only when there is more than one page.
@@ -36,9 +45,10 @@ English, until the links at the top choose one.
 ## Tests
 
 [`tests/guestbook.rs`](tests/guestbook.rs) drives the application with the tester, in memory, with a guestbook of its
-own in the requests' extensions: the order of the entries, the pages, removing entries, what the Ajax answers update,
-the same without JavaScript, changes made to the guestbook meanwhile, both languages, the language chosen, the download,
-and that both languages have every text the template uses (`Texts::check`).
+own in the requests' extensions: the order of the entries, the pages, signing it and the form's checks in both
+languages, the name the session keeps, removing entries, what the Ajax answers update, the same without JavaScript,
+changes made to the guestbook meanwhile, both languages, the language chosen, the download, and that both languages
+have every text the template uses (`Texts::check`).
 
 ```sh
 cargo test -p guestbook
