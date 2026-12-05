@@ -71,6 +71,10 @@
 //! - [`announce`]: announcements between the components of a page, as Wicket's events: a component announces a
 //!   payload of a type of the application's with [`EventContext::announce`], and those that listen for that type,
 //!   with [`ComponentExt::on_announce`], hear it in the same request and update themselves (#185).
+//! - [`lifecycle`]: the application's listeners of its requests, [`RequestListener`](lifecycle::RequestListener)s, which
+//!   run as each request begins, is resolved, completes, fails and ends, and map its failures to answers of their own,
+//!   and its [`UrlListener`](lifecycle::UrlListener)s, which map the URLs of its pages, as Wicket's
+//!   `IRequestCycleListener`, `IExceptionMapper` and request mappers (#181).
 //! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
 //!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
@@ -118,6 +122,7 @@ pub mod form;
 pub mod head;
 pub mod headers;
 pub mod html;
+pub mod lifecycle;
 pub mod listener;
 pub mod markup;
 pub mod model;

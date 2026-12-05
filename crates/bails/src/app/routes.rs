@@ -15,6 +15,7 @@ use serde::{Deserializer, Serialize};
 use super::pages::PageHandler;
 use super::resources::ResourceHandler;
 use crate::ajax::RESOURCES_PATH;
+use crate::lifecycle::{MappedUrl, UrlListener};
 use crate::{DataPage, Error, ErrorKind, Resource, Result};
 
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
@@ -64,6 +65,8 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
 pub(crate) struct Routes {
     routes: Vec<Route>,
     by_type: HashMap<TypeId, usize>,
+    /// The listeners of the URLs written for them (#181), in order.
+    url_listeners: Vec<Box<dyn UrlListener>>,
 }
 
 /// A page or a resource mounted at a path.
@@ -163,14 +166,49 @@ impl Routes {
         Some((route, params))
     }
 
-    /// The bookmarkable URL of page `P` with `params`.
+    /// The bookmarkable URL of page `P` with `params`, as the URL listeners map it (#181).
     pub(crate) fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
-        self.mounted::<P>(false)?.url(params)
+        self.url(self.mounted::<P>(false)?, params)
     }
 
-    /// The URL of resource `R` with `params` (#26).
+    /// The URL of resource `R` with `params` (#26), as the URL listeners map it (#181).
     pub(crate) fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
-        self.mounted::<R>(true)?.url(params)
+        self.url(self.mounted::<R>(true)?, params)
+    }
+
+    /// The URL of the page or resource at `route` with `params`, as the URL listeners map it (#181).
+    pub(crate) fn url(&self, route: &Route, params: &impl Serialize) -> Result<String> {
+        self.mapped(route, route.url(params)?)
+    }
+
+    /// Adds `listener` to the listeners of the URLs (#181), after those added before.
+    pub(crate) fn listen(&mut self, listener: Box<dyn UrlListener>) {
+        self.url_listeners.push(listener);
+    }
+
+    /// Whether URL listeners map the URLs (#181).
+    pub(crate) fn maps_urls(&self) -> bool {
+        !self.url_listeners.is_empty()
+    }
+
+    /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
+    /// (#181): itself when there are none.
+    pub(crate) fn mapped(&self, route: &Route, url: String) -> Result<String> {
+        if self.url_listeners.is_empty() {
+            return Ok(url);
+        }
+        let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+        let query = form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+        let target = if route.is_resource() {
+            (None, Some(route.name))
+        } else {
+            (Some(route.name), None)
+        };
+        let mut mapped = MappedUrl::new(target, &route.pattern, path, query);
+        for listener in &self.url_listeners {
+            listener.url_mapped(&mut mapped)?;
+        }
+        Ok(mapped.url())
     }
 
     /// Where `T` is mounted, as a resource or as a page.
@@ -605,6 +643,7 @@ mod tests {
                 route("/"),
             ],
             by_type: HashMap::new(),
+            url_listeners: Vec::new(),
         };
 
         let (found, params) = routes.find("/customers/new").unwrap();
@@ -627,6 +666,7 @@ mod tests {
         let routes = Routes {
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
+            url_listeners: Vec::new(),
         };
 
         assert!(routes.find("/_bails").is_none());

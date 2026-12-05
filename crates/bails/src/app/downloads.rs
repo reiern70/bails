@@ -7,6 +7,7 @@
 //! client does.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -26,6 +27,7 @@ use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM
 use crate::current::{self, Scope};
 use crate::download::{DownloadMode, Ordered, failure_text};
 use crate::headers;
+use crate::lifecycle::{Begun, Resolved};
 use crate::session::{SessionCell, now_millis};
 use crate::state::{hex, random_bytes};
 use crate::{Body, Error, ErrorKind, InstanceId, Mode, Result};
@@ -130,11 +132,20 @@ impl Inner {
     /// A failure is never the file: the client of a blob reads its status and text; in the other modes the answer is
     /// `204 No Content`, which leaves the frame or the window as it is, and the cookie of the URL's key tells how it
     /// went, as it does after a success.
-    pub(super) async fn download<B>(self: &Arc<Self>, parts: Parts, body: B) -> Response<Body> {
+    ///
+    /// The request listeners (#181) hear of it, when they follow it, `begun`.
+    pub(super) async fn download<B>(self: &Arc<Self>, parts: Parts, body: B, begun: Option<Begun>) -> Response<Body> {
         // A `GET` has no body worth reading.
         drop(body);
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let language = self.texts.choose(session.language(), accept_language(&parts));
+        let (tracked, opened) = match begun {
+            Some(begun) => {
+                let (tracked, begun) = begun.tracked(Resolved::Download);
+                (Some(tracked), begun.and(opened))
+            }
+            None => (None, opened),
+        };
         let exchange = Exchange {
             base: routes::base_url(&parts.uri),
             parts,
@@ -145,14 +156,22 @@ impl Inner {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tracked,
         };
         // The current request (#187), which reads as the resource's once its URL is known.
         let scope = Scope::new(Arc::clone(self), exchange, None);
-        current::scoped(
-            Some(Arc::clone(&scope)),
-            self.download_exchange(&scope.exchange, opened),
-        )
-        .await
+        let answered = async {
+            let exchange = &scope.exchange;
+            if let (Some(tracked), Ok(())) = (&exchange.tracked, &opened) {
+                self.resolved(&exchange.parts, tracked);
+            }
+            let response = self.download_exchange(exchange, opened).await;
+            if let Some(tracked) = &exchange.tracked {
+                self.ended(&exchange.parts, tracked, response.status()).await;
+            }
+            response
+        };
+        current::scoped(Some(Arc::clone(&scope)), answered).await
     }
 
     /// Answers the request of `exchange` at a download's URL, as [`download`](Self::download) says, its session
@@ -167,7 +186,7 @@ impl Inner {
 
         // A request another site sent, or a prefetch's, hears no more than its refusal: no cookie.
         if let Err(failure) = self.check_download(exchange) {
-            let response = self.failure(exchange, failure);
+            let (response, _) = self.failure_mapped(exchange, failure, false);
             return self.finish(exchange, response, false).await;
         }
         // Refused here, the request does not know the mode: the URL's key says whether a cookie tells how it went.
@@ -187,7 +206,18 @@ impl Inner {
             }
             Err(failure) => Err(failure),
         };
+        // The request listeners commit what the download did before its session is written (#181).
+        let answered = match answered {
+            Ok(response) if response.status().is_success() => match self.completing(exchange).await {
+                Ok(()) => Ok(response),
+                Err(error) => Err(error.into()),
+            },
+            answered => answered,
+        };
         let (response, kept) = self.downloaded(exchange, answered, mode, key.as_deref(), https);
+        if let Some(tracked) = &exchange.tracked {
+            tracked.kept.store(kept, Ordering::Relaxed);
+        }
         self.finish(exchange, response, kept).await
     }
 
@@ -285,6 +315,7 @@ impl Inner {
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tracked: None,
         };
         let scope = Scope::new(Arc::clone(self), redispatched, answering);
         let answered = async {
@@ -295,10 +326,7 @@ impl Inner {
             .await
             {
                 Ok(answered) => answered,
-                Err(panic) => Err(Failure::panicked(
-                    scope.answering.as_ref().expect("only a mounted resource panics"),
-                    &panic,
-                )),
+                Err(panic) => Err(Failure::panicked(scope.answering.as_ref(), &panic)),
             }
         };
         current::scoped(Some(Arc::clone(&scope)), answered).await
@@ -332,6 +360,9 @@ impl Inner {
             }
             Err(failure) => {
                 let details = self.logged(exchange, &failure);
+                // The request listeners hear of it, but a download's failure is answered as it is: no answer of theirs
+                // can take the place of its cookie.
+                self.failed(exchange, &failure, &details, false);
                 let reason = failure.status.canonical_reason().unwrap_or("Error");
                 let text = match self.mode {
                     Mode::Development => format!("{reason}: {details}"),

@@ -105,6 +105,12 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   language, its session data, the application's texts and values, and its headers but those that carry credentials;
   read only, `None` outside a request, carried by the request's future and into a spawned task only with
   `current::scope`.
+- **Request listeners** (#181): `RequestListener`s around every request, as Wicket's `IRequestCycleListener` and
+  `IExceptionMapper`: `begun`, which adds to the request's extensions and spans and may refuse it, `resolved`,
+  `completing`, run before anything of the request is written, whose error keeps nothing of it, `failed`,
+  `map_failure`, which answers a failure with a redirect or an answer of the application's, never with its details in
+  production, and `ended`, with the status, the time and the outcome; and `UrlListener`s, which map the query of the
+  URLs of pages and resources before anything is signed onto them.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.

@@ -22,6 +22,7 @@ use super::push::{Connection, Entry, Pulse, Pulsed, plain};
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM};
 use super::{Inner, security};
 use crate::ajax::{AJAX_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
+use crate::lifecycle::OverSocket;
 use crate::session::SESSION_DATA_COOKIE;
 use crate::socket::{Accepted, COOKIE_FIELD, Close, Outgoing, Upgrades};
 use crate::state::cookie;
@@ -265,6 +266,10 @@ impl Socket {
         *request.uri_mut() = uri;
         *request.headers_mut() = self.headers.clone();
         *request.extensions_mut() = self.extensions.clone();
+        if inner.listens() {
+            // The request listeners hear that it is a message over the socket (#181).
+            request.extensions_mut().insert(OverSocket);
+        }
         let headers = request.headers_mut();
         headers.insert(AJAX_HEADER, HeaderValue::from_static("1"));
         headers.insert(

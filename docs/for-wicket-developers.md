@@ -29,6 +29,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `LoadableDetachableModel` | `DataPage`: data loaded for each request, never stored |
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
+| `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
@@ -416,6 +417,73 @@ From [`crates/bails/tests/current.rs`](../crates/bails/tests/current.rs).
 - A session read through it holds the session while it lives, as a context's guard does: it fails while a guard of a
   context lives, and cannot be kept across an `.await`.
 
+## The request cycle: `IRequestCycleListener` and `IExceptionMapper`
+
+Wicket's `IRequestCycleListener` runs code around every request: `onBeginRequest`, `onRequestHandlerResolved`,
+`onEndRequest`, `onException`, `onDetach`. Bails' `RequestListener` (#181) does so, with a default for every method,
+which does nothing, so a listener implements what it needs; several are added with `AppBuilder::request_listener`, and
+run in the order they were added. An application without one pays nothing for them.
+
+```rust
+use bails::lifecycle::{Outcome, RequestBegun, RequestEnd, RequestInfo, RequestListener};
+use bails::{BoxFuture, Result};
+
+/// A transaction for each request, which handlers find in the request's extensions.
+struct Transactions;
+
+impl RequestListener for Transactions {
+    fn begun<'a>(&'a self, request: &'a mut RequestBegun<'_>) -> BoxFuture<'a, Result<()>> {
+        request.insert_extension(Transaction::default()); // pool.begin().await?
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn completing<'a>(&'a self, request: &'a RequestInfo<'_>) -> BoxFuture<'a, Result<()>> {
+        if let Some(transaction) = request.extension::<Transaction>() {
+            transaction.commit(); // transaction.commit().await?
+        }
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn ended<'a>(&'a self, request: &'a RequestInfo<'_>, end: &'a RequestEnd) -> BoxFuture<'a, ()> {
+        if end.outcome() != Outcome::Kept
+            && let Some(transaction) = request.extension::<Transaction>()
+        {
+            transaction.rollback(); // transaction.rollback().await
+        }
+        Box::pin(std::future::ready(()))
+    }
+}
+
+let app = App::builder().request_listener(Transactions).build();
+```
+
+| Wicket | Bails |
+|---|---|
+| `onBeginRequest` | `begun`: puts values into the request's extensions and gives `tracing` spans to the rest of it; its error answers the request |
+| `onRequestHandlerResolved` | `resolved`, with a `Resolved`: the page and its route, the component and the event, a resource, an asset, the pushes or the socket |
+| None | `completing`: once the request's work succeeded, before Bails writes the page's new version, the session and the pushes; its error fails the request |
+| `onException` | `failed`, with the failure's kind and status, and its details only in development |
+| `IExceptionMapper` | `map_failure`: `Mapped::Redirect(url)`, a `303` or, by Ajax, the client's redirect, or `Mapped::Answer(answer)` with its own status |
+| `onEndRequest`, `onDetach` | `ended`, with the status, the time it took and its `Outcome`: `Kept`, `Refused`, `Failed` or `Panicked` |
+| `IRequestMapper.mapHandler` for a page | `UrlListener`, which sees each URL of a page or a mounted resource Bails writes, and may change its query |
+
+- `completing` is the place to commit. Bails writes nothing of the request before it: should it fail, the request
+  fails as if its handler had, nothing it did is kept, and an event that spent its page's render (#176) leaves the
+  page as it was, so the next click runs again. A page's state is written before the page renders, so `completing`
+  runs before the render of a new page or version.
+- A request that failed keeps nothing, also when `map_failure` answers it with a redirect or a page of its own. The
+  failure's details, the error's message or the panic's, are given only in `Mode::Development`, so a mapped answer
+  never shows internals in production. `map_failure` runs inside the catch of panics (#156): a mapper that panics is
+  answered with the error page.
+- A message over a page's socket (#14) is a request too, `request.over_socket()`; a download's URL (#179), Bails'
+  assets, the pushes' stream and the socket's upgrade have `begun`, `resolved` and `ended`.
+- A `UrlListener` sees a page's URL before anything is signed onto it: the state token, a link's key and a
+  resource's or a download's URL are written onto the URL it mapped, so a parameter it adds, such as a tenant, is
+  kept by every event, link and resource of the page, with or without JavaScript. It cannot change Bails' own
+  parameters, `s`, `e` and `r`; the path stays the one the page is mounted at.
+- The listeners of sessions, of pages and of rendering are the next parts of
+  [#181](https://github.com/reiern70/bails/issues/181).
+
 ## Forms, validators and feedback
 
 A Wicket form, its fields, a validator, and an Ajax button whose `onSubmit` and `onError` say what to re-render:
@@ -697,9 +765,10 @@ and says in which order the listeners hear and what they can do.
 - `onEvent` of a component is `.on_announce::<T>(…)` on any component, one handler for each type, or
   `Component::on_announcement` in a component written by hand, which calls `announcement.hear::<T>(…)` for each type;
   its handler's `Err` fails the event. The page's `onEvent` is its root's listener, and the application's
-  `AppBuilder::on_announce::<T>(…)`. A session's `onEvent` has no equivalent: the lifecycle hooks of sessions and
-  requests are [#181](https://github.com/reiern70/bails/issues/181); code without a context reads the request and the
-  session with [`bails::current`](#the-current-request-requestcycleget-sessionget-and-applicationget).
+  `AppBuilder::on_announce::<T>(…)`. A session's `onEvent` has no equivalent: a request's hooks are a
+  [`RequestListener`](#the-request-cycle-irequestcyclelistener-and-iexceptionmapper), those of sessions are
+  [#181](https://github.com/reiern70/bails/issues/181); code without a context reads the request and the session with
+  [`bails::current`](#the-current-request-requestcycleget-sessionget-and-applicationget).
 - The listeners hear in the same request, once the handler is done, before the state is kept; what they announce is
   heard after what the handler announced. Hidden and disabled components hear nothing, as they get no events, and an
   event takes at most 64 announcements, 8 deep, so listeners that announce one another in a loop fail it with an
@@ -1215,7 +1284,8 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IValidator<T>`, `IFormValidator` | `Validator<T>`; a form's validator is a `Validator<S>` of the state, given to `Form::validator` |
 | `IFormSubmitter` | `Submitter<S>` |
 | `IResource` | `Resource`, mounted by its type |
-| `IRequestCycleListener` | None yet: [#181](https://github.com/reiern70/bails/issues/181) |
+| `IRequestCycleListener` | `RequestListener`, every method with a default |
+| `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionStore` | `SessionStore` |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
@@ -1259,7 +1329,8 @@ says how Bails names them, and how inheritance maps to Rust.
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
-  the page's root and the application; lifecycle hooks are [#181](https://github.com/reiern70/bails/issues/181).
+  the page's root and the application; the lifecycle hooks of sessions, pages and rendering are
+  [#181](https://github.com/reiern70/bails/issues/181), those of requests are `RequestListener`.
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
