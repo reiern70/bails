@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use bails::Body;
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, PROTOCOL_VERSION};
-use bails::push::{DATA_FIELD, LAST_PARAM, PUSH_ATTRIBUTE, PUSH_EVENT, PUSH_PATH, Push, TOKEN_PARAM, TOPIC_FIELD};
+use bails::push::{
+    DATA_FIELD, LAST_PARAM, MARK_META, MARK_PARAM, PUSH_ATTRIBUTE, PUSH_EVENT, PUSH_PATH, Push, TOKEN_PARAM,
+    TOPIC_FIELD,
+};
 use bails::socket::SOCKET_META;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http::{Method, StatusCode};
@@ -169,9 +172,11 @@ pub(crate) struct Opened {
 
 impl Tester {
     /// Opens the current page's connection, through which it gets what the server pushes (#13), as the JavaScript
-    /// client opens it: when the page has elements subscribed to topics, with their tokens, and with the id of the last
-    /// push the tester got, if any, so the server sends first what it missed. [`receive`](Self::receive) waits for
-    /// the pushes and applies them. A connection opened before is closed first.
+    /// client opens it: when the page has elements subscribed to topics, with their tokens, the page's mark and the id
+    /// of the last push the tester got, if any, so the server sends first what was pushed to the page since it began
+    /// to render, or since that push (#139). [`receive`](Self::receive) waits for the pushes and applies them; when
+    /// the server no longer keeps one the page wanted, the first is one that reloads the page. A connection opened
+    /// before is closed first.
     ///
     /// When the application takes WebSockets (#14), and so the page has the `<meta name="bails-socket">` element, the
     /// connection is a socket, as the client opens it, unless [`set_websocket`](Self::set_websocket) says otherwise:
@@ -190,15 +195,18 @@ impl Tester {
             ));
         }
         self.push = None;
-        let last = self.push_last.clone();
+        let since = Since {
+            mark: self.push_mark(),
+            last: self.push_last.clone(),
+        };
         let socket = self.websocket && markup::meta(self.html(), SOCKET_META).is_some();
         async move {
             // When the socket does not open, server-sent events, as the client falls back to them.
-            if socket && let Ok(connection) = self.open_socket(&tokens, last.as_deref()).await {
+            if socket && let Ok(connection) = self.open_socket(&tokens, &since).await {
                 self.push = Some(Connection::Socket(Box::new(connection)));
                 return self;
             }
-            let opened = self.open_push(&tokens, last.as_deref()).await;
+            let opened = self.open_push(&tokens, &since).await;
             match opened.connection {
                 Some(connection) => self.push = Some(Connection::Events(connection)),
                 None => panic!("the server refused the page's connection: {}", opened.status),
@@ -286,6 +294,18 @@ impl Tester {
         self.pushed.as_ref()
     }
 
+    /// The current page's push mark (#139), when it has one.
+    fn push_mark(&self) -> Option<String> {
+        let document = Html::parse_document(self.html());
+        document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().name() == "meta" && element.value().attr("name") == Some(MARK_META))
+            .and_then(|meta| meta.value().attr("content"))
+            .map(str::to_owned)
+    }
+
     /// The tokens of the current page's subscriptions, each once, in the order of the page.
     pub(crate) fn push_tokens(&self) -> Vec<String> {
         let document = Html::parse_document(self.html());
@@ -305,9 +325,9 @@ impl Tester {
         tokens
     }
 
-    /// Opens a connection with `tokens`, after the push `last`.
-    pub(crate) async fn open_push(&mut self, tokens: &[String], last: Option<&str>) -> Opened {
-        let url = format!("{PUSH_PATH}?{}", push_query(tokens, last));
+    /// Opens a connection with `tokens`, `since` the page's mark and its last push.
+    pub(crate) async fn open_push(&mut self, tokens: &[String], since: &Since) -> Opened {
+        let url = format!("{PUSH_PATH}?{}", push_query(tokens, since));
         let request = self
             .request(Method::GET, &url)
             .header(ACCEPT, "text/event-stream")
@@ -356,6 +376,7 @@ impl Tester {
         let mut answer = push.answer.clone();
         answer.state = None;
         answer.url = None;
+        answer.mark = None;
         self.apply(&answer);
         for fire in &push.fire {
             for url in self.push_handlers(fire.topic.as_str()) {
@@ -394,13 +415,22 @@ impl Tester {
     }
 }
 
-/// The query of a page's connection: its `tokens`, and the id of the `last` push it got.
-pub(crate) fn push_query(tokens: &[String], last: Option<&str>) -> String {
+/// Where a page's connection starts (#139): the page's mark, and the id of the last push it got.
+pub(crate) struct Since {
+    pub(crate) mark: Option<String>,
+    pub(crate) last: Option<String>,
+}
+
+/// The query of a page's connection: its `tokens`, and where it starts.
+pub(crate) fn push_query(tokens: &[String], since: &Since) -> String {
     let mut query = form_urlencoded::Serializer::new(String::new());
     for token in tokens {
         query.append_pair(TOKEN_PARAM, token);
     }
-    if let Some(last) = last {
+    if let Some(mark) = &since.mark {
+        query.append_pair(MARK_PARAM, mark);
+    }
+    if let Some(last) = &since.last {
         query.append_pair(LAST_PARAM, last);
     }
     query.finish()

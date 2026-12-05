@@ -166,8 +166,9 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// A handler [pushes](Self::push) to other pages, of this session or of others, once the event is handled: to those
 /// subscribed to a topic, to a session's, or to one page, such as its own, whose [key](Self::page_key) a background
 /// task it starts can push to later (#13, [`push`](crate::push)). A handler that only pushes, and adds no component of
-/// its own page, [keeps the page](Self::keep_page) as it is: else the page renders anew, as after any event that adds
-/// no component, and misses what is pushed while it loads.
+/// its own page, [keeps the page](Self::keep_page) as it is, so its scroll position and typed input stay: else the
+/// page renders anew, as after any event that adds no component. The new version catches up on what was pushed while it
+/// loaded, from the mark it was rendered with (#139).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,

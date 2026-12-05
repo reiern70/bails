@@ -456,7 +456,9 @@ impl AppBuilder {
     }
 
     /// How many of the last pushes this server keeps (#13), 256 by default, so a page whose connection broke gets those
-    /// it missed when it connects again, to this server or to another: older ones are lost to it.
+    /// it missed when it connects again, to this server or to another, and a page that loaded gets those pushed to it
+    /// while it loaded (#139). A page that missed an older one reloads: a server that sends many pushes while its pages
+    /// load keeps more. With 0, every page that missed a push reloads.
     pub fn push_replay(mut self, pushes: usize) -> Self {
         self.push.replay = pushes;
         self

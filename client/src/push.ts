@@ -1,17 +1,28 @@
 /*
  * The page's connection for what the server pushes (#13): server-sent events, opened with the tokens of the page's
- * subscriptions, opened again after a while that grows with each failure, from the last push the page got. Or a
- * WebSocket (#14), when the application takes them, over which the page sends its events too; when the socket does not
- * open, server-sent events.
+ * subscriptions and its mark, so the server sends first what was pushed to it while it loaded (#139), opened again after
+ * a while that grows with each failure, from the last push the page got. Or a WebSocket (#14), when the application
+ * takes them, over which the page sends its events too; when the socket does not open, server-sent events.
  */
 
-import { LAST_PARAM, MAX_PUSH_TOKENS, PROTOCOL_VERSION, PUSH_PATH, TOKEN_PARAM, type Push } from './protocol.ts';
+import {
+	LAST_PARAM,
+	MARK_PARAM,
+	MAX_PUSH_TOKENS,
+	PROTOCOL_VERSION,
+	PUSH_PATH,
+	TOKEN_PARAM,
+	type Push
+} from './protocol.ts';
 
 /** Opens a connection to the URL, as `new EventSource(url)` does; the tests give their own. */
 export type OpenEvents = (url: string) => EventSource;
 
 /** Opens a WebSocket to the URL, as `new WebSocket(url)` does; the tests give their own. */
 export type OpenSocket = (url: string) => WebSocket;
+
+/** Told the URL of a connection of server-sent events that failed before it opened, which the server may have refused. */
+export type Failed = (url: string) => void;
 
 /** The wait before the first try again, in milliseconds; it doubles with each failure. */
 export const FIRST_WAIT = 1_000;
@@ -45,6 +56,7 @@ export class PushConnection {
 	readonly #open: OpenEvents;
 	readonly #openSocket: OpenSocket | null;
 	readonly #receive: (push: Push) => void;
+	readonly #failed: Failed | null;
 	#source: EventSource | null = null;
 	#socket: WebSocket | null = null;
 	/** Whether the socket sent its first frame: it is open, and of this version of the protocol. */
@@ -61,6 +73,8 @@ export class PushConnection {
 	#sent = 0;
 	/** The tokens the connection is for. */
 	#tokens: string[] = [];
+	/** The page's push mark (#139). */
+	#mark = '';
 	/** The id of the last push. */
 	#last = '';
 	/** The failures since the connection was last open. */
@@ -73,25 +87,29 @@ export class PushConnection {
 	 * @param open opens the connection of server-sent events
 	 * @param receive gets each push, in order
 	 * @param openSocket opens a WebSocket; without it, the page keeps to server-sent events
+	 * @param failed told when a connection of server-sent events fails before it opens, the first time since the last
+	 * one was open
 	 */
-	constructor(open: OpenEvents, receive: (push: Push) => void, openSocket?: OpenSocket) {
+	constructor(open: OpenEvents, receive: (push: Push) => void, openSocket?: OpenSocket, failed?: Failed) {
 		this.#open = open;
 		this.#receive = receive;
 		this.#openSocket = openSocket ?? null;
+		this.#failed = failed ?? null;
 	}
 
 	/**
 	 * Opens the connection for `tokens`, the tokens of the page's subscriptions, unless it is open for them, or waits to
 	 * be, or was ended for them; with none, closes it. With `socket`, the URL of the page's WebSocket, it opens a socket,
-	 * unless one did not open before.
+	 * unless one did not open before. `mark`, the page's push mark, goes with every connection (#139).
 	 */
-	update(tokens: string[], socket = ''): void {
+	update(tokens: string[], socket = '', mark = ''): void {
 		const same = tokens.length === this.#tokens.length && tokens.every((token, i) => token === this.#tokens[i]);
 		if (same && (this.#source !== null || this.#socket !== null || this.#timer !== undefined || this.#ended)) {
 			return;
 		}
 		this.close();
 		this.#tokens = tokens;
+		this.#mark = mark;
 		this.#socketUrl = this.#openSocket && !this.#refused ? socket : '';
 		this.#ended = false;
 		this.#failures = 0;
@@ -163,6 +181,9 @@ export class PushConnection {
 		for (const token of this.#tokens) {
 			query.append(TOKEN_PARAM, token);
 		}
+		if (this.#mark !== '') {
+			query.append(MARK_PARAM, this.#mark);
+		}
 		if (this.#last !== '') {
 			query.append(LAST_PARAM, this.#last);
 		}
@@ -170,17 +191,20 @@ export class PushConnection {
 			this.#connectSocket(`${this.#socketUrl}?${query}`);
 			return;
 		}
+		const url = `${PUSH_PATH}?${query}`;
 		let source: EventSource;
 		try {
-			source = this.#open(`${PUSH_PATH}?${query}`);
+			source = this.#open(url);
 		} catch (error) {
 			console.error('Bails: the connection for pushes could not be opened', error);
 			this.#retry();
 			return;
 		}
 		this.#source = source;
+		let opened = false;
 		source.addEventListener('open', () => {
 			if (this.#source === source) {
+				opened = true;
 				this.#failures = 0;
 			}
 		});
@@ -195,8 +219,13 @@ export class PushConnection {
 		source.addEventListener('error', () => {
 			// The browser would open it again by itself, but not after a refusal, and without waiting longer each time.
 			if (this.#source === source) {
+				const first = !opened && this.#failures === 0;
 				this.close();
 				this.#retry();
+				if (first) {
+					// Refused, perhaps, as a page shown again from the browser's cache after a logout: an event cannot say.
+					this.#failed?.(url);
+				}
 			}
 		});
 	}

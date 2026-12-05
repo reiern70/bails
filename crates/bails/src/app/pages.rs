@@ -7,23 +7,25 @@
 
 use std::future::ready;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use bytes::Bytes;
 use http::{HeaderValue, Method, Response, StatusCode};
 
+use super::push::Mark;
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param};
 use super::updates::{Rendering, Wanted};
-use super::{Exchange, Inner, html_response, json_response};
+use super::{Exchange, Inner, html_response, json_response, security};
 use crate::ajax::{AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::form::{Feedback, FormPart};
-use crate::push::Topic;
+use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
     Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
-    StateKey, StateToken, StoredState,
+    SessionKey, StateKey, StateToken, StoredState,
 };
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
@@ -105,6 +107,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
         query: &'a [(String, String)],
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
+            // Before the page reads its data: what is pushed from now on, its connection gets (#139).
+            let mark = app.hub.mark();
             let params = route.params::<P::Params>(path, query)?;
             let cx = PageContext::new(exchange);
             let state = P::init(params, &cx).await?;
@@ -117,7 +121,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let token = app
                 .save(&key, seal::<P>(route, &page.state, &Feedback::new(), app.state_limit)?)
                 .await?;
-            render::<P>(app, route, exchange, &page, &token, key.instance, &Feedback::new())
+            render::<P>(
+                app,
+                route,
+                exchange,
+                &page,
+                &token,
+                key.instance,
+                &Feedback::new(),
+                &mark,
+            )
         })
     }
 
@@ -130,9 +143,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
         token: StateToken,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
+            let mark = app.hub.mark();
             let (state, feedback) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
-            render::<P>(app, route, exchange, &page, &token, stored.key.instance, &feedback)
+            render::<P>(
+                app,
+                route,
+                exchange,
+                &page,
+                &token,
+                stored.key.instance,
+                &feedback,
+                &mark,
+            )
         })
     }
 
@@ -204,6 +227,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 return app.redirect(exchange, &url);
             };
 
+            // Before the components read the data they render: the mark of a page that subscribes only now (#139).
+            let mark = app.hub.mark();
             let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
             let root = P::build(&page);
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance);
@@ -223,6 +248,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             Ok(json_response(&AjaxResponse {
                 state: Some(token.as_str().to_owned()),
                 url: Some(url),
+                mark: signed_mark(app, exchange, &urls, &mark),
                 calls,
                 ..answer
             }))
@@ -428,6 +454,8 @@ struct PageUrls<'a> {
     instance: InstanceId,
     /// The session's request token, which the forms write for a post without the client (#131).
     request: String,
+    /// Whether the page subscribes to a topic: it made a push token (#139).
+    subscribes: AtomicBool,
 }
 
 impl<'a> PageUrls<'a> {
@@ -438,6 +466,7 @@ impl<'a> PageUrls<'a> {
             session,
             instance,
             request: session.request_token(),
+            subscribes: AtomicBool::new(false),
         }
     }
 }
@@ -472,10 +501,13 @@ impl EventUrls for PageUrls<'_> {
     }
 
     fn push_token(&self, topic: &Topic) -> Option<String> {
+        self.subscribes.store(true, Ordering::Relaxed);
         Some(self.session.push_token(self.instance, topic))
     }
 }
 
+/// Renders the page, whose push mark is `mark` (#139), taken before it read its data.
+#[allow(clippy::too_many_arguments)]
 fn render<P: DataPage>(
     app: &Inner,
     route: &Route,
@@ -484,6 +516,7 @@ fn render<P: DataPage>(
     token: &StateToken,
     instance: InstanceId,
     feedback: &Feedback,
+    mark: &Mark,
 ) -> Result<Response<Body>> {
     let root = P::build(page);
     let base = base_url::<P>(route, exchange, &page.state)?;
@@ -498,20 +531,40 @@ fn render<P: DataPage>(
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
-    let html = with_meta(cx.finish(), token.as_str(), &urls.request, socket, &calls, &head);
+    let mark = signed_mark(app, exchange, &urls, mark);
+    let html = with_meta(
+        cx.finish(),
+        token.as_str(),
+        &urls.request,
+        socket,
+        mark.as_deref(),
+        &calls,
+        &head,
+    );
     Ok(html_response(StatusCode::OK, html))
 }
 
+/// The page's push `mark`, signed for its session and instance, when what `urls` rendered subscribes the page to
+/// topics: from it, the page's connection catches up (#139).
+fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mark) -> Option<String> {
+    urls.subscribes.load(Ordering::Relaxed).then(|| {
+        let session = SessionKey::new(security::session_key(&app.secret, &exchange.session_id()));
+        security::push_mark(&app.secret, &session, urls.instance, &mark.to_string())
+    })
+}
+
 /// Puts the page's state token, the session's request token, the path of its WebSocket when the application takes
-/// them (#14), the calls the page makes once loaded (#63), the JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
-/// `<bails:head>`s (#36) into the page's `<head>`: before
-/// `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The client's script
-/// is not deferred, so the page's scripts after it find `window.Bails`.
+/// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), the
+/// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
+/// `<bails:head>`s (#36) into the page's `<head>`: before `</head>`; without one, after the doctype, where the browser
+/// puts them into the head it makes. The client's script is not deferred, so the page's scripts after it find
+/// `window.Bails`.
 fn with_meta(
     mut html: String,
     state: &str,
     request_token: &str,
     socket: Option<&str>,
+    mark: Option<&str>,
     calls: &[Call],
     head: &Head<'_>,
 ) -> String {
@@ -521,6 +574,7 @@ fn with_meta(
         (STATE_FIELD, Some(state)),
         (TOKEN_FIELD, Some(request_token)),
         (SOCKET_META, socket),
+        (MARK_META, mark),
         (CALLS_META, calls.as_deref()),
     ];
     for (name, content) in metas {
@@ -613,7 +667,7 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", None, &[], &Head::new());
+        let html = with_meta(page.to_owned(), "1.2", "t&k", None, None, &[], &Head::new());
 
         assert_eq!(
             html,
@@ -626,12 +680,13 @@ mod tests {
     }
 
     #[test]
-    fn the_path_of_the_socket_follows_the_tokens_when_the_application_takes_sockets() {
+    fn the_path_of_the_socket_and_the_push_mark_follow_the_tokens() {
         let html = with_meta(
             "<html><head></head></html>".to_owned(),
             "1",
             "t",
             Some(SOCKET_PATH),
+            Some("1f.2a.~mac"),
             &[],
             &Head::new(),
         );
@@ -640,7 +695,8 @@ mod tests {
             html,
             format!(
                 "<html><head><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">\
-                 <meta name=\"bails-socket\" content=\"/_bails/socket\">{}</head></html>",
+                 <meta name=\"bails-socket\" content=\"/_bails/socket\">\
+                 <meta name=\"bails-push-mark\" content=\"1f.2a.~mac\">{}</head></html>",
                 script()
             )
         );
@@ -664,6 +720,7 @@ mod tests {
             "1",
             "t",
             None,
+            None,
             &calls,
             &Head::new(),
         );
@@ -685,7 +742,15 @@ mod tests {
         let mut head = Head::new();
         head.style("/a.css").script("/a.js");
 
-        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", None, &[], &head);
+        let html = with_meta(
+            "<html><head></head></html>".to_owned(),
+            "1",
+            "t",
+            None,
+            None,
+            &[],
+            &head,
+        );
 
         assert_eq!(
             html,
@@ -706,6 +771,7 @@ mod tests {
                 "1",
                 "t",
                 None,
+                None,
                 &[],
                 &Head::new()
             ),
@@ -715,7 +781,7 @@ mod tests {
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", None, &[], &Head::new()),
+            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &Head::new()),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

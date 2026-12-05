@@ -12,7 +12,7 @@ use http::header::{CONNECTION, ORIGIN, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION,
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::push::{WAIT, push_query};
+use crate::push::{Since, WAIT, push_query};
 use crate::{ORIGIN_URL, Posted, Tester};
 
 /// The key of the handshake: the one of RFC 6455's example, as the server's adapter, not the application, answers it.
@@ -177,14 +177,10 @@ impl Connection {
 }
 
 impl Tester {
-    /// Opens a socket with `tokens`, after the push `last`, as the client opens it, with the handshake of a browser and
-    /// the [`Upgrades`] a server's adapter puts into the request; the status of its refusal.
-    pub(crate) async fn open_socket(
-        &mut self,
-        tokens: &[String],
-        last: Option<&str>,
-    ) -> Result<Connection, StatusCode> {
-        let url = format!("{SOCKET_PATH}?{}", push_query(tokens, last));
+    /// Opens a socket with `tokens`, `since` the page's mark and its last push, as the client opens it, with the
+    /// handshake of a browser and the [`Upgrades`] a server's adapter puts into the request; the status of its refusal.
+    pub(crate) async fn open_socket(&mut self, tokens: &[String], since: &Since) -> Result<Connection, StatusCode> {
+        let url = format!("{SOCKET_PATH}?{}", push_query(tokens, since));
         let mut request = self
             .request(Method::GET, &url)
             .header(ORIGIN, ORIGIN_URL)

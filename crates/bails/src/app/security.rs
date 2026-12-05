@@ -172,6 +172,46 @@ pub(crate) fn read_push_token(
     (tag.len() == 16).then_some((topic, instance, kept))
 }
 
+/// The keyed hash of a page's push mark (#139): of the session's key, the page instance and the mark, each framed by
+/// its length.
+fn mark_mac(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, mark: &str) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails push mark");
+    let page = push_page(instance, false);
+    for part in [session.as_str(), &page, mark] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    mac
+}
+
+/// The page `instance`'s push mark (#139), `<mark>~<mac>`: where this server's pushes stood when the page began to
+/// render, signed for the session of key `session` and the page, so a mark copied to another page or browser catches
+/// up nothing.
+pub(crate) fn push_mark(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, mark: &str) -> String {
+    let tag = mark_mac(secret, session, instance, mark).finalize().into_bytes();
+    format!("{mark}~{}", URL_SAFE_NO_PAD.encode(&tag[..16]))
+}
+
+/// The mark of a page's push mark, when it is one of the page `instance` of the session of key `session`; `None`
+/// otherwise. The signature is compared in constant time.
+pub(crate) fn read_push_mark<'a>(
+    secret: &[u8; 32],
+    session: &SessionKey,
+    instance: InstanceId,
+    signed: &'a str,
+) -> Option<&'a str> {
+    let (mark, tag) = signed.rsplit_once('~')?;
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    if tag.len() != 16 {
+        return None;
+    }
+    mark_mac(secret, session, instance, mark)
+        .verify_truncated_left(&tag)
+        .ok()?;
+    Some(mark)
+}
+
 /// How long the cookies an event's answer set over a socket (#14) stay good to set: the page sets them at once.
 const COOKIES_TTL: Duration = Duration::from_secs(30);
 
@@ -382,6 +422,46 @@ mod tests {
         assert_eq!(page, page_key(&secret, &session, instance));
         assert_ne!(page, page_key(&secret, &other, instance));
         assert_ne!(page, page_key(&secret, &session, InstanceId(1)));
+    }
+
+    #[test]
+    fn a_push_mark_is_good_for_its_page_and_session_alone() {
+        let (secret, instance) = ([1; 32], InstanceId(0x0123_4567_89ab_cdef));
+        let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
+        let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
+
+        let signed = push_mark(&secret, &session, instance, "1f.2a.3f1a9c0d5e7b2468");
+        assert!(signed.starts_with("1f.2a.3f1a9c0d5e7b2468~"), "{signed}");
+        assert_eq!(
+            read_push_mark(&secret, &session, instance, &signed),
+            Some("1f.2a.3f1a9c0d5e7b2468")
+        );
+
+        assert_eq!(
+            read_push_mark(&secret, &other, instance, &signed),
+            None,
+            "another session's"
+        );
+        assert_eq!(
+            read_push_mark(&secret, &session, InstanceId(1), &signed),
+            None,
+            "another page's"
+        );
+        assert_eq!(
+            read_push_mark(&[2; 32], &session, instance, &signed),
+            None,
+            "another secret's"
+        );
+        let forged = signed.replacen("2a", "2b", 1);
+        assert_eq!(
+            read_push_mark(&secret, &session, instance, &forged),
+            None,
+            "another mark"
+        );
+        let short = &signed[..signed.len() - 2];
+        for bad in ["", "1f.2a.", "1f.2a.~", short, &format!("{signed}x")] {
+            assert_eq!(read_push_mark(&secret, &session, instance, bad), None, "{bad}");
+        }
     }
 
     #[test]

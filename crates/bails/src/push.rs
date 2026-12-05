@@ -33,6 +33,17 @@
 //! for a while with the push, so a connection that breaks and opens again, to the same server or to another, gets what
 //! it missed (`Last-Event-ID`).
 //!
+//! # Catching up
+//!
+//! A page that loads again, as the new version of a page after an event, or after a reload, is a new page, whose
+//! connection opens once it has loaded (#139). So that it misses nothing pushed meanwhile, the server writes into every
+//! page that subscribes to topics its mark, [`MARK_META`], where its pushes stood when the page began to render,
+//! before the page read its data, signed for the page and its session. The page's connection brings it, and gets first
+//! what was pushed to the page since, or since the last push it got. When the server no longer keeps a push the page
+//! wanted, the page reloads. A push the page's data already shows may so come again: what changes the page's state
+//! goes by [`fire`](Push::fire), whose handler renders from the state and the data, and messages are written so that
+//! showing one twice does no harm, or carry an id the page's script skips.
+//!
 //! # Sending
 //!
 //! A handler pushes with [`EventContext::push`](crate::EventContext::push), once the event is handled; anything else,
@@ -73,6 +84,14 @@ pub const TOKEN_PARAM: &str = "t";
 /// The query parameter of [`PUSH_PATH`] that holds the id of the last push the page got, when it opens its connection
 /// again: what the header `Last-Event-ID` says when the browser opens it again by itself.
 pub const LAST_PARAM: &str = "last";
+
+/// The query parameter of [`PUSH_PATH`] that holds the page's push mark (#139), the content of its [`MARK_META`]: where
+/// the server's pushes stood when the page began to render, so the page's connection gets first what was pushed to it
+/// while it loaded.
+pub const MARK_PARAM: &str = "mark";
+
+/// The meta element whose content is the page's push mark (#139), written in a page that subscribes to topics.
+pub const MARK_META: &str = "bails-push-mark";
 
 /// A topic pages subscribe to, such as `people` or `user:42`: 1 to 200 ASCII letters, digits and `-`, `_`, `.`, `:`,
 /// `/` and `@`.
@@ -223,8 +242,8 @@ impl From<PageKey> for Audience {
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Push {
-    /// The Ajax answer, applied as an answer to a request is; its [`state`](AjaxResponse::state) and
-    /// [`url`](AjaxResponse::url) are never sent.
+    /// The Ajax answer, applied as an answer to a request is; its [`state`](AjaxResponse::state),
+    /// [`url`](AjaxResponse::url) and [`mark`](AjaxResponse::mark) are never sent.
     #[serde(flatten)]
     pub answer: AjaxResponse,
 
@@ -249,12 +268,13 @@ impl Push {
         Self::default()
     }
 
-    /// A push of `answer`, without its state and URL: a push makes no version of the page's state.
+    /// A push of `answer`, without its state, URL and push mark: a push makes no version of the page's state.
     pub fn answer(answer: AjaxResponse) -> Self {
         Self {
             answer: AjaxResponse {
                 state: None,
                 url: None,
+                mark: None,
                 ..answer
             },
             ..Self::default()
