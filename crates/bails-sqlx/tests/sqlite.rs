@@ -51,6 +51,15 @@ impl Database {
             .await
             .unwrap()
     }
+
+    /// The rows of the page states of `session`.
+    async fn states(&self, session: &SessionId) -> i64 {
+        bails_sqlx::sqlx::query_scalar("SELECT COUNT(*) FROM bails_state WHERE session_id = ?")
+            .bind(session.as_str())
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
 }
 
 impl Drop for Database {
@@ -259,20 +268,32 @@ async fn a_lease_left_by_a_server_that_stopped_is_taken_once_it_ended() {
 async fn the_cleanup_runs_on_its_own() {
     let database = Database::new().await;
     let store = database.store().await;
+    let session = SessionId::generate();
     store
-        .save(&key(&SessionId::generate(), 1, 1), Bytes::new(), Duration::ZERO)
+        .save(&key(&session, 1, 1), Bytes::new(), Duration::ZERO)
+        .await
+        .unwrap();
+    // Expired long ago, whatever the clock reads when the cleanup runs.
+    bails_sqlx::sqlx::query("UPDATE bails_state SET expires_at = 1 WHERE session_id = ?")
+        .bind(session.as_str())
+        .execute(&database.pool)
         .await
         .unwrap();
 
     let cleanup = store.spawn_cleanup(Duration::from_millis(20));
-    for _ in 0..100 {
-        if database.rows("bails_state").await == 1 {
+    // The table holds one row before the cleanup's first run too, the state: the cleanup has run once the state is
+    // gone, and aborting it sooner can stop a run between taking its lease and deleting (#128).
+    let mut left = 1;
+    for _ in 0..250 {
+        left = database.states(&session).await;
+        if left == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     cleanup.abort();
 
+    assert_eq!(left, 0, "the cleanup deleted the expired state");
     assert_eq!(database.rows("bails_state").await, 1, "only the lease is left");
 }
 
