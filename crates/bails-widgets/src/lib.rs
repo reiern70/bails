@@ -65,6 +65,10 @@
 //!   built ([`fields!`]).
 //! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
 //!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
+//! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, "edit")`, kept
+//!   open in the page state; dialogs stack (#63).
+//! - [`notifications`]: messages in a corner of the window, which a handler sends, `cx.notify(Level::Success,
+//!   "Saved.")`, to the next page the browser shows, and the page's feedback messages shown so (#63).
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
@@ -161,9 +165,11 @@ mod assets;
 pub mod chips;
 mod clipboard;
 pub mod date_picker;
+pub mod dialog;
 pub mod dropdown;
 mod input;
 mod look;
+pub mod notifications;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -181,8 +187,10 @@ use sha2::{Digest, Sha256};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
 pub use date_picker::{DatePicker, DatePickerOptions};
+pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use look::Look;
+pub use notifications::{Notification, Notifications, NotifyExt, Position};
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
 pub const NAME_ATTRIBUTE: &str = "data-antilia";

@@ -1,0 +1,27 @@
+/* The page of the contacts, in the colors of the look its body has (bails_widgets::Look). */
+body {
+	max-width: 40em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+	background: var(--antilia-theme-page, #ffffff);
+	color: var(--antilia-theme-text, #1c2333);
+}
+
+a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+button,
+input {
+	padding: 0.2em 0.7em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: 0.4em;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: inherit;
+	font: inherit;
+}
+
+[aria-invalid='true'] {
+	border-color: #c62828;
+}

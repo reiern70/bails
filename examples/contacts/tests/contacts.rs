@@ -1,0 +1,180 @@
+//! The contacts, driven with the tester: the dialog opened by a link, its form refused in it by Ajax and saved, the
+//! second dialog over the first, closed by the browser's event, and the notifications, those the handlers send and
+//! the page's feedback messages; the same without the client. The dialogs and the notifications in a browser are the
+//! tests of `widgets/` and of `crates/bails-browser-tests`.
+
+use bails::Mode;
+use bails_test::Tester;
+use contacts::{ContactsPage, app};
+use serde_json::{Value, json};
+
+async fn contacts() -> Tester {
+    let mut tester = Tester::new(app(Mode::Development));
+    tester.start::<ContactsPage>(()).await;
+    tester
+}
+
+/// Whether the dialog at `path` is open.
+#[track_caller]
+fn open(tester: &Tester, path: &str) -> bool {
+    let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
+    let options: Value = serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
+    options["open"].as_bool().unwrap()
+}
+
+/// The notifications the calls of the answer, or of the page, show.
+fn notified(tester: &Tester) -> Vec<Value> {
+    tester
+        .calls()
+        .into_iter()
+        .filter(|call| call.name == "antilia.notifications.show")
+        .map(|call| call.args[0].clone())
+        .collect()
+}
+
+/// The feedback messages the notifications show when they start.
+#[track_caller]
+fn feedback(tester: &Tester) -> Value {
+    let element = tester.element("page:notifications").unwrap();
+    let options: Value = serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
+    options.get("show").cloned().unwrap_or(json!([]))
+}
+
+#[tokio::test]
+async fn a_contact_is_added_in_the_dialog_which_shows_what_it_refuses_and_closes_once_saved() {
+    let mut tester = contacts().await;
+    tester.assert_text("page:people:rows:0:name", "Ada Lovelace");
+    assert!(!open(&tester, "page:edit"));
+
+    tester.click("page:add").await;
+    tester.assert_updated("page:edit");
+    assert!(open(&tester, "page:edit"));
+
+    tester
+        .form("page:edit:form")
+        .fill("name", "")
+        .fill("email", "grace")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_updated("page:edit:form")
+        .assert_not_updated("page:edit")
+        .assert_feedback(
+            "page:edit:form:messages",
+            &["name is required.", "That is not an email address."],
+        );
+    assert!(open(&tester, "page:edit"), "refused, it stays open");
+
+    tester
+        .form("page:edit:form")
+        .fill("name", "Grace Hopper")
+        .fill("email", "grace@example.com")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_updated("page:edit")
+        .assert_updated("page:people")
+        .assert_text("page:people:rows:1:name", "Grace Hopper")
+        .assert_text("page:people:rows:1:email", "grace@example.com");
+    assert!(!open(&tester, "page:edit"));
+    assert_eq!(
+        notified(&tester),
+        [json!({"type": "success", "body": "Grace Hopper was added."})]
+    );
+}
+
+#[tokio::test]
+async fn a_name_the_book_has_opens_a_dialog_over_the_first_which_closes_by_itself() {
+    let mut tester = contacts().await;
+    tester.click("page:add").await;
+    tester
+        .form("page:edit:form")
+        .fill("name", "Ada Lovelace")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_updated("page:edit:twice")
+        .assert_text("page:edit:twice:name", "Ada Lovelace");
+    assert!(open(&tester, "page:edit") && open(&tester, "page:edit:twice"));
+
+    tester.fire("page:edit:twice", "close").await;
+    assert!(!open(&tester, "page:edit:twice"));
+    assert!(open(&tester, "page:edit"), "back to the first");
+    assert_eq!(notified(&tester), Vec::<Value>::new());
+
+    tester
+        .form("page:edit:form")
+        .fill("name", "Ada Lovelace")
+        .submit_with("save")
+        .await;
+    tester.click("page:edit:twice:yes").await;
+    assert!(!open(&tester, "page:edit"));
+    tester.assert_text("page:people:rows:1:name", "Ada Lovelace");
+    assert_eq!(
+        notified(&tester),
+        [json!({"type": "success", "body": "Ada Lovelace was added."})]
+    );
+}
+
+#[tokio::test]
+async fn closed_in_the_browser_without_saving_the_dialog_tells_nobody_was_added() {
+    let mut tester = contacts().await;
+    tester.click("page:add").await;
+    tester
+        .form("page:edit:form")
+        .fill("name", "Grace")
+        .submit_with("save")
+        .await;
+    tester.click("page:add").await;
+
+    tester.fire("page:edit", "close").await;
+    assert!(!open(&tester, "page:edit"));
+    assert_eq!(
+        notified(&tester),
+        [json!({"type": "info", "body": "Nobody was added."})]
+    );
+
+    tester.click("page:add").await;
+    tester.assert_value("page:edit:form:name", "");
+}
+
+#[tokio::test]
+async fn a_contact_removed_is_a_feedback_message_the_notifications_show() {
+    let mut tester = contacts().await;
+    assert_eq!(feedback(&tester), json!([]));
+
+    tester.click("page:people:rows:0:remove").await;
+    tester
+        .assert_updated("page:people")
+        .assert_updated("page:notifications")
+        .assert_visible("page:people:empty");
+    assert_eq!(
+        feedback(&tester),
+        json!([{"type": "success", "body": "Ada Lovelace was removed."}])
+    );
+}
+
+#[tokio::test]
+async fn without_javascript_the_pages_show_the_dialog_and_the_notification() {
+    let mut tester = contacts().await;
+    tester.set_javascript(false);
+
+    tester.click("page:add").await;
+    assert!(open(&tester, "page:edit"));
+
+    tester.form("page:edit:form").fill("name", "").submit_with("save").await;
+    assert!(open(&tester, "page:edit"));
+    tester.assert_feedback("page:edit:form:messages", &["name is required."]);
+
+    tester
+        .form("page:edit:form")
+        .fill("name", "Grace Hopper")
+        .submit_with("save")
+        .await;
+    assert!(!open(&tester, "page:edit"));
+    tester.assert_text("page:people:rows:1:name", "Grace Hopper");
+    assert_eq!(
+        notified(&tester),
+        [json!({"type": "success", "body": "Grace Hopper was added."})]
+    );
+}

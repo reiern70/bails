@@ -21,7 +21,9 @@ export const WIDGETS = [
 	{ name: 'clipboard', styles: ['clipboard.css'] },
 	{ name: 'data-table', styles: ['data-table.css'] },
 	{ name: 'date-picker', styles: ['date-picker.css'] },
-	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] }
+	{ name: 'dialog', styles: ['modal.css'] },
+	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] },
+	{ name: 'notifications', styles: ['notifications.css'] }
 ];
 
 /** Where the files go. */

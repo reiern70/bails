@@ -11,9 +11,10 @@ page, is [`crates/bails-widgets`](../crates/bails-widgets/).
   update takes the element out. It registers the widgets' functions with the client as `antilia.<widget>.<what>`,
   which an Ajax answer's `calls` name.
 - `src/widgets/<widget>.ts`: a widget's module, which defines how it starts: `clipboard.ts`, the copy-to-clipboard
-  button, for now.
+  button; `data-table.ts`, the data table; `dialog.ts`, the dialog the server opens and closes, which fires `close`
+  when the user closes it; `notifications.ts`, the notifications, with `antilia.notifications.show`.
 - `styles/look.css`: the looks, light, dark and the browser's, with the values of Advanced Widgets' themes.
-- `test/`: the tests, with Vitest in jsdom. Their tests in a real Chrome or Chromium, on the coupons example, are in
+- `test/`: the tests, with Vitest in jsdom. Their tests in a real Chrome or Chromium, on the examples, are in
   [`crates/bails-browser-tests`](../crates/bails-browser-tests/).
 - `scripts/build.mjs`: the build, with esbuild: an ES module for each widget, the code they share in chunks named with a
   hash of their content, so a page has one mounter whatever widgets it loads, each widget's style sheets and the

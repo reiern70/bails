@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Contacts</title>
+</head>
+<body class="antilia-theme antilia-theme-browser" bails:id="page">
+<div bails:id="notifications"></div>
+<h1>Contacts</h1>
+<div bails:id="people">
+<p bails:id="empty">No contacts yet.</p>
+<ul>
+<li bails:id="rows"><span bails:id="name">Ada Lovelace</span> <span bails:id="email">ada@example.com</span>
+<a href="#" bails:id="remove">Remove</a></li>
+</ul>
+</div>
+<p><a href="#" bails:id="add">New contact</a></p>
+<div bails:id="edit">
+<div class="modal-dialog-header">
+<h2 class="modal-dialog-title">New contact</h2>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<form class="modal-dialog-form" bails:id="form" novalidate>
+<div class="modal-dialog-body">
+<ul bails:id="messages"></ul>
+<p><label for="contact-name">Name</label><br><input type="text" id="contact-name" bails:id="name"></p>
+<p><label for="contact-email">Email</label><br><input type="email" id="contact-email" bails:id="email"></p>
+</div>
+<div class="modal-dialog-footer">
+<button bails:id="save">Save</button>
+<button type="button" data-modal-close>Cancel</button>
+</div>
+</form>
+<div bails:id="twice">
+<div class="modal-dialog-header">
+<h2 class="modal-dialog-title">The same name</h2>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<p class="modal-dialog-body">There is a contact called <strong bails:id="name">Ada Lovelace</strong> already.
+Add another?</p>
+<div class="modal-dialog-footer">
+<a href="#" bails:id="yes">Add another</a>
+<button type="button" data-modal-close>Back</button>
+</div>
+</div>
+</div>
+</body>
+</html>

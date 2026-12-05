@@ -50,3 +50,20 @@ antilia-autocomplete-placeholder = Escriba para buscar…
 antilia-autocomplete-no-match = Sin resultados
 antilia-autocomplete-searching = Buscando…
 antilia-autocomplete-remove = Quitar { $choice }
+
+## The dialog (#63).
+
+# The title of the button closing a dialog, unless its template gives one: Advanced Widgets' Modal.close.
+antilia-dialog-close = Cerrar
+
+## The notifications (#63), Advanced Widgets' Notifications.*.
+
+# The title of the button closing a notification.
+antilia-notifications-close = Cerrar
+# The name of the stacks, for screen readers.
+antilia-notifications-label = Notificaciones
+# The titles of the levels, for the notifications without one of their own, such as the page's feedback messages.
+antilia-notifications-success = Éxito
+antilia-notifications-error = Error
+antilia-notifications-warning = Advertencia
+antilia-notifications-info = Información
