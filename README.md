@@ -22,4 +22,5 @@ Screenshots of the Advanced Widgets in Bails (#23), taken in Chromium from the e
 - `175-hosting/`: the examples as hosted at bails.<domain> (#175), light and dark: the index page linking each example at its own host, and the CRUD example as served behind Caddy on the stand-in.
 - `186-ajax/`: Ajax attributes (#186), the workshop example, light and dark: a link's own busy indicator while its call is on its way, without the page's veil, and the seat reserved.
   Timers: the workshop clock, a self-updating component, and the same clock a few ticks later.
+  Validating: the workshop sign-up form checked as the user types, its radio and check-box groups, and the messages each field gets before any submit.
 - `158-enclosures/`: enclosures (#158), the contacts example, light and dark: no contact chosen, a contact's email shown with its caption in an enclosure after «Show», and the enclosure gone again after «Hide», each by an Ajax update of the email alone.
