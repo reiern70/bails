@@ -13,6 +13,7 @@ use std::future::ready;
 use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
+use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup,
     Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
@@ -551,6 +552,49 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update_error(handler)
     }
 
+    /// Subscribes the page to the pushes to `topic` while the component is on it (#13): its element gets the topic's
+    /// token in [`PUSH_ATTRIBUTE`], signed for the page and its session, and the page opens its connection to the
+    /// server, which brings it the pushes to the topic, to its session and to itself (see [`push`](crate::push)). For a
+    /// component whose element gets what is pushed by itself, as a widget that reads the messages of
+    /// `Bails.onMessage`; [`on_push`](Self::on_push) runs a handler on the server.
+    ///
+    /// The component must write an element of its own.
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is no topic's name ([`Topic::new`]): a mistake of the code.
+    fn subscribe(self, topic: impl Into<Cow<'static, str>>) -> Decorated<S, Self> {
+        Decorated::new(self).subscribe(topic)
+    }
+
+    /// Subscribes the page to the pushes to `topic`, as [`subscribe`](Self::subscribe), and runs `handler` when a push
+    /// that reaches the page fires the topic ([`Push::fire`](crate::push::Push::fire)), with the data the push gave it
+    /// (`null` for none), as [`on`](Self::on) runs its handler: the element sends the event [`PUSH_EVENT`] by Ajax, in
+    /// order with the page's other events, and the handler changes the state and [adds](EventContext::add) the
+    /// components to render again, in a request of the page's own session, with its current state and data. So a page
+    /// shows what changed for its own user, whoever pushed:
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Container};
+    /// # struct Board { notes: Vec<String> }
+    /// let notes = Container::empty().on_push("notes", |_: &mut Board, cx, _data| cx.add("notes"));
+    /// ```
+    ///
+    /// The data comes back from the browser, which could change it: take it as the user's input, as an event's
+    /// parameters, not as what the server sent. While the component or one around it is disabled, the element sends no
+    /// event. Without JavaScript nothing is pushed.
+    ///
+    /// # Panics
+    ///
+    /// As [`subscribe`](Self::subscribe).
+    fn on_push<F>(self, topic: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_push(topic, handler)
+    }
+
     /// Answers requests for the resource `name` with `handler` (#27), at the URL [`RenderContext::resource_url`]
     /// writes for it: `handler` gets the request's parameters, the state and the request's context, and gives the
     /// answer, as [`Component::on_resource`] does. The component's other resources stay its own.
@@ -584,7 +628,12 @@ pub struct Decorated<S, C> {
     /// What runs when the field refused the input of an event that updates it.
     update_error: Option<Box<HandlerFn<S>>>,
     resources: Vec<(Cow<'static, str>, Box<ResourceHandler<S>>)>,
+    /// The topics the page subscribes to while the component is on it, each with the handler of its pushes (#13).
+    topics: Vec<(Topic, Option<Box<PushHandler<S>>>)>,
 }
+
+/// What [`ComponentExt::on_push`] runs when a push fires its topic.
+type PushHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync;
 
 /// An Ajax behavior: the event it answers, its handler, and whether the field takes the event's input first.
 struct Handler<S> {
@@ -622,6 +671,7 @@ impl<S, C> Decorated<S, C> {
             handlers: Vec::new(),
             update_error: None,
             resources: Vec::new(),
+            topics: Vec::new(),
         }
     }
 
@@ -721,6 +771,38 @@ impl<S, C> Decorated<S, C> {
         self
     }
 
+    /// Subscribes the page to the pushes to `topic` while the component is on it: see [`ComponentExt::subscribe`].
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is no topic's name.
+    pub fn subscribe(self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.topic(Topic::new(topic), None)
+    }
+
+    /// Subscribes the page to the pushes to `topic`, and runs `handler` when one fires it: see
+    /// [`ComponentExt::on_push`].
+    ///
+    /// # Panics
+    ///
+    /// When `topic` is no topic's name.
+    pub fn on_push<F>(self, topic: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
+    {
+        self.topic(Topic::new(topic), Some(Box::new(handler)))
+    }
+
+    /// Subscribes to `topic`, with `handler` in place of what the component had for it.
+    fn topic(mut self, topic: Topic, handler: Option<Box<PushHandler<S>>>) -> Self {
+        match self.topics.iter_mut().find(|(own, _)| *own == topic) {
+            Some((_, own)) => *own = handler.or(own.take()),
+            None => self.topics.push((topic, handler)),
+        }
+        self
+    }
+
     /// Answers requests for the resource `name` with `handler`, in place of a handler it had for it.
     pub fn with_resource<F>(mut self, name: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
@@ -750,6 +832,33 @@ impl<S, C> Decorated<S, C> {
     }
 }
 
+impl<S, C> Decorated<S, C> {
+    /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
+    /// asks for nothing. The page is kept either way.
+    fn pushed(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let params = event.params();
+        let topic = Topic::parse(params.get(TOPIC_FIELD).unwrap_or_default())?;
+        let data = match params.get(DATA_FIELD) {
+            Some(json) => serde_json::from_str(json).map_err(|error| {
+                Error::new(ErrorKind::BadRequest, "the data of a push is not JSON").with_source(error)
+            })?,
+            None => serde_json::Value::Null,
+        };
+        cx.keep_page();
+        match self.topics.iter().find(|(own, _)| *own == topic) {
+            Some((_, Some(handler))) => handler(state, cx, &data),
+            Some((_, None)) => {}
+            None => {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("the component at `{}` subscribes to no topic `{topic}`", cx.path()),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
     type Children = C::Children;
 }
@@ -772,6 +881,22 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
             for handler in &self.handlers {
                 let url = RenderContext::escape(&cx.event_url(&handler.event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{}", handler.event);
+                cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+            }
+        }
+        // The page subscribes to the component's topics (#13), and its element sends their pushes' events while it is
+        // enabled.
+        let tokens: Vec<String> = self
+            .topics
+            .iter()
+            .filter_map(|(topic, _)| cx.push_token(topic))
+            .collect();
+        if !tokens.is_empty() {
+            let tokens = RenderContext::escape(&tokens.join(" "));
+            cx.change(Cow::Borrowed(PUSH_ATTRIBUTE), ChangeKind::Append(tokens, " "), true);
+            if cx.is_enabled() && self.topics.iter().any(|(_, handler)| handler.is_some()) {
+                let url = RenderContext::escape(&cx.event_url(PUSH_EVENT));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
         }
@@ -809,6 +934,9 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
+        if event.name() == PUSH_EVENT && !self.topics.is_empty() {
+            return Box::pin(ready(self.pushed(event, state, cx)));
+        }
         match self.handlers.iter().find(|handler| handler.event == event.name()) {
             Some(handler) if handler.updates => Box::pin(async move {
                 let Some(FormPart::Field(field)) = self.inner.form_part() else {

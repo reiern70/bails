@@ -33,6 +33,9 @@
 //!   [`Answer`] it gives (#26).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,
 //!   which the application serves (#10, #18).
+//! - [`push`]: server push over server-sent events (#13): what is pushed, a [`Push`](push::Push), to whom, an
+//!   [`Audience`](push::Audience), the [`Pusher`](push::Pusher) that sends it and the [`PushBus`](push::PushBus) that
+//!   brings it to every server.
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
 //!
@@ -55,6 +58,7 @@ pub mod markup;
 pub mod model;
 pub mod page;
 pub mod path;
+pub mod push;
 pub mod resource;
 pub mod session;
 pub mod state;

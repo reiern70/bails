@@ -1,8 +1,9 @@
 # The Ajax protocol, version 1
 
 How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
-sends, and the answers it applies; and the client itself, where the application serves it and what it offers the
-page's own scripts. Server-sent events (#13) and WebSockets (#14) will carry the same answers. The names are constants
+sends, and the answers it applies; the pushes the server sends over server-sent events (#13), in the same format; and
+the client itself, where the application serves it and what it offers the page's own scripts. WebSockets (#14) will
+carry the same answers. The names are constants
 in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 
 ## Markup
@@ -30,6 +31,11 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
   the page is read, and find the client.
 - A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
   A hidden component that Ajax may show later renders a placeholder element with the same id.
+- An element whose component subscribes the page to topics (#13) has `data-bails-push="<token> <token>"`, a token per
+  topic, `<topic>~<page>~<signature>`: the topic, 1 to 200 ASCII letters, digits and `-_.:/@`; the page instance, as
+  16 hexadecimal digits, followed by `k` when the store kept the page's session when it rendered; and a signature of
+  both for the session (see [Push](#push)). When the component runs a handler for the pushes that fire a topic, the
+  element also has `data-bails-on-push="<url>"`, the URL of its event `push`.
 - An element whose content a component draws itself in the browser, such as a data table's rows or a drop-down's list
   (#23), has `data-bails-widget="<version>"`. An update leaves such an element alone, its attributes and its content,
   while the version stays the same, and replaces it whole when the version changes or the attribute goes: it is never
@@ -135,13 +141,99 @@ The page's own scripts reach the client as `window.Bails`:
   element added, not each of its descendants. It returns a function that stops listening.
 - `Bails.onNodeRemoving(listener)`: `listener(element)` is called before an update takes `element` out of the page,
   likewise.
-- `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes, once server-sent events (#13)
-  or WebSockets (#14) carry them.
+- `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes (#13), a push's `messages`,
+  in order. It returns a function that stops listening.
 - `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
   after which a request with no answer is an error (60 000); `errorText`, the message of an error.
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+## Push
+
+The server sends a page what changed without the page asking (#13), over server-sent events: what it pushes is the
+answer above, applied as the answers to the page's requests are, with messages for the page's scripts and topics to
+fire.
+
+### The connection
+
+A page that has elements with `data-bails-push` opens a connection, with `EventSource`:
+
+```
+GET /_bails/push?t=<token>&t=<token>[&last=<id>]
+Accept: text/event-stream
+```
+
+- `t`: the tokens of the page's elements, each once, in the order of the page. They name the topics the page
+  subscribes to, and the page, which they must all name; the server checks their signatures against the session the
+  request brings (its cookie), so a token another browser copied subscribes nothing.
+- `last`: the id of the last push the page got, when it opens the connection again: the server sends first what the
+  page missed since, as far as it kept it. A browser that opens it again by itself sends the header `Last-Event-ID`
+  instead.
+- It must come from the page's own site (`Origin`, or `Sec-Fetch-Site`).
+
+The answer is `200` with `Content-Type: text/event-stream`, kept open. Each push is an event with an `id` and one line
+of JSON, a `Push` (below):
+
+```
+id: 3f1a9c0d5e7b2468
+data: {"v":1,"fire":[{"topic":"people"}]}
+
+```
+
+While nothing is pushed, the server sends a comment now and then, `:` and an empty line, a heartbeat that keeps
+proxies from closing the connection. Other answers: `400` without tokens, or with tokens that are malformed or name more
+than one page; `403` from another site, or with tokens of another session; `405` for another method; `503` when the
+server holds as many connections as it may, so the page tries later.
+
+The page connects again when its elements change its tokens, with `last`, and closes the connection when it goes
+(`pagehide`). When the connection breaks, or is refused, it connects again after a while that grows with each failure,
+up to half a minute, sending `last`.
+
+A server keeps a session's connections to a limit: a new one past it ends the oldest with `end`. It ends them all with
+`end` when the session ends, at a logout, or when the store no longer keeps a session it kept when the page rendered
+(the `k` of the token).
+
+### What is pushed
+
+A `Push` is the [answer](#answer) without `state` and `url`, which a push never sends, with these keys besides; all
+but `v` may be missing:
+
+- `messages` (array of any JSON): for the page's scripts, `Bails.onMessage` listeners, in order: the messages of
+  Advanced Widgets' data table, for one.
+- `fire` (array of `{ "topic", "data" }`): for each, in order, every element whose `data-bails-push` names the topic
+  and that has `data-bails-on-push` sends the event `push`, as `Bails.fire(element, 'push', fields)` would, through the
+  same queue, with the fields `topic` and, when the push gave it data, `data`, as JSON. Its component's handler changes
+  the page's state and adds the components to render again, so each page renders what changed from its own state, in a
+  request of its own session. A `push` of an element that waits in the queue, of the same topic, gives way to the newer
+  one.
+- `end` (boolean): when `true`, the connection ends and the page does not open it again.
+
+The page applies a push in order with the answers to its requests, once the request on its way, and those that wait
+before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `updates`, `focus`
+and `calls`; then `messages`; then `fire`. A push shows no veil, and one that cannot be applied is logged and dropped.
+A push of another `v` ends the connection.
+
+A push to a topic goes to every page of every session subscribed to it, the same push to all: its updates and calls are
+the same for each, so what depends on the page or the user goes by `fire`, or to the user's own topic.
+
+[`ajax/push.json`](ajax/push.json), a push that notifies the page, tells the data table its rows changed, and fires
+the topic `people`:
+
+```json
+{
+  "v": 1,
+  "calls": [
+    { "name": "antilia.notify", "args": [{ "level": "info", "text": "Ana added Bob." }] }
+  ],
+  "messages": [
+    { "tableId": "bails-people", "typeId": "reload" }
+  ],
+  "fire": [
+    { "topic": "people", "data": { "added": "Bob" } }
+  ]
+}
+```
 
 ## Component resources
 

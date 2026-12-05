@@ -6,9 +6,13 @@ use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
 use crate::form::{Feedback, Level, Message, ValidationError};
+use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
-use crate::{Args, ComponentPath, DataPage, Language, PageContext, Resource, Result, SessionData, SessionGuard, Texts};
+use crate::{
+    Args, ComponentPath, DataPage, InstanceId, Language, PageContext, Resource, Result, SessionData, SessionGuard,
+    Texts,
+};
 
 /// An event sent to a component: its name (`click`, `submit`, `change`) and the request's parameters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -156,6 +160,12 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// A handler calls the functions the page's scripts registered with the client: [`call`](Self::call) in the Ajax
 /// answer, which keeps the page, and [`call_on_next_page`](Self::call_on_next_page) in whatever page the browser shows
 /// next, such as a notification of what the handler did (#63).
+///
+/// # Push
+///
+/// A handler [pushes](Self::push) to other pages, of this session or of others, once the event is handled: to those
+/// subscribed to a topic, to a session's, or to one page, such as its own, whose [key](Self::page_key) a background
+/// task it starts can push to later (#13, [`push`](crate::push)).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
@@ -179,6 +189,10 @@ pub struct EventContext<'r> {
     rejected: bool,
     /// The depth of the form the component sits in, whose fields are named after their paths from it (#9).
     form: Option<usize>,
+    /// The page instance the event is sent to (#13).
+    instance: Option<InstanceId>,
+    /// What the handler pushed, which goes once the event is handled (#13).
+    pushes: Vec<(Audience, Push)>,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -215,7 +229,15 @@ impl<'r> EventContext<'r> {
             feedback: Feedback::new(),
             rejected: false,
             form: None,
+            instance: None,
+            pushes: Vec::new(),
         }
+    }
+
+    /// The context of an event sent to the page `instance` (#13).
+    pub(crate) fn for_page(mut self, instance: InstanceId) -> Self {
+        self.instance = Some(instance);
+        self
     }
 
     /// The path of the component the event was sent to; while a form's button runs its handler, the button's (#9).
@@ -434,6 +456,35 @@ impl<'r> EventContext<'r> {
         Ok(())
     }
 
+    /// Pushes `push` to the pages of `to` that have a connection open, on every server, once the event is handled (#13):
+    /// a [`Topic`](crate::push::Topic) (or [`Audience::topic`]), a [`SessionKey`](crate::SessionKey), such as this
+    /// session's, [`PageContext::session_key`], or a [`PageKey`], such as this page's, [`page_key`](Self::page_key).
+    /// Pushes to this page reach it too, besides the answer to this event. A handler whose form refused its input
+    /// pushes nothing, and neither does one that fails.
+    ///
+    /// ```
+    /// # use bails::EventContext;
+    /// # use bails::push::{Audience, Push};
+    /// # use serde_json::json;
+    /// # fn added(cx: &mut EventContext<'_>) {
+    /// cx.push(Audience::topic("people"), Push::new().fire("people", json!({ "added": "Bob" })));
+    /// # }
+    /// ```
+    pub fn push(&mut self, to: impl Into<Audience>, push: Push) {
+        self.pushes.push((to.into(), push));
+    }
+
+    /// The key of the page the event is sent to (#13), for a background task that pushes to it later, such as the
+    /// progress of the work the handler starts.
+    ///
+    /// # Panics
+    ///
+    /// When the context is not of an event sent to a page, as in a test that makes one of its own.
+    pub fn page_key(&self) -> PageKey {
+        let instance = self.instance.expect("the event is sent to a page");
+        self.session.page_key(instance)
+    }
+
     /// The URL of resource `R` with `params` (#26), as [`App::url_of_resource`](crate::App::url_of_resource) gives it.
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `R` is not mounted or `params` do not fit its
@@ -517,6 +568,11 @@ impl<'r> EventContext<'r> {
                 .map(|(call, _)| call)
                 .collect(),
         })
+    }
+
+    /// What the handler pushed, which goes once the event is handled (#13).
+    pub(crate) fn take_pushes(&mut self) -> Vec<(Audience, Push)> {
+        std::mem::take(&mut self.pushes)
     }
 
     /// The calls that follow the browser to the next page it shows, which the session keeps when the answer does not
