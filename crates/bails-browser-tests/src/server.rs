@@ -14,6 +14,7 @@ use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::ajax::AJAX_HEADER;
 use bails::push::PUSH_PATH;
+use bails::socket::SOCKET_PATH;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -194,6 +195,35 @@ impl Server {
                 (open >= count).then_some(connections)
             },
             || format!("the connections were {:#?}", self.connections()),
+        )
+        .await
+    }
+
+    /// The requests for the pages' WebSockets (#14), in the order they came.
+    pub fn sockets(&self) -> Vec<Exchange> {
+        self.exchanges()
+            .into_iter()
+            .filter(|exchange| exchange.uri.starts_with(SOCKET_PATH))
+            .collect()
+    }
+
+    /// Waits until the server upgraded `count` requests to WebSockets (#14), and gives every request for one.
+    ///
+    /// # Panics
+    ///
+    /// When it upgrades fewer within [`PATIENCE`](crate::PATIENCE).
+    pub async fn wait_for_sockets(&self, count: usize) -> Vec<Exchange> {
+        eventually(
+            &format!("{count} sockets"),
+            || async {
+                let sockets = self.sockets();
+                let open = sockets
+                    .iter()
+                    .filter(|exchange| exchange.status == Some(StatusCode::SWITCHING_PROTOCOLS))
+                    .count();
+                (open >= count).then_some(sockets)
+            },
+            || format!("the sockets were {:#?}", self.sockets()),
         )
         .await
     }

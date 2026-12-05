@@ -1,6 +1,6 @@
 //! The examples (#12) in a browser: the counter, over plain `POST` and over Ajax, the guestbook, whose entries are
 //! removed and paged through by Ajax, whose form is signed by Ajax, and whose languages load the page anew, and the
-//! tasks, whose changes the server pushes to the other browsers (#13).
+//! tasks, whose changes the server pushes to the other browsers (#13), over server-sent events or WebSockets (#14).
 
 use axum::{Extension, Router};
 use bails::Mode;
@@ -217,7 +217,7 @@ async fn the_guestbook_loads_the_page_whole_for_a_form_it_refuses_and_for_anothe
 async fn the_tasks_one_browser_changes_show_in_another_at_once_with_a_notification() {
     let board = tasks::Board::new();
     board.add("Water the plants", "Ana");
-    let server = Server::start(Router::new().bails(tasks::app(Mode::Development, board))).await;
+    let server = Server::start(Router::new().bails(tasks::app(Mode::Development, board, false))).await;
     // Two browsers, so two sessions, as two people.
     let (one, two) = (Browser::launch().await, Browser::launch().await);
     let ana = one.open(&server.url("/?name=Ana")).await;
@@ -240,6 +240,42 @@ async fn the_tasks_one_browser_changes_show_in_another_at_once_with_a_notificati
         .await;
     ana.wait_for("document.body.textContent.includes('Bea finished «Water the plants».')")
         .await;
+    one.close().await;
+    two.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_tasks_over_websockets_send_and_get_everything_over_one_socket_each() {
+    let board = tasks::Board::new();
+    board.add("Water the plants", "Ana");
+    let server = Server::start(Router::new().bails(tasks::app(Mode::Development, board, true))).await;
+    let (one, two) = (Browser::launch().await, Browser::launch().await);
+    let ana = one.open(&server.url("/?name=Ana")).await;
+    let bea = two.open(&server.url("/?name=Bea")).await;
+    for tab in [&ana, &bea] {
+        tab.wait_for("window.Bails !== undefined").await;
+        assert!(tab.text(".transport").await.contains("WebSocket"));
+    }
+    server.wait_for_sockets(2).await;
+
+    ana.type_into("#task-text", "Buy milk").await;
+    ana.click("button").await;
+    bea.wait_for("[...document.querySelectorAll('.task .text')].some((text) => text.textContent === 'Buy milk')")
+        .await;
+    bea.wait_for("document.body.textContent.includes('Ana added «Buy milk».')")
+        .await;
+
+    bea.click(".task .toggle").await;
+    ana.wait_for("document.querySelectorAll('.task.done').length === 1")
+        .await;
+    ana.wait_for("document.body.textContent.includes('Bea finished «Water the plants».')")
+        .await;
+    assert!(
+        server.ajax().is_empty() && server.connections().is_empty(),
+        "no Ajax and no server-sent events: {:#?}",
+        server.exchanges()
+    );
     one.close().await;
     two.close().await;
 }

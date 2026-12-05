@@ -1,16 +1,18 @@
 //! The tasks, driven with the tester: two visitors on the same list, each connected for what the server pushes, as
 //! their browsers would be (#13). What one does shows on the other's page, with a notification; the page that did it
-//! renders nothing twice. The same in a browser is a test of `crates/bails-browser-tests`.
+//! renders nothing twice. The same over WebSockets (#14), where each page sends its events over its socket too. The
+//! same in a browser is a test of `crates/bails-browser-tests`.
 
 use bails::Mode;
 use bails_test::Tester;
 use tasks::{Board, TasksPage, Who, app};
 
-/// Ana and Bea on the same list, with a task of Ana's to start with, each connected.
-async fn visitors() -> (Tester, Tester) {
+/// Ana and Bea on the same list, with a task of Ana's to start with, each connected: by WebSocket with `websockets`
+/// (#14).
+async fn visitors(websockets: bool) -> (Tester, Tester) {
     let board = Board::new();
     board.add("Water the plants", "Ana");
-    let app = app(Mode::Development, board);
+    let app = app(Mode::Development, board, websockets);
     let mut ana = Tester::new(app.clone());
     let mut bea = Tester::new(app);
     ana.start::<TasksPage>(Who { name: None }).await;
@@ -35,8 +37,11 @@ fn notified(tester: &Tester) -> Vec<String> {
 
 #[tokio::test]
 async fn a_task_one_visitor_adds_shows_on_the_others_page_with_a_notification() {
-    let (mut ana, mut bea) = visitors().await;
-    ana.assert_text("page:name", "Ana");
+    let (mut ana, mut bea) = visitors(false).await;
+    ana.assert_text("page:name", "Ana").assert_text(
+        "page:transport",
+        "Changes come over server-sent events, and the page sends its own by Ajax.",
+    );
     bea.assert_text("page:name", "Bea")
         .assert_text("page:tasks:summary", "1 task, 0 done");
 
@@ -61,7 +66,7 @@ async fn a_task_one_visitor_adds_shows_on_the_others_page_with_a_notification() 
 
 #[tokio::test]
 async fn a_task_done_or_removed_on_one_page_is_so_on_the_others() {
-    let (mut ana, mut bea) = visitors().await;
+    let (mut ana, mut bea) = visitors(false).await;
 
     bea.click("page:tasks:rows:1:task:toggle").await;
     bea.assert_attribute("page:tasks:rows:1:task:toggle", "aria-pressed", "true");
@@ -85,7 +90,7 @@ async fn a_task_done_or_removed_on_one_page_is_so_on_the_others() {
 
 #[tokio::test]
 async fn a_task_the_form_refuses_reaches_nobody() {
-    let (mut ana, mut bea) = visitors().await;
+    let (mut ana, mut bea) = visitors(false).await;
 
     ana.form("page:form").fill("text", "").submit_with("add").await;
 
@@ -98,4 +103,31 @@ async fn a_task_the_form_refuses_reaches_nobody() {
             .all(|update| update.id != "page:tasks")
     );
     bea.assert_no_push();
+}
+
+#[tokio::test]
+async fn over_websockets_each_page_sends_its_events_and_gets_its_pushes_over_its_socket() {
+    let (mut ana, mut bea) = visitors(true).await;
+    for visitor in [&mut ana, &mut bea] {
+        assert!(visitor.events_by_socket());
+        visitor.assert_text(
+            "page:transport",
+            "Changes come over a WebSocket, over which the page sends its own too.",
+        );
+    }
+
+    ana.form("page:form").fill("text", "Buy milk").submit_with("add").await;
+    ana.assert_updated("page:tasks")
+        .assert_text("page:tasks:rows:2:task:text", "Buy milk");
+
+    // Bea's page sends the event of the push over its socket, and its answer brings the list.
+    bea.receive().await;
+    bea.assert_updated("page:tasks")
+        .assert_text("page:tasks:summary", "2 tasks, 0 done");
+    assert_eq!(notified(&bea), ["Ana added «Buy milk»."]);
+
+    bea.click("page:tasks:rows:2:task:toggle").await;
+    ana.receive().await.receive().await;
+    ana.assert_text("page:tasks:summary", "2 tasks, 1 done");
+    assert_eq!(notified(&ana), ["Bea finished «Buy milk»."]);
 }

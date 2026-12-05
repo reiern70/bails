@@ -11,6 +11,9 @@
 //! needs neither: its own answer brought the list already. So no page renders the list for another, and what each
 //! shows is its own.
 //!
+//! The application takes WebSockets when asked (#14): each page then gets its pushes, and sends its events, over one
+//! socket, rather than over server-sent events and Ajax; the page says which.
+//!
 //! `main.rs` serves the application on Axum, and `tests/tasks.rs` drives two visitors with the tester.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -115,7 +118,13 @@ pub struct Desk {
     pub name: String,
     /// The task the visitor is typing.
     pub draft: String,
+    /// Whether the application takes WebSockets.
+    pub websocket: bool,
 }
+
+/// In the requests' extensions when the application takes WebSockets: the page says so.
+#[derive(Clone, Copy, Debug)]
+pub struct WebSockets;
 
 /// What the page's tree reads: its state, with the tasks loaded for it in this request.
 pub type View = Loaded<Desk, Vec<Task>>;
@@ -128,7 +137,7 @@ impl DataPage for TasksPage {
     type State = Desk;
     type Data = Vec<Task>;
 
-    async fn init(who: Who, _cx: &PageContext<'_>) -> Result<Desk> {
+    async fn init(who: Who, cx: &PageContext<'_>) -> Result<Desk> {
         let name = who
             .name
             .map(|name| name.trim().chars().take(20).collect::<String>())
@@ -137,6 +146,7 @@ impl DataPage for TasksPage {
         Ok(Desk {
             name,
             draft: String::new(),
+            websocket: cx.extension::<WebSockets>().is_some(),
         })
     }
 
@@ -155,6 +165,13 @@ impl DataPage for TasksPage {
                     name: Label::new(|page: &View| other(&page.name).to_owned()),
                 })
                 .set_attribute("href", |page: &View| format!("/?name={}", other(&page.name))),
+                transport: Label::new(|page: &View| {
+                    if page.websocket {
+                        "Changes come over a WebSocket, over which the page sends its own too."
+                    } else {
+                        "Changes come over server-sent events, and the page sends its own by Ajax."
+                    }
+                }),
                 form: Form::new(page_view::page::Form {
                     text: TextField::new(InState(lens!(Desk => draft))).required(),
                     add: Button::new(|page: &mut View, cx| {
@@ -316,13 +333,19 @@ impl<C: Children<View>> Component<View> for Body<C> {
 }
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. Its pages share `board`; it serves the widgets' scripts and style sheets, and the page's.
-pub fn app(mode: Mode, board: Board) -> App {
-    App::builder()
+/// paths in the page. Its pages share `board`; it serves the widgets' scripts and style sheets, and the page's. With
+/// `websockets`, its pages connect by WebSocket (#14), and keep to server-sent events and Ajax where a socket does not
+/// open.
+pub fn app(mode: Mode, board: Board, websockets: bool) -> App {
+    let builder = App::builder()
         .mount::<TasksPage>("/")
         .widgets()
         .asset(&STYLE)
         .extension(board)
-        .mode(mode)
-        .build()
+        .mode(mode);
+    if websockets {
+        builder.websockets().extension(WebSockets).build()
+    } else {
+        builder.build()
+    }
 }

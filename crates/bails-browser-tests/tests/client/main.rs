@@ -4,7 +4,8 @@
 //! shows (#63), the examples, and the widgets of Advanced Widgets (#61): the copy buttons, the data table (#62), the
 //! dialog and the notifications (#63), the inputs (#64), the tabs and the wizard (#65), the resumable uploader (#66),
 //! and the looks, which paint the pages under them (#99) and which an Ajax answer changes under started widgets
-//! (#104), what the server pushes to the pages (#13), and Bails' own data table, rendered on the server (#32).
+//! (#104), what the server pushes to the pages (#13), over server-sent events or WebSockets (#14), and Bails' own data
+//! table, rendered on the server (#32).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -24,6 +25,7 @@ mod looks;
 mod morph;
 mod push;
 mod queue;
+mod socket;
 mod submit;
 mod table;
 mod tabs;

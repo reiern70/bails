@@ -37,7 +37,8 @@ rest of the workspace's.
   the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
 - [`tasks`](tasks/): a list of tasks shared by everyone who opens it: what one visitor adds, finishes or removes, the
   server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
-  its own session, and says who did what with a notification of Advanced Widgets.
+  its own session, and says who did what with a notification of Advanced Widgets; or, with `BAILS_WEBSOCKETS=1`, over
+  one WebSocket each, which brings the pushes and takes the page's events.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
