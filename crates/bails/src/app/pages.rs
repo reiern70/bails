@@ -539,6 +539,7 @@ fn render<P: DataPage>(
     let base = base_url::<P>(route, exchange, &page.state)?;
     let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
+        .with_size_hint(route.size_hint())
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
         .with_feedback(feedback)
@@ -558,6 +559,7 @@ fn render<P: DataPage>(
         &calls,
         &head,
     );
+    route.rendered(html.len());
     Ok(html_response(StatusCode::OK, html))
 }
 
@@ -607,17 +609,37 @@ fn with_meta(
     meta.attribute("src", client_url());
     meta.markup("></script>");
     head.write(&mut meta);
-    let lower = html.to_ascii_lowercase();
-    let at = lower.find("</head>").unwrap_or_else(|| {
-        let start = lower.len() - lower.trim_start().len();
-        if lower[start..].starts_with("<!doctype") {
-            lower[start..].find('>').map_or(0, |end| start + end + 1)
+    let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
+        let start = html.len() - html.trim_start().len();
+        if starts_with_ignoring_case(&html[start..], "<!doctype") {
+            html[start..].find('>').map_or(0, |end| start + end + 1)
         } else {
             0
         }
     });
     html.insert_str(at, meta.as_str());
     html
+}
+
+/// Where `html` first holds `tag`, which starts with `<`, in ASCII letters of either case; without lowercasing a copy
+/// of the whole page (#141).
+fn find_ignoring_case(html: &str, tag: &str) -> Option<usize> {
+    let mut from = 0;
+    while let Some(found) = html[from..].find('<') {
+        let at = from + found;
+        if starts_with_ignoring_case(&html[at..], tag) {
+            return Some(at);
+        }
+        from = at + 1;
+    }
+    None
+}
+
+/// Whether `html` starts with `prefix`, in ASCII letters of either case.
+fn starts_with_ignoring_case(html: &str, prefix: &str) -> bool {
+    html.as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
 #[cfg(test)]
@@ -778,6 +800,48 @@ mod tests {
                 script()
             )
         );
+    }
+
+    #[test]
+    fn the_head_is_found_where_it_was_found_by_lowercasing_the_page() {
+        // Where `with_meta` put the head's items before #141: in a lowercased copy of the whole page.
+        fn lowercased(html: &str) -> usize {
+            let lower = html.to_ascii_lowercase();
+            lower.find("</head>").unwrap_or_else(|| {
+                let start = lower.len() - lower.trim_start().len();
+                if lower[start..].starts_with("<!doctype") {
+                    lower[start..].find('>').map_or(0, |end| start + end + 1)
+                } else {
+                    0
+                }
+            })
+        }
+        let pages = [
+            "<html><head></head></html>",
+            "<html><HEAD></HEAD></html>",
+            "<html><Head><title>Ñandú</title></hEaD><body></body></html>",
+            "<html><head><header></header></head></html>",
+            "<html><body><header>x</header></body></html>",
+            "<p>中文 < </hea </head</p></HEAD>",
+            "\n<!doctype html><p>x</p>",
+            "\u{3000}\t<!DocType html><p>x</p>",
+            "<!DOCTYPE html",
+            "<p>x</p>",
+            "<p>x</p><",
+            "",
+        ];
+        for page in pages {
+            let mut head = Head::new();
+            head.style("/a.css");
+            let meta = with_meta(String::new(), "1", "t", None, None, &[], &head);
+            let at = lowercased(page);
+
+            assert_eq!(
+                with_meta(page.to_owned(), "1", "t", None, None, &[], &head),
+                format!("{}{meta}{}", &page[..at], &page[at..]),
+                "{page:?}"
+            );
+        }
     }
 
     #[test]
