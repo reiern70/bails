@@ -1,0 +1,5 @@
+error: fragment_names_clash.html:3:1: the fragments `by-name` and `byName` both make the struct `rows::ByName`: name one of them otherwise
+ --> tests/ui/fragment_names_clash.rs:1:19
+  |
+1 | #[bails::template("fragment_names_clash.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^

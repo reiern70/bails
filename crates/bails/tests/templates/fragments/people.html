@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><bails:head><title><bails:message key="title">People</bails:message></title>
+<link rel="stylesheet" href="/people.css"></bails:head></head>
+<body>
+<h1><bails:message key="title">People</bails:message></h1>
+<p bails:id="person"></p>
+<a bails:id="add">Add</a>
+<bails:fragment name="show"><b bails:id="name">Ana</b> <a bails:id="edit"><bails:message key="edit">Edit</bails:message></a>
+<script>document.body.dataset.person = 'shown';</script></bails:fragment>
+<bails:fragment name="edit"><form bails:id="form"><bails:message key="hint"/>
+<input bails:id="name"><button bails:id="save">Save</button> <a bails:id="reset">Reset</a></form></bails:fragment>
+<bails:fragment name="nobody"><i>Nobody yet</i></bails:fragment>
+</body>
+</html>

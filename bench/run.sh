@@ -39,9 +39,12 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$BENCH/../target/bench}
 WICKET_TARGET=$BENCH/../target/bench-wicket
 JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
 
-BAILS_PORT=8081
-WICKET_PORT=8082
+# BENCH_PORT moves the Bails server off 8081, and Wicket's to the port after it, so runs of different checkouts can be
+# made side by side; BENCH_WICKET_PORT moves Wicket's alone.
+BAILS_PORT=${BENCH_PORT:-8081}
+WICKET_PORT=${BENCH_WICKET_PORT:-$((BAILS_PORT + 1))}
 driver() { BENCH_CPUS="$SERVER_CPUS $DRIVER_CPUS" BENCH_OTHER_BUSY=$OTHER_BUSY \
+    BENCH_BAILS_URL=http://127.0.0.1:$BAILS_PORT BENCH_WICKET_URL=http://127.0.0.1:$WICKET_PORT \
     taskset -c "$DRIVER_CPUS" "$CARGO_TARGET_DIR/release/bench-driver" "$@"; }
 STEPS=${*:-build pages startup latency scaling memory alloc profile charts}
 SERVER_PID=

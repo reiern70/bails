@@ -29,7 +29,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 
 - **Templates** (#2, #36): plain HTML with `bails:id`, `<bails:panel>`, `<bails:container>` and `<bails:message>`,
   read when the crate compiles; a page's template extends layouts (`<bails:extend>`, `<bails:child/>`) and adds to the
-  head (`<bails:head>`). A template and its code that disagree do not compile.
+  head (`<bails:head>`). A template and its code that disagree do not compile. Fragments (#157): markup a
+  `<bails:fragment name="…">` marks is rendered not where it is written but by the struct `#[template]` writes for it,
+  a component the code puts in a slot, one fragment or another as the state says, in a `Box<dyn Component<S>>`, which
+  is the component it holds; its texts and head are the template's, its paths, events and Ajax updates a panel's.
 - **Components** (#3, #31): labels, containers, links, `ListView`, `RepeatingView`, panels; visibility, enabling,
   placeholders and attributes on any component; the scripts and style sheets a component needs in the page's head
   (#60), and assets served at hashed URLs (#61).
@@ -111,7 +114,7 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
   (#140). Rendering escapes HTML slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
-- Not there yet: fragments (#157), enclosures (#158), links to a page by its type (#159), authorization in one place
+- Not there yet: enclosures (#158), links to a page by its type (#159), authorization in one place
   (#160), fields bound to a getter and a setter (#69).
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

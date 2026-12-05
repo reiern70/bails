@@ -81,6 +81,44 @@ use proc_macro::TokenStream;
 /// plain `<link rel="stylesheet" href="…">` and `<script type="module" src="…"></script>` in it are asked for as
 /// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
 /// rest only the page writes.
+///
+/// # Fragments
+///
+/// A `<bails:fragment name="…">` marks markup that is not rendered where it is written, but by a component the code
+/// puts in a slot, as Wicket's `Fragment` (#157):
+///
+/// ```html
+/// <!-- people.html -->
+/// <p bails:id="person"></p>
+/// <bails:fragment name="show"><b bails:id="name">Ana</b> <a bails:id="edit">Edit</a></bails:fragment>
+/// <bails:fragment name="edit"><form bails:id="form"><input bails:id="name"></form></bails:fragment>
+/// ```
+///
+/// The macro writes a struct for each, named after it, in the module of the template's struct, with a field per
+/// `bails:id` of the fragment, and the structs of its elements with nested ids in a module named after it:
+/// `people::Show<Name, Edit>`, `people::Edit<Form>` and `people::edit::Form<Name>`, checked as a panel's fields are.
+/// The struct is a component that renders the fragment inside the element of its slot, as a panel renders its
+/// template, so the code chooses one, in a `Box<dyn Component<S>>`:
+///
+/// ```ignore
+/// #[template("people.html")]
+/// pub struct People;
+///
+/// let person: Box<dyn Component<State>> = if editing {
+///     Box::new(people::Edit { form: Form::new(people::edit::Form { name: TextField::new(lens!(State => name)) }) })
+/// } else {
+///     Box::new(people::Show {
+///         name: Label::new(|state: &State| state.name.clone()),
+///         edit: Link::new(|state: &mut State, _: &mut EventContext<'_>| state.editing = true),
+///     })
+/// };
+/// ```
+///
+/// A fragment is anywhere in the file but inside an element with a `bails:id` or another fragment, outside the
+/// `<bails:panel>` too; its name is unique in the file and makes a struct, as a `bails:id` makes a field; its ids are a
+/// level of their own. Its `<bails:message>`s are the template's texts, looked up as for a panel of that template,
+/// after the path from the fragment's component, and it brings the template's `<bails:head>`. A layout's fragments are
+/// the layout's struct's, not those of the templates that extend it.
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();

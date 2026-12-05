@@ -11,6 +11,10 @@
 //! markup is the layouts' with its own content where `<bails:child/>` was, and each [`Markup`] of it knows the
 //! [`TemplateInfo`] of the template it belongs to: the template's file, its layouts' and what their `<bails:head>`s
 //! add to the page's head ([`HeadPart`]).
+//!
+//! A `<bails:fragment name="…">` is markup of the template that is not rendered where it is written (#157): its body is
+//! the root of a [`Markup`] of its own, with a [`TemplateInfo`] of its own, which the struct the macro writes for it
+//! renders inside the element of the slot it is put in.
 
 use std::fmt;
 
@@ -26,6 +30,9 @@ pub struct Markup {
 
 /// The template a [`Markup`] belongs to, as the `#[template]` macro read it (#36): its file, the layouts it extends,
 /// and what the `<bails:head>`s of the layouts and of the template add to the page's `<head>`.
+///
+/// Each `<bails:fragment>` of a template has one of its own (#157), with the same file, layouts and head, so a
+/// fragment's markup is told from the template's by the address of its `TemplateInfo`, which is a `static`.
 #[derive(Debug)]
 pub struct TemplateInfo {
     location: &'static str,

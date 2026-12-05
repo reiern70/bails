@@ -904,7 +904,7 @@ impl Scope {
     /// is dispatched: the child sits in a template the parent renders when the two are in different templates, and
     /// it is an item of a repeater when it renders into its parent's own markup.
     pub(crate) fn down(&mut self, parent: &Markup, child: &Markup) {
-        if child.template_file() != parent.template_file() {
+        if !same_template(parent, child) {
             let depth = self.items.len();
             self.owners
                 .extend(bundles_of(child).into_iter().map(|name| (name, depth)));
@@ -934,6 +934,17 @@ impl Scope {
         }
         found.push((None, key.to_owned()));
         found
+    }
+}
+
+/// Whether two markups are of the same template, as rendering enters a template's bundles: of the same
+/// [`TemplateInfo`](crate::markup::TemplateInfo), a `static` the `#[template]` macro writes once for each template and
+/// once for each of its fragments (#157), so its address tells them apart, a fragment from the template it is written
+/// in too (a `const` could be copied for each use, and two of its addresses differ); else, by their files.
+fn same_template(a: &Markup, b: &Markup) -> bool {
+    match (a.template(), b.template()) {
+        (Some(a), Some(b)) => std::ptr::eq(a, b),
+        _ => a.template_file() == b.template_file(),
     }
 }
 

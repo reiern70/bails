@@ -1,0 +1,5 @@
+error: fragment_clashes_with_element.html:3:1: the fragment `edit` makes the struct `rows::Edit`, as bails:id `edit` at fragment_clashes_with_element.html:1:1 does for its nested ids: name one of them otherwise
+ --> tests/ui/fragment_clashes_with_element.rs:1:19
+  |
+1 | #[bails::template("fragment_clashes_with_element.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: fragment_holding_child.html:3:8: <bails:child/> cannot be inside a <bails:fragment>: the content of the templates that extend this one goes where the layout renders it, and a fragment renders where the code puts it
+ --> tests/ui/fragment_holding_child.rs:1:19
+  |
+1 | #[bails::template("fragment_holding_child.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -260,8 +260,11 @@ pub trait WithChildren {
 /// A struct written by the `#[template]` macro for a template file: it renders the template, filling its ids with its
 /// fields. Used as a component, it is a page's root or a panel: placed at an element of another template, it renders
 /// its template inside that element.
+///
+/// The macro writes one for each `<bails:fragment>` of the file too (#157), which renders the fragment's markup inside
+/// the element it is placed at, as a panel renders its template.
 pub trait Template {
-    /// The template.
+    /// The template, or the fragment.
     fn markup() -> &'static Markup;
 }
 
@@ -297,6 +300,87 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(T::markup(), self, visit)
+    }
+}
+
+/// A component chosen while the tree is built, such as one fragment or another for a slot (#157): it is the component it
+/// holds, for every method of [`Component`].
+///
+/// ```
+/// use bails::{Component, Label};
+///
+/// struct Row {
+///     editing: bool,
+/// }
+///
+/// fn cell(row: &Row) -> Box<dyn Component<Row>> {
+///     if row.editing {
+///         Box::new(Label::new(|_: &Row| "editing"))
+///     } else {
+///         Box::new(Label::new(|_: &Row| "shown"))
+///     }
+/// }
+/// # let _ = cell(&Row { editing: true });
+/// ```
+impl<S> Component<S> for Box<dyn Component<S> + '_> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        (**self).render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        (**self).is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        (**self).is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        (**self).placeholder()
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        (**self).child(markup, state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        (**self).for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        (**self).on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        (**self).on_announcement(announcement);
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        (**self).on_resource(name, params, state, cx)
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        (**self).head(state, head)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        (**self).form_part()
     }
 }
 
@@ -1397,4 +1481,33 @@ pub(crate) fn unescape(html: &str) -> String {
     }
     text.push_str(rest);
     text
+}
+
+#[cfg(test)]
+mod tests {
+    /// The names of the methods in the block of `source` that starts with the line `start`, up to its `}` alone.
+    fn methods<'s>(source: &'s str, start: &str) -> Vec<&'s str> {
+        let block = &source[source.find(start).unwrap_or_else(|| panic!("no `{start}`"))..];
+        let block = &block[..block.find("\n}\n").expect("the block's end")];
+        block
+            .lines()
+            .filter_map(|line| line.strip_prefix("    fn "))
+            .map(|rest| &rest[..rest.find(['<', '(']).expect("a method's name")])
+            .collect()
+    }
+
+    /// A method added to `Component` with a default would run its default for a boxed component, instead of the boxed
+    /// component's own, unless the impl for `Box<dyn Component<S>>` forwards it too (#157).
+    #[test]
+    fn a_boxed_component_forwards_every_method_of_component() {
+        let source = include_str!("component.rs");
+        let trait_methods = methods(source, "\npub trait Component<S>: Send + Sync {");
+        let forwarded = methods(source, "\nimpl<S> Component<S> for Box<dyn Component<S> + '_> {");
+
+        assert!(trait_methods.len() >= 11, "{trait_methods:?}");
+        assert_eq!(
+            forwarded, trait_methods,
+            "the impl for Box<dyn Component<S>> forwards them all, in order"
+        );
+    }
 }

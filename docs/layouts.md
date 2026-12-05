@@ -154,9 +154,87 @@ The [examples](../examples/) extend one layout, `examples/layout.html`, with no 
 `<head>` with the favicon's links, and its `<bails:child/>` stands where each page's `<body>` goes, so a page's body
 can carry ids and classes of its own. A layout without ids needs no struct, and the pages' structs no field `layout`.
 
+## Fragments
+
+A slot that shows one piece of markup or another, as the state says, such as a row that shows its values or a form
+that edits them, takes a panel for each, each in a file of its own. A fragment (#157), as Wicket's `Fragment`, keeps
+them in the template that uses them: `<bails:fragment name="…">` marks markup that is not rendered where it is written,
+but by a component the code puts in a slot.
+
+```html
+<!-- src/person.html -->
+<h1>People</h1>
+<p bails:id="person"></p>
+
+<bails:fragment name="show"><b bails:id="name">Ana</b> <a bails:id="edit">Edit</a></bails:fragment>
+
+<bails:fragment name="edit">
+<form bails:id="form"><input bails:id="name"><button bails:id="save">Save</button></form>
+</bails:fragment>
+```
+
+`#[template]` writes a struct for each fragment, named after it, in the module of the template's struct, where the
+structs of its elements with nested ids go: `person_view::Show { name, edit }` and `person_view::Edit { form }`, the
+form's own in `person_view::edit::Form { name, save }`, as a panel's template's in the module named after its struct.
+Its fields are checked as a panel's: a missing component, or one for an id the fragment lacks, does not compile. The
+struct is a component that renders the fragment inside the element of its slot, as a panel renders its template, so the
+code chooses one with a plain `if` on the state, in a `Box<dyn Component<S>>`:
+
+```rust,ignore
+#[template("person.html")]
+pub struct PersonView;
+
+fn person(people: &People) -> Box<dyn Component<People>> {
+    if people.editing {
+        Box::new(person_view::Edit {
+            form: Form::new(person_view::edit::Form {
+                name: TextField::new(lens!(People => name)),
+                save: Button::new(|people: &mut People, cx: &mut EventContext<'_>| {
+                    people.editing = false;
+                    cx.add("person");
+                }),
+            }),
+        })
+    } else {
+        Box::new(person_view::Show {
+            name: Label::new(|people: &People| people.name.clone()),
+            edit: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
+                people.editing = true;
+                cx.add("person");
+            }),
+        })
+    }
+}
+
+fn build(people: &People) -> Box<dyn Component<People>> {
+    Box::new(PersonView { person: person(people) })
+}
+```
+
+The tree is built from the state for each request, the answer of an event too, so an Ajax update of the slot,
+`cx.add("person")`, shows the other fragment. The fragment's components are below the slot's id, `person:form:name`,
+for events, Ajax updates and the tester, as a panel's.
+
+- A fragment is anywhere in the file, but inside an element with a `bails:id` or inside another fragment, outside
+  `<bails:panel>` and `<bails:extend>` too, so a panel's file can keep its fragments next to the panel. Its `name`
+  is unique in the file, and starts with a letter and holds ASCII letters, digits, `_` and `-`, as a `bails:id`.
+- Its ids are a level of their own: they may repeat the template's.
+- Its `<bails:message>`s are texts of the template it is written in, looked up as for a panel of that template: in the
+  template's bundle, after the path from the fragment's component (`form-hint` for a text of `person:form`), or alone,
+  then in its layouts' and the application's. `Texts::check` checks them so.
+- It brings the template's `<bails:head>` with it, so a fragment an Ajax answer shows brings its style sheets.
+- A layout's fragments are its own struct's: a template that extends the layout does not repeat them.
+- A fragment of another file is a panel.
+
+What does not compile, each with the file, line and column: two fragments with one name, or names that make one
+struct; a fragment whose struct is the one of an element with nested ids at the template's level; a fragment inside an
+element with a `bails:id`, inside a fragment, a `<bails:message>` or a `<bails:head>`; `<bails:child/>`,
+`<bails:head>`, `<bails:panel>` or `<bails:extend>` inside a fragment; a fragment without its `name`.
+
 ## Which one
 
 Inheritance is the shorter way for a page, and the one Wicket developers know: moving a Wicket page that extends a base
 page (#35) keeps its markup and its components' paths. Composition does what inheritance cannot: a slot inside a
-component, which can hide it or update it by Ajax; several slots; and content chosen while the page builds. An
-application can use both, a layout that pages extend, holding panels in its slots.
+component, which can hide it or update it by Ajax; several slots; and content chosen while the page builds, a panel of
+its own file or a fragment of the same file. An application can use both, a layout that pages extend, holding panels
+and fragments in its slots.

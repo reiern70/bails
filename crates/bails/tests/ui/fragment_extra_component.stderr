@@ -1,0 +1,7 @@
+error[E0560]: struct `Show<Label<{closure@$DIR/tests/ui/fragment_extra_component.rs:8:26: 8:34}>, Label<{closure@$DIR/tests/ui/fragment_extra_component.rs:9:27: 9:35}>>` has no field named `phone`
+  --> tests/ui/fragment_extra_component.rs:10:9
+   |
+10 |         phone: Label::new(|_: &()| "555"),
+   |         ^^^^^ `Show<_, _>` does not have this field
+   |
+   = note: all struct fields are already assigned
