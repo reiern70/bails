@@ -108,7 +108,8 @@ cargo test -p bails-browser-tests -- --ignored
 
 ## Status
 
-The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
+Bails is early: its first version, 0.1, is not finished, nothing is on crates.io yet, and its interfaces still
+change without notice. The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
 components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
 (in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address bar),
@@ -167,3 +168,7 @@ request of their own, merged before the lanes that need the change go on.
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+The widgets' browser side (`crates/bails-widgets/assets/`, built from `widgets/`) includes `@antilia/core` of
+[Advanced Widgets](https://github.com/reiern70/advanced-widgets), under the Apache License, Version 2.0; its packed
+sources are in `widgets/vendor/`.
