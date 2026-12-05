@@ -30,6 +30,15 @@ pub(crate) fn is_request_token(secret: &[u8; 32], session: &SessionId, token: &s
         .is_ok_and(|tag| mac(secret, session).verify_slice(&tag).is_ok())
 }
 
+/// The session's key (#66): an HMAC of the session id, apart from the request token's, which names the session to
+/// the application without giving it the id, the cookie's secret.
+pub(crate) fn session_key(secret: &[u8; 32], session: &SessionId) -> String {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails session key\0");
+    mac.update(session.as_str().as_bytes());
+    URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
 /// Whether a request that changes state may come from where it says it comes from.
 ///
 /// With an `Origin` header, the origin is one of `allowed`, or its host and port are the request's own `Host`; an
@@ -84,6 +93,13 @@ mod tests {
         assert!(!is_request_token(&[2; 32], &session, &token));
         assert!(!is_request_token(&secret, &session, ""));
         assert!(!is_request_token(&secret, &session, "not base64!"));
+        assert_ne!(
+            session_key(&secret, &session),
+            token,
+            "the key is not the request token"
+        );
+        assert_eq!(session_key(&secret, &session), session_key(&secret, &session));
+        assert_ne!(session_key(&secret, &session), session_key(&[2; 32], &session));
     }
 
     #[test]

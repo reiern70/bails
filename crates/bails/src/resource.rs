@@ -242,6 +242,12 @@ impl<'r> ResourceContext<'r> {
         self.id.as_ref()
     }
 
+    /// The key of the session the request brings (#66), which names it without being its id: see
+    /// [`SessionKey`](crate::SessionKey). `None` when it brings none: a resource makes none.
+    pub fn session_key(&self) -> Option<crate::SessionKey> {
+        self.session.key()
+    }
+
     /// The session's data, to read and to change, as [`PageContext::session`](crate::PageContext::session) gives it
     /// (#28). A request that brings no session has the default, and what the resource puts into it is not kept.
     ///

@@ -81,7 +81,7 @@ pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
-pub use session::{MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionStore};
+pub use session::{MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore};
 pub use state::{
     InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
 };

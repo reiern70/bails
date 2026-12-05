@@ -24,7 +24,7 @@ use crate::markup::{ElementKind, Node};
 use crate::text::Scope;
 use crate::{
     Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter,
-    Language, Mode, Params, Resource, ResourceContext, Result, Texts,
+    Language, Mode, PageContext, Params, Resource, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -347,6 +347,8 @@ pub struct RenderContext<'r> {
     head: Head<'r>,
     /// The input the fields at these paths show in place of their values, unless a form refused theirs (#65).
     shown: Vec<(ComponentPath, Vec<String>)>,
+    /// The request the page renders for; none outside an application.
+    page: Option<PageContext<'r>>,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -389,7 +391,14 @@ impl<'r> RenderContext<'r> {
             form: None,
             head: Head::new(),
             shown: Vec::new(),
+            page: None,
         }
+    }
+
+    /// Renders for the request `page` describes, as the application does (#66).
+    pub(crate) fn with_page(mut self, page: PageContext<'r>) -> Self {
+        self.page = Some(page);
+        self
     }
 
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
@@ -560,6 +569,14 @@ impl<'r> RenderContext<'r> {
     /// that is being rendered.
     pub fn resource_url(&self, name: &str) -> String {
         self.urls.resource_url(&self.path, name)
+    }
+
+    /// What the component can see of the request the page renders for (#66): its extensions, such as the store of a
+    /// crate built on Bails, its language and the key of its session, as a page's `load` sees them. `None` outside an
+    /// application, as in tests of components alone. Rendering reads; what it changes in the session is kept, but a
+    /// component has no reason to.
+    pub fn page_context(&self) -> Option<&PageContext<'r>> {
+        self.page.as_ref()
     }
 
     /// The token of the version of the page's state being rendered (#63): another one after each event, the same when

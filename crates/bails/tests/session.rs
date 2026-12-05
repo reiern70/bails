@@ -113,6 +113,63 @@ impl Resource for Welcome {
     }
 }
 
+/// The key of the request's session, as a resource and a page's load see it.
+struct KeyOf;
+
+impl Resource for KeyOf {
+    type Params = ();
+
+    async fn respond(_params: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+        let key = cx.session_key();
+        assert_eq!(key, cx.page_context().session_key());
+        Ok(Answer::text(
+            key.map_or_else(|| "none".to_owned(), |key| key.to_string()),
+        ))
+    }
+}
+
+#[template("templates/keyed.html")]
+struct KeyedView;
+
+/// What the application puts into the requests' extensions, which a component reads as it renders.
+#[derive(Clone)]
+struct Shop(&'static str);
+
+/// Writes the key of the request's session and the shop as it renders, from the request's context.
+struct KeyLabel;
+
+impl Component<()> for KeyLabel {
+    fn render(&self, markup: &bails::Markup, _state: &(), cx: &mut bails::RenderContext<'_>) -> Result<()> {
+        let page = cx.page_context().expect("a page renders for a request");
+        let key = page
+            .session_key()
+            .map_or_else(|| "none".to_owned(), |key| key.to_string());
+        let shop = page.extension::<Shop>().map_or("none", |shop| shop.0);
+        cx.open_tag(markup);
+        cx.out().text(&format!("{shop} {key}"));
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+struct KeyedPage;
+
+impl bails::Page for KeyedPage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_state: &()) -> Box<dyn Component<()>> {
+        Box::new(KeyedView {
+            key: KeyLabel,
+            again: Link::new(|_: &mut (), cx| cx.add("key")),
+        })
+    }
+}
+
 fn texts() -> Texts {
     Texts::builder()
         .add("en", "greeting = Hello")
@@ -126,6 +183,9 @@ fn builder() -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/home")
         .mount_resource::<Welcome>("/welcome")
+        .mount_resource::<KeyOf>("/key")
+        .mount::<KeyedPage>("/keyed")
+        .extension(Shop("corner"))
         .session::<Visit>()
         .texts(texts())
         .mode(Mode::Development)
@@ -273,6 +333,37 @@ async fn a_login_renews_the_id_and_keeps_the_data() {
         .await
         .assert_text("user", "nobody")
         .assert_text("visits", "0");
+}
+
+#[tokio::test]
+async fn the_session_key_names_the_session_without_its_id_and_a_login_changes_it() {
+    let mut tester = Tester::new(builder().build());
+    assert_eq!(tester.fetch_url("/key").await.text(), "none", "no session yet");
+    tester.start::<HomePage>(()).await;
+    let id = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+
+    let key = tester.fetch_url("/key").await.text().to_owned();
+    assert_eq!(key.len(), 43, "{key}");
+    assert!(!key.contains(&id) && key != meta(&tester, "bails-token"));
+    assert_eq!(tester.fetch_url("/key").await.text(), key, "the same for the session");
+
+    tester.click("login").await;
+    assert_ne!(tester.fetch_url("/key").await.text(), key, "another after a login");
+    let mut other = Tester::new(tester.app().clone());
+    other.start::<HomePage>(()).await;
+    assert_ne!(other.fetch_url("/key").await.text(), key, "another session's");
+}
+
+#[tokio::test]
+async fn a_component_renders_with_the_requests_context() {
+    let mut tester = Tester::new(builder().build());
+    tester.start::<KeyedPage>(()).await;
+    let key = tester.fetch_url("/key").await.text().to_owned();
+    tester.assert_text("key", &format!("corner {key}"));
+
+    tester.set_javascript(true);
+    tester.click("again").await.assert_updated("key");
+    tester.assert_text("key", &format!("corner {key}"));
 }
 
 #[tokio::test]
