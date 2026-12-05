@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "README.md"
+keywords = ["bails", "redis", "session", "web", "push"]
+categories = ["web-programming", "database"]
 
 [features]
 # The tests against Redis in Docker, through testcontainers; without it they need `BAILS_REDIS_URL`.

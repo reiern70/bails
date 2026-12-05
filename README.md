@@ -124,48 +124,65 @@ cargo test -p bails-browser-tests -- --ignored
 
 ## Status
 
-Bails is early: its first version, 0.1, is not finished, nothing is on crates.io yet, and its interfaces still
-change without notice. The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), which extend layouts and add to the page's head
-(`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), the built-in
-components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
-behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
-(in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address bar),
-events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
-and Ajax behaviors on any component (`.on("change", …)`), the application's listeners of every Ajax answer, which add
-components and calls to it (`.ajax_request_listener(…)`), calls of the functions the page's scripts registered, made by
-the Ajax answer or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`), the scripts and style sheets a component needs
-(`Component::head`), written once into the page's head and loaded by the client before the Ajax answer that brings them
-is applied, expired pages and error pages, which `bails-axum` mounts in an
-Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
-answered with `304` to a conditional `GET`), resources of a component, at URLs that answer from the page's state (a
-table's rows as JSON, an export, an upload), pages with data loaded for each request and never stored (`DataPage`, after
-Wicket's `LoadableDetachableModel`), data providers that read a table's rows a page at a time, sorted and filtered,
-for each request (`bails::data::DataProvider`), the data table rendered on the server from such a provider
-(`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
-post/redirect/get, the headless tester (`bails-test`), which drives the application in
-memory as a browser does and asserts what the page shows by component path and what an Ajax answer updated, the JavaScript client,
-which sends the pages' events by Ajax and applies the answers, tested in a real browser, texts in [Fluent](https://projectfluent.org) bundles, the
-application's and each template's, one per language, looked up by component path in the language the user chose or the
-request's `Accept-Language` asks for, by components (`cx.text("title")`) and by templates
-(`<bails:message key="title">`), with a check for the tests that every language has the same texts and the templates'
-texts are there (`Texts::check`), the session data (`cx.session::<Visit>()`): kept in memory, sealed into a cookie, in a
-SQL database or in Redis, written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout
-(`cx.end_session()`) and after its timeouts, and forms processed in Wicket's order: fields bound to the state through
-lenses (`TextField`, `TextArea`, `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several
-buttons, feedback messages by component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax
-too when its error handler adds the form (`Form::on_error`), fields that convert with the request's context, so a key
-finds its value in the database, a field's change by Ajax taken into the state before its handler runs
-(`.on_update("change", …)`), the inputs of Advanced Widgets as form fields (`bails-widgets`: drop-downs, date pickers,
-chips, and auto-completes whose choices the server finds as the user types), and forms filled and submitted in the
-tester (`tester.form("form").fill("name", "Ana").submit_with("save")`), and server push: components subscribe their
-page to topics, signed for the page and its session (`.on_push("notes", …)`), and handlers, background tasks and other
-servers push updates, calls, messages for the page's scripts and topics to fire to the pages of a topic, a session or a
-page (`cx.push(…)`, `app.pusher()`), over server-sent events that the client opens again from the last push it got,
-and that the tester opens too (`tester.connect()`, `tester.receive()`), or, in an application that takes them
-(`.websockets()`), over WebSockets, which `bails-axum` upgrades, over which the pages send their events too, and whose
-answers' cookies reach the browser sealed for its session. The rest of the
-interfaces are `todo!()` until their issues fill them in. The Ajax protocol between the browser and the server is in
-[docs/ajax-protocol.md](docs/ajax-protocol.md).
+Bails 0.1 is built: its milestone, [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), is done, and
+its release is being prepared ([#33](https://github.com/reiern70/bails/issues/33)). It is not on crates.io yet; until
+it is, an application depends on the repository (`bails = { git = "https://github.com/reiern70/bails" }`). Bails is
+young: 0.x versions may change interfaces in a minor version, and [the changelog](CHANGELOG.md) says what changed.
+What works:
+
+- **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
+  (`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), with texts in them
+  (`<bails:message key="title">`).
+- **Components**: labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
+  behaviors, and the scripts and style sheets a component needs (`Component::head`), written once into the page's head
+  and loaded by the client before the Ajax answer that brings them is applied.
+- **Models and lenses** into the page state (`lens!(Order => lines[key].quantity)`).
+- **The page state and its stores**: in memory, sealed into the page, in a SQL database, or in Redis; and pages with
+  data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`).
+- **The application as a `tower` service**, which `bails-axum` mounts in an Axum router behind tower middleware: pages
+  mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address
+  bar), events by `POST` with post/redirect/get, expired pages and error pages.
+- **Ajax**: answers that update just the components a handler adds (`cx.add("count")`), Ajax behaviors on any
+  component (`.on("change", …)`), the application's listeners of every Ajax answer, which add components and calls to
+  it (`.ajax_request_listener(…)`), and calls of the functions the page's scripts registered, made by the Ajax answer
+  or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`). The JavaScript client sends the
+  pages' events and applies the answers, tested in a real browser; without it, links and forms still work.
+- **Resources** mounted beside the pages (files, downloads and JSON at URLs of their own, answered with `304` to a
+  conditional `GET`), and resources of a component, at URLs that answer from the page's state (a table's rows as JSON,
+  an export, an upload).
+- **Data**: data providers that read a table's rows a page at a time, sorted and filtered, for each request
+  (`bails::data::DataProvider`), and the data table rendered on the server from such a provider
+  (`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
+  post/redirect/get.
+- **Texts** in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language,
+  looked up by component path in the language the user chose or the request's `Accept-Language` asks for, by
+  components (`cx.text("title")`) and by templates, with a check for the tests that every language has the same texts
+  and the templates' texts are there (`Texts::check`).
+- **The session data** (`cx.session::<Visit>()`): kept in memory, sealed into a cookie, in a SQL database or in Redis,
+  written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout (`cx.end_session()`) and
+  after its timeouts.
+- **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
+  `CheckBox`, `DropDownChoice`), conversion, validation, form validators, several buttons, feedback messages by
+  component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler
+  adds the form (`Form::on_error`), fields that convert with the request's context, so a key finds its value in the
+  database, a field's change by Ajax taken into the state before its handler runs (`.on_update("change", …)`), forms
+  inside forms, and files.
+- **Server push**: components subscribe their page to topics, signed for the page and its session
+  (`.on_push("notes", …)`), and handlers, background tasks and other servers push updates, calls, messages for the
+  page's scripts and topics to fire to the pages of a topic, a session or a page (`cx.push(…)`, `app.pusher()`), over
+  server-sent events that the client opens again from the last push it got, or, in an application that takes them
+  (`.websockets()`), over WebSockets, which `bails-axum` upgrades, over which the pages send their events too.
+- **The headless tester** (`bails-test`), which drives the application in memory as a browser does, with or without
+  JavaScript, and asserts what the page shows by component path and what an Ajax answer updated; it fills and submits
+  forms (`tester.form("form").fill("name", "Ana").submit_with("save")`) and opens a page's pushes
+  (`tester.connect()`, `tester.receive()`).
+- **The widgets of Advanced Widgets** (`bails-widgets`): dialogs, notifications, tabs, a wizard, its data table, and
+  its inputs as form fields: drop-downs, date pickers, chips, auto-completes whose choices the server finds as the user
+  types, and a resumable uploader.
+
+What Wicket has and Bails does not yet is listed, with its issues, in
+[Bails for Wicket developers](docs/for-wicket-developers.md#what-is-still-missing). The Ajax protocol between the
+browser and the server is in [docs/ajax-protocol.md](docs/ajax-protocol.md).
 
 A first page, served by Axum:
 
@@ -195,9 +212,10 @@ cargo run --example album
 cargo run --example tasks
 ```
 
-The work toward the first version is tracked in the milestone
-[0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1), and its order, with the lanes that can run in
-parallel, in [#19](https://github.com/reiern70/bails/issues/19). Each issue has its branch, `issue-<number>-<topic>`.
+The first version was built in the milestone [0.1 Minimal framework](https://github.com/reiern70/bails/milestone/1),
+in the order and the parallel lanes of [#19](https://github.com/reiern70/bails/issues/19); its release, and what
+makes Bails known, in [#33](https://github.com/reiern70/bails/issues/33). Each issue has its branch,
+`issue-<number>-<topic>`.
 The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
 `Page` and `DataPage`, `DataProvider`, the application's service and the Ajax protocol) change only through a pull
 request of their own, merged before the lanes that need the change go on.

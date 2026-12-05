@@ -1,0 +1,70 @@
+# Changelog
+
+What changes in each version of Bails' crates: `bails`, `bails-macros`, `bails-axum`, `bails-test`, `bails-sqlx`,
+`bails-redis` and `bails-widgets`, which are released together, with one version.
+
+Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
+interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
+breaking. The minimum supported Rust version is raised only in a minor version.
+
+## Unreleased (0.1.0)
+
+The first release of Bails, a server-side component framework for Rust built on the ideas of Apache Wicket: plain HTML
+templates checked at compile time, pages that keep a small state between requests without holding a socket, forms
+that convert and validate, Ajax that re-renders single components over plain HTTP, a headless tester, and no inline
+JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
+
+### Crates
+
+- `bails`: components, pages, state, forms, texts, sessions, resources, push, the data table.
+- `bails-macros`: `#[template]` and `lens!`.
+- `bails-axum`: mounts an application in Axum.
+- `bails-test`: the headless tester, and the test suite every state store passes.
+- `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB.
+- `bails-redis`: page states and sessions in Redis, and the bus that carries pushes between servers.
+- `bails-widgets`: the components of Advanced Widgets.
+
+### What is in it
+
+- **Templates** (#2, #36): plain HTML with `bails:id`, `<bails:panel>`, `<bails:container>` and `<bails:message>`,
+  read when the crate compiles; a page's template extends layouts (`<bails:extend>`, `<bails:child/>`) and adds to the
+  head (`<bails:head>`). A template and its code that disagree do not compile.
+- **Components** (#3, #31): labels, containers, links, `ListView`, `RepeatingView`, panels; visibility, enabling,
+  placeholders and attributes on any component; the scripts and style sheets a component needs in the page's head
+  (#60), and assets served at hashed URLs (#61).
+- **Models and lenses** (#4): closures as models, and `lens!(Order => lines[key].quantity)` into the state, checked
+  by the compiler.
+- **Pages and state** (#5, #6, #15, #29): typed URL parameters; a `serde` state for each version of a page, stored in
+  memory, sealed into the page, in a SQL database or in Redis; `DataPage` for data loaded for each request and never
+  stored; post/redirect/get; expired and error pages.
+- **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
+  own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
+  that keeps focus and input, and a veil. Links and forms work without it (#131).
+- **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
+  again; fields that update by Ajax (#64); forms inside forms (#142); files, sent in pieces that pause and resume
+  (#66, #124).
+- **Data** (#32, #62, #135): data providers that read a page of rows, sorted and filtered; a data table rendered on
+  the server, with sorting, paging and filters.
+- **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
+  ended at logout and after its timeouts.
+- **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
+  with `Texts::check` for the tests.
+- **Resources** (#26, #27): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
+- **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
+  catching up after a reload.
+- **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
+  answers, resources and pushes.
+- **Widgets** (#23): the dialogs, notifications, tabs, wizard, data table, drop-downs, date pickers, chips,
+  auto-completes, uploader and buttons that copy of Advanced Widgets.
+- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album and tasks.
+
+### Known limitations
+
+- Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
+  (#140). Rendering escapes HTML slowly (#141).
+- The Advanced Widgets table passes any sort key from the browser to its data provider, which must check it (#151).
+- A submit of a form leaves the forms inside it out (#163).
+- Not there yet: fragments (#157), enclosures (#158), links to a page by its type (#159), authorization in one place
+  (#160), fields bound to a getter and a setter (#69), the browser's global Ajax topics (#152).
+
+The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

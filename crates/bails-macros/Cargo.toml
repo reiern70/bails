@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "README.md"
+keywords = ["bails", "templates", "html", "lens", "macros"]
+categories = ["web-programming", "template-engine"]
 
 [lib]
 proc-macro = true

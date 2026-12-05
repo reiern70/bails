@@ -7,6 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+readme = "README.md"
+keywords = ["web", "framework", "components", "html", "ajax"]
+categories = ["web-programming", "web-programming::http-server", "template-engine"]
 
 [dependencies]
 bails-macros.workspace = true
