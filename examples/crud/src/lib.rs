@@ -27,8 +27,8 @@ use bails::data::InRequest;
 use bails::form::{Range, ValidationError};
 use bails::table::{TableRows, TableTextsExt};
 use bails::{
-    App, Component, Container, DataPage, InState, Language, Link, Loaded, Mode, PageContext, Result, TextField, Texts,
-    lens, template,
+    App, AppBuilder, Component, Container, DataPage, InState, Language, Link, Loaded, Mode, PageContext, Result,
+    TextField, Texts, lens, template,
 };
 use bails_widgets::crud::{Columns, Crud, CrudState};
 use bails_widgets::table::Column;
@@ -171,6 +171,12 @@ pub fn texts() -> Texts {
 /// paths in the page. It puts `products` into every request's extensions, where [`PRODUCTS`] finds them, and serves
 /// the widgets' scripts and style sheets, and the page's.
 pub fn app(mode: Mode, products: Products) -> App {
+    builder(mode, products).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode, products: Products) -> AppBuilder {
     App::builder()
         .mount::<ShopPage>("/")
         .extension(products)
@@ -178,5 +184,4 @@ pub fn app(mode: Mode, products: Products) -> App {
         .widgets()
         .asset(&STYLE)
         .mode(mode)
-        .build()
 }

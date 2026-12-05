@@ -75,6 +75,8 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   listed, searched, sorted and paged, created and edited in a dialog with the application's own form, and deleted
   after a question, each at the version it was read at.
 - **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
+  `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
+  visitor with a copy of its own of their data (#175).
 
 ### Known limitations
 

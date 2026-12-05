@@ -1,0 +1,49 @@
+//! Serves Bails' examples, each at a host of its own, and their index (#175).
+//!
+//! ```sh
+//! cargo run -p bails-site
+//! ```
+//!
+//! Then open <http://localhost:3000/>, whose links lead to <http://crud.localhost:3000/> and the others. `BAILS_ADDR`
+//! changes the address, such as `BAILS_ADDR=0.0.0.0:3000` in the container; `BAILS_SITE_*` change what the site keeps
+//! (see [`Settings::from_env`]).
+
+use std::net::SocketAddr;
+use std::process::ExitCode;
+
+use bails_site::{Settings, site};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    // What Bails logs, such as a panic it answered: its errors and warnings, never a request.
+    tracing_subscriber::fmt()
+        .with_max_level(tracing_subscriber::filter::LevelFilter::WARN)
+        .with_target(false)
+        .init();
+    let settings = match Settings::from_env() {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("bails-site: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = match tokio::net::TcpListener::bind(&address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("bails-site: cannot listen on {address}: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if let Ok(local) = listener.local_addr() {
+        println!("Listening on http://{local}");
+    }
+    let router = site(settings).await;
+    match axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("bails-site: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

@@ -10,18 +10,7 @@
 use axum::Extension;
 use bails::Mode;
 use bails_axum::RouterExt;
-use guestbook::Guestbook;
-
-/// The entries the guestbook starts with, oldest first.
-const FIRST_ENTRIES: [(&str, &str); 7] = [
-    ("Ana", "The first one here!"),
-    ("Bruno", "Saludos desde Panamá."),
-    ("Chen", "Nice and fast."),
-    ("Dora", "¡Me encanta!"),
-    ("Emil", "Hello from Berlin."),
-    ("Fátima", "Muy útil, gracias."),
-    ("Gus", "See you next time."),
-];
+use guestbook::{FIRST_ENTRIES, Guestbook};
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {

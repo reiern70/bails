@@ -87,5 +87,15 @@ cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
 Chromium.
 
+Each example's `app` is built from its `builder`, which [`deploy/site`](../deploy/site/) takes to serve the examples
+in one process, each at a host of its own (`crud.localhost:3000`), with its own stores and limits, each visitor with a
+copy of its own of the guestbook and of the products (#175):
+
+```sh
+cargo run -p bails-site
+```
+
+Then open <http://localhost:3000/>, the index, whose links lead to each example.
+
 [`favicon`](favicon/) is not an example: it serves Bails' favicon, from [`docs/logo/`](../docs/logo/), which every
 example's router starts from and the examples' layout links.

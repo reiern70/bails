@@ -20,8 +20,8 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{Range, ValidationError};
 use bails::{
-    App, BoxFuture, Button, Child, Children, Component, ComponentExt, FeedbackPanel, Form, Head, Label, Link, Markup,
-    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    App, AppBuilder, BoxFuture, Button, Child, Children, Component, ComponentExt, FeedbackPanel, Form, Head, Label,
+    Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use bails_widgets::{
     Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, Look, MultiAutocomplete, MultiDropdown, WidgetTextsExt,
@@ -413,6 +413,12 @@ impl<C: Children<Booking>> Component<Booking> for Body<C> {
 /// paths in the page. It serves the widgets' scripts and style sheets, and the page's, and has the widgets' texts in
 /// English.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     let texts = Texts::builder()
         .add("en", "")
         .widget_texts(&["en"])
@@ -424,5 +430,4 @@ pub fn app(mode: Mode) -> App {
         .widgets()
         .asset(&STYLE)
         .mode(mode)
-        .build()
 }

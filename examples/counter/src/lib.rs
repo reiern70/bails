@@ -13,7 +13,9 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/counter.rs` drives it with the tester.
 
-use bails::{App, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, AppBuilder, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]
@@ -106,5 +108,11 @@ fn answer(counter: Counter, cx: &mut EventContext<'_>) {
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page.
 pub fn app(mode: Mode) -> App {
-    App::builder().mount::<CounterPage>("/").mode(mode).build()
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
+    App::builder().mount::<CounterPage>("/").mode(mode)
 }

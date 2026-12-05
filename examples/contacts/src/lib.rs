@@ -17,8 +17,8 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Level, ValidationError};
 use bails::{
-    App, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head, Label, Link, ListView,
-    Markup, Mode, Page, PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
+    App, AppBuilder, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head, Label,
+    Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
 };
 use bails_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetsExt};
 use serde::{Deserialize, Serialize};
@@ -194,10 +194,15 @@ fn email(value: &str) -> std::result::Result<(), ValidationError> {
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and the page's.
 pub fn app(mode: Mode) -> App {
+    builder(mode).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175).
+pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<ContactsPage>("/")
         .widgets()
         .asset(&STYLE)
         .mode(mode)
-        .build()
 }
