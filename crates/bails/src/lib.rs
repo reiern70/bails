@@ -31,12 +31,15 @@
 //!   [`Answer`] it gives (#26).
 //! - [`ajax`]: the [`AjaxResponse`], as `docs/ajax-protocol.md` describes it, and the URL of the JavaScript client,
 //!   which the application serves (#10, #18).
+//! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
+//!   at URLs with a hash of their content, kept by browsers for a year (#61).
 //!
 //! The shared interfaces change only through a pull request of their own, merged before the lanes that need the
 //! change go on (#19).
 
 pub mod ajax;
 pub mod app;
+pub mod asset;
 pub mod body;
 pub mod component;
 pub mod components;

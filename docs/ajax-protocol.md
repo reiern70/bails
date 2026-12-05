@@ -87,7 +87,8 @@ takes the veil away and shows a message.
 
 The application serves the client itself, at `/_bails/client-<hash>.js` (`bails::ajax::client_url()`), where `<hash>`
 comes from the file's content, with `Cache-Control: public, max-age=31536000, immutable`. The paths under `/_bails/`
-are Bails' own: no page is mounted there. The client's `<script>` comes right after the meta elements, at the end of
+are Bails' own: no page is mounted there. The crates built on Bails serve their scripts and style sheets there too, in
+the same way (`bails::asset::Asset`, #61). The client's `<script>` comes right after the meta elements, at the end of
 the page's `<head>`. It is not deferred, so the scripts after it, deferred or not, find the client.
 
 While a request waits or is on its way, `<html>` has the class `bails-busy`. When it takes longer than a moment

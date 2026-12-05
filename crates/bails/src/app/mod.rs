@@ -45,14 +45,15 @@
 //! token to the browser, and what the session keeps is read from its store before the request is handled, and
 //! written after a successful answer, when it changed.
 //!
-//! The paths under `/_bails/` are Bails' own, for its resources: the JavaScript client is at
-//! [`client_url`](crate::ajax::client_url), `/_bails/client-<hash>.js`, with a hash of its content, kept by browsers
-//! for a year. Every page's `<head>` loads it after the meta elements of its tokens.
+//! The paths under `/_bails/` are Bails' own, for its [assets](crate::asset), each at a URL with a hash of its content,
+//! kept by browsers for a year: the JavaScript client, at [`client_url`](crate::ajax::client_url),
+//! `/_bails/client-<hash>.js`, which every page's `<head>` loads after the meta elements of its tokens, and those that
+//! crates built on Bails add with [`AppBuilder::asset`], such as the scripts and style sheets of their components.
 
 pub(crate) mod client;
 mod errors;
 mod pages;
-mod resources;
+pub(crate) mod resources;
 pub(crate) mod routes;
 mod security;
 mod updates;
@@ -77,6 +78,7 @@ use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, STATE_FIELD, TOKEN_FIELD};
+use crate::asset::{Asset, Assets};
 use crate::session::{SessionCell, SessionType, Sessions};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
@@ -159,6 +161,7 @@ pub struct AppBuilder {
     session_type: Option<SessionType>,
     session_idle: Duration,
     session_absolute: Duration,
+    assets: Assets,
 }
 
 impl Default for AppBuilder {
@@ -178,6 +181,7 @@ impl Default for AppBuilder {
             session_type: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
+            assets: Assets::new(),
         }
     }
 }
@@ -219,6 +223,30 @@ impl AppBuilder {
     pub fn mount_resource<R: Resource>(mut self, path: &str) -> Self {
         self.routes
             .mount::<R>(path, Target::Resource(Box::new(ResourceType::<R>::new())));
+        self
+    }
+
+    /// Serves `asset` under `/_bails/`, at its [URL](Asset::url), with a hash of its content, kept by browsers for a
+    /// year (#61): a script, a style sheet, an image or a font of a crate built on Bails, which its components write
+    /// into their pages. Adding the same asset again changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// When the asset's name is malformed, or another asset has its URL: mistakes of the code, found at startup.
+    pub fn asset(mut self, asset: &'static Asset) -> Self {
+        self.assets.add(asset);
+        self
+    }
+
+    /// Serves each of `assets`, as [`asset`](Self::asset) does.
+    ///
+    /// # Panics
+    ///
+    /// As [`asset`](Self::asset).
+    pub fn assets(mut self, assets: impl IntoIterator<Item = &'static Asset>) -> Self {
+        for asset in assets {
+            self.assets.add(asset);
+        }
         self
     }
 
@@ -325,6 +353,7 @@ impl AppBuilder {
                 origins: self.origins,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 texts: self.texts,
+                assets: self.assets,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -370,6 +399,8 @@ pub(crate) struct Inner {
     error_pages: Box<dyn ErrorPages>,
     pub(crate) texts: Texts,
     sessions: Sessions,
+    /// The assets served under `/_bails/` (#61), the JavaScript client among them.
+    assets: Assets,
 }
 
 /// A request being answered.
@@ -442,7 +473,7 @@ impl Inner {
     {
         let (parts, body) = request.into_parts();
         if routes::is_bails_path(parts.uri.path()) {
-            return client::answer(&parts);
+            return self.assets.answer(&parts);
         }
         let mounted = self.routes.find(parts.uri.path());
         let resource = mounted.as_ref().is_some_and(|(route, _)| {
