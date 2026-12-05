@@ -85,7 +85,10 @@
 //!
 //! # Files
 //!
-//! A submit whose form holds a file goes as `multipart/form-data` (#66). Bails reads its body as it comes: its text
+//! A submit whose form holds a file goes as `multipart/form-data` (#66): the JavaScript client sends it so, and a
+//! browser without it as the form's `enctype` says, which the form sets to `multipart/form-data` when a control in it
+//! takes files, as it renders them (#124); a component that writes its file input itself, not with
+//! [`RenderContext::open_tag`], tells it with [`RenderContext::takes_files`]. Bails reads the body as it comes: its text
 //! parts are the fields, as in any submit, and each file goes, once the request token before it proved where the
 //! request comes from, to the application's [`FileParts`] ([`AppBuilder::file_parts`](crate::AppBuilder::file_parts)),
 //! which keeps its bytes as they come and gives the text the field reads as its input in place of the file, such as
@@ -224,7 +227,9 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 /// [module](self) says.
 ///
 /// It sets its element's `data-bails-on-submit`, its `action` to the same URL, and `method="post"`; disabled, it has
-/// none of them, and its fields and buttons are disabled too.
+/// none of them, and its fields and buttons are disabled too. When it holds a control that takes files, an enabled
+/// `<input type="file">`, in a form inside it too, it gets `enctype="multipart/form-data"`, unless its element has an
+/// `enctype` of its own, as Wicket's `Form.isMultiPart` (#124); see [Files](self#files).
 pub struct Form<S, C = ()> {
     children: C,
     on_submit: Option<Handler<S>>,
@@ -307,9 +312,9 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
             cx.set_attribute("method", "post");
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
         }
-        let outer = cx.enter_form();
-        let result = cx.render_element(markup, &self.children, state);
-        cx.leave_form(outer);
+        let outer = cx.open_form(markup);
+        let result = cx.render_body(markup, &self.children, state);
+        cx.close_form(markup, outer);
         result
     }
 
