@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use super::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
-use crate::{BoxFuture, Result};
+use super::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
+use crate::{BoxFuture, Error, ErrorKind, Result};
+
+/// How many spent renders a page instance remembers (#176); those spent longest ago are forgotten first.
+pub(crate) const RENDERS_PER_PAGE: usize = 64;
 
 /// How much a [`MemoryStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,9 @@ impl Default for MemoryStoreLimits {
 /// within each session, and each instance keeps its last versions. Its tokens are `<instance>.<version>`, looked up
 /// within the session that asks.
 ///
+/// It spends the renders of its pages (#176) under the same lock: each instance remembers its last 64 spent renders,
+/// for as long as a version is kept, and the highest number it gave a version, so a new one is always higher.
+///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedStore`](super::SealedStore).
 #[derive(Debug, Default)]
@@ -59,6 +65,17 @@ struct Inner {
 struct Page {
     versions: VecDeque<Version>,
     used: u64,
+    /// The highest version number saved or given to an event (#176).
+    next: u32,
+    /// The renders spent, the latest last (#176).
+    renders: VecDeque<Spent>,
+}
+
+#[derive(Debug)]
+struct Spent {
+    render: u64,
+    version: u32,
+    expires: Instant,
 }
 
 #[derive(Debug)]
@@ -104,43 +121,82 @@ impl MemoryStore {
 
     pub(super) fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
         let mut inner = self.lock();
-        let page_key = (key.session.clone(), key.instance);
-        let expires = Instant::now() + ttl;
-        let used = inner.tick();
-
-        let is_new = !inner.pages.contains_key(&page_key);
-        if is_new {
-            inner.pages.insert(
-                page_key.clone(),
-                Page {
-                    versions: VecDeque::new(),
-                    used,
-                },
-            );
-            *inner.sessions.entry(key.session.clone()).or_default() += 1;
-        } else {
-            let previous = inner.pages[&page_key].used;
-            inner.used.remove(&previous);
-        }
-        inner.used.insert(used, page_key.clone());
-        let page = inner.pages.get_mut(&page_key).expect("the page was just inserted");
-        page.used = used;
+        let page = self.used_page(&mut inner, &(key.session.clone(), key.instance));
+        page.next = page.next.max(key.version);
         page.versions.retain(|version| version.number != key.version);
         page.versions.push_back(Version {
             number: key.version,
             state,
-            expires,
+            expires: Instant::now() + ttl,
         });
         while page.versions.len() > self.limits.versions_per_page {
             page.versions.pop_front();
         }
+        token(key.instance, key.version)
+    }
 
+    /// Spends `render` (#176), in one step under the store's lock.
+    pub(super) fn spend_now(&self, render: &RenderKey, ttl: Duration) -> Result<Spend> {
+        let mut inner = self.lock();
+        let page = self.used_page(&mut inner, &(render.session.clone(), render.instance));
+        let now = Instant::now();
+        page.renders.retain(|spent| spent.expires > now);
+        if let Some(spent) = page.renders.iter().find(|spent| spent.render == render.render) {
+            return Ok(Spend::Spent {
+                version: spent.version,
+                token: token(render.instance, spent.version),
+            });
+        }
+        let version = page.next.max(render.version).checked_add(1).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the page instance has had as many versions as their numbers can count",
+            )
+        })?;
+        page.next = version;
+        page.renders.push_back(Spent {
+            render: render.render,
+            version,
+            expires: now + ttl,
+        });
+        if page.renders.len() > RENDERS_PER_PAGE {
+            page.renders.pop_front();
+        }
+        Ok(Spend::First { version })
+    }
+
+    /// The page `page_key`, made when it is not kept yet, now the most recently used. A page made passes the limits
+    /// by one at most: the least recently used page of its session, or of all, goes, which is never this one.
+    fn used_page<'i>(&self, inner: &'i mut Inner, page_key: &PageKey) -> &'i mut Page {
+        let used = inner.tick();
+        let is_new = match inner.pages.get_mut(page_key) {
+            Some(page) => {
+                let previous = std::mem::replace(&mut page.used, used);
+                inner.used.remove(&previous);
+                false
+            }
+            None => {
+                inner.pages.insert(
+                    page_key.clone(),
+                    Page {
+                        versions: VecDeque::new(),
+                        used,
+                        next: 0,
+                        renders: VecDeque::new(),
+                    },
+                );
+                *inner.sessions.entry(page_key.0.clone()).or_default() += 1;
+                true
+            }
+        };
+        inner.used.insert(used, page_key.clone());
         if is_new {
-            if inner.sessions[&key.session] > self.limits.pages_per_session {
+            let session = &page_key.0;
+            if inner.sessions[session] > self.limits.pages_per_session {
                 let oldest = inner
                     .used
                     .values()
-                    .find(|(session, _)| *session == key.session)
+                    .find(|(owner, _)| owner == session)
                     .cloned()
                     .expect("it has pages");
                 inner.remove(&oldest);
@@ -150,7 +206,7 @@ impl MemoryStore {
                 inner.remove(&oldest);
             }
         }
-        StateToken::new(format!("{}.{}", key.instance.0, key.version))
+        inner.pages.get_mut(page_key).expect("the page was just used")
     }
 
     pub(super) fn load_now(&self, session: &SessionId, token: &StateToken) -> Option<StoredState> {
@@ -204,6 +260,11 @@ impl MemoryStore {
     }
 }
 
+/// The token of a version: `<instance>.<version>`.
+fn token(instance: InstanceId, version: u32) -> StateToken {
+    StateToken::new(format!("{}.{version}", instance.0))
+}
+
 impl Inner {
     fn tick(&mut self) -> u64 {
         self.clock += 1;
@@ -231,6 +292,14 @@ impl StateStore for MemoryStore {
 
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
         Box::pin(ready(Ok(self.load_now(session, token))))
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        Box::pin(ready(self.spend_now(render, ttl)))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
@@ -386,6 +455,53 @@ mod tests {
         );
         assert_eq!(store.len(), 1);
         store.remove_session(&ana).await.unwrap();
+    }
+
+    fn render(session: &SessionId, render: u64) -> RenderKey {
+        RenderKey {
+            session: session.clone(),
+            instance: InstanceId(1),
+            version: 0,
+            render,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_forgets_the_renders_spent_longest_ago_past_its_limit() {
+        let store = MemoryStore::new();
+        let session = SessionId::generate();
+        for id in 0..=RENDERS_PER_PAGE as u64 {
+            let spend = store.spend(&render(&session, id), HOUR).await.unwrap();
+            assert_eq!(spend, Spend::First { version: id as u32 + 1 });
+        }
+
+        let last = store
+            .spend(&render(&session, RENDERS_PER_PAGE as u64), HOUR)
+            .await
+            .unwrap();
+        let first = store.spend(&render(&session, 0), HOUR).await.unwrap();
+
+        assert!(matches!(last, Spend::Spent { version, .. } if version == RENDERS_PER_PAGE as u32 + 1));
+        assert_eq!(
+            first,
+            Spend::First {
+                version: RENDERS_PER_PAGE as u32 + 2
+            },
+            "forgotten, it is spent anew, with a new number"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_spent_render_is_forgotten_once_its_time_passed() {
+        let store = MemoryStore::new();
+        let session = SessionId::generate();
+
+        store.spend(&render(&session, 5), Duration::ZERO).await.unwrap();
+
+        assert_eq!(
+            store.spend(&render(&session, 5), HOUR).await.unwrap(),
+            Spend::First { version: 2 }
+        );
     }
 
     #[tokio::test]

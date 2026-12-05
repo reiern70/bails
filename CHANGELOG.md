@@ -39,7 +39,9 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   memory, sealed into the page, in a SQL database or in Redis; `DataPage` for data loaded for each request and never
   stored; post/redirect/get; expired and error pages. A page, a handler, a listener or a resource that panics is
   answered with the error page, by Ajax with an error the client reports, and over a socket with a failed call, and
-  is logged once (#156).
+  is logged once (#156). The stores in memory, in a SQL database and in Redis spend a render with
+  `StateStore::spend` (#176): in one atomic step, it marks the render spent and gives the number of the version its
+  event makes, higher than every one of the page's.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and

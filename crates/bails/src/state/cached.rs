@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 
-use super::{MemoryStore, MemoryStoreLimits, SessionId, StateKey, StateStore, StateToken, StoredState};
+use super::{
+    MemoryStore, MemoryStoreLimits, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+};
 use crate::{BoxFuture, Result};
 
 /// A cache in the server's memory in front of a store on another server, a database or Redis (#15), so a request that
@@ -17,14 +19,17 @@ use crate::{BoxFuture, Result};
 /// versions each, for at most a minute. Its limits stay within the store's, or it may find a version the store already
 /// let go.
 ///
-/// Each server has its own cache, so what another server does reaches it only when its entry ends: a version saved
-/// again there, after the back button, or a session ended there, still shows here for up to the cache's time to live.
-/// With one server, or sessions that stay on theirs, nothing is ever stale; otherwise keep the time to live short. A
+/// Each server has its own cache, so what another server does reaches it only when its entry ends: a session ended
+/// there still shows here for up to the cache's time to live. With one server, or sessions that stay on theirs,
+/// nothing is ever stale; otherwise keep the time to live short. A version is never saved again under its number
+/// (#176), so no cache holds one that another server replaced. A
 /// state saved here is cached no longer than it is saved for; one loaded from the store is cached for the cache's time
 /// to live, which may outlast the state's own by as much.
 ///
 /// It caches only the states whose token is the one a [`MemoryStore`] makes, `<instance>.<version>`, as the database
 /// and Redis stores' are; any other goes straight to the store.
+///
+/// The renders are spent in the store, never in the cache (#176), so a render is spent once over all the servers.
 #[derive(Debug)]
 pub struct CachedStore<S> {
     store: S,
@@ -97,6 +102,14 @@ impl<S: StateStore> StateStore for CachedStore<S> {
             }
             Ok(stored)
         })
+    }
+
+    fn spends_renders(&self) -> bool {
+        self.store.spends_renders()
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        self.store.spend(render, ttl)
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {

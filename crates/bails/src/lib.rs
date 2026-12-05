@@ -152,7 +152,8 @@ pub use path::{ComponentPath, PathError};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore};
 pub use state::{
-    InstanceId, MemoryStore, SealedStore, SealingKey, SessionId, StateKey, StateStore, StateToken, StoredState,
+    InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, StateKey, StateStore, StateToken,
+    StoredState,
 };
 pub use text::{Arg, Args, Language, Texts, TextsBuilder};
 

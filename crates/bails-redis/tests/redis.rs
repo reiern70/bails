@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use bails::session::SessionStore;
-use bails::state::{CachedStore, InstanceId, SessionId, StateKey, StateStore, StateToken};
+use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken};
 use bails_redis::{RedisStore, RedisStoreLimits};
 use bails_test::stores::{SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
@@ -191,11 +191,19 @@ async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
         .save(&key(&session, 7, 2), Bytes::from_static(b"two"), HOUR)
         .await
         .unwrap();
+    let render = RenderKey {
+        session: session.clone(),
+        instance: InstanceId(7),
+        version: 2,
+        render: 99,
+    };
+    assert_eq!(store.spend(&render, HOUR).await.unwrap(), Spend::First { version: 3 });
 
     assert_eq!(
         server.keys("shop-keys:*").await,
         [
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:2",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:renders",
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:versions",
             "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
         ]
@@ -212,13 +220,46 @@ async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
             "shop-keys:{0123456789abcdef0123456789abcdef}:8:versions",
             "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
         ],
-        "the page saved longest ago went, with its versions"
+        "the page saved longest ago went, with its versions and its renders"
     );
 
     store.remove_session(&session).await.unwrap();
     assert!(
         server.keys("shop-keys:*").await.is_empty(),
         "an ended session leaves no key"
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_page_keeps_its_last_64_spent_renders() {
+    let server = Server::start().await;
+    let store = server.store().await;
+    let session = SessionId::generate();
+    let render = |id| RenderKey {
+        session: session.clone(),
+        instance: InstanceId(1),
+        version: 0,
+        render: id,
+    };
+    for id in 0..=64 {
+        assert_eq!(
+            store.spend(&render(id), HOUR).await.unwrap(),
+            Spend::First { version: id as u32 + 1 }
+        );
+    }
+
+    assert!(matches!(
+        store.spend(&render(64), HOUR).await.unwrap(),
+        Spend::Spent { version: 65, .. }
+    ));
+    assert_eq!(
+        store.spend(&render(0), HOUR).await.unwrap(),
+        Spend::First { version: 66 },
+        "the render spent longest ago is forgotten, and spent anew with a new number"
     );
 }
 

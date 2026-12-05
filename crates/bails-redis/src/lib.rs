@@ -24,13 +24,17 @@
 //!
 //! - `bails:{<session>}:<instance>:<version>`: a version of a page's state, which expires with it;
 //! - `bails:{<session>}:<instance>:versions`: the versions of a page, a sorted set by when they were saved;
+//! - `bails:{<session>}:<instance>:renders`: the page's last 64 spent renders (#176), a sorted set by the number of
+//!   the version each one's event makes;
 //! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved;
 //! - `bails:{<session>}:session`: the user's session, for the store's [`sessions`](RedisStore::sessions), which
 //!   expires with it.
 //!
-//! The sets live as long as the longest-lived state they name. A save keeps the last versions of its page and the
+//! The sets live as long as the longest-lived state they name, or render. A save keeps the last versions of its page and the
 //! last pages of its session ([`RedisStoreLimits`]), in a Lua script, so it is one round trip and happens at once;
-//! ending a session removes its keys the same way. All the keys of a session share the hash tag `{<session>}`, so in
+//! ending a session removes its keys the same way. An event's render is spent (#176) in a script too, in one round
+//! trip: the render's score, if it was spent, or else the next version number, one higher than the highest of the
+//! page's spent renders, its versions kept and the version rendered. All the keys of a session share the hash tag `{<session>}`, so in
 //! a cluster they are on one node, where the scripts can reach them all.
 
 use std::fmt;
@@ -38,7 +42,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::session::SessionStore;
-use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState};
+use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use redis::aio::{ConnectionLike, ConnectionManager};
@@ -93,7 +97,7 @@ for _, page in ipairs(gone) do
     for _, version in ipairs(redis.call('ZRANGE', versions, 0, -1)) do
         redis.call('DEL', session .. page .. ':' .. version)
     end
-    redis.call('DEL', versions)
+    redis.call('DEL', versions, session .. page .. ':renders')
     redis.call('ZREM', KEYS[3], page)
 end
 return 1
@@ -111,13 +115,54 @@ for _, page in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
     for _, version in ipairs(redis.call('ZRANGE', versions, 0, -1)) do
         redis.call('DEL', session .. page .. ':' .. version)
     end
-    redis.call('DEL', versions)
+    redis.call('DEL', versions, session .. page .. ':renders')
 end
 redis.call('DEL', KEYS[1])
 return 1
 ",
     )
 });
+
+/// Spends a render (#176): its version number when it was spent, or else the next one, which it takes.
+///
+/// KEYS: the page's spent renders, the page's versions, the session's pages. ARGV: the render, the version rendered,
+/// the time to live in milliseconds, how many spent renders the page keeps, the time for the session's pages, and the
+/// instance. Gives whether the render was spent now (1) or before (0), and the version number. The page joins the
+/// session's pages, so its renders go with them.
+static SPEND: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local spent = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if spent then
+    return {0, tonumber(spent)}
+end
+local version = tonumber(ARGV[2])
+local top = redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')
+if top[2] and tonumber(top[2]) > version then
+    version = tonumber(top[2])
+end
+for _, saved in ipairs(redis.call('ZRANGE', KEYS[2], 0, -1)) do
+    if tonumber(saved) > version then
+        version = tonumber(saved)
+    end
+end
+version = version + 1
+redis.call('ZADD', KEYS[1], version, ARGV[1])
+redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -(tonumber(ARGV[4]) + 1))
+redis.call('ZADD', KEYS[3], ARGV[5], ARGV[6])
+local ttl = tonumber(ARGV[3])
+for _, set in ipairs({KEYS[1], KEYS[3]}) do
+    if redis.call('PTTL', set) < ttl then
+        redis.call('PEXPIRE', set, ttl)
+    end
+end
+return {1, version}
+",
+    )
+});
+
+/// How many spent renders a page keeps (#176); those of the lowest version numbers go first.
+const RENDERS_PER_PAGE: usize = 64;
 
 /// How much a [`RedisStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -293,6 +338,45 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
         }))
     }
 
+    async fn spend_now(&self, render: &RenderKey, ttl: Duration) -> bails::Result<Spend> {
+        let Some(session) = self.session_keys(&render.session) else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the Redis store keeps no session whose id holds braces",
+            ));
+        };
+        let instance = render.instance.0;
+        let ttl = i64::try_from(ttl.min(LONGEST_TTL).as_millis()).expect("a hundred years of milliseconds fit");
+        let mut connection = self.connection.clone();
+        let (first, version): (i64, i64) = SPEND
+            .key(format!("{session}{instance}:renders"))
+            .key(format!("{session}{instance}:versions"))
+            .key(format!("{session}pages"))
+            .arg(render.render)
+            .arg(render.version)
+            .arg(ttl)
+            .arg(RENDERS_PER_PAGE)
+            .arg(self.tick())
+            .arg(instance)
+            .invoke_async(&mut connection)
+            .await
+            .map_err(|error| Error::internal("the Redis store cannot spend a render", error))?;
+        let version = u32::try_from(version).map_err(|_| {
+            Error::new(
+                ErrorKind::Internal,
+                "the page instance has had as many versions as their numbers can count",
+            )
+        })?;
+        Ok(if first == 1 {
+            Spend::First { version }
+        } else {
+            Spend::Spent {
+                version,
+                token: StateToken::new(format!("{instance}.{version}")),
+            }
+        })
+    }
+
     async fn remove_session_now(&self, session: &SessionId) -> bails::Result<()> {
         let Some(keys) = self.session_keys(session) else {
             return Ok(());
@@ -323,6 +407,14 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> StateStore for RedisStor
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
         Box::pin(self.remove_session_now(session))
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
+        Box::pin(self.spend_now(render, ttl))
     }
 }
 
