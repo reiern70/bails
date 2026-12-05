@@ -257,6 +257,32 @@ async fn the_page_keeps_the_id_and_shows_the_customer_it_loads_for_each_request(
 }
 
 #[tokio::test]
+async fn the_application_puts_a_value_into_every_requests_extensions_unless_a_layer_did() {
+    let db = Db::default();
+    db.put(42, "Ana Gómez", 2);
+    let app = App::builder()
+        .mount::<CustomerPage>("/customers/{id}")
+        .extension(db.clone())
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app.clone());
+    tester
+        .start::<CustomerPage>(customer(42))
+        .await
+        .assert_text("name", "Ana Gómez");
+    assert_eq!(db.reads(), 1);
+
+    let layered = Db::default();
+    layered.put(42, "Luis Pérez", 1);
+    let mut tester = Tester::new(app).with_extension(layered.clone());
+    tester
+        .start::<CustomerPage>(customer(42))
+        .await
+        .assert_text("name", "Luis Pérez");
+    assert_eq!((db.reads(), layered.reads()), (1, 1), "the layer's value wins");
+}
+
+#[tokio::test]
 async fn a_change_in_the_database_between_two_requests_shows_on_reload() {
     let db = Db::default();
     db.put(42, "Ana Gómez", 2);

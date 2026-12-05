@@ -573,22 +573,69 @@ impl RequestSession {
     }
 }
 
+/// What names a session to the application without being its id (#66): a keyed hash of the id, made with the
+/// application's [secret](crate::AppBuilder::secret), the same for the whole session and another once a login renews
+/// its id. The application keeps it where it keeps something of the session, such as an upload, and compares it with
+/// the key of a later request: [`PageContext::session_key`](crate::PageContext::session_key) and its kin. Unlike the
+/// id, the cookie's secret, it does not let anyone act as the session.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionKey(String);
+
+impl SessionKey {
+    /// The key as text: 43 characters of URL-safe base64.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for SessionKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// The session of the request being answered, which its contexts share.
-pub(crate) struct SessionCell(Mutex<RequestSession>);
+pub(crate) struct SessionCell {
+    session: Mutex<RequestSession>,
+    /// The application's secret, which the session's key is made with.
+    secret: [u8; 32],
+    /// Whether the request keeps the session it makes when it brings none: a page's or an event's does, a resource's
+    /// does not.
+    keeps_new: bool,
+}
 
 impl SessionCell {
     pub(crate) fn new(session: RequestSession) -> Self {
-        Self(Mutex::new(session))
+        Self {
+            session: Mutex::new(session),
+            secret: [0; 32],
+            keeps_new: false,
+        }
+    }
+
+    /// The same cell, whose session's key is made with `secret`; `keeps_new` when the request keeps the session it
+    /// makes when it brings none.
+    pub(crate) fn keyed(mut self, secret: [u8; 32], keeps_new: bool) -> Self {
+        self.secret = secret;
+        self.keeps_new = keeps_new;
+        self
+    }
+
+    /// The session's key (#66); `None` when the request brought no session and keeps none.
+    pub(crate) fn key(&self) -> Option<SessionKey> {
+        let session = self.lock();
+        (session.brought() || self.keeps_new)
+            .then(|| SessionKey(crate::app::security::session_key(&self.secret, session.id())))
     }
 
     /// The session, for the application, which never asks while a guard lives.
     pub(crate) fn lock(&self) -> MutexGuard<'_, RequestSession> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The session, for a context that may have lent a guard of it: an error while the guard lives.
     pub(crate) fn borrow(&self) -> Result<MutexGuard<'_, RequestSession>> {
-        match self.0.try_lock() {
+        match self.session.try_lock() {
             Ok(session) => Ok(session),
             Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
             Err(TryLockError::WouldBlock) => Err(Error::new(

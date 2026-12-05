@@ -481,7 +481,9 @@ impl<S> Component<S> for Held<'_, S> {
 ///
 /// A [`DataProvider`](crate::data::DataProvider) reads with it too, wherever it reads (#62): in a page's `load`, and in
 /// a component's resource and an event's handler, whose contexts give it with
-/// [`ResourceContext::page_context`] and [`EventContext::page_context`].
+/// [`ResourceContext::page_context`] and [`EventContext::page_context`]; a component renders with it too
+/// ([`RenderContext::page_context`](crate::RenderContext::page_context), #66).
+#[derive(Clone, Copy)]
 pub struct PageContext<'r> {
     parts: &'r Parts,
     session: &'r SessionCell,
@@ -526,6 +528,13 @@ impl<'r> PageContext<'r> {
     /// an earlier call lives still.
     pub fn session<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
         self.session.data()
+    }
+
+    /// The key of the request's session (#66), which names it without being its id; another once a login renewed the
+    /// id. `None` when the request brings no session and makes none, as a resource's. See
+    /// [`SessionKey`](crate::SessionKey).
+    pub fn session_key(&self) -> Option<crate::SessionKey> {
+        self.session.key()
     }
 
     /// The request's headers.

@@ -209,6 +209,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 texts: &app.texts,
                 language: &exchange.language,
                 feedback: &feedback,
+                page: PageContext::new(exchange),
             };
             let mut answer = wanted.answer(root.as_ref(), &page, &rendering)?;
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
@@ -454,7 +455,8 @@ fn render<P: DataPage>(
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
-        .with_feedback(feedback);
+        .with_feedback(feedback)
+        .with_page(PageContext::new(exchange));
     cx.render_root(root.as_ref(), page)?;
     let head = cx.head().to_vec();
     let request_token = security::request_token(&app.secret, &exchange.session_id());

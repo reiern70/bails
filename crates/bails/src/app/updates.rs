@@ -13,8 +13,8 @@ use crate::event::Requested;
 use crate::form::{Feedback, FormPart};
 use crate::text::Scope;
 use crate::{
-    Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, RenderContext,
-    Result, Texts,
+    Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, PageContext,
+    RenderContext, Result, Texts,
 };
 
 /// How the page renders: what a [`RenderContext`] needs besides the component.
@@ -26,6 +26,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) language: &'a Language,
     /// The feedback of the event: its messages, and the input a form refused (#9).
     pub(crate) feedback: &'a Feedback,
+    /// The request the components render for (#66).
+    pub(crate) page: PageContext<'a>,
 }
 
 /// What a handler asked the answer for, with its paths read.
@@ -126,6 +128,7 @@ fn update<S>(
             .with_texts(rendering.texts, rendering.language.clone())
             .with_routes(rendering.routes)
             .with_feedback(rendering.feedback)
+            .with_page(rendering.page)
             .at_parent(leaf.scope, leaf.parent, leaf.enabled)
             .in_form(leaf.form);
         let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;

@@ -55,7 +55,7 @@ mod errors;
 mod pages;
 pub(crate) mod resources;
 pub(crate) mod routes;
-mod security;
+pub(crate) mod security;
 mod updates;
 
 use std::borrow::Cow;
@@ -162,7 +162,11 @@ pub struct AppBuilder {
     session_idle: Duration,
     session_absolute: Duration,
     assets: Assets,
+    extensions: Vec<AddExtension>,
 }
+
+/// Puts a value into a request's extensions.
+type AddExtension = Box<dyn Fn(&mut http::Extensions) + Send + Sync>;
 
 impl Default for AppBuilder {
     fn default() -> Self {
@@ -182,6 +186,7 @@ impl Default for AppBuilder {
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
             assets: Assets::new(),
+            extensions: Vec::new(),
         }
     }
 }
@@ -247,6 +252,19 @@ impl AppBuilder {
         for asset in assets {
             self.assets.add(asset);
         }
+        self
+    }
+
+    /// Puts `value` into every request's extensions, as a `tower` layer in front of the application would: a database
+    /// pool, or the store of a crate built on Bails (#66), which pages, handlers and resources read with
+    /// [`PageContext::extension`](crate::PageContext::extension) and its kin. A value the request brings of the same
+    /// type, put there by a layer, gives way to it.
+    pub fn extension<T: Clone + Send + Sync + 'static>(mut self, value: T) -> Self {
+        self.extensions.push(Box::new(move |extensions: &mut http::Extensions| {
+            if extensions.get::<T>().is_none() {
+                extensions.insert(value.clone());
+            }
+        }));
         self
     }
 
@@ -354,6 +372,7 @@ impl AppBuilder {
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 texts: self.texts,
                 assets: self.assets,
+                extensions: self.extensions,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -401,6 +420,8 @@ pub(crate) struct Inner {
     sessions: Sessions,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
+    /// What [`AppBuilder::extension`] puts into every request's extensions.
+    extensions: Vec<AddExtension>,
 }
 
 /// A request being answered.
@@ -471,7 +492,10 @@ impl Inner {
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        for extend in &self.extensions {
+            extend(&mut parts.extensions);
+        }
         if routes::is_bails_path(parts.uri.path()) {
             return self.assets.answer(&parts);
         }
@@ -487,7 +511,7 @@ impl Inner {
         let language = self.texts.choose(session.language(), accept_language(&parts));
         let exchange = Exchange {
             parts,
-            session: SessionCell::new(session),
+            session: SessionCell::new(session).keyed(self.secret, !resource),
             ajax,
             base,
             language,
