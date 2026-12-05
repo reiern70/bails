@@ -1295,7 +1295,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IResource` | `Resource`, mounted by its type |
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
-| `ISessionStore` | `SessionStore` |
+| `ISessionStore` | `SessionStore`; what its `UnboundListener` hears, a store tells with `take` and `take_expired` (#181), each session's end once, on one of the servers |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
 | `IEventSink`, `IEvent<T>` | No trait: `Component::on_announcement`, a method every component has, and the typed `Announcement` it gets; `ComponentExt::on_announce` for a closure |

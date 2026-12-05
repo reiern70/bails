@@ -33,7 +33,7 @@ use std::future::poll_fn;
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
-use bails::session::SessionStore;
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, ErrorKind};
 use bytes::Bytes;
@@ -588,7 +588,8 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
 }
 
 /// The checks every [`SessionStore`] that keeps the sessions on the server passes (#15), as a database or Redis does:
-/// round trips, sessions kept apart, removal, concurrent saves and expiry. A store that keeps them in the browser, as
+/// round trips, sessions kept apart, removal, taking a session once, concurrent saves, and expiry, with the sessions it
+/// forgot told once (#181). A store that keeps them in the browser, as
 /// [`SealedSessionStore`](bails::SealedSessionStore) does, needs the cookie it gives back, and is not one.
 ///
 /// It runs as [`StoreSuite`] does: on Tokio, each check with sessions of its own, panicking with the check's name.
@@ -608,6 +609,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.round_trips().await;
         self.sessions_apart().await;
         self.removal().await;
+        self.taking().await;
         self.concurrent_saves().await;
         self.expiry().await;
     }
@@ -685,6 +687,41 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         );
     }
 
+    /// Taking a session forgets it, and says so once (#181): taking it again, or an id the store never saw, says it took
+    /// nothing, and of takes at once of one session, one alone took it.
+    pub async fn taking(&self) {
+        const CHECK: &str = "taking a session";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        self.save(CHECK, &ana, state("ana"), HOUR).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+
+        assert!(self.take(CHECK, &ana).await, "{CHECK}: a session kept was not taken");
+        assert!(!self.take(CHECK, &ana).await, "{CHECK}: a session was taken twice");
+        assert!(
+            !self.take(CHECK, &SessionId::generate()).await,
+            "{CHECK}: a session the store never saw was taken"
+        );
+        assert_eq!(
+            self.load(CHECK, &ana).await,
+            None,
+            "{CHECK}: a taken session is still there"
+        );
+        assert_eq!(
+            self.load(CHECK, &luis).await.as_deref(),
+            Some(&b"luis"[..]),
+            "{CHECK}: taking a session took another"
+        );
+
+        let takes = (0..8).map(|_| self.store.take(&luis)).collect();
+        let took = join_all(takes)
+            .await
+            .into_iter()
+            .map(|took| took.unwrap_or_else(|error| panic!("{CHECK}: taking at once failed: {error}")))
+            .filter(|took| *took)
+            .count();
+        assert_eq!(took, 1, "{CHECK}: of takes at once of one session, {took} took it");
+    }
+
     /// Saves at once of many sessions all hold; saves at once of the same session leave one of them whole.
     pub async fn concurrent_saves(&self) {
         const CHECK: &str = "concurrent session saves";
@@ -727,7 +764,9 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
     }
 
     /// A session saved with no time to live is gone at once, and one saved for a second is there at once and gone two
-    /// seconds later.
+    /// seconds later. Then the store tells of it once among the sessions it forgot (#181), and of one whose expired
+    /// record a save of its id replaced, and of one the application took only once it expired, and never of one that
+    /// lives, or one the application took, as many at a time as it is asked for, to one of several calls at once.
     pub async fn expiry(&self) {
         const CHECK: &str = "session expiry";
         let at_once = SessionId::generate();
@@ -746,12 +785,113 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             Some(&b"short"[..]),
             "{CHECK}: a session saved for a second is gone at once"
         );
+        let (revived, late, lives) = (SessionId::generate(), SessionId::generate(), SessionId::generate());
+        let taken = SessionId::generate();
+        self.save(CHECK, &revived, state("first"), Duration::from_secs(1)).await;
+        self.save(CHECK, &late, state("late"), Duration::from_secs(1)).await;
+        self.save(CHECK, &lives, state("lives"), HOUR).await;
+        self.save(CHECK, &taken, state("taken"), HOUR).await;
         tokio::time::sleep_until((saved + Duration::from_secs(2)).into()).await;
         assert_eq!(
             self.load(CHECK, &short).await,
             None,
             "{CHECK}: a session saved for a second is there two seconds later"
         );
+        // The browser comes back with the id of a session that expired: a new one takes its place.
+        self.save(CHECK, &revived, state("second"), HOUR).await;
+        // The application ends a session that lives, and tries one whose time ran out, which stays for
+        // `take_expired`.
+        assert!(
+            self.take(CHECK, &taken).await,
+            "{CHECK}: the application could not take a session that lives"
+        );
+        assert!(
+            !self.take(CHECK, &late).await,
+            "{CHECK}: the application took a session whose time ran out"
+        );
+
+        // The store may hold the sessions of others, which it may tell of too.
+        let ours = [&at_once, &short, &revived, &late, &taken, &lives];
+        let mut told: Vec<(SessionId, Forgotten)> = Vec::new();
+        let first = self.take_expired(CHECK, 1).await;
+        assert!(
+            first.len() <= 1,
+            "{CHECK}: asked for one forgotten session, the store told of {}",
+            first.len()
+        );
+        told.extend(first);
+        for _ in 0..100 {
+            let calls = (0..2).map(|_| self.store.take_expired(1000)).collect();
+            let mut more = Vec::new();
+            for taken in join_all(calls).await {
+                more.extend(
+                    taken.unwrap_or_else(|error| panic!("{CHECK}: taking the expired sessions failed: {error}")),
+                );
+            }
+            if more.is_empty() {
+                break;
+            }
+            told.extend(more);
+        }
+        told.retain(|(id, _)| ours.contains(&id));
+        let times = |id: &SessionId| told.iter().filter(|(told, _)| told == id).count();
+        assert_eq!(
+            times(&short),
+            1,
+            "{CHECK}: an expired session was told of {} times",
+            times(&short)
+        );
+        assert_eq!(
+            times(&revived),
+            1,
+            "{CHECK}: an expired session whose id was saved again was told of {} times",
+            times(&revived)
+        );
+        assert_eq!(
+            times(&late),
+            1,
+            "{CHECK}: an expired session the application tried to take was told of {} times",
+            times(&late)
+        );
+        assert_eq!(
+            times(&taken),
+            0,
+            "{CHECK}: a session the application took was told of as forgotten"
+        );
+        assert_eq!(
+            times(&lives),
+            0,
+            "{CHECK}: a session that lives was told of as forgotten"
+        );
+        assert!(times(&at_once) <= 1, "{CHECK}: a session was told of twice");
+        assert!(
+            told.iter().all(|(_, why)| *why == Forgotten::Expired),
+            "{CHECK}: an expired session was told of as evicted"
+        );
+        assert_eq!(
+            self.load(CHECK, &revived).await.as_deref(),
+            Some(&b"second"[..]),
+            "{CHECK}: telling of an expired session forgot the new one of its id"
+        );
+        assert_eq!(
+            self.load(CHECK, &lives).await.as_deref(),
+            Some(&b"lives"[..]),
+            "{CHECK}: telling of the expired sessions forgot one that lives"
+        );
+    }
+
+    async fn take(&self, check: &str, id: &SessionId) -> bool {
+        self.store
+            .take(id)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: taking a session failed: {error}"))
+    }
+
+    async fn take_expired(&self, check: &str, limit: usize) -> Vec<(SessionId, Forgotten)> {
+        self.store
+            .take_expired(limit)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: taking the expired sessions failed: {error}"))
     }
 
     async fn save(&self, check: &str, id: &SessionId, session: Bytes, ttl: Duration) {

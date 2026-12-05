@@ -114,6 +114,14 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `map_failure`, which answers a failure with a redirect or an answer of the application's, never with its details in
   production, and `ended`, with the status, the time and the outcome; and `UrlListener`s, which map the query of the
   URLs of pages and resources before anything is signed onto them.
+- **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
+  lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
+  servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those
+  it lets go when full; the SQL store of the rows its cleanup, its saves or `take_expired` deleted, and its `Dialect`
+  says how with `SessionSaving` and `SessionTaking`; the Redis store notes each session's expiry in a sorted set,
+  `<prefix>:{sessions}:expiries`; the sealed store cannot tell. A save of a session's id whose record expired, as when
+  a browser brings back the cookie of a session that ended, tells of the session that ended. `bails-test`'s session
+  store suite checks it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.

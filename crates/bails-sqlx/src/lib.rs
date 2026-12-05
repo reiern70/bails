@@ -123,19 +123,38 @@
 //! [`spawn_cleanup`](DatabaseStore::spawn_cleanup) runs it every so often on Tokio. With several servers, only one
 //! cleans up at a time: it takes a lease, a row of the states' table of its own, for five minutes at most, and gives it back
 //! when it is done. The times are the servers' clocks, so they are kept in step, as with NTP.
+//!
+//! # Sessions that ended on their own
+//!
+//! The sessions tell the application which of them expired ([`SessionStore::take_expired`], #181), each once, to one
+//! of the servers: a session is taken by deleting its row, and the server whose statement deleted it is the one that
+//! tells. PostgreSQL and SQLite delete a batch of expired rows and give their ids with `RETURNING`; MySQL and MariaDB,
+//! which have no `RETURNING` there, select a batch and delete each row by its id and its expiry. The store finds them
+//! in three ways:
+//!
+//! - `take_expired` deletes the rows whose time ran out.
+//! - The cleanup deletes them the same way, and keeps their ids for `take_expired` on the server that ran it, the
+//!   newest 10,000: those past that, should nothing take them, are not told.
+//! - A save of a session whose row expired, as when a browser brings back the cookie of a session that ended, does not
+//!   write over the row: the store takes it first, as `take_expired` would, then saves the new session. PostgreSQL
+//!   and SQLite tell that from an upsert that changes nothing when the row expired. MySQL and MariaDB cannot, as the
+//!   rows an upsert changed there do not tell an update from a row left as it was, so each save first deletes the
+//!   session's row if it expired: one statement more per save, and a save may write over a row that expired in the
+//!   moment between the two.
 
 mod dialect;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod records;
 mod sql;
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::SessionStore;
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
@@ -149,7 +168,7 @@ pub use dialect::MySql;
 pub use dialect::Postgres;
 #[cfg(feature = "sqlite")]
 pub use dialect::Sqlite;
-pub use dialect::{Dialect, Spending};
+pub use dialect::{Dialect, SessionSaving, SessionTaking, Spending};
 pub use sql::Sql;
 pub use sqlx;
 
@@ -171,6 +190,9 @@ pub const DEFAULT_RENDER_TABLE: &str = "bails_render";
 /// How many times a spend tries again when another render took its version number at the same time (#176).
 const SPEND_TRIES: usize = 8;
 
+/// How many times a session's save tries again when it finds its row expired (#181).
+const SAVE_TRIES: usize = 8;
+
 /// A [`DatabaseStore`] on PostgreSQL.
 #[cfg(feature = "postgres")]
 pub type PostgresStore = DatabaseStore<Postgres>;
@@ -191,6 +213,9 @@ const LEASE: Duration = Duration::from_secs(300);
 
 /// The longest session id the table holds.
 const SESSION_ID_LEN: usize = 64;
+
+/// How many ids of sessions it took as expired a store keeps until the sessions' `take_expired` takes them (#181).
+const FORGOTTEN_KEPT: usize = 10_000;
 
 /// How much a [`DatabaseStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,6 +249,7 @@ pub struct DatabaseStore<D: Dialect> {
     limits: DatabaseStoreLimits,
     batch: u32,
     clock: Arc<AtomicI64>,
+    forgotten: Arc<Mutex<VecDeque<SessionId>>>,
     dialect: PhantomData<fn() -> D>,
 }
 
@@ -238,6 +264,7 @@ impl<D: Dialect> Clone for DatabaseStore<D> {
             limits: self.limits,
             batch: self.batch,
             clock: self.clock.clone(),
+            forgotten: self.forgotten.clone(),
             dialect: PhantomData,
         }
     }
@@ -273,6 +300,7 @@ impl<D: Dialect> DatabaseStore<D> {
             limits: DatabaseStoreLimits::default(),
             batch: 1000,
             clock: Arc::default(),
+            forgotten: Arc::default(),
             dialect: PhantomData,
         }
     }
@@ -365,27 +393,23 @@ impl<D: Dialect> DatabaseStore<D> {
     }
 
     /// Deletes the expired states, sessions and spent renders, in batches, unless another server is doing it: the
-    /// number of rows deleted, or `None` when another holds the lease.
+    /// number of rows deleted, or `None` when another holds the lease. The sessions' ids it keeps for the sessions'
+    /// [`take_expired`](SessionStore::take_expired) (#181).
     pub async fn clean_up(&self) -> bails::Result<Option<u64>> {
         let now = now_millis();
         let until = now.saturating_add(millis(LEASE));
         if !self.take_lease(now, until).await? {
             return Ok(None);
         }
-        let mut deleted = Ok(0);
-        for statement in [
-            &self.statements.delete_expired,
-            &self.statements.delete_expired_sessions,
-            &self.statements.delete_expired_renders,
-        ] {
-            match self.delete_expired(statement, now).await {
-                Ok(rows) => deleted = deleted.map(|sum| sum + rows),
-                Err(error) => {
-                    deleted = Err(error);
-                    break;
-                }
-            }
+        let deleted = async {
+            let mut deleted = self.delete_expired(&self.statements.delete_expired, now).await?;
+            deleted += self.forget_expired_sessions(now).await?;
+            deleted += self
+                .delete_expired(&self.statements.delete_expired_renders, now)
+                .await?;
+            Ok::<_, Error>(deleted)
         }
+        .await;
         // The lease goes back even when deleting failed, so the next round need not wait for it to end.
         let released = D::Database::execute(
             &self.pool,
@@ -475,6 +499,70 @@ impl<D: Dialect> DatabaseStore<D> {
             if batch < u64::from(self.batch) {
                 return Ok(deleted);
             }
+        }
+    }
+
+    /// Takes the sessions whose time ran out, in batches, and keeps their ids for the sessions'
+    /// [`take_expired`](SessionStore::take_expired) (#181): the number of them.
+    async fn forget_expired_sessions(&self, now: i64) -> bails::Result<u64> {
+        let mut taken = 0;
+        loop {
+            let batch = self.take_expired_sessions(now, i64::from(self.batch)).await?;
+            let rows = batch.len() as u64;
+            self.forgot(batch);
+            taken += rows;
+            if rows < u64::from(self.batch) {
+                return Ok(taken);
+            }
+        }
+    }
+
+    /// Deletes up to `limit` of the sessions whose time ran out at `now`, and gives the ids of those this call deleted.
+    async fn take_expired_sessions(&self, now: i64, limit: i64) -> bails::Result<Vec<SessionId>> {
+        let failed = |error| Error::internal("the database store cannot take the expired sessions", error);
+        let ids = match &self.statements.take_expired_sessions {
+            SessionTaking::Returning(take) => D::Database::fetch_texts(
+                &self.pool,
+                take,
+                vec![Value::Int(now), Value::Int(limit), Value::Int(now)],
+            )
+            .await
+            .map_err(failed)?,
+            SessionTaking::SelectThenDelete(select) => {
+                let candidates = D::Database::fetch_texts(&self.pool, select, vec![Value::Int(now), Value::Int(limit)])
+                    .await
+                    .map_err(failed)?;
+                let mut taken = Vec::with_capacity(candidates.len());
+                for id in candidates {
+                    if self.take_expired_session(&id, now).await.map_err(failed)? {
+                        taken.push(id);
+                    }
+                }
+                taken
+            }
+        };
+        Ok(ids.into_iter().map(SessionId::new).collect())
+    }
+
+    /// Deletes the session of `id` if its time ran out at `now`: whether this call deleted it.
+    async fn take_expired_session(&self, id: &str, now: i64) -> Result<bool, sqlx::Error> {
+        let deleted = D::Database::execute(
+            &self.pool,
+            &self.statements.take_expired_session,
+            vec![Value::Text(id.to_owned()), Value::Int(now)],
+        )
+        .await?;
+        Ok(deleted > 0)
+    }
+
+    /// Keeps the ids of sessions this store took as expired, the newest [`FORGOTTEN_KEPT`].
+    fn forgot(&self, ids: impl IntoIterator<Item = SessionId>) {
+        let mut forgotten = self.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+        for id in ids {
+            if forgotten.len() >= FORGOTTEN_KEPT {
+                forgotten.pop_front();
+            }
+            forgotten.push_back(id);
         }
     }
 
@@ -730,7 +818,8 @@ impl<D: Dialect> StateStore for DatabaseStore<D> {
 
 /// The users' sessions, kept in a [`DatabaseStore`]'s database, in its sessions' table, as a [`SessionStore`]; the
 /// store's [`sessions`](DatabaseStore::sessions) give it. It shares the store's pool, and the store's cleanup deletes
-/// the expired sessions too.
+/// the expired sessions too, which it then tells ([`take_expired`](SessionStore::take_expired)): see
+/// [the crate](crate#sessions-that-ended-on-their-own).
 pub struct DatabaseSessionStore<D: Dialect> {
     store: DatabaseStore<D>,
 }
@@ -768,18 +857,46 @@ impl<D: Dialect> SessionStore for DatabaseSessionStore<D> {
     ) -> BoxFuture<'a, bails::Result<Option<String>>> {
         Box::pin(async move {
             check_length(id)?;
-            D::Database::execute(
-                &self.store.pool,
-                &self.store.statements.upsert_session,
+            let failed = |error| Error::internal("the database store cannot save a session", error);
+            let store = &self.store;
+            let now = now_millis();
+            let row = || {
                 vec![
                     Value::Text(id.as_str().to_owned()),
-                    Value::Bytes(Vec::from(session)),
-                    Value::Int(now_millis().saturating_add(millis(ttl))),
-                ],
-            )
-            .await
-            .map_err(|error| Error::internal("the database store cannot save a session", error))?;
-            Ok(None)
+                    Value::Bytes(session.to_vec()),
+                    Value::Int(now.saturating_add(millis(ttl))),
+                ]
+            };
+            match &store.statements.save_session {
+                SessionSaving::Conditional(upsert) => {
+                    for _ in 0..SAVE_TRIES {
+                        let mut values = row();
+                        values.push(Value::Int(now));
+                        if D::Database::execute(&store.pool, upsert, values)
+                            .await
+                            .map_err(failed)?
+                            > 0
+                        {
+                            return Ok(None);
+                        }
+                        // The row of this id expired: it is taken as forgotten, unless another request took it.
+                        if store.take_expired_session(id.as_str(), now).await.map_err(failed)? {
+                            store.forgot([id.clone()]);
+                        }
+                    }
+                    Err(Error::new(
+                        ErrorKind::Internal,
+                        "the database store cannot save a session: other saves keep giving it an expired row",
+                    ))
+                }
+                SessionSaving::DeleteFirst(upsert) => {
+                    if store.take_expired_session(id.as_str(), now).await.map_err(failed)? {
+                        store.forgot([id.clone()]);
+                    }
+                    D::Database::execute(&store.pool, upsert, row()).await.map_err(failed)?;
+                    Ok(None)
+                }
+            }
         })
     }
 
@@ -808,6 +925,46 @@ impl<D: Dialect> SessionStore for DatabaseSessionStore<D> {
             Ok(())
         })
     }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, bails::Result<bool>> {
+        Box::pin(async move {
+            // A row whose time ran out stays for `take_expired`.
+            let deleted = D::Database::execute(
+                &self.store.pool,
+                &self.store.statements.take_session,
+                vec![Value::Text(id.as_str().to_owned()), Value::Int(now_millis())],
+            )
+            .await
+            .map_err(|error| Error::internal("the database store cannot take a session", error))?;
+            Ok(deleted > 0)
+        })
+    }
+
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, bails::Result<Vec<(SessionId, Forgotten)>>> {
+        Box::pin(async move {
+            let store = &self.store;
+            let mut taken: Vec<SessionId> = {
+                let mut forgotten = store.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+                let kept = forgotten.len().min(limit);
+                forgotten.drain(..kept).collect()
+            };
+            if taken.len() < limit {
+                let more = i64::try_from(limit - taken.len()).unwrap_or(i64::MAX);
+                match store.take_expired_sessions(now_millis(), more).await {
+                    Ok(more) => taken.extend(more),
+                    Err(error) => {
+                        // What the cleanup or a save took waits for the next call.
+                        let mut forgotten = store.forgotten.lock().unwrap_or_else(PoisonError::into_inner);
+                        for id in taken.into_iter().rev() {
+                            forgotten.push_front(id);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(taken.into_iter().map(|id| (id, Forgotten::Expired)).collect())
+        })
+    }
 }
 
 /// The statements of a store, for its tables, with the parameters as its dialect writes them.
@@ -824,10 +981,12 @@ struct Statements {
     take_lease: String,
     release_lease: String,
     delete_expired: String,
-    upsert_session: String,
+    save_session: SessionSaving,
     load_session: String,
     remove_session_data: String,
-    delete_expired_sessions: String,
+    take_expired_sessions: SessionTaking,
+    take_expired_session: String,
+    take_session: String,
     spend: Spending,
     read_render: String,
     remove_page_renders: String,
@@ -865,12 +1024,24 @@ impl Statements {
                 "UPDATE {table} SET expires_at = ? WHERE {lease} AND expires_at = ?"
             )),
             delete_expired: numbered::<D>(&D::delete_expired(table)),
-            upsert_session: numbered::<D>(&D::upsert_session(sessions)),
+            save_session: match D::save_session(sessions) {
+                SessionSaving::Conditional(upsert) => SessionSaving::Conditional(numbered::<D>(&upsert)),
+                SessionSaving::DeleteFirst(upsert) => SessionSaving::DeleteFirst(numbered::<D>(&upsert)),
+            },
             load_session: numbered::<D>(&format!(
                 "SELECT data FROM {sessions} WHERE session_id = ? AND expires_at > ?"
             )),
             remove_session_data: numbered::<D>(&format!("DELETE FROM {sessions} WHERE session_id = ?")),
-            delete_expired_sessions: numbered::<D>(&D::delete_expired_sessions(sessions)),
+            take_expired_sessions: match D::take_expired_sessions(sessions) {
+                SessionTaking::Returning(take) => SessionTaking::Returning(numbered::<D>(&take)),
+                SessionTaking::SelectThenDelete(select) => SessionTaking::SelectThenDelete(numbered::<D>(&select)),
+            },
+            take_expired_session: numbered::<D>(&format!(
+                "DELETE FROM {sessions} WHERE session_id = ? AND expires_at <= ?"
+            )),
+            take_session: numbered::<D>(&format!(
+                "DELETE FROM {sessions} WHERE session_id = ? AND expires_at > ?"
+            )),
             spend: match D::spend(renders, table) {
                 Spending::Returning(spend) => Spending::Returning(numbered::<D>(&spend)),
                 Spending::ProbeThenInsert { probe, insert } => Spending::ProbeThenInsert {

@@ -1,4 +1,4 @@
-//! What the store asks of a database's driver: run a statement with its values, and read the two kinds of rows it
+//! What the store asks of a database's driver: run a statement with its values, and read the kinds of rows it
 //! reads. Written once, for every `sqlx` database that handles the types the store uses.
 
 use bails::BoxFuture;
@@ -78,6 +78,14 @@ pub trait Sql: Database {
         sql: &'a str,
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<(Option<i64>, Option<i64>)>, sqlx::Error>>;
+
+    /// The string of the first column of every row a query gives.
+    #[doc(hidden)]
+    fn fetch_texts<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Vec<String>, sqlx::Error>>;
 }
 
 impl<DB> Sql for DB
@@ -87,7 +95,7 @@ where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
     i64: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
-    String: Type<DB> + for<'q> Encode<'q, DB>,
+    String: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
     Vec<u8>: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
     usize: ColumnIndex<DB::Row>,
 {
@@ -139,6 +147,17 @@ where
         Box::pin(async move {
             let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
             row.map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).transpose()
+        })
+    }
+
+    fn fetch_texts<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Vec<String>, sqlx::Error>> {
+        Box::pin(async move {
+            let rows = bind(sqlx::query(sql), values).fetch_all(pool).await?;
+            rows.iter().map(|row| row.try_get(0)).collect()
         })
     }
 }

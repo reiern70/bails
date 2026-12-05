@@ -77,7 +77,7 @@
 //! asks for (#11).
 
 use std::any::{Any, TypeId, type_name};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::future::ready;
 use std::marker::PhantomData;
@@ -129,6 +129,41 @@ pub trait SessionStore: Send + Sync {
     /// Forgets the session of `id`, which ended. A store in the browser has nothing to forget: the application
     /// removes its cookie.
     fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>>;
+
+    /// Forgets the session of `id`, as [`remove`](Self::remove) does, and says whether this call forgot it (#181): of
+    /// the requests and the servers that take one session at once, one alone gets `true`, so what follows the end of a
+    /// session happens once. `false` when the store keeps nothing for `id`, or nothing that lives: a session whose
+    /// time ran out stays for [`take_expired`](Self::take_expired), which tells of it.
+    ///
+    /// By default, [`remove`](Self::remove), then `true`: a store in the browser keeps nothing to take, so each
+    /// request that brings a session ends it as it finds it.
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { self.remove(id).await.map(|()| true) })
+    }
+
+    /// Takes up to `limit` of the sessions the store forgot without being asked (#181): those whose time ran out,
+    /// those it let go to keep within a limit of its own, and those whose expired record a [`save`](Self::save) of the
+    /// same id replaced. Each is given once, to one call on one of the servers that share the store, and is gone from
+    /// the store after it, so the application tells of each session's end once; a session the application ended
+    /// itself, with [`remove`](Self::remove) or [`take`](Self::take), is never among them.
+    ///
+    /// By default none: a store that cannot tell, as one in the browser, whose sessions the server never sees again
+    /// once their browsers drop them.
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
+        let _ = limit;
+        Box::pin(ready(Ok(Vec::new())))
+    }
+}
+
+/// Why a store forgot a session it was not asked to forget: see [`SessionStore::take_expired`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Forgotten {
+    /// Its time ran out: it was idle for longer than its idle timeout, or lived for longer than its absolute one.
+    Expired,
+    /// The store let it go before its time to keep within a limit of its own, as a [`MemorySessionStore`] full of
+    /// sessions does.
+    Evicted,
 }
 
 /// A store shared with the code that made it, as a test that looks into it.
@@ -144,6 +179,14 @@ impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
     fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         (**self).remove(id)
     }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
+        (**self).take(id)
+    }
+
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
+        (**self).take_expired(limit)
+    }
 }
 
 /// Keeps the sessions in the server's memory, bounded: when it holds more than its limit, the expired ones go, and
@@ -151,14 +194,36 @@ impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
 ///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedSessionStore`].
+///
+/// It tells which sessions it forgot ([`SessionStore::take_expired`], #181): those it finds expired, at a request, at a
+/// save, at a [`take`](SessionStore::take) or when it looks for them, and those it lets go when it is full. It keeps the ids of those not taken yet up to
+/// its limit of sessions, and forgets the oldest past it.
 pub struct MemorySessionStore {
     limit: usize,
-    sessions: Mutex<HashMap<SessionId, Kept>>,
+    kept: Mutex<MemorySessions>,
+}
+
+/// What a [`MemorySessionStore`] keeps.
+#[derive(Default)]
+struct MemorySessions {
+    sessions: HashMap<SessionId, Kept>,
+    /// The sessions it forgot without being asked, not taken yet, the oldest first.
+    forgotten: VecDeque<(SessionId, Forgotten)>,
 }
 
 struct Kept {
     session: Bytes,
     expires: Instant,
+}
+
+impl MemorySessions {
+    /// Notes that `id` was forgotten, `why`, keeping the newest `limit`.
+    fn forgot(&mut self, id: SessionId, why: Forgotten, limit: usize) {
+        if self.forgotten.len() >= limit {
+            self.forgotten.pop_front();
+        }
+        self.forgotten.push_back((id, why));
+    }
 }
 
 impl Default for MemorySessionStore {
@@ -171,7 +236,7 @@ impl fmt::Debug for MemorySessionStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MemorySessionStore")
             .field("limit", &self.limit)
-            .field("sessions", &self.lock().len())
+            .field("sessions", &self.lock().sessions.len())
             .finish()
     }
 }
@@ -186,14 +251,14 @@ impl MemorySessionStore {
     pub fn with_limit(sessions: usize) -> Self {
         Self {
             limit: sessions.max(1),
-            sessions: Mutex::default(),
+            kept: Mutex::default(),
         }
     }
 
     /// The number of sessions it keeps that have not expired.
     pub fn len(&self) -> usize {
         let now = Instant::now();
-        self.lock().values().filter(|kept| kept.expires > now).count()
+        self.lock().sessions.values().filter(|kept| kept.expires > now).count()
     }
 
     /// Whether it keeps no session that has not expired.
@@ -201,44 +266,60 @@ impl MemorySessionStore {
         self.len() == 0
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Kept>> {
+    fn lock(&self) -> MutexGuard<'_, MemorySessions> {
         // Every change completes before anything can panic, so a poisoned map is still whole.
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl SessionStore for MemorySessionStore {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
         let now = Instant::now();
-        let mut sessions = self.lock();
-        sessions.insert(
+        let mut kept = self.lock();
+        let replaced = kept.sessions.insert(
             id.clone(),
             Kept {
                 session,
                 expires: now + ttl,
             },
         );
-        if sessions.len() > self.limit {
-            sessions.retain(|_, kept| kept.expires > now);
+        // A session whose time ran out ended, though its id goes on with a new one.
+        if replaced.is_some_and(|replaced| replaced.expires <= now) {
+            kept.forgot(id.clone(), Forgotten::Expired, self.limit);
         }
-        while sessions.len() > self.limit {
-            let first = sessions
+        if kept.sessions.len() > self.limit {
+            let expired: Vec<SessionId> = kept
+                .sessions
+                .iter()
+                .filter(|(_, kept)| kept.expires <= now)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in expired {
+                kept.sessions.remove(&id);
+                kept.forgot(id, Forgotten::Expired, self.limit);
+            }
+        }
+        while kept.sessions.len() > self.limit {
+            let first = kept
+                .sessions
                 .iter()
                 .filter(|(other, _)| *other != id)
                 .min_by_key(|(_, kept)| kept.expires)
                 .map(|(first, _)| first.clone())
                 .expect("there are other sessions");
-            sessions.remove(&first);
+            kept.sessions.remove(&first);
+            kept.forgot(first, Forgotten::Evicted, self.limit);
         }
         Box::pin(ready(Ok(None)))
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, _carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
-        let mut sessions = self.lock();
-        let found = match sessions.get(id) {
-            Some(kept) if kept.expires > Instant::now() => Some(kept.session.clone()),
+        let mut kept = self.lock();
+        let found = match kept.sessions.get(id) {
+            Some(session) if session.expires > Instant::now() => Some(session.session.clone()),
             Some(_) => {
-                sessions.remove(id);
+                kept.sessions.remove(id);
+                kept.forgot(id.clone(), Forgotten::Expired, self.limit);
                 None
             }
             None => None,
@@ -247,8 +328,47 @@ impl SessionStore for MemorySessionStore {
     }
 
     fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
-        self.lock().remove(id);
+        self.lock().sessions.remove(id);
         Box::pin(ready(Ok(())))
+    }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
+        let mut kept = self.lock();
+        let taken = match kept.sessions.remove(id) {
+            Some(session) if session.expires > Instant::now() => true,
+            Some(_) => {
+                kept.forgot(id.clone(), Forgotten::Expired, self.limit);
+                false
+            }
+            None => false,
+        };
+        Box::pin(ready(Ok(taken)))
+    }
+
+    fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
+        let mut kept = self.lock();
+        let mut taken: Vec<(SessionId, Forgotten)> = Vec::new();
+        while taken.len() < limit {
+            match kept.forgotten.pop_front() {
+                Some(forgotten) => taken.push(forgotten),
+                None => break,
+            }
+        }
+        if taken.len() < limit {
+            let now = Instant::now();
+            let expired: Vec<SessionId> = kept
+                .sessions
+                .iter()
+                .filter(|(_, kept)| kept.expires <= now)
+                .map(|(id, _)| id.clone())
+                .take(limit - taken.len())
+                .collect();
+            for id in expired {
+                kept.sessions.remove(&id);
+                taken.push((id, Forgotten::Expired));
+            }
+        }
+        Box::pin(ready(Ok(taken)))
     }
 }
 
@@ -265,6 +385,11 @@ impl SessionStore for MemorySessionStore {
 ///
 /// What the browser keeps, the server cannot take back: a cookie someone kept opens until it expires, after a logout
 /// too. Keep the timeouts short, or the sessions on the server, when that matters.
+///
+/// Nor can it tell which sessions ended on their own (#181): [`take_expired`](SessionStore::take_expired) gives
+/// none, as the server never sees a session again once its browser drops the cookie, or keeps it past its time without
+/// coming back. And its [`take`](SessionStore::take) answers `true` to every call, as nothing on the server tells which
+/// request took a session first: requests at once that end one session each hear that they took it.
 #[derive(Debug)]
 pub struct SealedSessionStore {
     sealed: SealedStore,
@@ -1030,7 +1155,13 @@ mod tests {
 
         assert!(store.is_empty());
         assert_eq!(store.load(&id, None).await.unwrap(), None);
-        assert_eq!(store.lock().len(), 0, "loading it removed it");
+        assert_eq!(store.lock().sessions.len(), 0, "loading it removed it");
+        assert_eq!(
+            store.take_expired(10).await.unwrap(),
+            [(id, Forgotten::Expired)],
+            "it tells of it once"
+        );
+        assert_eq!(store.take_expired(10).await.unwrap(), []);
     }
 
     #[tokio::test]
@@ -1040,7 +1171,7 @@ mod tests {
         store.save(&ids[0], bytes("0"), Duration::ZERO).await.unwrap();
         store.save(&ids[1], bytes("1"), HOUR).await.unwrap();
         store.save(&ids[2], bytes("2"), HOUR * 2).await.unwrap();
-        assert_eq!(store.lock().len(), 2, "the expired one went");
+        assert_eq!(store.lock().sessions.len(), 2, "the expired one went");
 
         store.save(&ids[3], bytes("3"), HOUR / 2).await.unwrap();
 
@@ -1050,6 +1181,34 @@ mod tests {
             store.load(&ids[3], None).await.unwrap().is_some(),
             "the one saved stays"
         );
+        assert_eq!(
+            store.take_expired(1).await.unwrap(),
+            [(ids[0].clone(), Forgotten::Expired)]
+        );
+        assert_eq!(
+            store.take_expired(10).await.unwrap(),
+            [(ids[1].clone(), Forgotten::Evicted)]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_memory_store_keeps_the_newest_ids_it_forgot_up_to_its_limit() {
+        let store = MemorySessionStore::with_limit(2);
+        let ids: Vec<SessionId> = (0..5).map(|_| SessionId::generate()).collect();
+        for id in &ids {
+            store.save(id, bytes("x"), Duration::ZERO).await.unwrap();
+            store.load(id, None).await.unwrap();
+        }
+
+        let told: Vec<SessionId> = store
+            .take_expired(10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+
+        assert_eq!(told, &ids[3..]);
     }
 
     #[test]

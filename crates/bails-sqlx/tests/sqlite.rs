@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use bails::session::SessionStore;
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, StateKey, StateStore, StateToken};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
@@ -203,12 +203,9 @@ async fn the_cleanup_deletes_the_expired_states_sessions_and_renders_in_batches(
     let database = Database::new().await;
     let store = database.store().await.cleanup_batch(3);
     let session = SessionId::generate();
-    for _ in 0..4 {
-        store
-            .sessions()
-            .save(&SessionId::generate(), Bytes::new(), Duration::ZERO)
-            .await
-            .unwrap();
+    let expired: Vec<SessionId> = (0..4).map(|_| SessionId::generate()).collect();
+    for id in &expired {
+        store.sessions().save(id, Bytes::new(), Duration::ZERO).await.unwrap();
     }
     store
         .sessions()
@@ -237,6 +234,15 @@ async fn the_cleanup_deletes_the_expired_states_sessions_and_renders_in_batches(
     assert_eq!(database.rows("bails_state").await, 2, "the state kept, and the lease");
     assert_eq!(database.rows("bails_session").await, 1, "the session kept");
     assert_eq!(database.rows("bails_render").await, 1, "the render kept");
+    let mut told = store.sessions().take_expired(10).await.unwrap();
+    told.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+    let mut expired: Vec<_> = expired.into_iter().map(|id| (id, Forgotten::Expired)).collect();
+    expired.sort_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+    assert_eq!(
+        told, expired,
+        "the sessions the cleanup deleted are told as expired (#181)"
+    );
+    assert!(store.sessions().take_expired(10).await.unwrap().is_empty(), "once");
 }
 
 #[tokio::test]

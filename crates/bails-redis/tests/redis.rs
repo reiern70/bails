@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use bails::session::SessionStore;
+use bails::session::{Forgotten, SessionStore};
 use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken};
 use bails_redis::{RedisStore, RedisStoreLimits};
 use bails_test::stores::{SessionStoreSuite, StoreSuite};
@@ -163,11 +163,65 @@ async fn a_session_is_kept_beside_its_pages_and_apart_from_them() {
 
     assert_eq!(
         server.keys("shop-sessions:*").await,
-        ["shop-sessions:{0123456789abcdef0123456789abcdef}:session"],
-        "removing a session's page states keeps the session"
+        [
+            "shop-sessions:{0123456789abcdef0123456789abcdef}:session",
+            "shop-sessions:{sessions}:expiries",
+        ],
+        "removing a session's page states keeps the session, and its entry in the expiries (#181)"
     );
     sessions.remove(&id).await.unwrap();
     assert!(server.keys("shop-sessions:*").await.is_empty());
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_sessions_expiries_tell_of_a_session_once_its_key_is_gone() {
+    let server = Server::start().await;
+    let sessions = server.store().await.prefix("shop-expiries").sessions();
+    let id = SessionId::generate();
+    let expiries = "shop-expiries:{sessions}:expiries";
+    let session = format!("shop-expiries:{{{}}}:session", id.as_str());
+    let client = redis::Client::open(server.url.as_str()).unwrap();
+    let mut redis = ConnectionManager::new(client).await.unwrap();
+    let now = || {
+        i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+
+    sessions.save(&id, Bytes::from_static(b"visit"), HOUR).await.unwrap();
+    let expires: i64 = redis.zscore(expiries, id.as_str()).await.unwrap();
+    assert!(
+        (expires - now() - 3_600_000).abs() < 60_000,
+        "the entry is the session's expiry, in milliseconds: {expires}"
+    );
+
+    // A save that stopped before it noted the session's new expiry leaves an old entry: the key lives, so it stays.
+    let _: () = redis.zadd(expiries, id.as_str(), 1).await.unwrap();
+    assert!(sessions.take_expired(10).await.unwrap().is_empty());
+    let expires: i64 = redis.zscore(expiries, id.as_str()).await.unwrap();
+    assert!(expires > now(), "the entry got the key's time to live");
+
+    // The key expires.
+    let _: () = redis.del(&session).await.unwrap();
+    let _: () = redis.zadd(expiries, id.as_str(), 1).await.unwrap();
+    assert!(
+        !sessions.take(&id).await.unwrap(),
+        "a session whose key is gone is not taken"
+    );
+    assert_eq!(
+        sessions.take_expired(10).await.unwrap(),
+        [(id.clone(), Forgotten::Expired)]
+    );
+    assert!(sessions.take_expired(10).await.unwrap().is_empty());
+    assert!(server.keys("shop-expiries:*").await.is_empty(), "the entry went");
 }
 
 #[tokio::test]
