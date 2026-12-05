@@ -1,5 +1,6 @@
 //! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, the
-//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, and its `<bails:head>`s (#36).
+//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), and its
+//! `<bails:fragment>`s (#157).
 
 use std::rc::Rc;
 
@@ -16,6 +17,18 @@ pub struct Template {
     pub child: Option<usize>,
     /// What its `<bails:head>`s add to the page's head, in the order of the file.
     pub head: Vec<HeadPiece>,
+    /// Its `<bails:fragment>`s, in the order of the file (#157).
+    pub fragments: Vec<Fragment>,
+}
+
+/// A `<bails:fragment name="…">` (#157): markup of the template that is not rendered where it is written, but by a
+/// component the code puts in a slot.
+#[derive(Debug)]
+pub struct Fragment {
+    /// Its `name`, which names its struct.
+    pub name: String,
+    /// What it holds, as the root of a template: no element, and the line and column of the `<bails:fragment>`.
+    pub root: Slot,
 }
 
 /// A part of a `<bails:head>`.
@@ -116,6 +129,7 @@ const MESSAGE: &str = "bails:message";
 const EXTEND: &str = "bails:extend";
 const CHILD: &str = "bails:child";
 const HEAD: &str = "bails:head";
+const FRAGMENT: &str = "bails:fragment";
 
 /// The elements of a file that say what its template is.
 #[derive(Default)]
@@ -123,6 +137,7 @@ struct Found<'n> {
     panels: Vec<&'n Element>,
     extends: Vec<&'n Element>,
     heads: Vec<&'n Element>,
+    fragments: Vec<&'n Element>,
 }
 
 /// Reads a template; `label` names it in locations. When it holds a `<bails:panel>` or a `<bails:extend>`, only what
@@ -166,12 +181,27 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
         label: label.clone(),
         depth: 0,
         child: None,
+        in_fragment: false,
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
     let mut head = Vec::new();
     for element in found.heads {
         reader.head(element, &mut head)?;
+    }
+    let mut fragments: Vec<Fragment> = Vec::new();
+    for element in found.fragments {
+        let fragment = reader.fragment(element)?;
+        if let Some(first) = fragments.iter().find(|first| first.name == fragment.name) {
+            return Err(Error {
+                offset: element.start,
+                message: format!(
+                    "two <bails:fragment>s are named `{}`; the first is at line {}, column {}",
+                    fragment.name, first.root.line, first.root.column
+                ),
+            });
+        }
+        fragments.push(fragment);
     }
     Ok(Template {
         root: Slot {
@@ -185,11 +215,12 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
         layout,
         child: reader.child,
         head,
+        fragments,
     })
 }
 
-/// Finds the `<bails:panel>`s, `<bails:extend>`s and `<bails:head>`s among `nodes`. `inside` says what the nodes are
-/// in that a `<bails:head>` cannot be.
+/// Finds the `<bails:panel>`s, `<bails:extend>`s, `<bails:head>`s and `<bails:fragment>`s among `nodes`. `inside` says
+/// what the nodes are in that a `<bails:head>` and a `<bails:fragment>` cannot be.
 fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'n>) -> Result<(), Error> {
     for node in nodes {
         let Node::Element(element) = node else {
@@ -208,12 +239,36 @@ fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'
             found.heads.push(element);
             continue;
         }
-        if element.is(PANEL) {
-            found.panels.push(element);
-        } else if element.is(EXTEND) {
-            found.extends.push(element);
+        let in_fragment = inside == Some(IN_FRAGMENT);
+        if element.is(FRAGMENT) {
+            if let Some(inside) = inside {
+                return Err(Error {
+                    offset: element.start,
+                    message: format!(
+                        "a <bails:fragment> cannot be inside {inside}: it is markup of the whole template, which a \
+                         component renders in the slot the code puts it in"
+                    ),
+                });
+            }
+            found.fragments.push(element);
+        } else if element.is(PANEL) || element.is(EXTEND) {
+            if in_fragment {
+                return Err(Error {
+                    offset: element.start,
+                    message: format!("<{}> cannot be inside a <bails:fragment>", element.name),
+                });
+            }
+            if element.is(PANEL) {
+                found.panels.push(element);
+            } else {
+                found.extends.push(element);
+            }
         }
-        let inside = if element.is(MESSAGE) {
+        let inside = if element.is(FRAGMENT) {
+            Some(IN_FRAGMENT)
+        } else if in_fragment {
+            inside
+        } else if element.is(MESSAGE) {
             Some("a <bails:message>")
         } else if element.attributes.iter().any(|a| a.name.eq_ignore_ascii_case(ID)) {
             Some("an element with a bails:id")
@@ -224,6 +279,9 @@ fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'
     }
     Ok(())
 }
+
+/// What [`find`] says the nodes inside a `<bails:fragment>` are in.
+const IN_FRAGMENT: &str = "a <bails:fragment>";
 
 /// The layout a `<bails:extend>` names, with the offset of its attribute.
 fn layout_of(extend: &Element) -> Result<(String, usize), Error> {
@@ -254,6 +312,8 @@ struct Reader<'s> {
     depth: usize,
     /// Where the `<bails:child/>` is, once read.
     child: Option<usize>,
+    /// Whether the nodes being read are inside a `<bails:fragment>` (#157).
+    in_fragment: bool,
 }
 
 impl Reader<'_> {
@@ -282,8 +342,8 @@ impl Reader<'_> {
         if element.is(MESSAGE) {
             return self.message(element, out);
         }
-        if element.is(HEAD) {
-            // Read apart: it adds to the page's head, not to the body.
+        if element.is(HEAD) || element.is(FRAGMENT) {
+            // Read apart: a head adds to the page's head, and a fragment is rendered where the code puts it, not here.
             return Ok(());
         }
         if element.is(CHILD) {
@@ -325,7 +385,7 @@ impl Reader<'_> {
             } else {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-                     <bails:extend>, <bails:child> and <bails:head>",
+                     <bails:extend>, <bails:child>, <bails:head> and <bails:fragment>",
                     element.name
                 )
             };
@@ -466,6 +526,15 @@ impl Reader<'_> {
     /// `bails:id`, since what goes there is the content of the template that extends the layout, whose components are
     /// that template's.
     fn child(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        if self.in_fragment {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:child/> cannot be inside a <bails:fragment>: the content of the templates that \
+                          extend this one goes where the layout renders it, and a fragment renders where the code \
+                          puts it"
+                    .into(),
+            });
+        }
         if self.depth > 0 {
             return Err(Error {
                 offset: element.start,
@@ -499,6 +568,54 @@ impl Reader<'_> {
         self.child = Some(element.start);
         out.push(Piece::Child);
         Ok(())
+    }
+
+    /// Reads a `<bails:fragment name="…">` (#157): its `name`, which names a struct as a `bails:id` names a field, and
+    /// what it holds, as the body of a template: its ids are a level of their own.
+    fn fragment(&mut self, element: &Element) -> Result<Fragment, Error> {
+        let mut name = None;
+        for attribute in &element.attributes {
+            if !attribute.name.eq_ignore_ascii_case("name") {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: format!("<bails:fragment> takes only `name`, not `{}`", attribute.name),
+                });
+            }
+            let value = attribute.value.as_deref().unwrap_or("");
+            if !is_valid_id(value) {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: format!(
+                        "the fragment's name `{value}` must start with a letter and hold only ASCII letters, digits, \
+                         `_` and `-`: it names the fragment's struct"
+                    ),
+                });
+            }
+            name = Some(value.to_owned());
+        }
+        let Some(name) = name else {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:fragment> needs a `name`, which names the struct the template writes for it".into(),
+            });
+        };
+        let mut body = Vec::new();
+        self.in_fragment = true;
+        let read = self.pieces(&element.children, &mut body, &mut Vec::new());
+        self.in_fragment = false;
+        read?;
+        let (line, column) = html::line_column(self.source, element.start);
+        Ok(Fragment {
+            name,
+            root: Slot {
+                id: String::new(),
+                element: None,
+                body,
+                label: self.label.clone(),
+                line,
+                column,
+            },
+        })
     }
 
     /// Reads a `<bails:head>` into `out`: its plain style sheets and modules as such, and the rest as markup, which
@@ -880,7 +997,7 @@ mod tests {
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-             <bails:extend>, <bails:child> and <bails:head>"
+             <bails:extend>, <bails:child>, <bails:head> and <bails:fragment>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
@@ -1133,6 +1250,132 @@ mod tests {
         assert!(
             refused("<bails:message key=\"a\"><bails:head></bails:head></bails:message>")
                 .starts_with("a <bails:head> cannot be inside a <bails:message>")
+        );
+    }
+
+    fn fragments(source: &str) -> Vec<(String, usize, usize, Vec<String>)> {
+        template(source)
+            .unwrap()
+            .fragments
+            .iter()
+            .map(|fragment| {
+                (
+                    fragment.name.clone(),
+                    fragment.root.line,
+                    fragment.root.column,
+                    texts_and_ids(&fragment.root),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fragment_is_read_apart_wherever_it_is_and_not_rendered_where_it_is_written() {
+        let source = "<html><body><bails:panel><table><tr bails:id=\"row\"></tr></table>\n\
+            <bails:fragment name=\"show\"><td bails:id=\"name\">Ana</td><td><a bails:id=\"edit\">Edit</a></td></bails:fragment>\n\
+            </bails:panel>\n\
+            <bails:fragment name=\"edit\"><td><form bails:id=\"row\"><input bails:id=\"name\">\
+            <bails:message key=\"save\"/></form></td></bails:fragment></body></html>";
+
+        assert_eq!(
+            texts_and_ids(&read(source).unwrap()),
+            ["<table>", "[row]", "</table>\n\n"],
+            "the fragments are not in the body"
+        );
+        assert_eq!(
+            fragments(source),
+            [
+                (
+                    "show".to_owned(),
+                    2,
+                    1,
+                    vec![
+                        "[name]".to_owned(),
+                        "<td>".to_owned(),
+                        "[edit]".to_owned(),
+                        "</td>".to_owned()
+                    ]
+                ),
+                (
+                    "edit".to_owned(),
+                    4,
+                    1,
+                    vec!["<td>".to_owned(), "[row]".to_owned(), "</td>".to_owned()]
+                ),
+            ],
+            "a fragment's ids are a level of their own, and one outside the <bails:panel> counts"
+        );
+        let edit = &template(source).unwrap().fragments[1].root;
+        let form = edit.children().next().unwrap();
+        assert_eq!(texts_and_ids(form), ["[name]", "{save at 4:77}"]);
+        assert!(edit.has_messages());
+        assert!(fragments("<p>x</p>").is_empty());
+        assert_eq!(
+            fragments("<bails:fragment name=\"empty\"></bails:fragment>"),
+            [("empty".to_owned(), 1, 1, Vec::new())]
+        );
+    }
+
+    #[test]
+    fn bad_fragments_are_refused() {
+        assert_eq!(
+            refused("<bails:fragment name=\"a\"></bails:fragment>\n<bails:fragment name=\"a\"></bails:fragment>"),
+            "two <bails:fragment>s are named `a`; the first is at line 1, column 1"
+        );
+        assert!(
+            refused("<div bails:id=\"x\"><bails:fragment name=\"a\"></bails:fragment></div>")
+                .starts_with("a <bails:fragment> cannot be inside an element with a bails:id")
+        );
+        assert!(
+            refused("<bails:fragment name=\"a\"><p><bails:fragment name=\"b\"></bails:fragment></p></bails:fragment>")
+                .starts_with("a <bails:fragment> cannot be inside a <bails:fragment>")
+        );
+        assert!(
+            refused("<bails:message key=\"k\"><bails:fragment name=\"a\"></bails:fragment></bails:message>")
+                .starts_with("a <bails:fragment> cannot be inside a <bails:message>")
+        );
+        assert_eq!(
+            refused("<bails:head><bails:fragment name=\"a\"></bails:fragment></bails:head>"),
+            "a <bails:head> holds plain HTML and <bails:message>s, not <bails:fragment>"
+        );
+        assert!(
+            refused("<bails:fragment name=\"a\"><bails:head></bails:head></bails:fragment>")
+                .starts_with("a <bails:head> cannot be inside a <bails:fragment>")
+        );
+        assert!(
+            refused("<bails:fragment name=\"a\"><div><bails:child/></div></bails:fragment>")
+                .starts_with("<bails:child/> cannot be inside a <bails:fragment>")
+        );
+        assert_eq!(
+            refused("<bails:fragment name=\"a\"><bails:panel></bails:panel></bails:fragment>"),
+            "<bails:panel> cannot be inside a <bails:fragment>"
+        );
+        assert_eq!(
+            refused("<bails:fragment name=\"a\"><bails:extend layout=\"l.html\"></bails:extend></bails:fragment>"),
+            "<bails:extend> cannot be inside a <bails:fragment>"
+        );
+        assert_eq!(
+            refused("<bails:fragment></bails:fragment>"),
+            "<bails:fragment> needs a `name`, which names the struct the template writes for it"
+        );
+        for bad in ["", "9a", "a:b", "a b"] {
+            assert!(
+                refused(&format!("<bails:fragment name=\"{bad}\"></bails:fragment>"))
+                    .starts_with(&format!("the fragment's name `{bad}` must start with a letter")),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            refused("<bails:fragment name=\"a\" class=\"x\"></bails:fragment>"),
+            "<bails:fragment> takes only `name`, not `class`"
+        );
+        assert_eq!(
+            refused("<bails:fragment name=\"a\" bails:id=\"x\"></bails:fragment>"),
+            "<bails:fragment> takes only `name`, not `bails:id`"
+        );
+        assert_eq!(
+            refused("<bails:fragment name=\"a\"><b bails:id=\"x\"></b><i bails:id=\"x\"></i></bails:fragment>"),
+            "bails:id `x` appears twice at the same level; the first is at line 1, column 26"
         );
     }
 }

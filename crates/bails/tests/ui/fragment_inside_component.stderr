@@ -1,0 +1,5 @@
+error: fragment_inside_component.html:2:3: a <bails:fragment> cannot be inside an element with a bails:id: it is markup of the whole template, which a component renders in the slot the code puts it in
+ --> tests/ui/fragment_inside_component.rs:1:19
+  |
+1 | #[bails::template("fragment_inside_component.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

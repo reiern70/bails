@@ -1,0 +1,5 @@
+error: fragment_twice.html:3:1: two <bails:fragment>s are named `show`; the first is at line 2, column 1
+ --> tests/ui/fragment_twice.rs:1:19
+  |
+1 | #[bails::template("fragment_twice.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^

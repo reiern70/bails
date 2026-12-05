@@ -1,0 +1,5 @@
+error: fragment_without_name.html:2:1: <bails:fragment> needs a `name`, which names the struct the template writes for it
+ --> tests/ui/fragment_without_name.rs:1:19
+  |
+1 | #[bails::template("fragment_without_name.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

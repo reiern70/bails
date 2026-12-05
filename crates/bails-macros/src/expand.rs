@@ -1,5 +1,6 @@
 //! Writes the code of `#[template]`: the structs with one field per `bails:id`, their `Children` impls, and the
-//! template's markup as `static` data, merged with the layouts it extends (#36).
+//! template's markup as `static` data, merged with the layouts it extends (#36), with a struct for each of its
+//! fragments (#157).
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr};
 
 use crate::html;
-use crate::template::{self, HeadPiece, Kind, Piece, Slot, Template};
+use crate::template::{self, Fragment, HeadPiece, Kind, Piece, Slot, Template};
 
 /// Expands `#[template("file.html")] struct Name;`. `source_file` is the file the attribute is in, when the compiler
 /// tells it.
@@ -276,6 +277,8 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
     let statics_module = format_ident!("__bails_template_{}", module);
 
     let own_ids: Vec<String> = chain[0].template.root.children().map(|slot| slot.id.clone()).collect();
+    // The fragments of the template's own file: a layout's are the layout's struct's.
+    let fragments = std::mem::take(&mut chain[0].template.fragments);
     let is_layout = chain[0].template.child.is_some();
     let own_key = layout_key(&chain[0].file);
     let layout = (chain.len() > 1).then(|| layout_key(&chain[1].file));
@@ -303,11 +306,12 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
     let mut statics = Statics {
         items: Vec::new(),
         next: 0,
+        template: format_ident!("TEMPLATE"),
+        fragment: false,
     };
     let root_markup = statics.markup(&root);
     let head_items = statics.head(&head);
     let head_count = head_items.len();
-    let statics_items = &statics.items;
     let has_messages = root.has_messages()
         || head.iter().any(|piece| match piece {
             HeadPiece::Markup { body, .. } => template::has_messages(body),
@@ -342,6 +346,16 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         &mut impls,
         Owner::Template(layout_field.as_ref()),
     )?;
+    let fragment_items = fragment_structs(
+        path,
+        &fragments,
+        &own,
+        &module,
+        &layout_labels,
+        &mut statics,
+        &mut impls,
+    )?;
+    let statics_items = &statics.items;
     let generics = level.generics();
     let fields = level.field_idents();
     // The generics as the struct and its impls declare them: the layout's bound to the layout's struct.
@@ -361,10 +375,10 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
     } else {
         quote!(#(#attrs)* #vis struct #ident<#(#params),*> { #(pub #fields: #generics),* })
     };
-    let nested = &level.module_items;
+    let nested: Vec<&TokenStream> = level.module_items.iter().chain(&fragment_items).collect();
     let nested_module = (!nested.is_empty()).then(|| {
         quote! {
-            /// The structs for the elements of the template that hold nested `bails:id`s.
+            /// The structs for the elements of the template that hold nested `bails:id`s, and for its fragments.
             #[allow(dead_code)]
             #vis mod #module { #(#nested)* }
         }
@@ -407,6 +421,10 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
 struct Statics {
     items: Vec<TokenStream>,
     next: usize,
+    /// The `static` of the `TemplateInfo` the markup written belongs to: the template's, or a fragment's (#157).
+    template: Ident,
+    /// Whether the markup written is a fragment's, whose root is located at its `<bails:fragment>`.
+    fragment: bool,
 }
 
 impl Statics {
@@ -445,12 +463,17 @@ impl Statics {
         let count = nodes.len();
         self.items
             .push(quote!(pub(super) static #body: [::bails::markup::Node; #count] = [#(#nodes),*];));
+        let template = &self.template;
         match &slot.element {
             None => {
-                let location = slot.label.as_ref();
+                let location = if self.fragment {
+                    format!("{}:{}:{}", slot.label, slot.line, slot.column)
+                } else {
+                    slot.label.to_string()
+                };
                 self.items.push(quote! {
                     pub(super) static #markup: ::bails::Markup =
-                        ::bails::Markup::root(&#body, #location).of(&TEMPLATE);
+                        ::bails::Markup::root(&#body, #location).of(&#template);
                 });
             }
             Some(element) => {
@@ -482,7 +505,7 @@ impl Statics {
                         ::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind),
                         &#body,
                         #location,
-                    ).of(&TEMPLATE);
+                    ).of(&#template);
                 });
             }
         }
@@ -514,6 +537,136 @@ impl Statics {
             })
             .collect()
     }
+}
+
+/// Writes a struct for each of the template's `fragments` (#157), into the template's `module`: the struct is named
+/// after the fragment, as a template's own, with a field per `bails:id` of the fragment, and its nested structs go into
+/// a module named after it. Each fragment's markup is `static` data, its root belonging to a `TemplateInfo` of its own,
+/// and the struct renders it as a template's renders the template, so it is a component. Gives the items of `module`;
+/// the `Children` and `Template` impls go into `impls`.
+///
+/// `own` are the slots of the template's own level, whose nested structs are in `module` too.
+fn fragment_structs(
+    path: &LitStr,
+    fragments: &[Fragment],
+    own: &[&Slot],
+    module: &Ident,
+    layout_labels: &[&str],
+    statics: &mut Statics,
+    impls: &mut Vec<TokenStream>,
+) -> syn::Result<Vec<TokenStream>> {
+    let statics_module = format_ident!("__bails_template_{}", module);
+    let mut items = Vec::new();
+    for (k, fragment) in fragments.iter().enumerate() {
+        let root = &fragment.root;
+        let at = |message: String| {
+            syn::Error::new(
+                path.span(),
+                format!("{}:{}:{}: {message}", root.label, root.line, root.column),
+            )
+        };
+        let (struct_name, module_name) = (camel(&fragment.name), snake(&fragment.name));
+        // The struct, or the module of its nested structs, that another name makes too.
+        let clash = |name: &str| {
+            if camel(name) == struct_name {
+                Some(format!("the struct `{module}::{struct_name}`"))
+            } else if snake(name) == module_name {
+                Some(format!("the module `{module}::{module_name}`"))
+            } else {
+                None
+            }
+        };
+        if let Some((other, what)) = fragments[..k]
+            .iter()
+            .find_map(|other| clash(&other.name).map(|what| (other, what)))
+        {
+            return Err(at(format!(
+                "the fragments `{}` and `{}` both make {what}: name one of them otherwise",
+                other.name, fragment.name
+            )));
+        }
+        if let Some((slot, what)) = own
+            .iter()
+            .filter(|slot| slot.has_children())
+            .find_map(|slot| clash(&slot.id).map(|what| (slot, what)))
+        {
+            return Err(at(format!(
+                "the fragment `{}` makes {what}, as bails:id `{}` at {}:{}:{} does for its nested ids: name one of \
+                 them otherwise",
+                fragment.name, slot.id, slot.label, slot.line, slot.column
+            )));
+        }
+
+        let info = format_ident!("FRAGMENT_{k}");
+        let label = root.label.as_ref();
+        // A `static`, never a `const`: its address tells the fragment's markup from the template's (`Scope::down`).
+        statics.items.push(quote! {
+            pub(super) static #info: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD);
+        });
+        let template = std::mem::replace(&mut statics.template, info);
+        statics.fragment = true;
+        let markup = statics.markup(root);
+        statics.fragment = false;
+        statics.template = template;
+        if root.has_messages() {
+            statics.items.push(quote! {
+                ::bails::text::__private::inventory::submit! {
+                    ::bails::text::__private::TemplateTexts::new(&#markup)
+                }
+            });
+        }
+
+        if matches!(module_name.as_str(), "self" | "super" | "crate") {
+            return Err(at(format!(
+                "the fragment's name `{}` cannot name a struct: `{struct_name}` is reserved",
+                fragment.name
+            )));
+        }
+        let ident = Ident::new(&struct_name, Span::call_site());
+        let fragment_module =
+            syn::parse_str::<Ident>(&module_name).unwrap_or_else(|_| Ident::new_raw(&module_name, Span::call_site()));
+        let children: Vec<&Slot> = root.children().collect();
+        let level = level(
+            &children,
+            &quote!(#module::#ident),
+            &ident,
+            &[module.clone(), fragment_module.clone()],
+            impls,
+            Owner::Template(None),
+        )?;
+        let generics = level.generics();
+        let fields = level.field_idents();
+        let doc = format!(
+            "The fragment `{}` of `{label}`, at line {}, column {} (#157): a component that renders it in the slot \
+             it is put in.",
+            fragment.name, root.line, root.column
+        );
+        if level.fields.is_empty() {
+            items.push(quote!(#[doc = #doc] pub struct #ident;));
+            impls.push(quote! {
+                impl ::bails::Template for #module::#ident {
+                    fn markup() -> &'static ::bails::Markup {
+                        &#statics_module::#markup
+                    }
+                }
+            });
+        } else {
+            items.push(quote!(#[doc = #doc] pub struct #ident<#(#generics),*> { #(pub #fields: #generics),* }));
+            impls.push(quote! {
+                impl<#(#generics),*> ::bails::Template for #module::#ident<#(#generics),*> {
+                    fn markup() -> &'static ::bails::Markup {
+                        &#statics_module::#markup
+                    }
+                }
+            });
+        }
+        if !level.module_items.is_empty() {
+            let nested = &level.module_items;
+            items.push(quote!(pub mod #fragment_module { #(#nested)* }));
+        }
+    }
+    Ok(items)
 }
 
 /// The fields of one level: the struct for the template, or for an element with nested ids.

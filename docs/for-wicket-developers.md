@@ -32,6 +32,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
+| `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
@@ -219,8 +220,10 @@ struct of their own, in a module named after the template's struct: `guestbook_v
 for the ids inside `<form bails:id="form">`.
 
 `<wicket:container>` is `<bails:container>`. Wicket's `Fragment`, markup for a component written inside the template
-that uses it, is not there yet: a panel of its own file does it today;
-[#157](https://github.com/reiern70/bails/issues/157). `<wicket:enclosure>` neither: a `Container` with its child's
+that uses it, is `<bails:fragment name="…">`, whose struct `#[template]` writes, checked as a panel's
+([Fragments](layouts.md#fragments), #157): the code puts `person_view::Edit { … }` or `person_view::Show { … }` in a
+slot, chosen by a plain `if` on the state, where Wicket gives `new Fragment(id, markupId, this)` the id of the markup.
+`<wicket:enclosure>` is not there yet: a `Container` with its child's
 `visible_when`; [#158](https://github.com/reiern70/bails/issues/158). A `Border` is a layout with a slot
 ([Layouts](layouts.md)).
 
@@ -1165,9 +1168,8 @@ says how Bails names them, and how inheritance maps to Rust.
 
 ## What is still missing
 
-- Fragments, [#157](https://github.com/reiern70/bails/issues/157); enclosures,
-  [#158](https://github.com/reiern70/bails/issues/158); links to a mounted page by its type and `<wicket:link>`'s
-  automatic links, [#159](https://github.com/reiern70/bails/issues/159).
+- Enclosures, [#158](https://github.com/reiern70/bails/issues/158); links to a mounted page by its type and
+  `<wicket:link>`'s automatic links, [#159](https://github.com/reiern70/bails/issues/159).
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
