@@ -15,6 +15,8 @@
 //! - [`state`]: the [`StateStore`] trait and the [`StateKey`] (#5).
 //! - [`page`]: the [`Page`] trait, and [`DataPage`] for pages with data loaded for each request and never stored, whose
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
+//! - [`data`]: the [`DataProvider`](data::DataProvider) of tables, which reads their rows a page at a time, sorted
+//!   and filtered, for each request (#62, #32).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
@@ -43,6 +45,7 @@ pub mod asset;
 pub mod body;
 pub mod component;
 pub mod components;
+pub mod data;
 pub mod error;
 pub mod event;
 pub mod form;

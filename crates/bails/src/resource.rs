@@ -83,8 +83,8 @@ use crate::app::routes::Routes;
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{
-    Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, Result, SessionData, SessionGuard, SessionId,
-    Texts,
+    Args, Body, ComponentPath, DataPage, Error, ErrorKind, Language, PageContext, Result, SessionData, SessionGuard,
+    SessionId, Texts,
 };
 
 /// The request header that brings the session's request token to a resource, for the requests that change things:
@@ -276,6 +276,13 @@ impl<'r> ResourceContext<'r> {
     /// `Accept-Language` asks for among the application's texts (#11, #28).
     pub fn language(&self) -> &'r Language {
         self.language
+    }
+
+    /// What a page's [`load`](DataPage::load) can see of this request, the same request: its headers and extensions,
+    /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that reads a component's rows
+    /// (#62).
+    pub fn page_context(&self) -> PageContext<'r> {
+        PageContext::of(self.parts, self.session, self.language)
     }
 
     /// The bookmarkable URL of page `P` with `params`, as [`App::url_of`](crate::App::url_of) gives it.
