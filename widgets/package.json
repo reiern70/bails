@@ -1,0 +1,26 @@
+{
+	"name": "bails-widgets",
+	"version": "0.1.0",
+	"private": true,
+	"description": "The browser side of bails-widgets: the Bails host of Advanced Widgets' @antilia/core, the mounter of the widgets, and their build",
+	"license": "MIT OR Apache-2.0",
+	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"build": "node scripts/build.mjs",
+		"check": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@antilia/core": "file:vendor/antilia-core-v11.0.0-RC12.tgz"
+	},
+	"devDependencies": {
+		"@types/node": "^24.19.4",
+		"esbuild": "0.28.2",
+		"jsdom": "^29.0.2",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2"
+	}
+}

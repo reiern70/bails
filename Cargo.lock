@@ -304,6 +304,7 @@ dependencies = [
  "bytes",
  "chromiumoxide",
  "counter",
+ "coupons",
  "form_urlencoded",
  "futures-util",
  "guestbook",
@@ -760,6 +761,19 @@ dependencies = [
  "bails",
  "bails-axum",
  "bails-test",
+ "serde",
+ "tokio",
+]
+
+[[package]]
+name = "coupons"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "bails-widgets",
  "serde",
  "tokio",
 ]
