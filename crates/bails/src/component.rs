@@ -300,6 +300,12 @@ pub trait EventUrls: Send + Sync {
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         format!("?r={path}.{name}")
     }
+
+    /// The token of the version of the page's state being rendered, which each event changes (#63); `None` by
+    /// default, outside a page, as in tests of components.
+    fn state_token(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// What a component renders into: the [`HtmlWriter`], the path of the component being rendered, the [`Mode`], the
@@ -528,6 +534,14 @@ impl<'r> RenderContext<'r> {
     /// that is being rendered.
     pub fn resource_url(&self, name: &str) -> String {
         self.urls.resource_url(&self.path, name)
+    }
+
+    /// The token of the version of the page's state being rendered (#63): another one after each event, the same when
+    /// the page shows that version again. For a widget whose element the browser is to start anew each time a new
+    /// version renders it, as one that shows the messages of the event that made it (#23). `None` outside a page, as
+    /// in tests of components.
+    pub fn state_token(&self) -> Option<&str> {
+        self.urls.state_token()
     }
 
     /// The URL of resource `R` with `params` (#26), for the component to write into its markup:

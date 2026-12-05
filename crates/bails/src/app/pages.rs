@@ -14,7 +14,7 @@ use http::{HeaderValue, Method, Response, StatusCode};
 use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, with_param};
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
-use crate::ajax::{AjaxResponse, STATE_FIELD, TOKEN_FIELD, client_url};
+use crate::ajax::{AjaxResponse, CALLS_META, Call, STATE_FIELD, TOKEN_FIELD, client_url};
 use crate::form::{Feedback, FormPart};
 use crate::resource::STATE_HEADER;
 use crate::{
@@ -159,6 +159,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .await?;
             let redirect = cx.take_redirect();
+            let kept_calls = cx.kept_calls();
             let requested = cx.take_requested().filter(|_| exchange.ajax);
             let language = cx.language().clone();
             let rejected = cx.is_rejected();
@@ -167,6 +168,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             drop(root);
 
             if let Some(url) = redirect {
+                // The page the browser goes to makes the calls that follow it (#63).
+                exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             }
             // After a login or a logout, the next version is kept under the session's new id, and the whole page
@@ -187,6 +190,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 .await?;
             let url = with_param(&exchange.base, STATE_PARAM, token.as_str());
             let Some(wanted) = wanted else {
+                // The page's new version, which the browser loads, makes the calls that follow it (#63).
+                exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             };
 
@@ -204,10 +209,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 language: &exchange.language,
                 feedback: &feedback,
             };
-            let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            let mut answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
+            let mut calls = exchange.session.lock().take_calls();
+            calls.append(&mut answer.calls);
             Ok(json_response(&AjaxResponse {
                 state: Some(token.as_str().to_owned()),
                 url: Some(url),
+                calls,
                 ..answer
             }))
         })
@@ -406,6 +415,10 @@ impl EventUrls for PageUrls<'_> {
         let url = with_param(self.base, STATE_PARAM, self.state);
         with_param(&url, RESOURCE_PARAM, &format!("{path}.{name}"))
     }
+
+    fn state_token(&self) -> Option<&str> {
+        Some(self.state)
+    }
 }
 
 fn render<P: DataPage>(
@@ -427,17 +440,28 @@ fn render<P: DataPage>(
     cx.render_root(root.as_ref(), page)?;
     let head = cx.head().to_vec();
     let request_token = security::request_token(&app.secret, &exchange.session_id());
-    let html = with_meta(cx.finish(), token.as_str(), &request_token, &head);
+    // The calls kept for the next page the browser shows are this page's to make, once (#63).
+    let calls = exchange.session.lock().take_calls();
+    let html = with_meta(cx.finish(), token.as_str(), &request_token, &calls, &head);
     Ok(html_response(StatusCode::OK, html))
 }
 
-/// Puts the page's state token, the session's request token, the JavaScript client's `<script>` and the `head` items
-/// of its components (#60) into the page's `<head>`: before `</head>`; without one, after the doctype, where the
-/// browser puts them into the head it makes. The client's script is not deferred, so the page's scripts after it find
-/// `window.Bails`.
-fn with_meta(mut html: String, state: &str, request_token: &str, head: &[HeadItem]) -> String {
+/// Puts the page's state token, the session's request token, the calls the page makes once loaded (#63), the
+/// JavaScript client's `<script>` and the `head` items of its components (#60) into the page's `<head>`: before
+/// `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The client's script
+/// is not deferred, so the page's scripts after it find `window.Bails`.
+fn with_meta(mut html: String, state: &str, request_token: &str, calls: &[Call], head: &[HeadItem]) -> String {
     let mut meta = HtmlWriter::new();
-    for (name, content) in [(STATE_FIELD, state), (TOKEN_FIELD, request_token)] {
+    let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
+    let metas = [
+        (STATE_FIELD, Some(state)),
+        (TOKEN_FIELD, Some(request_token)),
+        (CALLS_META, calls.as_deref()),
+    ];
+    for (name, content) in metas {
+        let Some(content) = content else {
+            continue;
+        };
         meta.markup("<meta");
         meta.attribute("name", name);
         meta.attribute("content", content);
@@ -526,7 +550,7 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", &[]);
+        let html = with_meta(page.to_owned(), "1.2", "t&k", &[], &[]);
 
         assert_eq!(
             html,
@@ -539,10 +563,37 @@ mod tests {
     }
 
     #[test]
+    fn the_calls_a_page_makes_once_loaded_go_after_the_tokens_as_json() {
+        let calls = [
+            Call {
+                name: "notify".into(),
+                args: vec![serde_json::json!({ "text": "<Saved & done>" })],
+            },
+            Call {
+                name: "scrollToTop".into(),
+                args: Vec::new(),
+            },
+        ];
+
+        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &calls, &[]);
+
+        assert_eq!(
+            html,
+            format!(
+                "<html><head><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">\
+                 <meta name=\"bails-calls\" content=\"[{{&quot;name&quot;:&quot;notify&quot;,&quot;args&quot;:\
+                 [{{&quot;text&quot;:&quot;&lt;Saved &amp; done&gt;&quot;}}]}},{{&quot;name&quot;:&quot;scrollToTop&quot;}}]\">\
+                 {}</head></html>",
+                script()
+            )
+        );
+    }
+
+    #[test]
     fn the_head_items_follow_the_client() {
         let head = [HeadItem::style("/a.css"), HeadItem::script("/a.js")];
 
-        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &head);
+        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &[], &head);
 
         assert_eq!(
             html,
@@ -558,14 +609,14 @@ mod tests {
     #[test]
     fn without_a_head_the_tokens_and_the_client_go_after_the_doctype() {
         assert_eq!(
-            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[]),
+            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[], &[]),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", &[]),
+            with_meta("<p>x</p>".to_owned(), "1", "t", &[], &[]),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

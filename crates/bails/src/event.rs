@@ -124,6 +124,12 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 ///
 /// A handler adds messages for the page to show next, [`success`](Self::success) and its kin; a form's submit adds the
 /// error messages of the input it refuses (#9).
+///
+/// # Calls
+///
+/// A handler calls the functions the page's scripts registered with the client: [`call`](Self::call) in the Ajax
+/// answer, which keeps the page, and [`call_on_next_page`](Self::call_on_next_page) in whatever page the browser shows
+/// next, such as a notification of what the handler did (#63).
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
@@ -139,7 +145,8 @@ pub struct EventContext<'r> {
     keep: bool,
     updates: Vec<String>,
     focus: Option<String>,
-    calls: Vec<Call>,
+    /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
+    calls: Vec<(Call, bool)>,
     /// The messages added and, after a refused submit, the input the form's fields keep (#9).
     feedback: Feedback,
     /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
@@ -335,10 +342,32 @@ impl<'r> EventContext<'r> {
     /// sends JavaScript to run, which a strict Content Security Policy would block.
     pub fn call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
         self.keep = true;
-        self.calls.push(Call {
+        let call = Call {
             name: name.into(),
             args,
-        });
+        };
+        self.calls.push((call, false));
+    }
+
+    /// Calls the function registered with the JavaScript client under `name` with `args` in the next page the browser
+    /// shows, wherever the event takes it (#63): a notification that says what the handler did, which must not get
+    /// lost when the browser goes on to another page.
+    ///
+    /// - When the Ajax answer keeps the page, the answer makes the call, as [`call`](Self::call) does, in the order
+    ///   the calls were asked for.
+    /// - Otherwise the call is kept in the session, and made by the next page the browser loads, once it has loaded
+    ///   (`docs/ajax-protocol.md`): the page [`redirect`](Self::redirect) names, or this page's new version, after a
+    ///   submit without the client, a login, a logout or a change of the language.
+    ///
+    /// It does not keep the page itself: a handler that adds no components still sends the browser to the page's new
+    /// version, which makes the call. The page that makes it must have the script that registers the function. A page
+    /// makes the calls kept for it once: loaded again, it makes none.
+    pub fn call_on_next_page(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
+        let call = Call {
+            name: name.into(),
+            args,
+        };
+        self.calls.push((call, true));
     }
 
     /// Answers an Ajax event by updating the current page, with the components [added](Self::add) and no others,
@@ -440,8 +469,21 @@ impl<'r> EventContext<'r> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
             focus: self.focus.take(),
-            calls: std::mem::take(&mut self.calls),
+            calls: std::mem::take(&mut self.calls)
+                .into_iter()
+                .map(|(call, _)| call)
+                .collect(),
         })
+    }
+
+    /// The calls that follow the browser to the next page it shows, which the session keeps when the answer does not
+    /// make them (#63).
+    pub(crate) fn kept_calls(&self) -> Vec<Call> {
+        self.calls
+            .iter()
+            .filter(|(_, kept)| *kept)
+            .map(|(call, _)| call.clone())
+            .collect()
     }
 }
 

@@ -7,6 +7,7 @@ import { Listeners, type Unsubscribe } from './listeners.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
+	CALLS_META,
 	EVENT_ATTRIBUTE_PREFIX,
 	HEAD_ATTRIBUTE,
 	PROTOCOL_VERSION,
@@ -130,12 +131,27 @@ export class Client {
 			this.#document.addEventListener(type, handle);
 		}
 		window.addEventListener('pageshow', shown);
+		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them.
+		let loaded = false;
+		const load = (): void => {
+			if (!loaded) {
+				loaded = true;
+				this.#pageCalls();
+			}
+		};
+		if (this.#document.readyState === 'loading') {
+			this.#document.addEventListener('DOMContentLoaded', load, { once: true });
+		} else {
+			queueMicrotask(load);
+		}
 		return () => {
+			loaded = true;
 			this.#document.removeEventListener('input', edited, true);
 			this.#document.removeEventListener('change', edited, true);
 			for (const type of EVENTS) {
 				this.#document.removeEventListener(type, handle);
 			}
+			this.#document.removeEventListener('DOMContentLoaded', load);
 			window.removeEventListener('pageshow', shown);
 		};
 	}
@@ -437,6 +453,27 @@ export class Client {
 	#keeps(control: Element, since: number): boolean {
 		const typing = control === this.#document.activeElement && isTyped(control);
 		return typing || (this.#edits.get(control) ?? 0) > since;
+	}
+
+	/**
+	 * Makes the calls of the page's `<meta name="bails-calls">`, which the server kept for the next page the browser
+	 * shows: in order, as an answer's.
+	 */
+	#pageCalls(): void {
+		const content = meta(this.#document, CALLS_META);
+		if (content === '') {
+			return;
+		}
+		let calls: unknown;
+		try {
+			calls = JSON.parse(content);
+		} catch (error) {
+			console.error('Bails: the calls of the page are not JSON', error);
+			return;
+		}
+		for (const call of list<Call>(calls)) {
+			this.#call(call);
+		}
 	}
 
 	#call(call: Call): void {

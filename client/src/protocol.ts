@@ -18,6 +18,9 @@ export const STATE_FIELD = 'bails-state';
 /** The meta element, and the request's field, of the session's request token. */
 export const TOKEN_FIELD = 'bails-token';
 
+/** The meta element of the calls a page makes once it has loaded, as JSON: those kept for the next page shown. */
+export const CALLS_META = 'bails-calls';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
