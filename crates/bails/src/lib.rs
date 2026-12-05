@@ -91,6 +91,8 @@
 //!   for applications that take them: the [`Socket`](socket::Socket) a server's adapter upgrades a request to.
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
+//! - [`headers`]: the [`SecurityHeaders`] every answer carries, `X-Content-Type-Options`, `Referrer-Policy`, framing
+//!   and the opener's policy by default, and HSTS when asked (#188).
 //!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
@@ -105,6 +107,7 @@ pub mod error;
 pub mod event;
 pub mod form;
 pub mod head;
+pub mod headers;
 pub mod html;
 pub mod listener;
 pub mod markup;
@@ -137,6 +140,7 @@ pub use form::{
     Button, CheckBox, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, TextArea, TextField, UploadedFile,
 };
 pub use head::{Head, HeadItem, HeadKind};
+pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
 pub use listener::{AjaxAnswerContext, AjaxRequestListener};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};

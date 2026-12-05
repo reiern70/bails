@@ -116,6 +116,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 use crate::ajax::{AJAX_HEADER, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::asset::{Asset, Assets};
 use crate::form::{FileParts, TempStore};
+use crate::headers::SecurityHeaders;
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
@@ -218,6 +219,7 @@ pub struct AppBuilder {
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     forward_panics: bool,
+    security_headers: SecurityHeaders,
 }
 
 /// How the application pushes to pages (#13).
@@ -274,6 +276,7 @@ impl Default for AppBuilder {
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
             forward_panics: false,
+            security_headers: SecurityHeaders::default(),
         }
     }
 }
@@ -559,6 +562,15 @@ impl AppBuilder {
         self
     }
 
+    /// Sends `headers` on the answers (#188): by default, [`SecurityHeaders::default`], `X-Content-Type-Options`
+    /// and `Referrer-Policy` on every answer, `X-Frame-Options` and `Cross-Origin-Opener-Policy` on HTML answers, and
+    /// no HSTS. A header the answer has already, the application's own, is left as it is. See
+    /// [`headers`](crate::headers).
+    pub fn security_headers(mut self, headers: SecurityHeaders) -> Self {
+        self.security_headers = headers;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         panics::install();
@@ -601,6 +613,7 @@ impl AppBuilder {
                 ),
                 ajax_listeners: self.ajax_listeners,
                 forward_panics: self.forward_panics,
+                security_headers: self.security_headers,
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -630,29 +643,11 @@ where
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let path = request.uri().path();
-            if path == PUSH_PATH || path == SOCKET_PATH || path == COOKIE_PATH {
-                let asks = Asks::of(request.headers());
-                let (mut parts, body) = request.into_parts();
-                for extend in &inner.extensions {
-                    extend(&mut parts.extensions);
-                }
-                let answered = panics::catch(
-                    async {
-                        match parts.uri.path() {
-                            PUSH_PATH => inner.push(&parts).await,
-                            SOCKET_PATH => inner.socket(parts).await,
-                            _ => inner.cookies(&parts, body).await,
-                        }
-                    },
-                    inner.forward_panics,
-                );
-                return Ok(match answered.await {
-                    Ok(response) => response,
-                    Err(panic) => inner.panicked(asks, &panic),
-                });
-            }
-            Ok(inner.answer(request).await)
+            // Read before the request is answered: whether it came over HTTPS, for HSTS.
+            let transport = inner.security_headers.transport(&request);
+            let mut response = inner.respond(request).await;
+            inner.security_headers.apply(response.headers_mut(), transport);
+            Ok(response)
         })
     }
 }
@@ -689,6 +684,8 @@ pub(crate) struct Inner {
     pub(crate) ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
+    /// The security headers of every answer (#188).
+    security_headers: SecurityHeaders,
 }
 
 /// A request being answered.
@@ -842,6 +839,39 @@ impl Asks {
 }
 
 impl Inner {
+    /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
+    /// otherwise as [`answer`](Self::answer) does. Every answer of the application comes from here, and gets its
+    /// security headers (#188).
+    async fn respond<B>(self: &Arc<Self>, request: Request<B>) -> Response<Body>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let path = request.uri().path();
+        if path != PUSH_PATH && path != SOCKET_PATH && path != COOKIE_PATH {
+            return self.answer(request).await;
+        }
+        let asks = Asks::of(request.headers());
+        let (mut parts, body) = request.into_parts();
+        for extend in &self.extensions {
+            extend(&mut parts.extensions);
+        }
+        let answered = panics::catch(
+            async {
+                match parts.uri.path() {
+                    PUSH_PATH => self.push(&parts).await,
+                    SOCKET_PATH => self.socket(parts).await,
+                    _ => self.cookies(&parts, body).await,
+                }
+            },
+            self.forward_panics,
+        );
+        match answered.await {
+            Ok(response) => response,
+            Err(panic) => self.panicked(asks, &panic),
+        }
+    }
+
     /// Answers `request`: with a `500` when it panics (#156), as when the store of the sessions panics, where the
     /// panic of a page or a resource is answered as its errors are.
     pub(crate) async fn answer<B>(&self, request: Request<B>) -> Response<Body>

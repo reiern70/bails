@@ -71,7 +71,6 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, LOCATION,
-    X_CONTENT_TYPE_OPTIONS,
 };
 use http::request::Parts;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
@@ -374,7 +373,8 @@ impl Answer {
         self
     }
 
-    /// The same answer with the header `name` set to `value`, in place of the value it had.
+    /// The same answer with the header `name` set to `value`, in place of the value it had. A security header it
+    /// sets wins over the application's default ([`headers`](crate::headers)).
     pub fn header(mut self, name: HeaderName, value: HeaderValue) -> Self {
         self.headers.insert(name, value);
         self
@@ -459,7 +459,6 @@ impl Answer {
             .cache_control
             .unwrap_or_else(|| HeaderValue::from_static(if validated { "private, no-cache" } else { "no-store" }));
         headers.insert(CACHE_CONTROL, cache);
-        headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 
         let reads = parts.method == Method::GET || parts.method == Method::HEAD;
         let not_modified = reads
@@ -611,7 +610,6 @@ mod tests {
         let plain = headers(Answer::text("hi"));
         assert_eq!(plain[CACHE_CONTROL], "no-store");
         assert_eq!(plain[CONTENT_TYPE], "text/plain; charset=utf-8");
-        assert_eq!(plain[X_CONTENT_TYPE_OPTIONS], "nosniff");
 
         let tagged = headers(Answer::text("hi").etag("v1"));
         assert_eq!(tagged[CACHE_CONTROL], "private, no-cache");
