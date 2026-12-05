@@ -12,8 +12,12 @@
 //! price, a decimal number of cents above zero; the drop-down of Advanced Widgets for the category; and its date
 //! picker for the day the product was added. The panel checks the whole product too: a toy costs at most 200.00.
 //!
+//! Above the panel, a line counts the products the user added, saved and deleted since opening the page. It does not
+//! know the panel, nor the panel it: once it wrote a product, the panel announces a [`Changed`] to the page (#185), and
+//! the line hears it with [`on_announce`](bails::ComponentExt::on_announce), counts it and has itself rendered again.
+//!
 //! Without JavaScript, Bails' own table shows the same products, its rows' links edit and delete them, and the dialogs
-//! are forms the browser posts.
+//! are forms the browser posts; the line counts the same, in the page the browser loads again.
 //!
 //! Its texts are in English and Spanish, in Fluent bundles in `texts/`; the links at the top choose one, which the
 //! session keeps, or else the browser's `Accept-Language` does.
@@ -27,10 +31,10 @@ use bails::data::InRequest;
 use bails::form::{Range, ValidationError};
 use bails::table::{TableRows, TableTextsExt};
 use bails::{
-    App, AppBuilder, Component, Container, DataPage, InState, Language, Link, Loaded, Mode, PageContext, Result,
-    TextField, Texts, lens, template,
+    App, AppBuilder, Args, Component, ComponentExt, Container, DataPage, Head, InState, Language, Link, Loaded, Markup,
+    Mode, PageContext, RenderContext, Result, TextField, Texts, lens, template,
 };
-use bails_widgets::crud::{Columns, Crud, CrudState};
+use bails_widgets::crud::{Changed, Columns, Crud, CrudState};
 use bails_widgets::table::Column;
 use bails_widgets::{DatePicker, Dropdown, Notifications, WidgetTextsExt, WidgetsExt, fields};
 use rust_decimal::Decimal;
@@ -55,12 +59,63 @@ pub fn toy_price_limit() -> Decimal {
     Decimal::new(20_000, 2)
 }
 
-/// What the page keeps between requests: the table's page, sort and search, and the product the dialog edits. Never a
-/// page of products.
+/// What the page keeps between requests: the table's page, sort and search, the product the dialog edits, and what the
+/// user changed since opening the page. Never a page of products.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Shop {
     /// The panel's state.
     pub products: CrudState<Product>,
+    /// What the user changed since opening the page, as the panel announced it.
+    pub changes: Changes,
+}
+
+/// How many products the user added, saved and deleted since opening the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changes {
+    /// The products added.
+    pub added: u32,
+    /// The products saved.
+    pub saved: u32,
+    /// The products deleted.
+    pub deleted: u32,
+}
+
+impl Changes {
+    /// Counts what the panel announced it wrote.
+    pub fn count(&mut self, changed: &Changed<Product>) {
+        match changed {
+            Changed::Added { .. } => self.added += 1,
+            Changed::Saved { .. } => self.saved += 1,
+            Changed::Deleted { .. } => self.deleted += 1,
+            // What a later version of the panel announces, which this line does not count.
+            _ => {}
+        }
+    }
+}
+
+/// The line that tells what the user changed since opening the page: the text `changes` of the page, with the counts.
+/// The page's one component of its own, it asks for the page's style sheet too.
+struct ChangesLine;
+
+impl Component<View> for ChangesLine {
+    fn render(&self, markup: &Markup, page: &View, cx: &mut RenderContext<'_>) -> Result<()> {
+        let Changes { added, saved, deleted } = page.changes;
+        let args = Args::new()
+            .with("changes", added + saved + deleted)
+            .with("added", added)
+            .with("saved", saved)
+            .with("deleted", deleted);
+        let text = cx.text_with("changes", &args)?;
+        cx.open_tag(markup);
+        cx.out().text(&text);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn head(&self, _page: &View, head: &mut Head<'_>) -> Result<()> {
+        head.style(STYLE.url());
+        Ok(())
+    }
 }
 
 /// What the page loads for each request: the page of products its table shows.
@@ -98,6 +153,11 @@ impl DataPage for ShopPage {
                 es: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("es"))),
             }),
             notifications: Notifications::new(),
+            // Hears what the panel announces once it wrote a product, and has itself rendered again.
+            changes: ChangesLine.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
+                page.changes.count(changed);
+                cx.add(cx.path().clone());
+            }),
             products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
                 &page.data().products
             })

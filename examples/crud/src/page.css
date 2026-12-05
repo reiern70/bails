@@ -22,6 +22,11 @@ a {
 	color: var(--antilia-theme-accent, LinkText);
 }
 
+.changes {
+	margin: 0 0 1em;
+	color: var(--antilia-theme-muted, #5b6474);
+}
+
 table.ant-data-table td.number,
 table.ant-data-table th.number {
 	text-align: right;

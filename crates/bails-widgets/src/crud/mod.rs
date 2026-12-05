@@ -154,6 +154,32 @@
 //! Every [`Records`] keeps to the records the user may see ([scope](Records#scope)): the panel shows, reads, updates
 //! and deletes only those, as its records give them.
 //!
+//! # What it announces
+//!
+//! Once it wrote a record, the panel announces it to the whole page (#185, [`bails::announce`]): a [`Changed`] of its
+//! records' type, the record added or saved with its key, or the key of the one deleted. The components next to it that show what
+//! the records hold, a count, a summary, another list, hear it with
+//! [`ComponentExt::on_announce`](bails::ComponentExt::on_announce) and update themselves, without the panel knowing
+//! them, nor they the panel; the page's [`load`](bails::DataPage::load) reads their data again before they render.
+//! A panel of `Product`s announces `Changed<Product>`, so the panels of other records are told apart. Nothing is
+//! announced when nothing was written: input refused, or a record changed or gone since it was read.
+//!
+//! ```
+//! # use bails::{ComponentExt, Container, Keyed};
+//! # use bails_widgets::crud::Changed;
+//! # #[derive(Clone)] struct Product { id: u64, name: String }
+//! # impl Keyed for Product { type Key = u64; fn key(&self) -> u64 { self.id } }
+//! # struct Shop { last: String }
+//! let summary = Container::empty().on_announce(|changed: &Changed<Product>, shop: &mut Shop, cx| {
+//!     shop.last = match changed {
+//!         Changed::Added { record, .. } | Changed::Saved { record, .. } => record.name.clone(),
+//!         Changed::Deleted { key } => format!("#{key}"),
+//!         _ => return,
+//!     };
+//!     cx.add(cx.path().clone());
+//! });
+//! ```
+//!
 //! # Without JavaScript
 //!
 //! Without the client, Bails' own [`DataTable`](bails::table::DataTable) shows the same rows, written by the server
@@ -291,6 +317,32 @@ fn part_markup(id: &str) -> &'static Markup {
     <CrudView<(), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
+}
+
+/// What the panel announces to the whole page once it wrote a record (#185): see
+/// [What it announces](self#what-it-announces).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Changed<R: Keyed> {
+    /// A new record, as it was inserted, and the key its records gave it.
+    Added {
+        /// The key the records gave the new record.
+        key: R::Key,
+        /// The record, as the dialog's form left it.
+        record: R,
+    },
+    /// A record, as it was updated.
+    Saved {
+        /// The record's key.
+        key: R::Key,
+        /// The record, as the dialog's form left it.
+        record: R,
+    },
+    /// A record deleted.
+    Deleted {
+        /// The key of the record deleted.
+        key: R::Key,
+    },
 }
 
 /// What the page state keeps of a [`Crud`]: the table's page, sort and search, what the user typed into the search,
@@ -772,16 +824,18 @@ where
         let Some(editing) = self.crud(state)?.editing.clone() else {
             return Ok(());
         };
-        let written = match &editing.key {
-            None => {
-                self.records.insert(&editing.draft, &cx.page_context()).await?;
-                Written::Done
-            }
+        let (key, written) = match &editing.key {
+            None => (
+                self.records.insert(&editing.draft, &cx.page_context()).await?,
+                Written::Done,
+            ),
             Some(key) => {
                 let key = parse_key::<P>(key)?;
-                self.records
+                let written = self
+                    .records
                     .update(&key, editing.version, &editing.draft, &cx.page_context())
-                    .await?
+                    .await?;
+                (key, written)
             }
         };
         match written {
@@ -791,6 +845,11 @@ where
                 let text = named(cx, done, self.name_of(&editing.draft).as_deref())?;
                 say(cx, crud, Level::Success, text);
                 refresh(cx, crud);
+                let record = editing.draft;
+                cx.announce(match editing.key {
+                    None => Changed::Added { key, record },
+                    Some(_) => Changed::Saved { key, record },
+                });
             }
             Written::Changed => {
                 let form = path_below(crud, &[EDIT, EDIT_FORM]);
@@ -817,7 +876,11 @@ where
         let written = self.records.delete(&key, deleting.version, &cx.page_context()).await?;
         self.crud_mut(state)?.delete.close(cx, below(crud, &[DELETE]));
         let (level, text) = match written {
-            Written::Done => (Level::Success, named(cx, DELETED, deleting.name.as_deref())?),
+            Written::Done => {
+                let text = named(cx, DELETED, deleting.name.as_deref())?;
+                cx.announce(Changed::<P::Row>::Deleted { key });
+                (Level::Success, text)
+            }
             Written::Changed => (Level::Warning, cx.text(DELETE_CHANGED)?),
             Written::Gone => (Level::Warning, cx.text(GONE)?),
         };

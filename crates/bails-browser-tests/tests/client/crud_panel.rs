@@ -3,7 +3,8 @@
 //! rows and with none; the dialogs create, edit and delete a product, keep a refused form open, refuse to overwrite a
 //! product saved since in another tab, and a key the browser was not given gets a warning. With the widgets' scripts
 //! blocked the server's table shows and pages, sorts and searches by Ajax; without JavaScript its links and the
-//! dialogs' forms do it all, the browser loading each new version of the page.
+//! dialogs' forms do it all, the browser loading each new version of the page. The line above the panel counts what
+//! the panel announces it wrote (#185), by Ajax and without JavaScript.
 
 use axum::Router;
 use axum::extract::Request;
@@ -42,6 +43,14 @@ const SHOWN: &str =
 
 /// The JavaScript expression of the texts of the notifications shown.
 const NOTIFIED: &str = "[...document.querySelectorAll('.antilia-notification-body')].map((body) => body.textContent)";
+
+/// Waits until the line above the panel says `text`.
+async fn changes(tab: &Tab, text: &str) {
+    tab.wait_for(&format!(
+        "document.getElementById('bails-changes')?.textContent === {text:?}"
+    ))
+    .await;
+}
 
 /// The JavaScript expression of the computed `display` of the element `selector` names.
 fn display(selector: &str) -> String {
@@ -184,6 +193,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     let tab = started(&browser, &server).await;
     shows(&tab, 10, "1").await;
     tab.run("window.marker = 'kept'").await;
+    changes(&tab, "You have not changed any product since you opened the page.").await;
 
     // New: an empty dialog, its drop-down and date picker drawn by Advanced Widgets.
     tab.click(&by_id("bails-products:toolbar:new")).await;
@@ -207,6 +217,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     notified(&tab, "“Flower pot” was added.").await;
     tab.wait_for(&format!("{SHOWN} === 0")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 41'")).await;
+    changes(&tab, "Since you opened the page: added 1, saved 0, deleted 0.").await;
 
     // Edit: refused, the dialog stays open with the message; then saved.
     tab.click(&row_button("8", "antilia-crud-edit")).await;
@@ -241,6 +252,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     notified(&tab, "“Chef's knife” was deleted.").await;
     tab.wait_for(&format!("{SHOWN} === 0 && !{KEYS}.includes('3')")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 40'")).await;
+    changes(&tab, "Since you opened the page: added 1, saved 1, deleted 1.").await;
 
     assert_eq!(tab.eval::<String>("window.marker").await, "kept", "all by Ajax");
     browser.close().await;
@@ -415,6 +427,7 @@ async fn without_javascript_the_server_s_table_edits_and_deletes_with_links_and_
     )
     .await;
     assert!(!tab.eval::<Vec<String>>(PLAIN_KEYS).await.contains(&"3".to_owned()));
+    changes(&tab, "Since you opened the page: added 0, saved 1, deleted 1.").await;
     assert!(server.ajax().is_empty(), "no Ajax without the client");
     browser.close().await;
 }

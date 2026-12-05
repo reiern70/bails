@@ -214,6 +214,28 @@ When another user saved the record since the dialog opened it, the update change
 says that someone else changed it, so it was not saved. A delete is at the version read too. A record deleted since
 closes the dialog with a warning that it is no longer in the list.
 
+## What the panel announces
+
+Once it wrote a record, the panel announces it to the whole page (#185): a `Changed` of the records' type, `Added` or
+`Saved` with the record and its key, or `Deleted` with the key. Input refused, a record someone else changed and a
+record gone since write nothing, and announce nothing. The components next to the panel hear it and update themselves,
+without the panel knowing them, nor they the panel. The example's line above the panel counts the products the user
+added, saved and deleted since opening the page:
+
+```rust
+changes: ChangesLine.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
+    page.changes.count(changed);
+    cx.add(cx.path().clone());
+}),
+```
+
+`Changed` is `#[non_exhaustive]`, so a `match` on it ends with `_`, for what a later version of the panel announces.
+A panel of other records announces a `Changed` of their type, which a listener of `Changed<Product>` does not hear. The
+page's `load` runs again before the answer is rendered, so a listener that shows what the records hold, a count or
+another list, only has itself rendered again. Without JavaScript the listener runs the same, in the event's request,
+and the browser loads the page with it. The other way, what the page announces reaches the components of the dialog's
+form too, on the record it edits, while the dialog is open: [`announce`](../crates/bails/src/announce.rs) says how.
+
 ## Keys
 
 The browser names a row by its key, in a row's button and in the link of a row without JavaScript. The panel takes a
