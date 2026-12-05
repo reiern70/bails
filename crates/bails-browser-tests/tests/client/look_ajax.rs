@@ -181,6 +181,14 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
         "the drop-down's list has scroll bars on the dark surface: {dark:#?}"
     );
 
+    // The first tab comes back to the front (#138): behind the new one the browser draws no frames for it, so a
+    // transition the dark look started there just before, as the drop-down toggle's border color, waits at its first
+    // color, the light look's, for as long as the tab stays behind.
+    tab.page()
+        .bring_to_front()
+        .await
+        .expect("the first tab comes to the front");
+
     // Every widget the page started in the light look shows the dark one so too.
     let last = Mutex::new(Vec::new());
     eventually(
