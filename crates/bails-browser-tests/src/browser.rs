@@ -77,6 +77,10 @@ impl Browser {
 
     /// Opens `url` in a new tab, once it has loaded.
     ///
+    /// The new tab comes to the front. The browser draws no frames for the tabs behind it, so a CSS transition one of
+    /// them started just before waits at its first value until that tab comes back with
+    /// `tab.page().bring_to_front()` (#138).
+    ///
     /// # Panics
     ///
     /// When the tab cannot be opened.
