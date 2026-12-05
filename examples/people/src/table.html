@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title>People, rendered on the server</title>
+<style>
+body { margin: 1.5em; font-family: system-ui, sans-serif; }
+a { color: var(--antilia-theme-accent, LinkText); }
+table.ant-data-table { width: 100%; border-collapse: collapse; }
+table.ant-data-table th, table.ant-data-table td { padding: .35em .6em; text-align: left; }
+table.ant-data-table td.number, table.ant-data-table th.number { text-align: right; }
+table.ant-data-table tr.filters input { box-sizing: border-box; width: 100%; padding: .2em .4em; border: 1px solid var(--antilia-theme-border, ButtonBorder); border-radius: var(--antilia-look-radius, .3em); background: var(--antilia-theme-surface, Field); color: var(--antilia-theme-text, FieldText); font: inherit; }
+table.ant-data-table tr.filters button { margin-right: .3em; }
+</style></bails:head>
+</head>
+<bails:extend layout="../../layout.html">
+<body class="antilia-theme antilia-theme-browser">
+<bails:container bails:id="look"></bails:container>
+<h1>People, rendered on the server</h1>
+<p>The thousand people of <a href="/">the browser's table</a>, written into the page by the server a page at a time.</p>
+<form bails:id="form">
+<table bails:id="people" class="ant-data-table"></table>
+</form>
+<p bails:id="greeted" role="status">Nobody greeted yet.</p>
+</body>
+</bails:extend>
+</html>

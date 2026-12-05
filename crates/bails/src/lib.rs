@@ -17,6 +17,8 @@
 //!   tree reads it with the state in [`Loaded`] (#5, #6, #29).
 //! - [`data`]: the [`DataProvider`](data::DataProvider) of tables, which reads their rows a page at a time, sorted
 //!   and filtered, for each request (#62, #32).
+//! - [`table`]: the [`DataTable`](table::DataTable), the rows of a provider rendered on the server a page at a time,
+//!   with headers that sort them, a navigator and a filter row, by Ajax or without JavaScript (#32).
 //! - [`event`]: an [`Event`] and the [`EventContext`] of its handler, which adds the components an Ajax answer updates
 //!   (#6, #9, #10).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
@@ -62,6 +64,7 @@ pub mod push;
 pub mod resource;
 pub mod session;
 pub mod state;
+pub mod table;
 pub mod text;
 
 // The code the macros write names `::bails`, which inside this crate is the crate itself.

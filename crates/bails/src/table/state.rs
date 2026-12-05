@@ -1,0 +1,253 @@
+//! What a table keeps in its page's state, and the page of rows loaded for it in each request.
+
+use serde::{Deserialize, Serialize};
+
+use crate::data::{DataProvider, Query, Sort};
+use crate::{Keyed, PageContext, Result};
+
+/// What a [`DataTable`](super::DataTable) keeps in its page's state between requests: the page it shows, the order of
+/// its rows and its filter. Never its rows, which its provider reads for each request (#29).
+///
+/// The page's state holds it, and the table reaches it through a lens: `lens!(Orders => table)`. The table's own
+/// links change it: a header sorts the rows from the first page, the navigator turns the pages. The filter is the
+/// application's, and the fields of a filter row write into it through lenses, `lens!(Orders => table.filter.name)`;
+/// a new filter starts from the first page, which [`set_filter`](Self::set_filter) and the filter row's buttons see to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TableState<F = ()> {
+    page: u64,
+    sort: Option<Sort>,
+    /// What keeps rows out: a text to search for, a struct of several fields; `()` for no filter.
+    pub filter: F,
+}
+
+impl<F> TableState<F> {
+    /// A table on its first page, in its provider's own order, with `filter`.
+    pub fn new(filter: F) -> Self {
+        Self {
+            page: 0,
+            sort: None,
+            filter,
+        }
+    }
+
+    /// The page asked for, counting from 0. It may be past the last page, when rows went since; the table then shows
+    /// the last one ([`TableRows::page`]).
+    pub fn page(&self) -> u64 {
+        self.page
+    }
+
+    /// Shows page `page`, counting from 0.
+    pub fn set_page(&mut self, page: u64) {
+        self.page = page;
+    }
+
+    /// The order of the rows; `None` for the provider's own.
+    pub fn sort(&self) -> Option<&Sort> {
+        self.sort.as_ref()
+    }
+
+    /// Sorts the rows by `sort`, from the first page.
+    pub fn set_sort(&mut self, sort: Option<Sort>) {
+        self.sort = sort;
+        self.page = 0;
+    }
+
+    /// Sorts the rows as a click on the header of the column sorted by `key` does: up by `key`, or the other way when
+    /// they are sorted by `key` already; from the first page.
+    pub fn sort_by(&mut self, key: &str) {
+        self.set_sort(Some(Sort::toggled(self.sort.as_ref(), key)));
+    }
+
+    /// Keeps the rows out that `filter` keeps out, from the first page.
+    pub fn set_filter(&mut self, filter: F) {
+        self.filter = filter;
+        self.page = 0;
+    }
+}
+
+/// The page of rows a [`DataTable`](super::DataTable) shows, loaded for one request, with how many rows its filter
+/// keeps: what a page's [`load`](crate::DataPage::load) reads with [`TableRows::load`], and keeps in its data, never in
+/// its state.
+///
+/// ```
+/// use bails::data::{DataProvider, Query};
+/// use bails::table::{TableRows, TableState};
+/// use bails::{DataPage, Component, Keyed, Loaded, PageContext, Result};
+/// use serde::{Deserialize, Serialize};
+///
+/// # #[derive(Clone)] struct Order { id: u32 }
+/// # impl Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+/// # struct Orders;
+/// # impl DataProvider for Orders {
+/// #     type Row = Order;
+/// #     type Filter = ();
+/// #     async fn count(&self, _: &(), _: &PageContext<'_>) -> Result<u64> { Ok(0) }
+/// #     async fn rows(&self, _: &Query<'_, ()>, _: &PageContext<'_>) -> Result<Vec<Order>> { Ok(vec![]) }
+/// #     async fn row(&self, _: &u32, _: &PageContext<'_>) -> Result<Option<Order>> { Ok(None) }
+/// # }
+/// #[derive(Default, Serialize, Deserialize)]
+/// struct Shown {
+///     orders: TableState,
+/// }
+///
+/// struct Data {
+///     orders: TableRows<Order>,
+/// }
+///
+/// struct OrdersPage;
+///
+/// impl DataPage for OrdersPage {
+///     type Params = ();
+///     type State = Shown;
+///     type Data = Data;
+///
+///     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+///         Ok(Shown::default())
+///     }
+///
+///     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+///         Ok(Data { orders: TableRows::load(&Orders, &shown.orders, 20, cx).await? })
+///     }
+///     # fn build(_: &Loaded<Shown, Data>) -> Box<dyn Component<Loaded<Shown, Data>>> { unimplemented!() }
+/// }
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableRows<R> {
+    rows: Vec<R>,
+    count: u64,
+    page: u64,
+    per_page: u64,
+}
+
+impl<R> Default for TableRows<R> {
+    /// No rows at all: a table that shows "no records".
+    fn default() -> Self {
+        Self {
+            rows: Vec::new(),
+            count: 0,
+            page: 0,
+            per_page: 1,
+        }
+    }
+}
+
+impl<R: Keyed> TableRows<R> {
+    /// Reads the page of rows `table` asks for from `provider`, `per_page` rows a page (at least one): how many rows
+    /// its filter keeps, then those of its page, in its sort. A page past the last one reads the last one, so a table
+    /// whose rows went since shows what is left.
+    pub async fn load<P>(
+        provider: &P,
+        table: &TableState<P::Filter>,
+        per_page: u64,
+        cx: &PageContext<'_>,
+    ) -> Result<Self>
+    where
+        P: DataProvider<Row = R>,
+    {
+        let per_page = per_page.max(1);
+        let count = provider.count(&table.filter, cx).await?;
+        let page = table.page().min(count.saturating_sub(1) / per_page);
+        let rows = if count == 0 {
+            Vec::new()
+        } else {
+            let query = Query::new(page.saturating_mul(per_page), per_page, table.sort(), &table.filter);
+            provider.rows(&query, cx).await?
+        };
+        Ok(Self {
+            rows,
+            count,
+            page,
+            per_page,
+        })
+    }
+
+    /// The rows of `page`, counting from 0, of `count` rows the filter keeps, `per_page` a page: what
+    /// [`load`](Self::load) reads, for a table whose rows are at hand, and for tests.
+    pub fn new(rows: Vec<R>, count: u64, page: u64, per_page: u64) -> Self {
+        Self {
+            rows,
+            count,
+            page,
+            per_page: per_page.max(1),
+        }
+    }
+
+    /// The row of the page whose key shows as `key`: how an event finds the row it was sent for, among those the
+    /// page loaded for the state, never from the key alone.
+    pub fn find(&self, key: &str) -> Option<&R> {
+        self.rows.iter().find(|row| row.key().to_string() == key)
+    }
+}
+
+impl<R> TableRows<R> {
+    /// The rows of the page shown.
+    pub fn rows(&self) -> &[R] {
+        &self.rows
+    }
+
+    /// How many rows the filter keeps, on every page.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// The page shown, counting from 0: the one the state asks for, or the last one when that is past it.
+    pub fn page(&self) -> u64 {
+        self.page
+    }
+
+    /// How many pages the rows fill; 0 when there are none.
+    pub fn pages(&self) -> u64 {
+        self.count.div_ceil(self.per_page)
+    }
+
+    /// How many rows a page shows.
+    pub fn per_page(&self) -> u64 {
+        self.per_page
+    }
+
+    /// The place of the page's first row among all those the filter keeps, counting from 0.
+    pub fn first(&self) -> u64 {
+        self.page.saturating_mul(self.per_page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_sort_or_filter_starts_over_from_the_first_page() {
+        let mut state = TableState::new(String::new());
+        state.set_page(3);
+        state.sort_by("name");
+        assert_eq!(state.page(), 0);
+        assert_eq!(state.sort(), Some(&Sort::ascending("name")));
+
+        state.set_page(3);
+        state.sort_by("name");
+        assert_eq!(state.sort(), Some(&Sort::descending("name")));
+
+        state.set_page(3);
+        state.set_filter("Ana".into());
+        assert_eq!((state.page(), state.filter.as_str()), (0, "Ana"));
+        assert_eq!(state.sort(), Some(&Sort::descending("name")), "the sort stays");
+    }
+
+    #[test]
+    fn the_rows_tell_their_pages() {
+        #[derive(Debug, PartialEq)]
+        struct Row(u32);
+        impl Keyed for Row {
+            type Key = u32;
+            fn key(&self) -> u32 {
+                self.0
+            }
+        }
+
+        let rows = TableRows::new(vec![Row(21), Row(22)], 22, 2, 10);
+        assert_eq!((rows.pages(), rows.first(), rows.page()), (3, 20, 2));
+        assert_eq!(rows.find("22"), Some(&Row(22)));
+        assert_eq!(rows.find("7"), None, "a row of another page is not found");
+        assert_eq!(TableRows::<Row>::default().pages(), 0);
+    }
+}

@@ -1,0 +1,505 @@
+//! The columns of a data table: what each shows in its header and its cells, the key it sorts the rows by, and its
+//! filter.
+
+use std::borrow::Cow;
+use std::fmt::Display;
+use std::marker::PhantomData;
+
+use super::{Parts, part, text};
+use crate::{
+    Child, Component, Constant, EventContext, Label, Lens, Link, Markup, Model, RenderContext, Result, TextField,
+    form::{Convert, FormPart},
+};
+
+/// A column of a [`DataTable`](super::DataTable) of rows `R` in a page of state `S`: the text of its header, the key a
+/// click on its header sorts the rows by, if it does, the CSS class of its cells, the component of each row's cell,
+/// and its filter.
+///
+/// Each cell is a `<td>` of the column's class, and the component the column gives for it renders inside, into a
+/// `<span>`, at the path `<table>:rows:<row's key>:<column's id>`, as in Wicket's data table: a label, a panel. [`PropertyColumn`], [`LinkColumn`] and
+/// [`PanelColumn`] are the columns most tables need; an application writes its own by implementing this trait.
+pub trait Column<S, R>: Send + Sync {
+    /// The column's id: the segment of the paths of its cells and of its header's link, and the key of its header's
+    /// text, unless [`header`](Self::header) says another. ASCII letters, digits, `_` and `-`, unique in the table.
+    fn id(&self) -> &str;
+
+    /// The key of the text of the column's header (#11); the column's id by default.
+    fn header(&self) -> &str {
+        self.id()
+    }
+
+    /// The key a click on the column's header sorts the rows by, up and then down, as the table's provider knows it
+    /// ([`Sort`](crate::data::Sort)); `None`, the default, for a column that does not sort them. The key comes from
+    /// the code, never from the request, so a provider can trust it.
+    fn sort(&self) -> Option<&str> {
+        None
+    }
+
+    /// The CSS class of the column's cells and of its header.
+    fn css_class(&self) -> Option<&str> {
+        None
+    }
+
+    /// The component that shows `row` in the column's cell: it renders inside the cell's `<td>`, into a `<span>`, as a
+    /// label or a panel does, or writes what the cell holds without it, as a link column's cell. It holds what it
+    /// shows of the row, as it outlives the borrow of the state the row comes from: an event's handler changes the
+    /// state while it holds the component.
+    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a>;
+
+    /// The column's filter, which the table's filter row shows under its header; `None`, the default, for none.
+    fn filter(&self) -> Option<Filter<'_, S>> {
+        None
+    }
+}
+
+/// What a column shows in the filter row of its table ([`Toolbar::Filters`](super::Toolbar::Filters)).
+pub enum Filter<'a, S> {
+    /// A component that writes into the table's filter as a form's field does, such as a [`TextFilter`]: it renders
+    /// inside the filter row's cell, into a `<span>`, or writes its own field without it, as a [`TextFilter`].
+    Field(&'a dyn Component<S>),
+    /// The buttons that apply the filter the fields hold, from the first page, and that clear it: Wicket's
+    /// `GoAndClearFilter`.
+    Buttons,
+}
+
+/// What every built-in column holds besides its cells.
+struct Base<S> {
+    id: Cow<'static, str>,
+    header: Option<Cow<'static, str>>,
+    sort: Option<Cow<'static, str>>,
+    class: Option<Cow<'static, str>>,
+    filter: Option<Stored<S>>,
+}
+
+/// The filter a built-in column holds.
+enum Stored<S> {
+    Field(Box<dyn Component<S>>),
+    Buttons,
+}
+
+impl<S> Base<S> {
+    fn new(id: Cow<'static, str>) -> Self {
+        Self {
+            id,
+            header: None,
+            sort: None,
+            class: None,
+            filter: None,
+        }
+    }
+
+    fn header(&self) -> &str {
+        self.header.as_deref().unwrap_or(&self.id)
+    }
+
+    fn filter(&self) -> Option<Filter<'_, S>> {
+        self.filter.as_ref().map(|filter| match filter {
+            Stored::Field(field) => Filter::Field(field.as_ref()),
+            Stored::Buttons => Filter::Buttons,
+        })
+    }
+}
+
+/// The builder methods every built-in column has.
+macro_rules! builders {
+    () => {
+        /// The same column, whose header is the text `key` (#11), in place of the text with the column's id.
+        pub fn header(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+            self.base.header = Some(key.into());
+            self
+        }
+
+        /// The same column, whose header sorts the rows by `key` when it is clicked, up and then down: a key of the
+        /// table's provider ([`Sort`](crate::data::Sort)).
+        pub fn sortable(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+            self.base.sort = Some(key.into());
+            self
+        }
+
+        /// The same column, whose cells and header have the CSS class `class`.
+        pub fn class(mut self, class: impl Into<Cow<'static, str>>) -> Self {
+            self.base.class = Some(class.into());
+            self
+        }
+
+        /// The same column, whose cell in the table's filter row holds `field`: a component that writes into the
+        /// table's filter as a form's field does, such as a [`TextFilter`].
+        pub fn filter(mut self, field: impl Component<S> + 'static) -> Self {
+            self.base.filter = Some(Stored::Field(Box::new(field)));
+            self
+        }
+
+        /// The same column, whose cell in the table's filter row holds the buttons that apply the filter and clear
+        /// it ([`Filter::Buttons`]).
+        pub fn filter_buttons(mut self) -> Self {
+            self.base.filter = Some(Stored::Buttons);
+            self
+        }
+    };
+}
+
+/// What every built-in column answers from its [`Base`].
+macro_rules! base_column {
+    () => {
+        fn id(&self) -> &str {
+            &self.base.id
+        }
+
+        fn header(&self) -> &str {
+            self.base.header()
+        }
+
+        fn sort(&self) -> Option<&str> {
+            self.base.sort.as_deref()
+        }
+
+        fn css_class(&self) -> Option<&str> {
+            self.base.class.as_deref()
+        }
+
+        fn filter(&self) -> Option<Filter<'_, S>> {
+            self.base.filter()
+        }
+    };
+}
+
+/// A column that shows a value of each row as text, escaped: what a [`Model`] of the row gives, such as a lens,
+/// `lens!(Customer => name)`, or a closure, `|customer: &Customer| customer.orders.len()`. Wicket's `PropertyColumn`.
+///
+/// ```
+/// # use bails::table::PropertyColumn;
+/// # use bails::lens;
+/// # struct Customer { name: String }
+/// # struct Shown;
+/// let name = PropertyColumn::<Shown, Customer, _>::new("name", lens!(Customer => name)).sortable("name");
+/// ```
+pub struct PropertyColumn<S, R, M> {
+    base: Base<S>,
+    model: M,
+    row: PhantomData<fn(&R)>,
+}
+
+impl<S, R, M> PropertyColumn<S, R, M>
+where
+    M: Model<R>,
+    M::Value: Display,
+{
+    /// A column `id` that shows what `model` gives for each row; its header is the text `id`.
+    pub fn new(id: impl Into<Cow<'static, str>>, model: M) -> Self {
+        Self {
+            base: Base::new(id.into()),
+            model,
+            row: PhantomData,
+        }
+    }
+
+    builders!();
+}
+
+impl<S, R, M> Column<S, R> for PropertyColumn<S, R, M>
+where
+    M: Model<R>,
+    M::Value: Display,
+{
+    base_column!();
+
+    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a> {
+        Box::new(Label::new(Constant(self.model.get(row).to_string())))
+    }
+}
+
+/// The handler of a [`LinkColumn`]'s links.
+type RowHandler<S, R> = dyn Fn(&mut S, &R, &mut EventContext<'_>) + Send + Sync;
+
+/// What a [`LinkColumn`]'s links say.
+enum LinkText<R> {
+    /// The text with this key, or with the column's id.
+    Key(Option<Cow<'static, str>>),
+    /// What this gives for the row.
+    Row(Box<dyn Fn(&R) -> String + Send + Sync>),
+}
+
+/// A column whose cells hold a link that runs a handler with the row it is in, an `<a>`, or a `<button>` with
+/// [`as_button`](Self::as_button): edit, remove, open. The link is at `<table>:rows:<row's key>:<column's id>:link`.
+///
+/// The handler gets the row as the page loaded it for the state the event came with, found by the key its path
+/// holds: a path with the key of a row the page does not show, one gone since or of another page, finds no link, and
+/// the event is answered as one to a component that is not there. It runs as a [`Link`]'s: it changes the state,
+/// and [adds](EventContext::add) what an Ajax answer updates, or leaves the browser to load the page's new version.
+///
+/// ```
+/// # use bails::table::LinkColumn;
+/// # #[derive(Clone)] struct Customer { name: String }
+/// # struct Shown { chosen: Option<String> }
+/// let open = LinkColumn::new("open", |shown: &mut Shown, customer: &Customer, cx| {
+///     shown.chosen = Some(customer.name.clone());
+///     cx.add("chosen");
+/// });
+/// ```
+pub struct LinkColumn<S, R> {
+    base: Base<S>,
+    handler: Box<RowHandler<S, R>>,
+    text: LinkText<R>,
+    button: bool,
+}
+
+impl<S, R> LinkColumn<S, R> {
+    /// A column `id` whose links run `handler`, with the row; its header and its links say the text `id`.
+    pub fn new<H>(id: impl Into<Cow<'static, str>>, handler: H) -> Self
+    where
+        H: Fn(&mut S, &R, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Self {
+            base: Base::new(id.into()),
+            handler: Box::new(handler),
+            text: LinkText::Key(None),
+            button: false,
+        }
+    }
+
+    /// The same column, whose links say the text `key` (#11).
+    pub fn text(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.text = LinkText::Key(Some(key.into()));
+        self
+    }
+
+    /// The same column, whose links say what `model` gives for their rows, escaped: a lens, `lens!(Customer =>
+    /// name)`, or a closure.
+    pub fn label<M>(mut self, model: M) -> Self
+    where
+        M: Model<R> + 'static,
+        M::Value: Display,
+    {
+        self.text = LinkText::Row(Box::new(move |row: &R| model.get(row).to_string()));
+        self
+    }
+
+    /// The same column, whose links are `<button type="button">`s.
+    pub fn as_button(mut self) -> Self {
+        self.button = true;
+        self
+    }
+
+    builders!();
+}
+
+impl<S, R> Column<S, R> for LinkColumn<S, R>
+where
+    S: 'static,
+    R: Clone + Send + Sync + 'static,
+{
+    base_column!();
+
+    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a> {
+        let text = match &self.text {
+            LinkText::Key(_) => None,
+            LinkText::Row(text) => Some(text(row)),
+        };
+        Box::new(LinkCell {
+            column: self,
+            row: row.clone(),
+            text,
+        })
+    }
+}
+
+/// The cell of a [`LinkColumn`]: its link, with the row it runs its handler with.
+struct LinkCell<'a, S, R> {
+    column: &'a LinkColumn<S, R>,
+    row: R,
+    /// What the link says, from the row; `None` for a text by key.
+    text: Option<String>,
+}
+
+impl<S, R> LinkCell<'_, S, R>
+where
+    S: 'static,
+    R: Send + Sync,
+{
+    fn markup(&self) -> &'static Markup {
+        part(if self.column.button { "button" } else { "link" })
+    }
+
+    /// The link, saying `text`.
+    fn link(&self, text: String) -> impl Component<S> + '_ {
+        let handler = &self.column.handler;
+        let row = &self.row;
+        Link::new(move |state: &mut S, cx: &mut EventContext<'_>| handler(state, row, cx))
+            .with_children(Parts::new().with("text", Label::new(Constant(text))))
+    }
+}
+
+impl<S, R> Component<S> for LinkCell<'_, S, R>
+where
+    S: 'static,
+    R: Send + Sync,
+{
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let text = match (&self.text, &self.column.text) {
+            (Some(text), _) => text.clone(),
+            (None, LinkText::Key(Some(key))) => text(cx, key, None)?,
+            (None, _) => text(cx, &self.column.base.id, None)?,
+        };
+        cx.render_child("link", &self.link(text), self.markup(), state)
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == "link").then(|| Child::owned(Box::new(self.link(String::new())), self.markup()))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        visit("link", Child::borrowed(&self.link(String::new()), self.markup()))
+    }
+}
+
+/// What a [`PanelColumn`] builds a row's cell with.
+type CellBuilder<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
+
+/// A column whose cells hold any component, built from the row by a function: a panel with a template of its own, a
+/// label with a class. It renders inside the cell's `<td>`, into a `<span>`, at `<table>:rows:<row's key>:<column's
+/// id>`; it holds what it shows of the row. A link renders into an `<a>` of its own: a cell with links is a panel
+/// whose template has them, or a [`LinkColumn`]'s.
+///
+/// ```
+/// # use bails::table::PanelColumn;
+/// # use bails::{ComponentExt, Constant, Label};
+/// # struct Customer { vip: bool }
+/// # struct Shown;
+/// let vip = PanelColumn::new("vip", |customer: &Customer| {
+///     Label::new(Constant(if customer.vip { "★" } else { "" })).visible_when(Constant(customer.vip))
+/// });
+/// # let _: &dyn bails::table::Column<Shown, Customer> = &vip;
+/// ```
+pub struct PanelColumn<S, R> {
+    base: Base<S>,
+    build: Box<CellBuilder<S, R>>,
+}
+
+impl<S, R> PanelColumn<S, R> {
+    /// A column `id` whose cells hold what `build` builds for their rows; its header is the text `id`.
+    pub fn new<B, C>(id: impl Into<Cow<'static, str>>, build: B) -> Self
+    where
+        B: Fn(&R) -> C + Send + Sync + 'static,
+        C: Component<S> + 'static,
+    {
+        Self {
+            base: Base::new(id.into()),
+            build: Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
+        }
+    }
+
+    builders!();
+}
+
+impl<S, R> Column<S, R> for PanelColumn<S, R> {
+    base_column!();
+
+    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<S> + 'a> {
+        (self.build)(row)
+    }
+}
+
+/// A filter that is a text field, `<input type="search">`, whose value is a `T` in the page's state, through a lens:
+/// a part of the table's filter, `lens!(Shown => people.filter.name)`, which the filter row's buttons, or its form's
+/// handler, apply. Wicket's `TextFilter`. The field is at `<table>:top:filters:<column's id>:field`, and its form
+/// is the one the table sits in.
+///
+/// ```
+/// # use bails::table::TextFilter;
+/// # use bails::lens;
+/// # #[derive(Default)] struct Search { name: String }
+/// # #[derive(Default)] struct Shown { people: bails::table::TableState<Search> }
+/// let name = TextFilter::new(lens!(Shown => people.filter.name)).label("search-name");
+/// # fn of<C: bails::Component<Shown>>(_: C) {}
+/// # of(name);
+/// ```
+pub struct TextFilter<L, T> {
+    field: TextField<L, T>,
+    label: Option<Cow<'static, str>>,
+}
+
+impl<L, T> TextFilter<L, T> {
+    /// A filter of the place `lens` points at.
+    pub fn new(lens: L) -> Self {
+        Self {
+            field: TextField::new(lens),
+            label: None,
+        }
+    }
+
+    /// The same filter, whose field's `placeholder` and `aria-label` are the text `key` (#11).
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
+        self
+    }
+}
+
+impl<S, L, T> Component<S> for TextFilter<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let mut attributes = Vec::new();
+        if let Some(key) = &self.label {
+            let label = text(cx, key, None)?;
+            attributes.push(("placeholder", label.clone()));
+            attributes.push(("aria-label", label));
+        }
+        let field = Attributed {
+            inner: &self.field,
+            attributes,
+        };
+        cx.render_child("field", &field, part("field"), state)
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == "field").then(|| Child::borrowed(&self.field, part("field")))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        visit("field", Child::borrowed(&self.field, part("field")))
+    }
+}
+
+/// A component rendered with attributes of its element set, such as a link's `title` from a text: what is known while
+/// it renders. Only for rendering: events and forms find the component itself.
+pub(super) struct Attributed<'a, S> {
+    pub(super) inner: &'a dyn Component<S>,
+    pub(super) attributes: Vec<(&'static str, String)>,
+}
+
+impl<S> Component<S> for Attributed<'_, S> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        for (name, value) in &self.attributes {
+            cx.set_attribute(*name, value);
+        }
+        self.inner.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.inner.is_enabled(state)
+    }
+
+    fn head(&self, state: &S, head: &mut crate::Head<'_>) -> Result<()> {
+        self.inner.head(state, head)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
+    }
+}
