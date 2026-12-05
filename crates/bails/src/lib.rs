@@ -128,7 +128,7 @@ pub use ajax::AjaxResponse;
 pub use app::{App, AppBuilder, DefaultErrorPages, ErrorPage, ErrorPages};
 pub use bails_macros::{lens, template};
 pub use body::Body;
-pub use component::{Child, Children, Component, EventUrls, Markup, RenderContext, Template, WithChildren};
+pub use component::{Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, WithChildren};
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};

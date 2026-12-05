@@ -43,8 +43,9 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64); forms inside forms (#142); files, sent in pieces that pause and resume
   (#66, #124).
-- **Data** (#32, #62, #135): data providers that read a page of rows, sorted and filtered; a data table rendered on
-  the server, with sorting, paging and filters.
+- **Data** (#32, #62, #135, #151): data providers that read a page of rows, sorted and filtered; a data table rendered
+  on the server, with sorting, paging and filters. The tables sort only by their columns' keys, never by one the
+  browser made up.
 - **Sessions** (#28): a typed session in memory, in a sealed cookie, in a SQL database or in Redis, renewed at login,
   ended at logout and after its timeouts.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
@@ -62,7 +63,6 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
 
 - Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
   (#140). Rendering escapes HTML slowly (#141).
-- The Advanced Widgets table passes any sort key from the browser to its data provider, which must check it (#151).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: fragments (#157), enclosures (#158), links to a page by its type (#159), authorization in one place
   (#160), fields bound to a getter and a setter (#69), the browser's global Ajax topics (#152).

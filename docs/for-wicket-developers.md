@@ -678,9 +678,9 @@ stored. The table writes Wicket's CSS classes (`navigator`, `headers`,
 `wicket_orderUp`…), so a style sheet made for Wicket's table dresses it.
 
 `bails-widgets` has the data table of [Advanced Widgets](https://github.com/reiern70/advanced-widgets) too, drawn in
-the browser from rows as JSON, as in `examples/people`: its sort keys are checked in
-[#151](https://github.com/reiern70/bails/issues/151), and it keeps its paging, sorting and filter in the same
-`TableState` ([#135](https://github.com/reiern70/bails/issues/135)).
+the browser from rows as JSON, as in `examples/people`: it sorts only by its columns' keys, as Bails' own table does,
+so a provider gets no key the browser made up ([#151](https://github.com/reiern70/bails/issues/151)), and it keeps its
+paging, sorting and filter in the same `TableState` ([#135](https://github.com/reiern70/bails/issues/135)).
 
 ## CRUD: a list with new, edit and delete
 

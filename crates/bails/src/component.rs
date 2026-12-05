@@ -172,6 +172,66 @@ impl<S> Children<S> for () {
     }
 }
 
+/// The components that fill the nested `bails:id`s of an element, each as a `T`, with its id: what a component asks
+/// for that needs more of its children than [`Children`] gives, a `&dyn Component`. The data table of Advanced
+/// Widgets asks for its columns as columns, to know the keys they sort the rows by (#151).
+///
+/// The `#[template]` macro (#2) implements it, besides [`Children`], for the struct it writes for each element with
+/// nested ids, for every `T` that each of its fields borrows as ([`Borrow`](std::borrow::Borrow)), its own type first
+/// of all: a struct whose fields are all `Column<R>`s gives them as `Column<R>`s, and one whose fields are of
+/// different types gives them as no type of theirs. It does not for a template's own struct.
+///
+/// ```
+/// use bails::{EachChild, template};
+///
+/// // <form bails:id="form"><input bails:id="name">
+/// //   <bails:container bails:id="buttons"><button bails:id="save">Save</button></bails:container></form>
+/// #[template("tests/templates/form.html")]
+/// struct FormView;
+///
+/// let form = form_view::Form {
+///     name: "Ana".to_owned(),
+///     buttons: "Save".to_owned(),
+/// };
+/// let mut children = Vec::new();
+/// EachChild::<str>::each_child(&form, &mut |id, child| children.push((id, child.to_owned())));
+/// assert_eq!(children, [("name", "Ana".to_owned()), ("buttons", "Save".to_owned())]);
+/// ```
+///
+/// A struct whose fields are of different types gives them as none of their types:
+///
+/// ```compile_fail
+/// # use bails::{EachChild, template};
+/// # #[template("tests/templates/form.html")]
+/// # struct FormView;
+/// let form = form_view::Form {
+///     name: "Ana".to_owned(),
+///     buttons: 7,
+/// };
+/// EachChild::<String>::each_child(&form, &mut |_, _| {});
+/// ```
+///
+/// And a template's own struct does not visit its children:
+///
+/// ```compile_fail
+/// # use bails::{EachChild, template};
+/// # #[template("tests/templates/form.html")]
+/// # struct FormView;
+/// let view = FormView { form: "Ana".to_owned() };
+/// EachChild::<String>::each_child(&view, &mut |_, _| {});
+/// ```
+pub trait EachChild<T: ?Sized> {
+    /// Calls `visit` with the id and the component of each nested `bails:id`, in the order of the markup.
+    fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'static str, &'a T));
+}
+
+/// No children, for elements without nested ids.
+impl<T: ?Sized> EachChild<T> for () {
+    fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'static str, &'a T)) {
+        let _ = visit;
+    }
+}
+
 /// A component whose element holds other components, and the type of the struct that holds them.
 ///
 /// The code the `#[template]` macro writes asks for it where an element has nested ids, so a component that would
