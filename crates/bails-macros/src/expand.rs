@@ -340,7 +340,7 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         ident,
         std::slice::from_ref(&module),
         &mut impls,
-        layout_field.as_ref(),
+        Owner::Template(layout_field.as_ref()),
     )?;
     let generics = level.generics();
     let fields = level.field_idents();
@@ -533,17 +533,31 @@ impl Level {
     }
 }
 
+/// Whose level a [`level`] writes.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    /// The template's own struct's, with the field of its layout's ids, if it extends a layout with ids.
+    Template(Option<&'a LayoutField>),
+    /// The struct of an element with nested ids.
+    Element,
+}
+
 /// Writes the fields of a level whose slots are `children`, the nested structs of its children into `module`, and the
-/// `Children` impls into `impls`. `path` names the level's struct from the module of the template's struct. The level
-/// of a template that extends a layout with ids has a first field `layout`, which finds the ids that are not its own.
+/// `Children` impls into `impls`, with the `EachChild` impls of the elements' structs. `path` names the level's struct
+/// from the module of the template's struct. The level of a template that extends a layout with ids has a first field
+/// `layout`, which finds the ids that are not its own.
 fn level(
     children: &[&Slot],
     path: &TokenStream,
     ident: &Ident,
     module: &[Ident],
     impls: &mut Vec<TokenStream>,
-    layout: Option<&LayoutField>,
+    owner: Owner<'_>,
 ) -> syn::Result<Level> {
+    let layout = match owner {
+        Owner::Template(layout) => layout,
+        Owner::Element => None,
+    };
     let mut fields: Vec<(Ident, Ident)> = Vec::new();
     let mut ids: Vec<&str> = Vec::new();
     let mut bounds = Vec::new();
@@ -585,7 +599,14 @@ fn level(
             let mut nested_module = module.to_vec();
             nested_module.push(Ident::new(&snake(&child.id), Span::call_site()));
             let grandchildren: Vec<&Slot> = child.children().collect();
-            let nested = level(&grandchildren, &nested_path, &nested_ident, &nested_module, impls, None)?;
+            let nested = level(
+                &grandchildren,
+                &nested_path,
+                &nested_ident,
+                &nested_module,
+                impls,
+                Owner::Element,
+            )?;
 
             let nested_generics = nested.generics();
             let nested_fields = nested.field_idents();
@@ -644,6 +665,20 @@ fn level(
             }
         }
     });
+    if let Owner::Element = owner {
+        // The children as one type that each borrows as: the columns of a data table as columns (#151).
+        impls.push(quote! {
+            #[allow(non_camel_case_types)]
+            impl<__T: ?::core::marker::Sized, #(#generics),*> ::bails::EachChild<__T> for #self_type
+            where
+                #(#generics: ::core::borrow::Borrow<__T>,)*
+            {
+                fn each_child<'a>(&'a self, visit: &mut dyn ::core::ops::FnMut(&'static str, &'a __T)) {
+                    #(visit(#ids, ::core::borrow::Borrow::<__T>::borrow(&self.#id_fields));)*
+                }
+            }
+        });
+    }
     Ok(Level { fields, module_items })
 }
 

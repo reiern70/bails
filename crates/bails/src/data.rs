@@ -105,8 +105,16 @@ pub trait DataProvider: Send + Sync {
 
     /// The rows `query` asks for: those its filter keeps, in its sort, from its first one, at most its count of them;
     /// fewer, or none, past the end. A sort by a key the provider does not know leaves the rows in its own order.
-    /// The data table of Advanced Widgets (`bails-widgets`) passes on the key the browser sends, any key, until #151,
-    /// so a provider checks it against those it knows before it builds a query with it, never writing it into SQL.
+    ///
+    /// The sort is the one the table's [`TableState`](crate::table::TableState) keeps, where a key comes only from
+    /// code: a table's header sorts by its column's key, and neither table takes another from the browser (#151). So
+    /// it is a key of a sortable column of a table that keeps its state in the same `TableState`, or one the
+    /// application's code set. That table may be another than the one whose rows are read: Bails' own
+    /// [`DataTable`](crate::table::DataTable) and the data table of Advanced Widgets (`bails-widgets`) share one state
+    /// (#135), and [`TableRows::load`](crate::table::TableRows::load) reads the rows in its sort as it is, where the
+    /// widgets' table reads them in it only when one of its own columns sorts by its key. A state can also outlive the
+    /// code that wrote it, whose column is gone since. So a provider checks the key against those it knows before it
+    /// builds a query with it, and never writes it into SQL as it is.
     fn rows(
         &self,
         query: &Query<'_, Self::Filter>,
@@ -176,7 +184,8 @@ impl<F: fmt::Debug> fmt::Debug for Query<'_, F> {
 }
 
 /// The order of a table's rows: by the value its key names, such as `name` or `total`, up or down. The keys are the
-/// provider's own; the table's sortable columns name them.
+/// provider's own; the table's sortable columns name them, and a table takes from the browser no key that none of
+/// them names ([`DataProvider::rows`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Sort {
     /// What the rows are sorted by.

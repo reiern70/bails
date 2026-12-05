@@ -14,7 +14,8 @@ use crate::{Keyed, PageContext, Result};
 /// a new filter starts from the first page, which [`set_filter`](Self::set_filter) and the filter row's buttons see to.
 ///
 /// The data table of Advanced Widgets (`bails-widgets`) keeps its page, sort and filter in one too, with its selected
-/// rows, so a page shows the same state in either table.
+/// rows, so a page shows the same state in either table. Each sorts by its own columns' keys, so the state may keep a
+/// key that only the other's columns have: the provider gets it as it is ([`DataProvider::rows`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableState<F = ()> {
     page: u64,
@@ -55,14 +56,16 @@ impl<F> TableState<F> {
         self.sort.as_ref()
     }
 
-    /// Sorts the rows by `sort`, from the first page.
+    /// Sorts the rows by `sort`, from the first page. Its key reaches the provider as it is ([`DataProvider::rows`]),
+    /// so it is one the code knows, as a column's: never one the browser sent, unchecked.
     pub fn set_sort(&mut self, sort: Option<Sort>) {
         self.sort = sort;
         self.page = 0;
     }
 
     /// Sorts the rows as a click on the header of the column sorted by `key` does: up by `key`, or the other way when
-    /// they are sorted by `key` already; from the first page.
+    /// they are sorted by `key` already; from the first page. As for [`set_sort`](Self::set_sort), `key` is one the
+    /// code knows.
     pub fn sort_by(&mut self, key: &str) {
         self.set_sort(Some(Sort::toggled(self.sort.as_ref(), key)));
     }
@@ -153,8 +156,9 @@ impl<R> Default for TableRows<R> {
 
 impl<R: Keyed> TableRows<R> {
     /// Reads the page of rows `table` asks for from `provider`, `per_page` rows a page (at least one): how many rows
-    /// its filter keeps, then those of its page, in its sort. A page past the last one reads the last one, so a table
-    /// whose rows went since shows what is left.
+    /// its filter keeps, then those of its page, in its sort, whose key the provider gets as the state keeps it
+    /// ([`DataProvider::rows`]). A page past the last one reads the last one, so a table whose rows went since shows
+    /// what is left.
     pub async fn load<P>(
         provider: &P,
         table: &TableState<P::Filter>,

@@ -6,7 +6,9 @@
 //! selected rows. Its rows are never stored: its provider reads them for each request, and only the page shown. A page
 //! switches between it and Bails' own [`DataTable`](bails::table::DataTable) without changing its state (#135): the
 //! core's table shows the core's part of a [`TableState`], and an `AntiliaTable` whose rows are not selected keeps its
-//! state in the core's as well ([`AsTableState`]).
+//! state in the core's as well ([`AsTableState`]). Each sorts by its own columns' keys: the rows come in the state's
+//! sort when one of the table's columns sorts by its key, and in the provider's own order when none does, as when the
+//! core's table sorted them by a key of its own, or the column that sorted them is gone since (#151).
 //!
 //! # Columns
 //!
@@ -69,8 +71,9 @@
 //! table, the first `shown` rows, a field the browser sends): the selection, one row or many ([`Selection`]), is kept
 //! in the [`TableState`]. `_bails-first`, `_bails-previous`, `_bails-next` and `_bails-last`, the buttons of the
 //! navigation, show another page and load its rows; `_bails-sort:<key>`, a sortable column's header, sorts the rows
-//! by the column's key, up and then down, and renders the table again. The key is the one the browser sends, which
-//! the table passes on to its provider as it is, any key, until #151: the provider checks it against those it knows.
+//! by the column's key, up and then down, and renders the table again. The key comes from the browser: one that none
+//! of the table's columns sorts by ([`Column::sortable`]) is refused, as an action the table does not have, and
+//! reaches neither the state nor the provider (#151).
 //!
 //! # Texts
 //!
@@ -91,11 +94,11 @@ use std::str::FromStr;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::asset::Asset;
-use bails::data::{DataProvider, Query};
+use bails::data::{DataProvider, Query, Sort};
 use bails::markup::Node;
 use bails::table::last_page;
 use bails::{
-    Answer, Args, BoxFuture, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head,
+    Answer, Args, BoxFuture, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head,
     HtmlWriter, Keyed, Lens, Markup, PageContext, Params, RenderContext, ResourceContext, Result, TrustedHtml,
     WithChildren,
 };
@@ -234,8 +237,10 @@ pub fn reload(cx: &mut EventContext<'_>, path: &str) {
 /// The data table of Advanced Widgets, whose rows `P` gives: see the [module](self).
 ///
 /// ```
+/// use std::borrow::Borrow;
+///
 /// use bails::data::{DataProvider, Query};
-/// use bails::{EventContext, Keyed, PageContext, Result, lens};
+/// use bails::{EachChild, EventContext, Keyed, PageContext, Result, lens};
 /// use bails_widgets::fields;
 /// use bails_widgets::table::{AntiliaTable, Column, RowActions, Selection, TableState};
 /// use serde::{Deserialize, Serialize};
@@ -279,6 +284,14 @@ pub fn reload(cx: &mut EventContext<'_>, path: &str) {
 ///     pay: Pay,
 /// }
 ///
+/// // And its children by id, each as what it borrows as, as the table asks for its columns, to know their keys.
+/// impl<T: ?Sized, Customer: Borrow<T>, Pay: Borrow<T>> EachChild<T> for OrdersColumns<Customer, Pay> {
+///     fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'static str, &'a T)) {
+///         visit("customer", self.customer.borrow());
+///         visit("pay", self.pay.borrow());
+///     }
+/// }
+///
 /// let table = AntiliaTable::new(Orders, lens!(Shown => orders))
 ///     .columns(OrdersColumns {
 ///         customer: Column::new(fields!(Order: customer)).sortable("customer"),
@@ -290,6 +303,7 @@ pub fn reload(cx: &mut EventContext<'_>, path: &str) {
 ///         shown.paid.push(order.id);
 ///     })
 ///     .row_actions(|order: &Order| if order.paid { RowActions::new().hide("pay") } else { RowActions::new() });
+/// # let _: &dyn bails::Component<Shown> = &table;
 /// ```
 pub struct AntiliaTable<S, P: DataProvider, C = ()> {
     provider: P,
@@ -327,7 +341,31 @@ impl<S: 'static, P: DataProvider> AntiliaTable<S, P> {
 
 impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
     /// The same table, with the columns of its HTML: the struct that the `#[template]` macro writes for the table's
-    /// element, with a [`Column`] of the table's rows for each.
+    /// element, with a [`Column`] of the table's rows for each, which the table visits as columns
+    /// ([`EachChild`]). A struct with anything else than columns of the table's rows makes no table:
+    ///
+    /// ```compile_fail
+    /// # use bails::data::{DataProvider, Query};
+    /// # use bails::{Component, Keyed, Label, PageContext, Result, lens};
+    /// # use bails_widgets::fields;
+    /// # use bails_widgets::table::{AntiliaTable, Column, TableState};
+    /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
+    /// # impl Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Orders;
+    /// # impl DataProvider for Orders {
+    /// #     type Row = Order;
+    /// #     type Filter = ();
+    /// #     async fn count(&self, _: &(), _: &PageContext<'_>) -> Result<u64> { Ok(0) }
+    /// #     async fn rows(&self, _: &Query<'_, ()>, _: &PageContext<'_>) -> Result<Vec<Order>> { Ok(vec![]) }
+    /// #     async fn row(&self, _: &u32, _: &PageContext<'_>) -> Result<Option<Order>> { Ok(None) }
+    /// # }
+    /// # struct Shown { orders: TableState }
+    /// # #[bails::template("tests/templates/kept.html")] struct KeptView;
+    /// let table = AntiliaTable::new(Orders, lens!(Shown => orders)).columns(kept_view::People {
+    ///     name: Label::new(|_: &Shown| "a label"),
+    /// });
+    /// let _: &dyn Component<Shown> = &table;
+    /// ```
     pub fn columns<D>(self, columns: D) -> AntiliaTable<S, P, D> {
         AntiliaTable {
             provider: self.provider,
@@ -469,7 +507,7 @@ where
     P: DataProvider,
     P::Row: Serialize,
     <P::Row as Keyed>::Key: FromStr,
-    C: Children<Headers<P::Row>> + Send + Sync,
+    C: EachChild<Column<P::Row>> + Send + Sync,
 {
     /// The answer of the resource `rows`: see the [module](self).
     async fn rows(&self, params: &Params, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
@@ -489,7 +527,7 @@ where
         } else {
             page.saturating_mul(per_page)
         };
-        let query = Query::new(first, per_page, table.sort(), table.filter());
+        let query = Query::new(first, per_page, self.sort_of(table), table.filter());
         let rows = self.provider.rows(&query, &page_cx).await?;
 
         let mut data = Vec::with_capacity(rows.len());
@@ -637,13 +675,18 @@ where
         }
         let table = self.table(state)?.table();
         let query = if self.infinite {
-            Query::new(0, shown.unwrap_or(self.rows_per_page), table.sort(), table.filter())
+            Query::new(
+                0,
+                shown.unwrap_or(self.rows_per_page),
+                self.sort_of(table),
+                table.filter(),
+            )
         } else {
             let count = self.provider.count(table.filter(), cx).await?;
             let first = table
                 .page_shown(count, self.rows_per_page)
                 .saturating_mul(self.rows_per_page);
-            Query::new(first, self.rows_per_page, table.sort(), table.filter())
+            Query::new(first, self.rows_per_page, self.sort_of(table), table.filter())
         };
         let rows = self.provider.rows(&query, cx).await?;
         let table = self.selection_mut(state)?;
@@ -676,17 +719,49 @@ where
     }
 
     /// Sorts the rows by `key`, a sortable column's, up and then down, from the first page, and renders the table
-    /// again with its headers telling so. A key the provider does not know leaves the rows in its own order. The key
-    /// comes from the browser, unchecked until #151.
+    /// again with its headers telling so. The key comes from the browser: one that none of the table's columns sorts
+    /// by is refused, and reaches neither the state nor the provider (#151).
     fn sort(&self, key: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if !self.sorts_by(key) {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the table has no column that sorts its rows by `{key}`"),
+            ));
+        }
         self.table_mut(state)?.table_mut().sort_by(key);
         let path = cx.path().as_str().to_owned();
         cx.add(path);
         Ok(())
     }
 
+    /// The column at `id` in the table's HTML.
+    fn column(&self, id: &str) -> Option<&Column<P::Row>> {
+        let mut found = None;
+        self.columns.each_child(&mut |own, column| {
+            if own == id {
+                found = Some(column);
+            }
+        });
+        found
+    }
+
+    /// Whether one of the table's columns sorts the rows by `key`.
+    fn sorts_by(&self, key: &str) -> bool {
+        let mut sorts = false;
+        self.columns
+            .each_child(&mut |_, column| sorts |= column.sort() == Some(key));
+        sorts
+    }
+
+    /// The order of the rows that `table` asks for, when one of the table's columns sorts them so; else `None`, the
+    /// provider's own order. The state may keep a key that none of them has: another table's that shares the state,
+    /// or one from before the table's code changed (#151).
+    fn sort_of<'t>(&self, table: &'t bails::table::TableState<P::Filter>) -> Option<&'t Sort> {
+        table.sort().filter(|sort| self.sorts_by(&sort.key))
+    }
+
     /// The columns of the table's HTML, in its order, each with its component.
-    fn cells<'m>(&self, markup: &'m Markup, cx: &RenderContext<'_>) -> Result<Vec<Cells<'m>>> {
+    fn cells<'m>(&'m self, markup: &'m Markup, cx: &RenderContext<'_>) -> Result<Vec<Cells<'m, P::Row>>> {
         let mut cells = Vec::new();
         for node in markup.body() {
             let child = match node {
@@ -703,19 +778,20 @@ where
                     ));
                 }
             };
-            if self.columns.get(child.id()).is_none() {
-                return Err(Error::new(
+            let column = self.column(child.id()).ok_or_else(|| {
+                Error::new(
                     ErrorKind::Internal,
                     format!(
                         "the table has no column `{}`, which its HTML has at {}",
                         child.id(),
                         child.location()
                     ),
-                ));
-            }
+                )
+            })?;
             let element = child.element();
             cells.push(Cells {
                 markup: child,
+                column,
                 template: template(child, cx)?,
                 css_class: element.and_then(|element| element.attribute("class")),
                 footer: element.and_then(|element| element.attribute("data-footer")),
@@ -725,7 +801,7 @@ where
     }
 
     /// The options of the table's element, `id` its id, and the columns of `cells`.
-    fn options(&self, id: String, cells: &[Cells<'_>], cx: &RenderContext<'_>) -> Result<DataTableConfig> {
+    fn options(&self, id: String, cells: &[Cells<'_, P::Row>], cx: &RenderContext<'_>) -> Result<DataTableConfig> {
         let mut columns = Vec::with_capacity(cells.len() + 1);
         if self.selection != Selection::None {
             let mut checkbox = HtmlWriter::new();
@@ -758,7 +834,7 @@ where
     /// fills, and its footer.
     fn content(
         &self,
-        cells: &[Cells<'_>],
+        cells: &[Cells<'_, P::Row>],
         table: &bails::table::TableState<P::Filter>,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
@@ -810,15 +886,9 @@ where
                 out.markup("></th>");
             }
         }
-        let headers = Headers::new(table.sort().cloned());
+        let headers = Headers::new(self.sort_of(table).cloned());
         for cells in cells {
-            let column = self.columns.get(cells.markup.id()).ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!("the table has no column `{}`", cells.markup.id()),
-                )
-            })?;
-            cx.render_child(cells.markup.id(), column, cells.markup, &headers)?;
+            cx.render_child(cells.markup.id(), cells.column, cells.markup, &headers)?;
         }
         let out = cx.out();
         out.markup("</tr></thead><tbody></tbody>");
@@ -843,10 +913,12 @@ where
 /// The CSS class of the column of the checkboxes that select rows.
 const SELECTION_CLASS: &str = "ant-data-table-selection";
 
-/// A column of the table's HTML.
-struct Cells<'m> {
+/// A column of the table's HTML, of rows `R`.
+struct Cells<'m, R> {
     /// Its markup, the element with its `bails:id`.
     markup: &'m Markup,
+    /// Its component.
+    column: &'m Column<R>,
     /// The template of its cells.
     template: String,
     /// Its CSS class.
@@ -912,7 +984,7 @@ where
     P: DataProvider,
     P::Row: Serialize,
     <P::Row as Keyed>::Key: FromStr,
-    C: Children<Headers<P::Row>> + Send + Sync,
+    C: EachChild<Column<P::Row>> + Send + Sync,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let id = cx.markup_id(markup).ok_or_else(|| {

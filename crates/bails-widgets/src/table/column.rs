@@ -105,7 +105,8 @@ impl<R> Column<R> {
     }
 
     /// The same column, whose header sorts the rows by `key` when it is clicked, up and then down: a key of the
-    /// table's provider ([`Sort`](bails::data::Sort)).
+    /// table's provider ([`Sort`](bails::data::Sort)). The table sorts by its columns' keys only: it refuses another
+    /// key from the browser, and reads the rows in its provider's own order when its state keeps one (#151).
     pub fn sortable(mut self, key: impl Into<Cow<'static, str>>) -> Self {
         self.sort = Some(key.into());
         self

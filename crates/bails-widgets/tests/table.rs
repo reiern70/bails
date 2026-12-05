@@ -2,17 +2,19 @@
 //! code; the rows of a thousand people as JSON at the table's resource, paged, sorted, filtered and loaded further for
 //! an infinite table; row actions that get the row their key names; the navigation's and the headers' actions; and
 //! the selection kept in the page's state, the core's `TableState` or the widgets', which Bails' own table shows as
-//! well (#135). Driven with the tester (#8), as the widget drives the table in a browser:
+//! well (#135); and the sort keys the browser sends, which reach no provider unless a column of the table sorts by
+//! them (#151). Driven with the tester (#8), as the widget drives the table in a browser:
 //! it fetches the `dataUrl` of the table's options with the page's state token, and sends a row's action and key to
 //! the table's `data-bails-on-action`.
 
-use std::sync::Arc;
+use std::future::poll_fn;
+use std::sync::{Arc, Mutex};
 
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Component, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page, PageContext, Result,
-    Texts, lens, template,
+    App, Body, Component, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page, PageContext,
+    Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bails_widgets::table::{
@@ -20,8 +22,10 @@ use bails_widgets::table::{
     TableState,
 };
 use bails_widgets::{WidgetTextsExt, fields};
+use http::Request;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tower_service::Service;
 
 // The database: a thousand people, every tenth of them hidden from the users.
 
@@ -41,9 +45,13 @@ impl Keyed for Person {
     }
 }
 
-/// The people, which the application puts into the requests' extensions, as it would a database pool.
+/// The people, which the application puts into the requests' extensions, as it would a database pool, and the keys
+/// it was asked to sort them by.
 #[derive(Clone)]
-struct Db(Arc<Vec<Person>>);
+struct Db {
+    people: Arc<Vec<Person>>,
+    sorts: Arc<Mutex<Vec<String>>>,
+}
 
 impl Db {
     /// Person `id` is called `Person <id * 37 % 1000>`, so the names are all different, and sorting by them is not
@@ -56,7 +64,15 @@ impl Db {
                 hidden: id % 10 == 0,
             })
             .collect();
-        Self(Arc::new(people))
+        Self {
+            people: Arc::new(people),
+            sorts: Arc::default(),
+        }
+    }
+
+    /// The keys the provider was asked to sort the people by, each once, in the order it first was.
+    fn sorted_by(&self) -> Vec<String> {
+        self.sorts.lock().unwrap().clone()
     }
 }
 
@@ -68,12 +84,14 @@ fn name(id: u32) -> String {
 struct People;
 
 impl People {
+    fn db<'r>(cx: &PageContext<'r>) -> Result<&'r Db> {
+        cx.extension::<Db>()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the application adds the database"))
+    }
+
     fn kept(cx: &PageContext<'_>, filter: &str) -> Result<Vec<Person>> {
-        let db = cx
-            .extension::<Db>()
-            .ok_or_else(|| Error::new(ErrorKind::Internal, "the application adds the database"))?;
-        Ok(db
-            .0
+        Ok(Self::db(cx)?
+            .people
             .iter()
             .filter(|person| !person.hidden && person.name.contains(filter))
             .cloned()
@@ -90,6 +108,12 @@ impl DataProvider for People {
     }
 
     async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Person>> {
+        if let Some(sort) = query.sort {
+            let mut sorts = Self::db(cx)?.sorts.lock().unwrap();
+            if !sorts.contains(&sort.key) {
+                sorts.push(sort.key.clone());
+            }
+        }
         let mut rows = Self::kept(cx, query.filter)?;
         if let Some(Sort { key, order }) = query.sort
             && key == "name"
@@ -215,6 +239,25 @@ impl Page for InfinitePage {
     }
 }
 
+/// The paged table, whose state sorts its rows by a key that none of its columns has any longer: the state outlived
+/// a change of the table's code (#151).
+struct StalePage;
+
+impl Page for StalePage {
+    type Params = ();
+    type State = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        let mut shown = shown();
+        shown.people.sort_by("removed");
+        Ok(shown)
+    }
+
+    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
+        view(AntiliaTable::new(People, lens!(Shown => people)).selection(Selection::Many))
+    }
+}
+
 const TEXTS: &str = "
 busy = Busy now
 name = Name
@@ -223,25 +266,38 @@ greet = Greet
 ";
 
 fn tester() -> Tester {
+    tester_with(&Db::new())
+}
+
+/// The tester, whose application reads the people of `db`.
+fn tester_with(db: &Db) -> Tester {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
+        .table_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
         .mount::<PagedPage>("/people")
         .mount::<OnePage>("/person")
         .mount::<InfinitePage>("/scroll")
+        .mount::<StalePage>("/stale")
+        .mount::<BothPage>("/both")
         .texts(texts)
         .mode(Mode::Development)
         .build();
-    Tester::new(app).with_extension(Db::new())
+    Tester::new(app).with_extension(db.clone())
 }
 
 /// The table's options on the current page.
 fn options(tester: &Tester) -> DataTableConfig {
+    options_of(tester, "people")
+}
+
+/// The options of the table at `path` on the current page.
+fn options_of(tester: &Tester, path: &str) -> DataTableConfig {
     let options = tester
-        .element("people")
+        .element(path)
         .and_then(|table| table.attribute("data-antilia-options").map(str::to_owned))
         .expect("the table has its options");
     serde_json::from_str(&options).expect("the options are JSON")
@@ -258,14 +314,26 @@ fn state(tester: &Tester) -> String {
 
 /// The URL of the rows, as the browser side loads them: the table's `dataUrl`, and the token of the page's state.
 fn rows_url(tester: &Tester) -> String {
-    let url = options(tester).data_url.expect("the options have the URL of the rows");
+    rows_url_of(tester, "people")
+}
+
+/// The URL of the rows of the table at `path`, as [`rows_url`].
+fn rows_url_of(tester: &Tester, path: &str) -> String {
+    let url = options_of(tester, path)
+        .data_url
+        .expect("the options have the URL of the rows");
     format!("{url}&s={}", state(tester))
 }
 
 /// The rows the table's `dataUrl` gives, with the state's token and `query` after it.
 async fn rows(tester: &mut Tester, query: &str) -> DataTableData<Person> {
     let url = rows_url(tester);
-    let fetched = tester.fetch_url(format!("{url}{query}")).await;
+    fetch_rows(tester, format!("{url}{query}")).await
+}
+
+/// The rows at `url`.
+async fn fetch_rows(tester: &mut Tester, url: String) -> DataTableData<Person> {
+    let fetched = tester.fetch_url(url).await;
     assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
     assert_eq!(fetched.content_type(), Some("application/json"));
     fetched.json()
@@ -277,8 +345,13 @@ fn keys(data: &DataTableData<Person>) -> Vec<u32> {
 
 /// Sends the table the action `action` of the row with `key`, as a click on an element of the row does.
 async fn act(tester: &mut Tester, action: &str, key: &str) {
+    act_on(tester, "people", action, key).await;
+}
+
+/// Sends the table at `path` the action `action` of the row with `key`, as [`act`].
+async fn act_on(tester: &mut Tester, path: &str, action: &str, key: &str) {
     tester
-        .fire_with("people", ACTION_EVENT, &[("action", action), ("key", key)])
+        .fire_with(path, ACTION_EVENT, &[("action", action), ("key", key)])
         .await;
 }
 
@@ -698,14 +771,6 @@ async fn a_header_sorts_the_rows_up_then_down_and_renders_the_table_again() {
     act(&mut tester, "_bails-sort:name", "").await;
     tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
     assert_eq!(keys(&rows(&mut tester, "").await)[..2], [27, 54], "Person 999 and 998");
-
-    act(&mut tester, "_bails-sort:nonsense", "").await;
-    tester.assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">");
-    assert_eq!(
-        keys(&rows(&mut tester, "").await)[..3],
-        [1, 2, 3],
-        "a key the provider does not know leaves the rows in its order"
-    );
 }
 
 #[tokio::test]
@@ -873,9 +938,14 @@ fn kept_tester() -> Tester {
 
 /// The keys of the rows Bails' own table shows, in their order.
 fn rendered(tester: &Tester) -> Vec<u32> {
+    rendered_of(tester, "people")
+}
+
+/// The keys of the rows Bails' own table at `path` shows, in their order.
+fn rendered_of(tester: &Tester, path: &str) -> Vec<u32> {
     let html = tester.html();
-    let marker = "bails:path=\"people:rows:";
-    html.match_indices(marker)
+    let marker = format!("bails:path=\"{path}:rows:");
+    html.match_indices(&marker)
         .filter_map(|(at, _)| {
             let rest = &html[at + marker.len()..];
             rest[..rest.find('"')?].parse().ok()
@@ -948,4 +1018,218 @@ async fn the_cores_state_keeps_no_selection() {
         "{}",
         tester.html()
     );
+}
+
+// The sort keys (#151): the browser's table takes from the browser only its own columns' keys, and reads the rows in
+// its provider's order when the state it shares with Bails' own table sorts by a key that none of its columns has.
+
+type Both = Loaded<WidgetsKept, TableRows<Person>>;
+
+// <table bails:id="browser"><td bails:id="name">…</td><td bails:id="id">…</td></table> <table bails:id="server">
+#[template("templates/both.html")]
+struct BothView;
+
+/// Both tables over one state: the browser's, whose numbers sort the rows, by a key its provider does not know, and
+/// Bails' own, whose names do.
+struct BothPage;
+
+impl DataPage for BothPage {
+    type Params = ();
+    type State = WidgetsKept;
+    type Data = TableRows<Person>;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<WidgetsKept> {
+        Ok(Kept {
+            people: TableState::default(),
+        })
+    }
+
+    async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<TableRows<Person>> {
+        TableRows::load(&People, &kept.people, 20, cx).await
+    }
+
+    fn build(_page: &Both) -> Box<dyn Component<Both>> {
+        Box::new(BothView {
+            browser: AntiliaTable::new(People, InState(lens!(WidgetsKept => people))).columns(both_view::Browser {
+                name: Column::new(fields!(Person: name)),
+                id: Column::new(fields!(Person: id)).header("number").sortable("number"),
+            }),
+            server: DataTable::new(InState(lens!(WidgetsKept => people.table)), |page: &Both| page.data())
+                .column(PropertyColumn::new("name", lens!(Person => name)).sortable("name"))
+                .column(PropertyColumn::new("number", |person: &Person| person.id)),
+        })
+    }
+}
+
+/// `fields` as a form's body, `application/x-www-form-urlencoded`.
+fn form_body(fields: &[(&str, &str)]) -> String {
+    fn encoded(text: &str) -> String {
+        text.bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+                _ => format!("%{byte:02X}"),
+            })
+            .collect()
+    }
+    fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", encoded(name), encoded(value)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// Sends the table at `path` the action `action` as a browser without the client's script (#131) is made to: a form
+/// posted to the table's `data-bails-on-action` with the page's tokens, not by Ajax. The answer's status; a redirect,
+/// to the page's new version, is followed. The application reads the people of `db`.
+async fn post_action(tester: &mut Tester, db: &Db, path: &str, action: &str) -> StatusCode {
+    let url = tester
+        .element(path)
+        .and_then(|table| table.attribute("data-bails-on-action").map(str::to_owned))
+        .expect("the table takes actions");
+    let token = {
+        const META: &str = "<meta name=\"bails-token\" content=\"";
+        let html = tester.html();
+        let start = html.find(META).expect("the page has its request token") + META.len();
+        html[start..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    let cookies = ["bails-session", "bails-session-data"]
+        .iter()
+        .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let body = form_body(&[
+        ("bails-state", &state(tester)),
+        ("bails-token", &token),
+        ("action", action),
+        ("key", ""),
+    ]);
+    let mut request = Request::post(&url)
+        .header("host", "bails.test")
+        .header("origin", "http://bails.test")
+        .header("cookie", cookies)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    request.extensions_mut().insert(db.clone());
+    let mut app = tester.app().clone();
+    poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(&mut app, cx))
+        .await
+        .unwrap();
+    let answer = app.call(request).await.unwrap();
+    let status = answer.status();
+    if status == StatusCode::SEE_OTHER {
+        let location = answer.headers()["location"].to_str().unwrap().to_owned();
+        tester.get(&location).await;
+    }
+    status
+}
+
+/// Keys that none of the browser's table's columns sorts by: no column's; the id of its column that sorts by `number`;
+/// Bails' own table's, whose column in the browser's table does not sort; none; and one written to break into SQL.
+const UNKNOWN_KEYS: [&str; 5] = ["nonsense", "id", "name", "", "name; DROP TABLE people"];
+
+#[tokio::test]
+async fn a_key_none_of_the_tables_columns_sorts_by_is_refused_and_reaches_no_provider() {
+    let db = Db::new();
+    let mut tester = tester_with(&db);
+
+    for key in UNKNOWN_KEYS {
+        tester.start::<BothPage>(()).await;
+        let url = rows_url_of(&tester, "browser");
+
+        act_on(&mut tester, "browser", &format!("_bails-sort:{key}"), "").await;
+
+        assert_eq!(tester.status(), StatusCode::NOT_FOUND, "`{key}`: {}", tester.html());
+        assert_eq!(
+            keys(&fetch_rows(&mut tester, url).await)[..3],
+            [1, 2, 3],
+            "`{key}`: the provider's order"
+        );
+    }
+
+    // Without the client: the same actions posted as forms, which a browser without it could be made to send.
+    tester.start::<BothPage>(()).await;
+    for key in UNKNOWN_KEYS {
+        let status = post_action(&mut tester, &db, "browser", &format!("_bails-sort:{key}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "`{key}`");
+    }
+    tester.reload().await;
+    assert_eq!(rendered_of(&tester, "server")[..3], [1, 2, 3], "Bails' own table too");
+    assert!(db.sorted_by().is_empty(), "no provider was asked: {:?}", db.sorted_by());
+
+    let status = post_action(&mut tester, &db, "browser", "_bails-sort:number").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "a key of its own sorts the rows");
+    tester.assert_contains("<th class=\"number wicket_orderUp\" aria-sort=\"ascending\">");
+    assert_eq!(db.sorted_by(), ["number"]);
+}
+
+#[tokio::test]
+async fn a_state_sorted_by_a_key_none_of_the_tables_columns_has_reads_the_rows_in_the_providers_order() {
+    let db = Db::new();
+    let mut tester = tester_with(&db);
+
+    tester.start::<StalePage>(()).await;
+
+    tester.assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">");
+    let data = rows(&mut tester, "").await;
+    assert_eq!(keys(&data)[..3], [1, 2, 3], "the provider's order");
+    act(&mut tester, "_antilia-select-page", "").await;
+    assert_eq!(
+        rows(&mut tester, "")
+            .await
+            .rows
+            .iter()
+            .filter(|row| row.selected)
+            .count(),
+        20,
+        "the rows of the page shown"
+    );
+    let more = rows(&mut tester, "&more=true&first=20").await;
+    assert_eq!(more.rows[0].data.id, 23, "the next rows, in the provider's order");
+    assert!(db.sorted_by().is_empty(), "{:?}", db.sorted_by());
+
+    act(&mut tester, "_bails-sort:name", "").await;
+    tester.assert_contains("<th class=\"name wicket_orderUp\" aria-sort=\"ascending\">");
+    assert_eq!(keys(&rows(&mut tester, "").await)[..3], [973, 946, 919], "by name");
+    assert_eq!(db.sorted_by(), ["name"]);
+}
+
+#[tokio::test]
+async fn both_tables_sort_the_state_they_share_and_each_shows_the_order_of_its_own_columns() {
+    let db = Db::new();
+    let mut tester = tester_with(&db);
+    tester.start::<BothPage>(()).await;
+
+    // The browser's table sorts by a key only it has, which its provider does not know.
+    act_on(&mut tester, "browser", "_bails-sort:number", "").await;
+    act_on(&mut tester, "browser", "_bails-sort:number", "").await;
+    tester.assert_contains("<th class=\"number wicket_orderDown\" aria-sort=\"descending\">");
+    assert_eq!(
+        keys(&rows_of(&mut tester, "browser").await)[..3],
+        [1, 2, 3],
+        "the provider's order"
+    );
+
+    // Bails' own table reads its rows for the same state: its provider gets the key, which it does not know.
+    tester.reload().await;
+    assert_eq!(rendered_of(&tester, "server")[..3], [1, 2, 3], "the provider's order");
+    tester.assert_contains("<th class=\"wicket_orderNone\" aria-sort=\"none\">");
+    assert_eq!(db.sorted_by(), ["number"]);
+
+    // Bails' own table sorts by a key only it has: the browser's reads its rows in the provider's order.
+    tester.click("server:top:headers:name").await;
+    assert_eq!(rendered_of(&tester, "server")[..3], [973, 946, 919], "by name");
+    assert_eq!(
+        keys(&rows_of(&mut tester, "browser").await)[..3],
+        [1, 2, 3],
+        "the provider's order"
+    );
+    tester.reload().await;
+    tester.assert_contains("<th class=\"number wicket_orderNone\" aria-sort=\"none\">");
+}
+
+/// The rows of the table at `path`, as [`rows`].
+async fn rows_of(tester: &mut Tester, path: &str) -> DataTableData<Person> {
+    let url = rows_url_of(tester, path);
+    fetch_rows(tester, url).await
 }
