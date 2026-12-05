@@ -141,7 +141,8 @@ impl ComponentPath {
     ///
     /// It is the same for the same path in every request, so the browser's element and the server's update meet.
     pub fn markup_id(&self) -> String {
-        format!("{}{}", Self::MARKUP_ID_PREFIX, self.text)
+        // Made at its exact size, where `format!` would start empty and grow (#141).
+        [Self::MARKUP_ID_PREFIX, &self.text].concat()
     }
 }
 

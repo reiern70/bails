@@ -19,6 +19,7 @@ use std::future::ready;
 
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
+use crate::html::{escape, escape_owned};
 pub use crate::markup::Markup;
 use crate::markup::{ElementKind, HeadPart, Node};
 use crate::push::Topic;
@@ -507,6 +508,12 @@ impl<'r> RenderContext<'r> {
             shown: Vec::new(),
             page: None,
         }
+    }
+
+    /// Starts the HTML's buffer with room for `size` bytes: what the page rendered last (#141).
+    pub(crate) fn with_size_hint(mut self, size: usize) -> Self {
+        self.out = HtmlWriter::with_capacity(size);
+        self
     }
 
     /// Renders for the request `page` describes, as the application does (#66).
@@ -1052,12 +1059,16 @@ impl<'r> RenderContext<'r> {
         let mut changes = std::mem::take(&mut self.changes);
         changes.sort_by_key(|change| change.behavior);
         let element = markup.element().filter(|_| markup.has_tag())?;
-        let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> = element
-            .attributes()
-            .iter()
-            .filter(|attribute| self.mode == Mode::Development || !is_bails(attribute.name()))
-            .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed)))
-            .collect();
+        // Room for the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
+        let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> =
+            Vec::with_capacity(element.attributes().len() + changes.len() + 2);
+        attributes.extend(
+            element
+                .attributes()
+                .iter()
+                .filter(|attribute| self.mode == Mode::Development || !is_bails(attribute.name()))
+                .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed))),
+        );
         for change in changes {
             let at = attributes
                 .iter()
@@ -1080,7 +1091,10 @@ impl<'r> RenderContext<'r> {
             }
         }
         if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
-            attributes.push((Cow::Borrowed("id"), Some(Cow::Owned(escape(&self.path.markup_id())))));
+            attributes.push((
+                Cow::Borrowed("id"),
+                Some(Cow::Owned(escape_owned(self.path.markup_id()))),
+            ));
         }
         if self.first.is_none() {
             let id = attributes
@@ -1159,11 +1173,11 @@ impl<'r> RenderContext<'r> {
             self.first = Some((self.path.depth(), unescape(&id)));
         }
         self.out.push_raw("<template id=\"");
-        self.out.push_raw(&escape(&id));
+        self.out.text(&id);
         self.out.push_raw("\" data-bails-placeholder");
         if self.mode == Mode::Development {
             self.out.push_raw(" bails:path=\"");
-            self.out.push_raw(&escape(self.path.as_str()));
+            self.out.text(self.path.as_str());
             self.out.push_raw("\"");
         }
         self.out.push_raw("></template>");
@@ -1183,12 +1197,6 @@ fn address(markup: &Markup) -> usize {
 
 fn is_bails(name: &str) -> bool {
     name.len() > 6 && name[..6].eq_ignore_ascii_case("bails:")
-}
-
-fn escape(text: &str) -> String {
-    let mut out = HtmlWriter::new();
-    out.text(text);
-    out.into_string()
 }
 
 /// The text of an attribute value as a template or [`escape`] wrote it: the browser's `id` of an element.

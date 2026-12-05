@@ -4,6 +4,7 @@
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use http::Uri;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -69,7 +70,14 @@ pub(crate) struct Route {
     pattern: String,
     segments: Vec<Segment>,
     pub(crate) target: Target,
+    /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
+    /// render starts at, so that it rarely grows (#141).
+    rendered: AtomicUsize,
 }
+
+/// The most a page's next render reserves for its HTML from the size of its last, so that one huge render does not
+/// make every later one start with as much (#141).
+const MAX_SIZE_HINT: usize = 4 << 20;
 
 /// What a path is mounted for.
 pub(crate) enum Target {
@@ -115,6 +123,7 @@ impl Routes {
             pattern: pattern.to_owned(),
             segments,
             target,
+            rendered: AtomicUsize::new(0),
         });
     }
 
@@ -200,6 +209,17 @@ impl Route {
     /// The path the page or resource is mounted at, as written: `/customers/{id}`.
     pub(crate) fn pattern(&self) -> &str {
         &self.pattern
+    }
+
+    /// The size to start the buffer of its page's next render at: the size of the HTML it answered with last, at most
+    /// [`MAX_SIZE_HINT`]; `0` before its first (#141).
+    pub(crate) fn size_hint(&self) -> usize {
+        self.rendered.load(Ordering::Relaxed)
+    }
+
+    /// Its page answered with `size` bytes of HTML.
+    pub(crate) fn rendered(&self, size: usize) {
+        self.rendered.store(size.min(MAX_SIZE_HINT), Ordering::Relaxed);
     }
 
     /// Whether a resource is mounted there, not a page.
@@ -493,7 +513,23 @@ mod tests {
             pattern: pattern.to_owned(),
             segments: parse_pattern(pattern).unwrap(),
             target: Target::Page(Box::new(())),
+            rendered: AtomicUsize::new(0),
         }
+    }
+
+    #[test]
+    fn a_page_renders_next_into_a_buffer_the_size_of_its_last_answer_up_to_a_limit() {
+        let route = route("/customers");
+        assert_eq!(route.size_hint(), 0);
+
+        route.rendered(658_612);
+        assert_eq!(route.size_hint(), 658_612);
+
+        route.rendered(100 << 20);
+        assert_eq!(route.size_hint(), MAX_SIZE_HINT);
+
+        route.rendered(1_024);
+        assert_eq!(route.size_hint(), 1_024);
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]

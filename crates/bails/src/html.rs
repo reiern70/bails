@@ -17,6 +17,13 @@ impl HtmlWriter {
         Self::default()
     }
 
+    /// An empty writer with room for `capacity` bytes, so writing that much never grows it (#141).
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            html: String::with_capacity(capacity),
+        }
+    }
+
     /// Writes static markup as it is: the chunks of a template (#2) between its components. Only `&'static str`, so
     /// nothing read at runtime passes through here.
     pub fn markup(&mut self, markup: &'static str) {
@@ -64,17 +71,56 @@ impl HtmlWriter {
     }
 }
 
+/// The entities that replace the bytes that must be escaped, by their number in [`ENTITY`].
+const ENTITIES: [&str; 6] = ["", "&amp;", "&lt;", "&gt;", "&quot;", "&#39;"];
+
+/// For each byte, the number of its entity in [`ENTITIES`]; `0` for the bytes written as they are.
+static ENTITY: [u8; 256] = {
+    let mut entity = [0; 256];
+    entity[b'&' as usize] = 1;
+    entity[b'<' as usize] = 2;
+    entity[b'>' as usize] = 3;
+    entity[b'"' as usize] = 4;
+    entity[b'\'' as usize] = 5;
+    entity
+};
+
+/// Where the first byte that must be escaped is in `bytes`; `None` when there is none.
+fn first_escaped(bytes: &[u8]) -> Option<usize> {
+    bytes.iter().position(|&byte| ENTITY[usize::from(byte)] != 0)
+}
+
 /// Escapes `&`, `<`, `>`, `"` and `'`, which is safe both in element content and in quoted attribute values.
+///
+/// The bytes are scanned, not the characters: the five are ASCII, and UTF-8 never uses an ASCII byte inside another
+/// character, so the text is not decoded, and the runs between them are copied whole (#141).
 fn escape_into(html: &mut String, text: &str) {
-    for c in text.chars() {
-        match c {
-            '&' => html.push_str("&amp;"),
-            '<' => html.push_str("&lt;"),
-            '>' => html.push_str("&gt;"),
-            '"' => html.push_str("&quot;"),
-            '\'' => html.push_str("&#39;"),
-            c => html.push(c),
-        }
+    html.reserve(text.len());
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    while let Some(found) = first_escaped(&bytes[start..]) {
+        let at = start + found;
+        html.push_str(&text[start..at]);
+        html.push_str(ENTITIES[usize::from(ENTITY[usize::from(bytes[at])])]);
+        start = at + 1;
+    }
+    html.push_str(&text[start..]);
+}
+
+/// `text`, escaped as [`HtmlWriter::text`] and [`HtmlWriter::attribute`] escape it.
+pub(crate) fn escape(text: &str) -> String {
+    let mut html = String::with_capacity(text.len());
+    escape_into(&mut html, text);
+    html
+}
+
+/// `text`, escaped as [`escape`] does it; `text` itself, without copying it, when nothing in it needs escaping, as in
+/// the URLs and the ids the framework makes.
+pub(crate) fn escape_owned(text: String) -> String {
+    if first_escaped(text.as_bytes()).is_none() {
+        text
+    } else {
+        escape(&text)
     }
 }
 
@@ -118,6 +164,113 @@ mod tests {
             out.into_string(),
             r#"<p title="Tom &amp; &quot;Jerry&quot;">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</p>"#
         );
+    }
+
+    /// The escaping as it was before #141, a character at a time: what the escaping must still write.
+    fn escaped_a_character_at_a_time(text: &str) -> String {
+        let mut html = String::new();
+        for c in text.chars() {
+            match c {
+                '&' => html.push_str("&amp;"),
+                '<' => html.push_str("&lt;"),
+                '>' => html.push_str("&gt;"),
+                '"' => html.push_str("&quot;"),
+                '\'' => html.push_str("&#39;"),
+                c => html.push(c),
+            }
+        }
+        html
+    }
+
+    #[test]
+    fn every_character_that_must_be_escaped_is_in_text_and_in_attribute_values() {
+        let escaped = [
+            ('&', "&amp;"),
+            ('<', "&lt;"),
+            ('>', "&gt;"),
+            ('"', "&quot;"),
+            ('\'', "&#39;"),
+        ];
+        for (c, entity) in escaped {
+            let text = format!("a{c}b{c}{c}");
+            let expected = format!("a{entity}b{entity}{entity}");
+
+            let mut out = HtmlWriter::new();
+            out.text(&text);
+            assert_eq!(out.as_str(), expected, "{c} in text");
+
+            let mut out = HtmlWriter::new();
+            out.attribute("title", &text);
+            assert_eq!(
+                out.as_str(),
+                format!(" title=\"{expected}\""),
+                "{c} in an attribute value"
+            );
+
+            assert_eq!(escape(&text), expected, "{c} escaped");
+            assert_eq!(escape_owned(text), expected, "{c} escaped from an owned string");
+        }
+    }
+
+    #[test]
+    fn every_other_ascii_character_is_written_as_it_is() {
+        let text: String = (0..128u8).map(char::from).filter(|c| !"&<>\"'".contains(*c)).collect();
+
+        assert_eq!(escape(&text), text);
+    }
+
+    #[test]
+    fn escaping_writes_what_escaping_a_character_at_a_time_did() {
+        // Characters of one, two, three and four bytes, the five to escape, and the controls and the end of the ASCII
+        // range around them.
+        let alphabet: Vec<char> = "&<>\"'ab Z09;#=/\\\0\t\n\x7f\u{80}é\u{a0}ñ中\u{200b}\u{feff}😀\u{10ffff}"
+            .chars()
+            .collect();
+        // A fixed xorshift, so a failure can be run again.
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..20_000 {
+            let len = usize::try_from(next() % 48).unwrap();
+            let text: String = (0..len)
+                .map(|_| alphabet[usize::try_from(next()).unwrap() % alphabet.len()])
+                .collect();
+            let expected = escaped_a_character_at_a_time(&text);
+
+            let mut out = HtmlWriter::new();
+            out.text(&text);
+            assert_eq!(out.as_str(), expected, "text {text:?}");
+
+            let mut out = HtmlWriter::new();
+            out.attribute("value", &text);
+            assert_eq!(
+                out.into_string(),
+                format!(" value=\"{expected}\""),
+                "attribute value {text:?}"
+            );
+
+            assert_eq!(escape(&text), expected, "{text:?} escaped");
+            assert_eq!(
+                escape_owned(text.clone()),
+                expected,
+                "{text:?} escaped from an owned string"
+            );
+        }
+    }
+
+    #[test]
+    fn an_owned_string_with_nothing_to_escape_is_given_back_as_it_is() {
+        let id = String::from("bails-table:rows:0:click");
+        let at = id.as_ptr();
+
+        let escaped = escape_owned(id);
+
+        assert_eq!(escaped, "bails-table:rows:0:click");
+        assert_eq!(escaped.as_ptr(), at, "not copied");
     }
 
     #[test]

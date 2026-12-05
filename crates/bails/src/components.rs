@@ -13,6 +13,7 @@ use std::future::ready;
 use crate::ajax::{CALL_LISTENERS_ATTRIBUTE, EVENT_ATTRIBUTE_PREFIX};
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
+use crate::html::escape_owned;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext,
@@ -925,7 +926,7 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         }
         if cx.is_enabled() {
             for handler in &self.handlers {
-                let url = RenderContext::escape(&cx.event_url(&handler.event));
+                let url = escape_owned(cx.event_url(&handler.event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{}", handler.event);
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
@@ -938,10 +939,10 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
             .filter_map(|(topic, _)| cx.push_token(topic))
             .collect();
         if !tokens.is_empty() {
-            let tokens = RenderContext::escape(&tokens.join(" "));
+            let tokens = escape_owned(tokens.join(" "));
             cx.change(Cow::Borrowed(PUSH_ATTRIBUTE), ChangeKind::Append(tokens, " "), true);
             if cx.is_enabled() && self.topics.iter().any(|(_, handler)| handler.is_some()) {
-                let url = RenderContext::escape(&cx.event_url(PUSH_EVENT));
+                let url = escape_owned(cx.event_url(PUSH_EVENT));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
             }
