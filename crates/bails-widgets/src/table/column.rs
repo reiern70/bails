@@ -121,6 +121,11 @@ impl<R> Column<R> {
     pub fn sort(&self) -> Option<&str> {
         self.sort.as_deref()
     }
+
+    /// The key of the text of its header, which [`header`](Self::header) gave; `None` for the column's id.
+    pub(crate) fn header_key(&self) -> Option<&str> {
+        self.header.as_deref()
+    }
 }
 
 impl<R> fmt::Debug for Column<R> {

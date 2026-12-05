@@ -175,6 +175,19 @@ type Actions<S, R> = Vec<(Cow<'static, str>, Box<ActionHandler<S, R>>)>;
 /// What [`AntiliaTable::row_actions`] asks of each row.
 type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
 
+/// What a component built on the table adds to it when it renders it: the CRUD panel its actions (#155).
+pub(crate) struct Extras {
+    /// A CSS class of the table's element.
+    pub(crate) class: &'static str,
+    /// A column after those of the table's HTML: its CSS class, the text of its header and the template of its
+    /// cells.
+    pub(crate) column: (&'static str, String, String),
+    /// The CSS class of a hidden row the table's body holds until the browser draws the rows: `@antilia/core` replaces
+    /// the rows of the body with those it draws, none too, so a style sheet tells by it whether the table started.
+    /// Until Advanced Widgets marks a table that started (reiern70/advanced-widgets#205).
+    pub(crate) waiting: &'static str,
+}
+
 /// The data of a table's footer row, which the columns' footer templates are filled with (`data-footer`): the totals
 /// of the rows a filter keeps, say, read from the database as a [`DataProvider`] reads the rows.
 pub trait Footer<F>: Send + Sync {
@@ -509,6 +522,58 @@ where
     <P::Row as Keyed>::Key: FromStr,
     C: EachChild<Column<P::Row>> + Send + Sync,
 {
+    /// Renders the table, with what `extras` adds to it.
+    pub(crate) fn render_with(
+        &self,
+        markup: &Markup,
+        state: &S,
+        extras: Option<&Extras>,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let id = cx.markup_id(markup).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("an AntiliaTable needs an element of its own, at {}", markup.location()),
+            )
+        })?;
+        let own = cx.path().markup_id();
+        if id != own {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the element of an AntiliaTable has the id of its path, `{own}`, which the calls that reload it \
+                     name; its HTML gives it `{id}` at {}",
+                    markup.location()
+                ),
+            ));
+        }
+        let kept = self.table(state)?;
+        if self.selection != Selection::None && kept.selection().is_none() {
+            return Err(no_selection());
+        }
+        let table = kept.table();
+        let cells = self.cells(markup, cx)?;
+        let options = self.options(id, &cells, extras, cx)?;
+        // The content is written apart first, as the version of the element is a hash of it too.
+        let page = std::mem::take(cx.out());
+        let written = self.content(&cells, table, extras, cx);
+        let content = std::mem::replace(cx.out(), page).into_string();
+        written?;
+        crate::mark_versioned::<DataTable>(cx, &options, &content)?;
+        cx.append_attribute("class", "ant-data-table", " ");
+        if let Some(extras) = extras {
+            cx.append_attribute("class", extras.class, " ");
+        }
+        if cx.is_enabled() {
+            let url = cx.event_url(ACTION_EVENT);
+            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
+        }
+        cx.open_tag(markup);
+        cx.out().trusted(&TrustedHtml::trust(content));
+        cx.close_tag(markup);
+        Ok(())
+    }
+
     /// The answer of the resource `rows`: see the [module](self).
     async fn rows(&self, params: &Params, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
         let kept = self.table(state)?;
@@ -735,7 +800,7 @@ where
     }
 
     /// The column at `id` in the table's HTML.
-    fn column(&self, id: &str) -> Option<&Column<P::Row>> {
+    pub(crate) fn column(&self, id: &str) -> Option<&Column<P::Row>> {
         let mut found = None;
         self.columns.each_child(&mut |own, column| {
             if own == id {
@@ -800,8 +865,14 @@ where
         Ok(cells)
     }
 
-    /// The options of the table's element, `id` its id, and the columns of `cells`.
-    fn options(&self, id: String, cells: &[Cells<'_, P::Row>], cx: &RenderContext<'_>) -> Result<DataTableConfig> {
+    /// The options of the table's element, `id` its id, and the columns of `cells`, then the one of `extras`.
+    fn options(
+        &self,
+        id: String,
+        cells: &[Cells<'_, P::Row>],
+        extras: Option<&Extras>,
+        cx: &RenderContext<'_>,
+    ) -> Result<DataTableConfig> {
         let mut columns = Vec::with_capacity(cells.len() + 1);
         if self.selection != Selection::None {
             let mut checkbox = HtmlWriter::new();
@@ -821,6 +892,17 @@ where
             css_class: cells.css_class.map(str::to_owned),
             footer_template: cells.footer.map(str::to_owned),
         }));
+        if let Some(Extras {
+            column: (class, _, template),
+            ..
+        }) = extras
+        {
+            columns.push(DataTableColumn {
+                template: template.clone(),
+                css_class: Some((*class).to_owned()),
+                footer_template: None,
+            });
+        }
         Ok(DataTableConfig {
             id,
             data_url: Some(without_state(&cx.resource_url(ROWS_RESOURCE))),
@@ -836,9 +918,11 @@ where
         &self,
         cells: &[Cells<'_, P::Row>],
         table: &bails::table::TableState<P::Filter>,
+        extras: Option<&Extras>,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let selectable = self.selection != Selection::None;
+        let extra = extras.map(|extras| &extras.column);
         let titles = [
             cx.text("antilia-table-first")?,
             cx.text("antilia-table-previous")?,
@@ -850,7 +934,10 @@ where
         out.markup("<thead>");
         if !self.infinite {
             out.markup("<tr class=\"navigation\"><td");
-            out.attribute("colspan", &(cells.len() + usize::from(selectable)).to_string());
+            out.attribute(
+                "colspan",
+                &(cells.len() + usize::from(selectable) + usize::from(extra.is_some())).to_string(),
+            );
             out.markup(
                 "><div class=\"ant-data-table-navigation\"><div class=\"ant-data-table-paging\">\
                  <div class=\"navigatorLabel\"><div data-bails-navigation=\"label\" role=\"status\"></div></div>\
@@ -891,7 +978,20 @@ where
             cx.render_child(cells.markup.id(), cells.column, cells.markup, &headers)?;
         }
         let out = cx.out();
-        out.markup("</tr></thead><tbody></tbody>");
+        if let Some((class, header, _)) = extra {
+            out.markup("<th");
+            out.attribute("class", class);
+            out.markup("><div class=\"ant-data-table-header\"><span class=\"ant-data-table-sort-title\">");
+            out.text(header);
+            out.markup("</span></div></th>");
+        }
+        out.markup("</tr></thead><tbody>");
+        if let Some(extras) = extras {
+            out.markup("<tr");
+            out.attribute("class", extras.waiting);
+            out.markup(" hidden></tr>");
+        }
+        out.markup("</tbody>");
         if cells.iter().any(|cells| cells.footer.is_some()) {
             out.markup("<tfoot><tr class=\"ant-data-table-footer\">");
             if selectable {
@@ -902,6 +1002,11 @@ where
                 if let Some(class) = cells.css_class {
                     out.attribute("class", class);
                 }
+                out.markup("></td>");
+            }
+            if let Some((class, _, _)) = extra {
+                out.markup("<td");
+                out.attribute("class", class);
                 out.markup("></td>");
             }
             out.markup("</tr></tfoot>");
@@ -929,7 +1034,7 @@ struct Cells<'m, R> {
 
 /// The template of the cells of the column `column`: its content in the table's HTML, with its `<bails:message>`s
 /// written in the page's language.
-fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String> {
+pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String> {
     let mut out = HtmlWriter::new();
     for node in column.body() {
         match node {
@@ -987,45 +1092,7 @@ where
     C: EachChild<Column<P::Row>> + Send + Sync,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let id = cx.markup_id(markup).ok_or_else(|| {
-            Error::new(
-                ErrorKind::Internal,
-                format!("an AntiliaTable needs an element of its own, at {}", markup.location()),
-            )
-        })?;
-        let own = cx.path().markup_id();
-        if id != own {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the element of an AntiliaTable has the id of its path, `{own}`, which the calls that reload it \
-                     name; its HTML gives it `{id}` at {}",
-                    markup.location()
-                ),
-            ));
-        }
-        let kept = self.table(state)?;
-        if self.selection != Selection::None && kept.selection().is_none() {
-            return Err(no_selection());
-        }
-        let table = kept.table();
-        let cells = self.cells(markup, cx)?;
-        let options = self.options(id, &cells, cx)?;
-        // The content is written apart first, as the version of the element is a hash of it too.
-        let page = std::mem::take(cx.out());
-        let written = self.content(&cells, table, cx);
-        let content = std::mem::replace(cx.out(), page).into_string();
-        written?;
-        crate::mark_versioned::<DataTable>(cx, &options, &content)?;
-        cx.append_attribute("class", "ant-data-table", " ");
-        if cx.is_enabled() {
-            let url = cx.event_url(ACTION_EVENT);
-            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
-        }
-        cx.open_tag(markup);
-        cx.out().trusted(&TrustedHtml::trust(content));
-        cx.close_tag(markup);
-        Ok(())
+        self.render_with(markup, state, None, cx)
     }
 
     fn on_event<'a>(

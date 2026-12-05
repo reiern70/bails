@@ -145,3 +145,35 @@ antilia-menu-label = Menú
 antilia-wizard-previous = Anterior
 antilia-wizard-next = Siguiente
 antilia-wizard-finish = Finalizar
+
+## The CRUD panel (#155).
+
+# The search of the toolbar, its field's label for screen readers and its button, and the button of a new record.
+antilia-crud-search-label = Buscar
+antilia-crud-search = Buscar
+antilia-crud-new = Nuevo
+# The column of the rows' actions, and the actions.
+antilia-crud-actions = Acciones
+antilia-crud-edit = Editar
+antilia-crud-delete = Eliminar
+# The dialog that creates or edits a record, and its buttons.
+antilia-crud-new-title = Nuevo registro
+antilia-crud-edit-title = Editar registro
+antilia-crud-save = Guardar
+antilia-crud-cancel = Cancelar
+# The dialog that asks before deleting a record; `-record` when the application names it.
+antilia-crud-delete-title = Eliminar registro
+antilia-crud-delete-question = ¿Eliminar este registro?
+antilia-crud-delete-question-record = ¿Eliminar «{ $record }»?
+# What the panel did.
+antilia-crud-added = Se agregó el registro.
+antilia-crud-added-record = Se agregó «{ $record }».
+antilia-crud-saved = Se guardó el registro.
+antilia-crud-saved-record = Se guardó «{ $record }».
+antilia-crud-deleted = Se eliminó el registro.
+antilia-crud-deleted-record = Se eliminó «{ $record }».
+# A record changed by someone else since it was read is neither saved nor deleted.
+antilia-crud-changed = Otra persona cambió este registro después de que usted lo abrió, así que no se guardó. Ciérrelo y ábralo de nuevo para ver sus cambios.
+antilia-crud-delete-changed = Otra persona cambió este registro después de que usted pidió eliminarlo, así que no se eliminó.
+# A row that is no longer in the list: deleted since, or a key the list did not show.
+antilia-crud-gone = Este registro ya no está en la lista. Se cargó la lista de nuevo.
