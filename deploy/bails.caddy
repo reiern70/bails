@@ -1,0 +1,25 @@
+# Bails' examples (#175), served by the Caddy of Advanced Widgets' site, which imports this file from its folder sites
+# (/opt/antilia-widgets/sites on the instance, /etc/caddy/sites in Caddy). Bails' deploy/start.sh copies it there, has
+# Caddy validate it, and puts the previous one back when Caddy refuses it. The index at bails.{$DOMAIN}, each example
+# at a host of its own: an application of Bails writes its URLs from the root of its host (#199). Each host gets its
+# certificate from Let's Encrypt by itself; DNS has bails and *.bails.
+#
+# The same headers as Advanced Widgets' site (common: HSTS with the subdomains, nosniff, Referrer-Policy,
+# X-Frame-Options, Permissions-Policy, no Server), no body over 1 MB (Bails reads 1 MiB at most), compression, no access
+# log. Caddy sets X-Forwarded-For to the client's address, ignoring the client's own, and the site counts its limits
+# by its last entry; the other headers of the kind are dropped, so that a client cannot choose them.
+bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.{$DOMAIN}, people.bails.{$DOMAIN}, contacts.bails.{$DOMAIN}, booking.bails.{$DOMAIN}, account.bails.{$DOMAIN}, notes.bails.{$DOMAIN}, coupons.bails.{$DOMAIN} {
+	import common
+	request_body {
+		max_size 1MB
+	}
+	encode zstd gzip
+	reverse_proxy bails-examples:3000 {
+		header_up -Forwarded
+		header_up -X-Forwarded-Port
+		header_up -X-Forwarded-Server
+		header_up -X-Proxied-Https
+		header_up -Proxy-Auth-Cert
+		header_up -Proxy-Ssl-Id
+	}
+}

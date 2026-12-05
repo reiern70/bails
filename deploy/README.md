@@ -1,0 +1,167 @@
+# The examples online
+
+Bails' examples run on the Amazon Lightsail instance of Advanced Widgets' demo site, beside it and at no extra cost
+(#175): the index at `https://bails.<domain>`, each example at a host of its own, `https://crud.bails.<domain>` and the
+others. The site's Caddy serves them over HTTPS and passes their requests to one container of Bails, `deploy/site`,
+through an internal Docker network. Advanced Widgets' `deploy/` (its issue #208) has Caddy import a folder of site
+files and join that network; this folder deploys the rest.
+
+A host per example rather than a path: a Bails application writes its URLs from the root of its host, so two cannot
+share one until #199. Tasks, album and claims are left out until they keep visitors apart (#200).
+
+| File | What it does |
+|---|---|
+| `site/` | The binary, `bails-site`: the examples, each at its host, and their index; see its documentation, `cargo doc -p bails-site --open` |
+| `Dockerfile` | The binary built statically (musl) on Rust 1.88 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it |
+| `Dockerfile.dockerignore` | Only the workspace's crates, examples, the site and the docs go to the build, never `.env` or a target |
+| `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port |
+| `bails.caddy` | The site block Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, compression, no access log |
+| `.env.example` | The site's settings, all optional, none a secret; copied to `.env` (mode 600) on the server, never committed |
+| `deploy.sh` | Builds the image here, sends it and this folder to the instance, and runs `start.sh` there: `deploy/deploy.sh ubuntu@<ip>` |
+| `start.sh` | On the instance: starts the new image, keeping the one before, and gives Caddy its site file once Caddy validated it |
+
+The image is built on the developer's machine, for `linux/amd64`, and sent with `docker save` and `docker load`: the
+instance, with its 2 GB, never compiles, and pulls nothing for Bails. The builder image is pinned by its digest, the
+tag kept to be read; to move it, look its digest up and replace it:
+
+```sh
+docker buildx imagetools inspect rust:1.88-alpine | grep -m1 Digest
+```
+
+## The owner's steps
+
+Deploying is the owner's: nothing here was created or deployed. On the instance of Advanced Widgets' site:
+
+1. **Advanced Widgets with #208.** Deploy Advanced Widgets' site from its `master` at or after `1b60eed`, whose
+   Caddyfile imports `/etc/caddy/sites/*.caddy` and whose start.sh makes the network `caddy-sites`. `start.sh` here
+   stops, changing nothing, while the Caddyfile on the instance lacks the import.
+2. **The platform and the memory**, read only:
+
+   ```sh
+   ssh ubuntu@<static-ip> 'uname -m; free -m; docker stats --no-stream'
+   ```
+
+   `uname -m` must say `x86_64` (deploy.sh checks it too). See [Memory](#memory) for what to look for.
+3. **DNS.** In Lightsail, *Domains & DNS*, the domain's zone: an **A record `bails`** and an **A record `*.bails`**,
+   both to the instance's static IP. Nothing else changes: the firewalls already let in 80 and 443, and no other
+   port is opened.
+4. **Deploy**, from the root of this repository, with Docker (and its `buildx`), `ssh` and `rsync` here:
+
+   ```sh
+   deploy/deploy.sh ubuntu@<static-ip>
+   ```
+
+   The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`; there is nothing to fill in.
+5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the ten hosts from Let's Encrypt within a minute
+   of their first request, by itself.
+
+Each later deployment is step 4 again. Logs, which hold only the site's warnings and errors, never a request:
+`ssh ubuntu@<ip> 'cd /opt/bails && docker compose logs -f site'`.
+
+**Going back.** `start.sh` keeps the image that ran before as `bails-site:previous`:
+
+```sh
+ssh ubuntu@<static-ip> 'cd /opt/bails && docker tag bails-site:previous bails-site:latest && docker compose up -d'
+```
+
+**Taking it offline.** The examples' container stops, and Caddy forgets their hosts:
+
+```sh
+ssh ubuntu@<static-ip> 'cd /opt/bails && docker compose down && rm /opt/antilia-widgets/sites/bails.caddy \
+  && cd /opt/antilia-widgets && docker compose exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile'
+```
+
+## Caddy's site file
+
+`start.sh` copies `bails.caddy` into `/opt/antilia-widgets/sites/` only once the new container runs, and only when it
+changed. It keeps the file that was there as `bails.caddy.previous`, out of the glob `*.caddy`, copies the new one,
+and has Caddy validate the whole configuration with it, in a container of its own (`docker compose run caddy caddy
+validate`). When Caddy refuses it, the previous file goes back, or none when there was none, Caddy is not reloaded, and
+`start.sh` fails: a bad site file never reaches Advanced Widgets' Caddy, nor breaks its next deployment, whose start.sh
+validates the configuration too. Only after a valid check does Caddy reload (`caddy reload`, without a restart: the
+demo's websockets stay open).
+
+The block lists every host, as Caddy gets one certificate per host by the HTTP challenge, without access to the DNS:
+a wildcard certificate would need the DNS challenge. Let's Encrypt allows 50 certificates a week per domain; these are
+ten, renewed by Caddy every 60 days or so.
+
+## Security
+
+**Headers.** Every answer carries Advanced Widgets' headers, from its snippet `common`: HSTS for a year with
+`includeSubDomains`, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, its
+`Permissions-Policy`, and no `Server` or `Via`. Bails adds its own (#188) to the examples' answers: the same
+`nosniff`, `Referrer-Policy` and `X-Frame-Options`, and `Cross-Origin-Opener-Policy: same-origin`. The index sends a
+Content-Security-Policy of its own, `default-src 'none'` with its style sheet and images.
+
+**The client's address.** Caddy sets `X-Forwarded-For` to the address it saw, ignoring what a client sends, as it
+trusts no proxy before it; the site takes the last entry. The other headers of the kind (`Forwarded`,
+`X-Forwarded-Port`, `X-Forwarded-Server`, `X-Proxied-Https`, `Proxy-Auth-Cert`, `Proxy-Ssl-Id`) are dropped, as for
+Advanced Widgets' Jetty.
+
+**The container.** It runs the binary alone, on an empty image, as the user 65534, on a read-only file system with a
+tmpfs of 1 MB at `/tmp`, without any capability of Linux, unable to gain privileges, with at most 256 processes, and a
+small init (`init: true`) that passes on `docker stop`'s signal. It publishes no port, and its only network,
+`caddy-sites`, is internal: Caddy alone reaches it, and it reaches nothing outside, the internet included. Its log is
+rotated, 3 files of 10 MB.
+
+**No secret.** The pages' states and the sessions are in memory and gone at every start, and each example makes its
+secret anew at every start, so the site has no key to keep, and `.env` holds only optional numbers.
+
+## Robots, visitors and what is kept
+
+Everything below is in memory only, bounded, and gone when the container restarts.
+
+- **Requests.** Each address gets 600 requests at once and 10 more a second, then `429 Too Many Requests` with
+  `Retry-After`. An IPv6 address counts by its `/64`. 10 000 addresses are remembered at most, each forgotten after 30
+  minutes without a request.
+- **Visitors.** The guestbook and the CRUD example keep what visitors write, so each visitor gets a copy of its own:
+  a guestbook of at most 50 entries, and a database of the shop's products in SQLite, in memory, which cannot grow
+  past 512 KB. A visitor is a random number, 32 hexadecimal digits from the operating system's CSPRNG, in the cookie
+  `bails-visitor`: host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, and gone when the browser closes. Each of the two
+  examples keeps 48 visitors' copies, the one idle longest going first, and one idle for 30 minutes; a visitor whose
+  copy went starts again from a fresh one. An address starts 20 new visitors in 10 minutes at most, then `429`.
+- **Pages and sessions.** Each example keeps 256 page instances (10 a session, 5 versions each) and 1000 sessions;
+  the ones used least recently go first, and a page whose state went shows Bails' "page expired" page.
+- **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions; the index
+  allows them.
+- **No access log**, neither Caddy's nor the site's: nothing records who visited. The site writes only Bails'
+  warnings and errors, which hold no URL, session or address.
+
+`.env` changes the numbers: `BAILS_SITE_BURST`, `BAILS_SITE_PER_SECOND`, `BAILS_SITE_NEW_VISITORS`,
+`BAILS_SITE_VISITORS`, `BAILS_SITE_PAGES` and `BAILS_SITE_SESSIONS` (see `.env.example`).
+
+## Memory
+
+The instance has 2 GB and a swap file of 1 GB (Advanced Widgets' `setup-server.sh`). Advanced Widgets' compose limits
+Jetty to 1400 MB (a heap of 1 GB and what the JVM needs besides) and Caddy to 128 MB: 1528 MB. Of the some 1950 MB the
+kernel leaves, Ubuntu, Docker, containerd and SSH take some 250 to 350 MB, so with Jetty and Caddy at their limits some
+100 to 170 MB remain, and Bails' limit is 128 MB. It fits because Jetty rarely sits at its limit; at worst the
+instance leans on its swap for a while.
+
+Bails' container itself takes little: 3 MB idle, and at most 23 MB on the stand-in below, under 2000 requests a second
+for 30 seconds from robots without cookies, each making a session, a page's state and, for the guestbook and the CRUD
+example, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, and the visitors'
+databases 512 KB at most each. Past 128 MB, the kernel would end it and Docker start it again; it uses no swap.
+
+Before the first deployment, look at what the instance has (step 2): `free -m` should show some 300 MB `available`
+or more, and `docker stats` Jetty's real use. If it is tighter, lower Jetty's heap (`-Xmx768m` in Advanced Widgets'
+`JAVA_OPTIONS`, with its `mem_limit` lowered to match), or move to the 4 GB instance: the owner's call, as the second
+costs money.
+
+## Tested on a stand-in
+
+Before it was merged, the whole deployment ran on a stand-in of the instance, never the real one: a container
+`docker:dind` with SSH, limited to 1900 MB, where Advanced Widgets' own `start.sh` started its `deploy/` of `1b60eed`
+(Jetty with a WAR of one page, and Caddy), with `DOMAIN=antiliacode.localhost`, for which Caddy makes its own
+certificates. Then `deploy/deploy.sh root@127.0.0.1`, with an `ssh` first on the `PATH` that added the stand-in's port and a
+throwaway key, put the examples there, and:
+
+- Advanced Widgets' site answered as before, the same page, `www.` redirected, and its start.sh ran again with Bails'
+  site file in the folder;
+- the index and the nine examples answered at their hosts over HTTP/2, with the headers above;
+- the container published no port, its network was internal, read-only, without capabilities, 128 MB without swap;
+- an address got 601 requests, then `429` with `Retry-After`, and a forged `X-Forwarded-For` did not help;
+- a visitor's edit of a product, by Ajax in Chromium, was not seen by a second visitor;
+- a site file Caddy refused, with a previous one or without, left the previous one, or none, and Caddy as it was;
+- a second deployment kept the image before as `bails-site:previous`, and going back to it worked;
+- 60 000 requests (with the limits raised) all answered `200`, the memory staying at 23 MB at most.
