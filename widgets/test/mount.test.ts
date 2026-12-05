@@ -10,6 +10,7 @@ function fakeBails() {
 	const removing = new Set<(element: Element) => void>();
 	const registered = new Map<string, (...args: never[]) => unknown>();
 	const api: BailsApi = {
+		fire: () => true,
 		register: (name, fn) => void registered.set(name, fn),
 		onNodeAdded: (listener) => (added.add(listener), () => void added.delete(listener)),
 		onNodeRemoving: (listener) => (removing.add(listener), () => void removing.delete(listener)),

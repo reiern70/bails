@@ -2,7 +2,7 @@
 // edit, run `npm run build` in `widgets/`.
 
 assets! {
-    chunk CHUNK_LPU3KTCF_JS "chunk-LPU3KTCF.js";
+    chunk CHUNK_YVGINX6A_JS "chunk-YVGINX6A.js";
     style CLIPBOARD_CSS "clipboard.css";
     script CLIPBOARD_JS "clipboard.js";
     style DATA_TABLE_CSS "data-table.css";

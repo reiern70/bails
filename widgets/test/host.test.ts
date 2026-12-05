@@ -6,6 +6,7 @@ describe('the host of @antilia/core in a Bails page', () => {
 	test('listens to the client and logs errors', () => {
 		const stop = vi.fn();
 		const bails: BailsApi = {
+			fire: vi.fn(() => true),
 			register: vi.fn(),
 			onNodeAdded: vi.fn(() => stop),
 			onNodeRemoving: vi.fn(() => stop),

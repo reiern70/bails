@@ -12,6 +12,7 @@ let writeText: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
 	const bails: BailsApi = {
+		fire: vi.fn(() => true),
 		register: vi.fn(),
 		onNodeAdded: () => () => undefined,
 		onNodeRemoving: () => () => undefined,
