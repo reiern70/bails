@@ -17,6 +17,8 @@ bails-axum = { path = "crates/bails-axum", version = "0.1.0" }
 bails-macros = { path = "crates/bails-macros", version = "0.1.0" }
 bails-test = { path = "crates/bails-test", version = "0.1.0" }
 bails-widgets = { path = "crates/bails-widgets", version = "0.1.0" }
+# Bails' favicon, which the examples serve (#101).
+favicon = { path = "examples/favicon" }
 axum = "0.8"
 base64 = "0.23"
 bytes = "1"

@@ -11,6 +11,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "bails-widgets",
+ "favicon",
  "serde",
  "tokio",
 ]
@@ -49,6 +50,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "bails-widgets",
+ "favicon",
  "http",
  "serde",
  "serde_json",
@@ -550,6 +552,7 @@ dependencies = [
  "bails-test",
  "bails-widgets",
  "chrono",
+ "favicon",
  "serde",
  "serde_json",
  "tokio",
@@ -806,6 +809,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "bails-widgets",
+ "favicon",
  "serde",
  "serde_json",
  "tokio",
@@ -841,6 +845,7 @@ dependencies = [
  "bails",
  "bails-axum",
  "bails-test",
+ "favicon",
  "serde",
  "tokio",
 ]
@@ -854,6 +859,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "bails-widgets",
+ "favicon",
  "serde",
  "tokio",
 ]
@@ -1239,6 +1245,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "favicon"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "ferroid"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1497,6 +1513,7 @@ dependencies = [
  "bails",
  "bails-axum",
  "bails-test",
+ "favicon",
  "http",
  "serde",
  "tokio",
@@ -2447,6 +2464,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "bails-widgets",
+ "favicon",
  "serde",
  "serde_json",
  "tokio",

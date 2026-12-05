@@ -7,7 +7,7 @@
 //! Then open <http://127.0.0.1:3000/>. The browser's languages choose between English and Spanish, until the links at
 //! the top choose one. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
 
-use axum::{Extension, Router};
+use axum::Extension;
 use bails::Mode;
 use bails_axum::RouterExt;
 use guestbook::Guestbook;
@@ -31,7 +31,7 @@ async fn main() -> std::io::Result<()> {
     }
     // The layer puts the guestbook into every request's extensions, where the page finds it, as an application would
     // put its database pool there.
-    let router = Router::new()
+    let router = favicon::routes()
         .bails(guestbook::app(Mode::Development))
         .layer(Extension(book));
 
