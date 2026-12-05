@@ -1,0 +1,11 @@
+error: extends_itself.html:1:15: `extends_itself.html` extends itself
+ --> tests/ui/layout_extends_itself.rs:1:19
+  |
+1 | #[bails::template("extends_itself.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^
+
+error: circle_b.html:1:15: the layouts extend each other in a circle: circle_a.html extends circle_b.html extends circle_a.html
+ --> tests/ui/layout_extends_itself.rs:4:19
+  |
+4 | #[bails::template("circle_a.html")]
+  |                   ^^^^^^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: layout_without_child.html:1:15: the layout `no_child_layout.html` holds no <bails:child/>, where the content of the templates that extend it goes
+ --> tests/ui/layout_without_child.rs:1:19
+  |
+1 | #[bails::template("layout_without_child.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^

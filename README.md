@@ -25,6 +25,8 @@ Kept:
 - A headless tester that drives pages the way a browser does.
 - Texts looked up by component path, with one bundle per language.
 - Bookmarkable pages with typed parameters.
+- Markup inheritance: a page's template extends a layout (`<bails:extend>`, `<bails:child/>`), and templates add to the
+  page's head (`<bails:head>`), merged at compile time. [Layouts](docs/layouts.md) shows it beside composition.
 
 Dropped:
 
@@ -32,7 +34,8 @@ Dropped:
   request. Only the state is stored.
 - Reflection (`PropertyModel`). Components bind to the state through lenses.
 - Parent pointers and a long-lived mutable tree. The tree lives for one request.
-- Markup inheritance through class hierarchies. Composition takes its place.
+- Markup inheritance through class hierarchies: the macro merges a template with its layouts at compile time instead,
+  and the layouts' components are a typed field of the page's.
 - The attach/detach lifecycle.
 
 ## Design
@@ -114,7 +117,8 @@ cargo test -p bails-browser-tests -- --ignored
 ## Status
 
 Bails is early: its first version, 0.1, is not finished, nothing is on crates.io yet, and its interfaces still
-change without notice. The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
+change without notice. The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), which extend layouts and add to the page's head
+(`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), the built-in
 components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
 (in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address bar),

@@ -57,6 +57,11 @@
 //! bundle, the key is tried first after the component's path from that template's component, its segments joined by
 //! `-`, then alone: `form-name-required`, then `required`, for `required` at `form:name`.
 //!
+//! A template that extends a layout (#36) has the texts of its layouts too, after its own, as a Wicket page has those
+//! of the pages it extends: `home.html`, which extends `layout.html`, looks a text up in `home`, then in `layout`, for
+//! the markup of either file. So a layout can write `<title><bails:message key="title"/></title>` and leave the
+//! title to each page's bundle, or give a default in its own.
+//!
 //! The items of a repeater, such as a [`ListView`](crate::ListView)'s rows, render into their repeater's own markup;
 //! their segments, the items' keys, are left out of the path, so `rows-name-label` is the text of every row.
 //!
@@ -81,7 +86,7 @@ use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
 use unic_langid::LanguageIdentifier;
 
-use crate::markup::{Message, Node};
+use crate::markup::{HeadPart, Message, Node};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
 /// The application's texts, in every language it speaks: Fluent bundles read at startup by a [`TextsBuilder`].
@@ -175,7 +180,8 @@ impl Texts {
     ///
     /// The templates checked are those of the program the check runs in, such as the test's. A template's text must
     /// be found without the page it sits in: in the template's own bundle, after the path from the template's root
-    /// or alone, or in the application's bundle.
+    /// or alone, then in the bundles of the layouts it extends (#36), or in the application's bundle. The texts of
+    /// its `<bails:head>`s are the template's component's.
     pub fn check(&self) -> Result<()> {
         let mut names: BTreeSet<Option<&str>> = BTreeSet::from([None]);
         for bundles in &self.languages {
@@ -238,16 +244,19 @@ impl Texts {
         templates.sort_by_key(|markup| markup.location());
         let mut found = Vec::new();
         for markup in templates {
-            let name = name(markup.location());
+            let bundles = bundles_of(markup);
             let mut uses = Vec::new();
+            head_messages(markup, &mut uses);
             messages(markup, &mut Vec::new(), &mut uses);
             for (prefix, message) in uses {
                 let key = message.key();
                 let mut candidates = Vec::new();
-                if !prefix.is_empty() {
-                    candidates.push((Some(name), format!("{prefix}-{key}")));
+                for &name in &bundles {
+                    if !prefix.is_empty() {
+                        candidates.push((Some(name), format!("{prefix}-{key}")));
+                    }
+                    candidates.push((Some(name), key.to_owned()));
                 }
-                candidates.push((Some(name), key.to_owned()));
                 candidates.push((None, key.to_owned()));
                 let no_keys = BTreeSet::new();
                 let lacking: Vec<String> = self
@@ -877,23 +886,28 @@ impl Scope {
         self.items.pop();
     }
 
-    /// The component at the current depth starts rendering a template's body: `template` is its root markup.
+    /// The component at the current depth starts rendering a template's body: `template` is its root markup. A
+    /// template that extends layouts (#36) brings their bundles too, after its own, so its texts override theirs.
     pub(crate) fn enter(&mut self, template: &Markup) {
-        self.owners.push((name(template.location()), self.items.len()));
+        let depth = self.items.len();
+        self.owners
+            .extend(bundles_of(template).into_iter().map(|name| (name, depth)));
     }
 
-    /// The template entered last is rendered.
-    pub(crate) fn leave(&mut self) {
-        self.owners.pop();
+    /// The template entered last with `template` as its root markup is rendered.
+    pub(crate) fn leave(&mut self, template: &Markup) {
+        let count = bundles_of(template).len();
+        self.owners.truncate(self.owners.len().saturating_sub(count));
     }
 
     /// Goes down from a component whose element is `parent` to its child, whose element is `child`, the way an event
     /// is dispatched: the child sits in a template the parent renders when the two are in different templates, and
     /// it is an item of a repeater when it renders into its parent's own markup.
     pub(crate) fn down(&mut self, parent: &Markup, child: &Markup) {
-        let template = template(child.location());
-        if template != self::template(parent.location()) {
-            self.owners.push((name(template), self.items.len()));
+        if child.template_file() != parent.template_file() {
+            let depth = self.items.len();
+            self.owners
+                .extend(bundles_of(child).into_iter().map(|name| (name, depth)));
         }
         self.push(std::ptr::eq(parent, child));
     }
@@ -925,22 +939,36 @@ impl Scope {
 
 /// The template of a markup's location: `templates/address.html` of `templates/address.html:3:5`.
 fn template(location: &'static str) -> &'static str {
-    let mut rest = location;
-    for _ in 0..2 {
-        match rest.rsplit_once(':') {
-            Some((before, number)) if !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) => {
-                rest = before;
-            }
-            _ => return location,
-        }
-    }
-    rest
+    crate::markup::file_of(location)
 }
 
 /// The name of a template's bundle: its file's name without the extension, `address` of `templates/address.html`.
 fn name(location: &'static str) -> &'static str {
     let file = template(location).rsplit(['/', '\\']).next().unwrap_or_default();
     file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
+/// The bundles of the template `markup` belongs to, where its texts are looked up: the template's own, then those of
+/// the layouts it extends, from the one it names out (#36).
+fn bundles_of(markup: &Markup) -> Vec<&'static str> {
+    match markup.template() {
+        Some(template) => template.files().map(name).collect(),
+        None => vec![name(markup.template_file())],
+    }
+}
+
+/// The `<bails:message>`s of what the `<bails:head>`s of the template whose root is `markup` add to the page (#36):
+/// texts of the template's component.
+fn head_messages(markup: &'static Markup, found: &mut Vec<(String, &'static Message)>) {
+    for part in markup.head() {
+        if let HeadPart::Markup { body, .. } = part {
+            for node in *body {
+                if let Node::Message(message) = node {
+                    found.push((String::new(), message));
+                }
+            }
+        }
+    }
 }
 
 /// The `<bails:message>`s of `markup` and of the markup nested in it, each with the path to the component whose markup
@@ -986,7 +1014,7 @@ mod private {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::markup::{Element, ElementKind};
+    use crate::markup::{Element, ElementKind, TemplateInfo};
 
     #[test]
     fn a_template_is_named_after_its_file() {
@@ -1038,7 +1066,7 @@ mod tests {
         assert_eq!(found, expected.map(|(template, key)| (template, key.to_owned())));
 
         scope.pop();
-        scope.leave();
+        scope.leave(markup("templates/address.html"));
         assert_eq!(
             scope.candidates(&path("form:address"), "title.placeholder"),
             [
@@ -1147,6 +1175,48 @@ title = La dirección de { -brand }
             .default_language("en")
             .build()
             .unwrap()
+    }
+
+    static HOME: TemplateInfo = TemplateInfo::new(
+        "templates/home.html",
+        &["templates/admin.html", "templates/base.html"],
+        &[],
+    );
+    static HOME_MENU: Markup = Markup::new(
+        "menu",
+        Element::new("nav", &[], ElementKind::Normal),
+        &[],
+        "templates/base.html:3:1",
+    )
+    .of(&HOME);
+    static HOME_BODY: [Node; 1] = [Node::Child(&HOME_MENU)];
+    static HOME_ROOT: Markup = Markup::root(&HOME_BODY, "templates/home.html").of(&HOME);
+
+    #[test]
+    fn a_template_that_extends_layouts_looks_its_texts_up_in_theirs_after_its_own() {
+        let expected = [
+            (Some("home"), "menu-title"),
+            (Some("home"), "title"),
+            (Some("admin"), "menu-title"),
+            (Some("admin"), "title"),
+            (Some("base"), "menu-title"),
+            (Some("base"), "title"),
+            (None, "title"),
+        ]
+        .map(|(template, key)| (template, key.to_owned()));
+        let mut scope = Scope::default();
+        scope.enter(&HOME_ROOT);
+        scope.push(false);
+
+        assert_eq!(scope.candidates(&path("menu"), "title"), expected);
+
+        scope.pop();
+        scope.leave(&HOME_ROOT);
+        assert!(scope.owners.is_empty());
+
+        // An event goes down to the layout's menu: it belongs to the page's template.
+        scope.down(Markup::empty(), &HOME_MENU);
+        assert_eq!(scope.candidates(&path("menu"), "title"), expected);
     }
 
     fn lang(text: &str) -> Language {

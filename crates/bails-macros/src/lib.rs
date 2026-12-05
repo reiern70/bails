@@ -38,6 +38,49 @@ use proc_macro::TokenStream;
 /// `bails:` markup. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make
 /// the file previewable in a browser. Errors name the template's line and column. Editing the template rebuilds the
 /// crate.
+///
+/// # Layouts
+///
+/// A template can extend a layout, as Wicket's markup inheritance does, merged here at compile time (#36). The layout
+/// marks with `<bails:child/>` where the content of the templates that extend it goes:
+///
+/// ```html
+/// <!-- layout.html -->
+/// <html><head><bails:head><title><bails:message key="title"/></title></bails:head></head>
+/// <body><nav>Signed in as <span bails:id="user"></span></nav><bails:child/></body></html>
+///
+/// <!-- orders.html -->
+/// <bails:extend layout="layout.html"><h1 bails:id="heading">Orders</h1></bails:extend>
+/// ```
+///
+/// Only what `<bails:extend>` holds is the template, and `layout` is the path of the layout's file next to the
+/// template's. A layout can extend another. The ids of the layouts and of the template are at the same level, the
+/// page's, so they differ; `<bails:child/>` is not inside an element with a `bails:id`, whose component would own the
+/// template's. The layouts' components are a field `layout`, which holds the struct the macro writes for the layout:
+///
+/// ```ignore
+/// #[template("layout.html")]
+/// pub struct Layout;
+///
+/// #[template("orders.html")]
+/// pub struct Orders;
+///
+/// let orders = Orders {
+///     layout: Layout { user: Label::new(|shop: &Shop| shop.user.clone()) },
+///     heading: Label::new(|_: &Shop| "Orders"),
+/// };
+/// ```
+///
+/// so one function builds the layout's components for every template that extends it. A layout with no ids, nor
+/// any in the layouts it extends, needs no struct and gives no field. The texts of a template that extends a layout
+/// are looked up in its own bundle, then in its layouts'.
+///
+/// A `<bails:head>`, anywhere in a file outside the elements with a `bails:id`, adds what it holds to the `<head>` of
+/// the page the template renders in: a layout's, a page's or a panel's, from the outermost layout in, once however
+/// many times the template renders. It holds plain HTML and `<bails:message>`s, texts of the template's component. A
+/// plain `<link rel="stylesheet" href="…">` and `<script type="module" src="…"></script>` in it are asked for as
+/// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
+/// rest only the page writes.
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();

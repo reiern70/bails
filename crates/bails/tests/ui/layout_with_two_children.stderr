@@ -1,0 +1,5 @@
+error: two_children_layout.html:3:8: a template holds at most one <bails:child/>; the first is at line 2, column 7
+ --> tests/ui/layout_with_two_children.rs:1:19
+  |
+1 | #[bails::template("layout_with_two_children.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

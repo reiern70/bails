@@ -1,0 +1,5 @@
+error: missing_layout.html:2:15: cannot find the layout `nowhere.html`; looked for $DIR/tests/ui/nowhere.html
+ --> tests/ui/missing_layout.rs:1:19
+  |
+1 | #[bails::template("missing_layout.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^
