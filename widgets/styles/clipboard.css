@@ -1,0 +1,27 @@
+/*
+ * What the copy-to-clipboard button (#61, #100) adds to @antilia/core's style sheet: @antilia/core draws the check mark
+ * over the end of the element that copied, inside its box, which suits an icon or a table's cell but covers the end of
+ * a label, "Cop✓". On the element of Bails' widget, a button with a label as a rule, the mark takes the label's place
+ * for the time it shows: the label turns invisible, keeping its room, so the button keeps its width and the row does
+ * not move, and the mark is drawn in the middle of the button. The label stays the button's name, which screen readers
+ * read, and they hear @antilia/core's message once the text is copied.
+ */
+
+[data-antilia='clipboard'].antilia-clipboard-host {
+	color: transparent;
+}
+
+[data-antilia='clipboard'].antilia-clipboard-host > :not(.antilia-clipboard-copied) {
+	visibility: hidden;
+}
+
+[data-antilia='clipboard'] > .antilia-clipboard-copied {
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	transform: none;
+	background: none;
+	box-shadow: none;
+}

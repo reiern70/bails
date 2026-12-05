@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use crate::{Widget, WidgetComponent, assets};
 
 /// A widget whose element copies a text to the clipboard when it is clicked, or double-clicked, and then shows a check
-/// mark in itself and tells screen readers: `@antilia/core`'s `Clipboard`. Its element is usually a `<button
-/// type="button">`.
+/// mark in place of its label, keeping its width, and tells screen readers: `@antilia/core`'s `Clipboard`. Its element
+/// is usually a `<button type="button">`.
 ///
 /// ```
 /// use bails_widgets::Clipboard;
