@@ -23,10 +23,10 @@ use super::routes::{EVENT_PARAM, RESOURCE_PARAM};
 use super::{Inner, security};
 use crate::ajax::{AJAX_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
 use crate::lifecycle::OverSocket;
-use crate::session::SESSION_DATA_COOKIE;
+use crate::session::{HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
 use crate::socket::{Accepted, COOKIE_FIELD, Close, Outgoing, Upgrades};
 use crate::state::cookie;
-use crate::{Body, BoxError, BoxFuture, SessionId};
+use crate::{Body, BoxError, BoxFuture};
 
 /// The most events a socket keeps waiting while it handles one; the page sends one at a time.
 const MAX_WAITING: usize = 8;
@@ -299,7 +299,7 @@ impl Socket {
             self.cookies.retain(|(own, _)| own != name);
             if !gone {
                 self.cookies.push((name.to_owned(), value.to_owned()));
-                if name == SESSION_DATA_COOKIE && self.events {
+                if (name == SESSION_DATA_COOKIE || name == HOST_SESSION_DATA_COOKIE) && self.events {
                     self.events = false;
                     off = true;
                 }
@@ -409,7 +409,9 @@ impl Inner {
             Err(refused) => return refused,
         };
         // A session the browser carries in a cookie sends its events by Ajax: other requests change that cookie.
-        let events = cookie(&parts.headers, SESSION_DATA_COOKIE).is_none_or(str::is_empty);
+        let events = [SESSION_DATA_COOKIE, HOST_SESSION_DATA_COOKIE]
+            .into_iter()
+            .all(|name| cookie(&parts.headers, name).is_none_or(str::is_empty));
         let (connection, pulse) = match self.connect(&parts, subscribed).await {
             Ok(connected) => connected,
             Err(refused) => return refused,
@@ -491,7 +493,7 @@ impl Inner {
         if !security::is_same_origin(parts, &self.origins) {
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         }
-        let Some(session) = SessionId::from_cookies(&parts.headers) else {
+        let Some(session) = self.sessions.sent(&parts.headers).map(|sent| sent.id) else {
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         };
         let Ok(body) = Limited::new(body, MAX_COOKIE_BODY).collect().await else {

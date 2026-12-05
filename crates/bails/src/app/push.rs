@@ -24,7 +24,7 @@ use http_body::Frame;
 
 use super::{Inner, security};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
-use crate::{Body, BoxFuture, InstanceId, SessionId, SessionKey};
+use crate::{Body, BoxFuture, InstanceId, SessionKey};
 
 /// The most pushes a connection keeps waiting for its page to read them: past it, the page is too slow, or gone, and
 /// the connection ends, so the page connects again and gets what it missed.
@@ -621,7 +621,7 @@ impl Inner {
         if !security::is_same_origin(parts, &self.origins) {
             return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
         }
-        let Some(id) = SessionId::from_cookies(&parts.headers) else {
+        let Some(id) = self.sessions.sent(&parts.headers).map(|sent| sent.id) else {
             return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
         };
         let session = SessionKey::new(security::session_key(&self.secret, &id));

@@ -176,6 +176,7 @@ use bails::ajax::{
     STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD,
 };
 use bails::push::MARK_META;
+use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SessionId};
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
@@ -768,6 +769,18 @@ impl Tester {
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    /// The id of the session whose cookie the application has set (#236), read from the cookie without checking its
+    /// signature, as a test that looks into the session store needs it; `None` when it has set none.
+    pub fn session_id(&self) -> Option<SessionId> {
+        let name = if self.app.mode() == Mode::Production {
+            HOST_SESSION_COOKIE
+        } else {
+            SESSION_COOKIE
+        };
+        let value = self.cookie(name)?;
+        value.split_once('.').map(|(id, _)| SessionId::new(id))
     }
 
     /// The parameters of the current page, which must be a `P`.

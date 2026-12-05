@@ -122,6 +122,16 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `map_failure`, which answers a failure with a redirect or an answer of the application's, never with its details in
   production, and `ended`, with the status, the time and the outcome; and `UrlListener`s, which map the query of the
   URLs of pages and resources before anything is signed onto them.
+- **Strict session ids** (#236): the session id's cookie is `<id>.<k|n>.<mac>`, signed with the application's
+  secret, saying whether the store keeps a record of the session. A request takes the id only when the application
+  signed it and the store keeps a record that lives, or kept none, as the cookie says; otherwise it gets a new id, and
+  the states of the old id's pages go: a cookie the application did not sign, and one whose session expired, was taken
+  or evicted, or no longer reads, so an expired id is never used again. A record once kept stays, empty if nothing is
+  left in it, until a logout or its timeouts. In production the cookies are `__Host-bails-session` and
+  `__Host-bails-session-data`, and one of the bare name is ignored. `AppBuilder::previous_secrets` keeps taking the
+  cookies of a secret used before, and signs them again. `SessionId::from_cookies` and `SessionId::set_cookie` are
+  gone, `Tester::session_id` reads the id, and `bails-test`'s `SessionIdSuite` checks all this with a store on the
+  server, which the memory, SQL and Redis stores pass. The cookie's form changed, so sessions made before start anew.
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those

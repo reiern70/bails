@@ -13,8 +13,8 @@ use http::request::Parts;
 use sha2::{Digest, Sha256};
 
 use crate::push::{PageKey, Topic};
-use crate::session::SESSION_DATA_COOKIE;
-use crate::state::{SESSION_COOKIE, cookie, random_bytes};
+use crate::session::{HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
+use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, cookie, random_bytes};
 use crate::{InstanceId, SessionId, SessionKey};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -45,6 +45,73 @@ pub(crate) fn session_key(secret: &[u8; 32], session: &SessionId) -> String {
     mac.update(b"bails session key\0");
     mac.update(session.as_str().as_bytes());
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
+/// The purpose of the session id's cookie's MAC (#236), apart from every other MAC's.
+const SESSION_ID_PURPOSE: &[u8] = b"bails session id 1\0";
+
+/// The length of a session id: 32 hexadecimal digits.
+const SESSION_ID_LEN: usize = 32;
+
+/// The length of the session id's cookie's MAC: 16 bytes, 22 characters of URL-safe base64.
+const SESSION_ID_MAC_LEN: usize = 22;
+
+fn session_id_mac(secret: &[u8; 32], id: &str, kept: bool) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(SESSION_ID_PURPOSE);
+    mac.update(id.as_bytes());
+    mac.update(if kept { b".k" } else { b".n" });
+    mac
+}
+
+/// The value of the session id's cookie (#236): `<id>.<k|n>.<mac>`, the id, `k` when the store keeps a record of the
+/// session, and an HMAC of both with the application's secret, cut to 16 bytes, so the server adopts no id it did not
+/// give, and a browser cannot claim a record the store never kept.
+pub(crate) fn session_id_cookie(secret: &[u8; 32], session: &SessionId, kept: bool) -> String {
+    let tag = session_id_mac(secret, session.as_str(), kept).finalize().into_bytes();
+    format!(
+        "{}.{}.{}",
+        session.as_str(),
+        if kept { 'k' } else { 'n' },
+        URL_SAFE_NO_PAD.encode(&tag[..16])
+    )
+}
+
+/// A session id's cookie's value read (#236): the id, whether the store kept a record of it, and the position among
+/// `secrets` of the one that signed it, 0 for the current one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SentId {
+    pub(crate) id: SessionId,
+    pub(crate) kept: bool,
+    pub(crate) key: usize,
+}
+
+/// The session id the cookie's `value` holds, when one of `secrets`, the current one first, signed it; `None` for any
+/// value of another form: another number of parts, an id that is not 32 lowercase hexadecimal digits, a flag that is
+/// not `k` or `n`, a MAC that is not 22 characters of URL-safe base64, or one no secret made.
+pub(crate) fn read_session_id_cookie(secrets: &[[u8; 32]], value: &str) -> Option<SentId> {
+    let mut parts = value.split('.');
+    let (Some(id), Some(flag), Some(tag), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    let well_formed = id.len() == SESSION_ID_LEN && id.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    let kept = match flag {
+        "k" => true,
+        "n" => false,
+        _ => return None,
+    };
+    if !well_formed || tag.len() != SESSION_ID_MAC_LEN {
+        return None;
+    }
+    let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+    let key = secrets
+        .iter()
+        .position(|secret| session_id_mac(secret, id, kept).verify_truncated_left(&tag).is_ok())?;
+    Some(SentId {
+        id: SessionId::new(id),
+        kept,
+        key,
+    })
 }
 
 /// A keyed hash of `parts` for `purpose`, cut to 16 bytes: 22 characters of URL-safe base64.
@@ -429,13 +496,25 @@ const COOKIES_TTL: Duration = Duration::from_secs(30);
 
 /// What the cookies the answer to an event over a socket set (#14) are sealed for: the browser's cookies of the session
 /// when the event went, its id's and its data's, hashed, so the sealed cookies set nothing in another browser, nor in
-/// this one once its cookies changed.
+/// this one once its session or its data changed. Of the id's cookie only the id counts, not whether it says the store
+/// keeps the session (#236), which an answer by Ajax may have changed while the socket's view of it had not.
 pub(crate) fn cookie_binding(headers: &HeaderMap) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"bails cookie binding");
-    for name in [SESSION_COOKIE, SESSION_DATA_COOKIE] {
+    for (name, id) in [
+        (SESSION_COOKIE, true),
+        (SESSION_DATA_COOKIE, false),
+        (HOST_SESSION_COOKIE, true),
+        (HOST_SESSION_DATA_COOKIE, false),
+    ] {
+        let value = cookie(headers, name).unwrap_or_default();
+        let value = if id {
+            value.split('.').next().unwrap_or_default()
+        } else {
+            value
+        };
         hash.update(b"\0");
-        hash.update(cookie(headers, name).unwrap_or_default().as_bytes());
+        hash.update(value.as_bytes());
     }
     hash.finalize().into()
 }
@@ -559,6 +638,63 @@ mod tests {
     use http::Request;
 
     use super::*;
+
+    #[test]
+    fn a_session_ids_cookie_holds_the_id_and_whether_it_is_kept_signed_for_both() {
+        let (current, old) = ([1; 32], [2; 32]);
+        let id = SessionId::generate();
+        for kept in [false, true] {
+            let value = session_id_cookie(&current, &id, kept);
+            let (shown, rest) = value.split_once('.').unwrap();
+            assert_eq!(shown, id.as_str());
+            assert!(rest.starts_with(if kept { "k." } else { "n." }), "{value}");
+            assert_eq!(
+                read_session_id_cookie(&[current, old], &value),
+                Some(SentId {
+                    id: id.clone(),
+                    kept,
+                    key: 0
+                })
+            );
+        }
+
+        // A secret used before still opens it, and says so; one never used does not.
+        let value = session_id_cookie(&old, &id, true);
+        assert_eq!(read_session_id_cookie(&[current, old], &value).unwrap().key, 1);
+        assert_eq!(read_session_id_cookie(&[current], &value), None);
+    }
+
+    #[test]
+    fn a_session_ids_cookie_of_another_form_is_refused() {
+        let secrets = [[1; 32]];
+        let id = SessionId::generate();
+        let value = session_id_cookie(&secrets[0], &id, false);
+        let tag = value.rsplit('.').next().unwrap();
+        let other_id = SessionId::generate();
+        for refused in [
+            String::new(),
+            id.as_str().to_owned(),
+            format!("{}.n", id.as_str()),
+            format!("{value}.x"),
+            format!("{}.k.{tag}", id.as_str()),
+            format!("{}.x.{tag}", id.as_str()),
+            format!("{}.N.{tag}", id.as_str()),
+            format!("{}.n.{tag}", other_id.as_str()),
+            format!("{}.n.{tag}", id.as_str().to_uppercase()),
+            format!("{}0.n.{tag}", id.as_str()),
+            format!("{}.n.{tag}A", id.as_str()),
+            format!("{}.n.{}", id.as_str(), &tag[..21]),
+            format!(
+                "{}.n.{}",
+                id.as_str(),
+                tag.replace(|c: char| c.is_ascii_alphanumeric(), "+")
+            ),
+            format!("{}.n.{}", id.as_str(), "A".repeat(22)),
+            format!("../../etc/passwd.n.{tag}"),
+        ] {
+            assert_eq!(read_session_id_cookie(&secrets, &refused), None, "{refused}");
+        }
+    }
 
     fn parts(headers: &[(&str, &str)]) -> Parts {
         let mut request = Request::post("/counter?e=increment.click");
@@ -964,6 +1100,15 @@ mod tests {
             ana,
             cookie_binding(&headers(&format!("other=2; {SESSION_COOKIE}=aaaa"))),
             "the session's cookies alone bind"
+        );
+        assert_eq!(
+            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.n.mac1"))),
+            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.k.mac2"))),
+            "of the id's cookie, the id alone (#236)"
+        );
+        assert_ne!(
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=aaaa.n.mac1"))),
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=cccc.n.mac1"))),
         );
 
         let bea = cookie_binding(&headers(&format!("{SESSION_COOKIE}=cccc")));

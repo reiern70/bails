@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use bails::session::SESSION_DATA_COOKIE;
-use bails::state::SESSION_COOKIE;
+use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
+use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, DataPage, Label, Language, Link, Loaded, MemorySessionStore, Mode,
     PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionStore, Texts,
@@ -17,6 +17,7 @@ use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
+use tower_service::Service;
 
 // The page: who is logged in, how many visits, in which language.
 
@@ -524,6 +525,206 @@ async fn a_changed_session_cookie_is_refused_and_removed() {
         .await
         .assert_status(StatusCode::OK)
         .assert_text("visits", "0");
+}
+
+// Strict session ids (#236).
+
+/// The id the tester's cookie holds, and whether it says the store keeps the session.
+fn id_cookie(tester: &Tester, name: &str) -> (String, bool) {
+    let value = tester.cookie(name).expect("a session id's cookie");
+    let mut parts = value.split('.');
+    let id = parts.next().unwrap().to_owned();
+    (id, parts.next() == Some("k"))
+}
+
+#[tokio::test]
+async fn an_id_the_application_did_not_sign_is_never_adopted() {
+    let store = Arc::new(MemorySessionStore::new());
+    let app = builder().session_store(Arc::clone(&store)).build();
+    let mut ana = Tester::new(app.clone());
+    ana.start::<HomePage>(()).await;
+    ana.click("visit").await;
+    let signed = ana.cookie(SESSION_COOKIE).unwrap().to_owned();
+    let (id, kept) = id_cookie(&ana, SESSION_COOKIE);
+    assert!(kept);
+    let tag = signed.rsplit('.').next().unwrap();
+    let chosen = "0123456789abcdef0123456789abcdef";
+
+    for forged in [
+        chosen.to_owned(),
+        id.clone(),
+        format!("{chosen}.n.{tag}"),
+        format!("{id}.n.{tag}"),
+        format!("{id}.k.{}", "A".repeat(22)),
+        format!("{signed}.k"),
+    ] {
+        let mut eve = Tester::new(app.clone());
+        eve.set_cookie(SESSION_COOKIE, &forged);
+        eve.start::<HomePage>(()).await.assert_text("visits", "0");
+        let (given, kept) = id_cookie(&eve, SESSION_COOKIE);
+        assert!(given != id && given != chosen && !kept, "{forged} got {given}");
+        eve.click("visit").await.assert_text("visits", "1");
+        assert_eq!(id_cookie(&eve, SESSION_COOKIE).0, given);
+    }
+    assert_eq!(store.load(&SessionId::new(chosen), None).await.unwrap(), None);
+    ana.start::<HomePage>(()).await.assert_text("visits", "1");
+}
+
+#[tokio::test]
+async fn a_visitor_who_keeps_nothing_keeps_the_id_and_its_pages_and_the_cookie_says_when_the_store_keeps_it() {
+    let store = Arc::new(MemorySessionStore::new());
+    let mut tester = Tester::new(builder().session_store(Arc::clone(&store)).build());
+    tester.start::<KeyedPage>(()).await;
+    let first = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    let (id, kept) = id_cookie(&tester, SESSION_COOKIE);
+    assert!(!kept, "nothing kept yet");
+
+    tester.click("again").await.assert_updated("key");
+    tester.start::<HomePage>(()).await;
+    assert_eq!(
+        tester.cookie(SESSION_COOKIE).unwrap(),
+        first,
+        "the same id, and the same cookie"
+    );
+    assert!(store.is_empty());
+
+    tester.click("visit").await.assert_text("visits", "1");
+    assert_eq!(
+        id_cookie(&tester, SESSION_COOKIE),
+        (id.clone(), true),
+        "the same id, now kept"
+    );
+    let kept = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    tester.click("visit").await.assert_text("visits", "2");
+    assert_eq!(tester.cookie(SESSION_COOKIE).unwrap(), kept, "not sent again");
+}
+
+#[tokio::test]
+async fn a_session_whose_time_ran_out_starts_anew_under_a_new_id_and_its_pages_go() {
+    let store = Arc::new(MemorySessionStore::new());
+    let mut tester = Tester::new(
+        builder()
+            .session_store(Arc::clone(&store))
+            .session_idle_timeout(Duration::from_millis(300))
+            .build(),
+    );
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let page = tester.url().to_owned();
+    let (old, _) = id_cookie(&tester, SESSION_COOKIE);
+    let old = SessionId::new(old);
+    wait(400);
+
+    tester.get(&page).await.assert_status(StatusCode::GONE);
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+    let (id, kept) = id_cookie(&tester, SESSION_COOKIE);
+    assert!(id != old.as_str() && !kept, "a new id");
+    tester.click("visit").await.assert_text("visits", "1");
+
+    assert_eq!(
+        store.take_expired(10).await.unwrap(),
+        [(old.clone(), Forgotten::Expired)],
+        "the old session is told of once"
+    );
+    assert_eq!(store.load(&old, None).await.unwrap(), None, "its id is not used again");
+
+    // A session the store forgot otherwise, as another server took it, starts anew too.
+    let id = SessionId::new(id);
+    assert!(store.take(&id).await.unwrap());
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_ne!(id_cookie(&tester, SESSION_COOKIE).0, id.as_str());
+}
+
+#[tokio::test]
+async fn a_cookie_signed_with_a_secret_used_before_is_taken_and_signed_again() {
+    let store = Arc::new(MemorySessionStore::new());
+    let (old, new) = ([1; 32], [2; 32]);
+    let mut tester = Tester::new(builder().session_store(Arc::clone(&store)).secret(old).build());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let signed = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    let (id, _) = id_cookie(&tester, SESSION_COOKIE);
+
+    let rotated = builder()
+        .session_store(Arc::clone(&store))
+        .secret(new)
+        .previous_secrets([old])
+        .build();
+    let mut after = Tester::new(rotated);
+    after.set_cookie(SESSION_COOKIE, &signed);
+    after.start::<HomePage>(()).await.assert_text("visits", "1");
+    let resigned = after.cookie(SESSION_COOKIE).unwrap().to_owned();
+    assert_ne!(resigned, signed, "signed again");
+    assert_eq!(
+        id_cookie(&after, SESSION_COOKIE),
+        (id.clone(), true),
+        "the same session"
+    );
+    after.start::<HomePage>(()).await;
+    assert_eq!(after.cookie(SESSION_COOKIE).unwrap(), resigned, "once");
+
+    let mut dropped = Tester::new(builder().session_store(Arc::clone(&store)).secret(new).build());
+    dropped.set_cookie(SESSION_COOKIE, &signed);
+    dropped.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_ne!(
+        id_cookie(&dropped, SESSION_COOKIE).0,
+        id,
+        "a secret dropped signs nothing"
+    );
+}
+
+#[tokio::test]
+async fn in_production_the_cookies_have_the_host_prefix_and_a_bare_one_is_ignored() {
+    let store = Arc::new(MemorySessionStore::new());
+    let app = builder()
+        .session_store(Arc::clone(&store))
+        .mode(Mode::Production)
+        .build();
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await.assert_status(StatusCode::OK);
+    assert_eq!(tester.cookie(SESSION_COOKIE), None);
+    let value = tester
+        .cookie(HOST_SESSION_COOKIE)
+        .expect("the prefixed cookie")
+        .to_owned();
+
+    // A cookie of the bare name, as another site of the domain could set, is ignored, even one the application signed.
+    let mut tossed = Tester::new(app.clone());
+    tossed.set_cookie(SESSION_COOKIE, &value);
+    tossed.start::<HomePage>(()).await.assert_status(StatusCode::OK);
+    assert_ne!(tossed.cookie(HOST_SESSION_COOKIE).unwrap(), value);
+    assert_eq!(tossed.session_id().unwrap(), {
+        let given = tossed.cookie(HOST_SESSION_COOKIE).unwrap();
+        SessionId::new(given.split('.').next().unwrap())
+    });
+
+    let request = http::Request::get("/home")
+        .header(http::header::HOST, "bails.test")
+        .body(bails::Body::empty())
+        .unwrap();
+    let response = app.clone().call(request).await.unwrap();
+    let set: Vec<&str> = response
+        .headers()
+        .get_all(http::header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    assert!(
+        set.iter().any(|cookie| cookie.starts_with("__Host-bails-session=")
+            && cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax")
+            && !cookie.contains("Domain")),
+        "{set:?}"
+    );
+
+    let sealed = builder()
+        .session_store(SealedSessionStore::signed(vec![SealingKey::generate(1)]))
+        .mode(Mode::Production)
+        .build();
+    let mut tester = Tester::new(sealed);
+    tester.start::<HomePage>(()).await;
+    tester.get("/welcome").await.assert_status(StatusCode::OK);
+    assert!(tester.cookie(HOST_SESSION_DATA_COOKIE).is_some());
+    assert_eq!(tester.cookie(SESSION_DATA_COOKIE), None);
 }
 
 #[tokio::test]

@@ -3,8 +3,8 @@
 //!
 //! # The session
 //!
-//! A browser gets a [`SessionId`] on its first visit, in the `bails-session` cookie, which binds the pages' states and
-//! the request token to it. What the session keeps is a type of the application's own, a `serde` struct with
+//! A browser gets a [`SessionId`] on its first visit, in the session id's cookie, which binds the pages' states and
+//! the request token to it (see [the session id](#the-session-id)). What the session keeps is a type of the application's own, a `serde` struct with
 //! `Default` ([`SessionData`]), given with [`AppBuilder::session`](crate::AppBuilder::session), and read and changed
 //! from the contexts of pages and events: [`PageContext::session`](crate::PageContext::session) in a page's `init`
 //! and `load`, [`EventContext::session`](crate::EventContext::session) in a handler.
@@ -48,7 +48,37 @@
 //! (`bails_redis::RedisStore::sessions`). A session is kept only when there is something to keep, data other than its
 //! default, a language the user chose, or calls kept for the next page the browser shows
 //! ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page)), not on every visit, and written only
-//! when it changed, or to renew its idle timeout, at most once a minute.
+//! when it changed, or to renew its idle timeout, at most once a minute. Once kept, its record stays, empty if nothing
+//! is left in it, until a logout or its timeouts end it.
+//!
+//! # The session id
+//!
+//! The session id's cookie (#236) holds `<id>.<k|n>.<mac>`: the id, 32 hexadecimal digits from the operating system,
+//! `k` once the store keeps a record of the session and `n` before, and an HMAC-SHA256 of both with the application's
+//! [secret](crate::AppBuilder::secret), 128 bits of it, under a purpose of its own. It is `HttpOnly`, `Secure`,
+//! `SameSite=Lax` and `Path=/`, without a `Domain`, and lasts until the browser closes. In
+//! [`Mode::Production`](crate::Mode::Production) it is named [`HOST_SESSION_COOKIE`],
+//! `__Host-bails-session`, and the cookie of a session kept in the browser [`HOST_SESSION_DATA_COOKIE`],
+//! `__Host-bails-session-data`: a browser takes a cookie of such a name only from the host itself, so another site
+//! under the same domain cannot set it, and a cookie of the bare name is ignored. In
+//! [`Mode::Development`](crate::Mode::Development) they keep the bare names, as browsers differ on the prefix over
+//! `http://localhost`.
+//!
+//! A request takes the id its cookie brings only when the application signed it, and the store keeps a record of the
+//! session that lives, or kept none, as its `n` says: a visitor who kept nothing in the session keeps the id, and the
+//! pages under it. Otherwise it gets a new id, as PHP's `session.use_strict_mode` and servlet containers do: for a
+//! cookie the application did not sign, one of another form, or one signed with a secret it no longer has; and for one
+//! whose `k` names a record the store no longer keeps, as it expired, was taken or evicted, or that expired by the
+//! application's clock, or no longer reads. The store forgets that record, or keeps it for
+//! [`SessionStore::take_expired`], and the request that finds it removes the states of the old id's pages; its id is
+//! never used again. The `k` changes only with what the server writes, once it saved a record, and goes back to `n`
+//! only with a new id, at a logout. [`AppBuilder::previous_secrets`](crate::AppBuilder::previous_secrets) keeps taking
+//! the cookies of a secret the application used before, and signs them again with the current one.
+//!
+//! What this cannot block: an id the application gave, which someone planted in another's browser, is taken as any
+//! other, as long as it lives, and what the visitor keeps before logging in is then the planter's to see; a login
+//! gives a new id. In production, the `__Host-` prefix is what keeps another site of the domain from planting it; a
+//! script on the site itself, or a network attacker before HSTS, still could.
 //!
 //! # Login and logout
 //!
@@ -65,8 +95,8 @@
 //! which each request renews, 30 minutes by default
 //! ([`AppBuilder::session_idle_timeout`](crate::AppBuilder::session_idle_timeout)), or lived longer than its
 //! absolute timeout since it was first kept, a login's new id included, 12 hours by default
-//! ([`AppBuilder::session_absolute_timeout`](crate::AppBuilder::session_absolute_timeout)). The browser keeps its id,
-//! and the pages' states expire on their own.
+//! ([`AppBuilder::session_absolute_timeout`](crate::AppBuilder::session_absolute_timeout)). The browser gets a new id
+//! at its next request (#236), and the states of the old id's pages go.
 //!
 //! Requests of one session at the same time each read the session as it was, and the last to end writes it.
 //!
@@ -91,14 +121,21 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::Call;
+use crate::app::security::{self, SentId};
 use crate::client_info::ClientInfo;
-use crate::state::{SealedStore, cookie};
+use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
 
-/// The name of the cookie that keeps the session in the browser, for a [`SealedSessionStore`].
+/// The name of the cookie that keeps the session in the browser, for a [`SealedSessionStore`], in
+/// [`Mode::Development`](crate::Mode::Development).
 pub const SESSION_DATA_COOKIE: &str = "bails-session-data";
+
+/// The name of the cookie that keeps the session in the browser, for a [`SealedSessionStore`], in
+/// [`Mode::Production`](crate::Mode::Production) (#236): with the `__Host-` prefix, as
+/// [`HOST_SESSION_COOKIE`].
+pub const HOST_SESSION_DATA_COOKIE: &str = "__Host-bails-session-data";
 
 /// What a session keeps: a type of the application's own, given with
 /// [`AppBuilder::session`](crate::AppBuilder::session). Any `serde` struct with `Default` is one; a session starts
@@ -586,8 +623,16 @@ const SPENT_LIMIT: usize = 64;
 /// The session of the request being answered.
 pub(crate) struct RequestSession {
     ty: Option<SessionType>,
-    /// The id the browser sent, in its cookie.
+    /// The id the browser sent, in its cookie, signed with the application's secret (#236).
     sent: Option<SessionId>,
+    /// Whether the session's id is the one sent: the store keeps a record of it that lives, or kept none, as its cookie
+    /// says (#236).
+    adopted: bool,
+    /// Whether the cookie of the id adopted says that the store keeps a record of it.
+    sent_kept: bool,
+    /// Whether the cookie of the id adopted was signed with a secret the application used before, so it gets one
+    /// signed with the current secret.
+    resign: bool,
     /// The session's id: the one sent, or a new one.
     id: SessionId,
     /// What the store keeps for the id sent.
@@ -611,11 +656,15 @@ pub(crate) struct RequestSession {
 }
 
 impl RequestSession {
-    fn new(ty: Option<SessionType>, sent: Option<SessionId>, carried: bool) -> Self {
+    /// A session with a new id, which the request may adopt the sent one in place of.
+    fn new(ty: Option<SessionType>, carried: bool) -> Self {
         Self {
             ty,
-            id: sent.clone().unwrap_or_else(SessionId::generate),
-            sent,
+            id: SessionId::generate(),
+            sent: None,
+            adopted: false,
+            sent_kept: false,
+            resign: false,
             stored: None,
             carried,
             data: None,
@@ -638,9 +687,18 @@ impl RequestSession {
         self.stored.is_some()
     }
 
-    /// Whether the request brought a session: its id, in its cookie.
+    /// Whether the request brought a session: its id, in its cookie, signed with the application's secret, and with a
+    /// record in the store that lives when its cookie says the store keeps one (#236).
     pub(crate) fn brought(&self) -> bool {
-        self.sent.is_some()
+        self.adopted
+    }
+
+    /// Takes the id the browser sent as the session's.
+    fn adopt(&mut self, sent: SentId) {
+        self.id = sent.id;
+        self.adopted = true;
+        self.sent_kept = sent.kept;
+        self.resign = sent.key != 0;
     }
 
     /// Whether a login or a logout gave the session a new id in this request, so the page's tokens are no longer
@@ -898,6 +956,11 @@ pub(crate) struct Sessions {
     pub(crate) ty: Option<SessionType>,
     pub(crate) idle: Duration,
     pub(crate) absolute: Duration,
+    /// The application's secrets the session id's cookie is signed with (#236): the current one, which signs, then
+    /// those it used before, which still open.
+    pub(crate) secrets: Vec<[u8; 32]>,
+    /// Whether the cookies' names have the `__Host-` prefix, as in production (#236).
+    pub(crate) host_cookies: bool,
 }
 
 /// What the end of a request does with its session, worked out while the session is held.
@@ -906,8 +969,12 @@ pub(crate) struct Closing {
     write: Write,
     /// The id the browser sent, when its session ended or moved to a new id: what was kept for it goes.
     ended: Option<SessionId>,
+    /// The id the browser sent, when the request did not adopt it as its record ended (#236): its pages' states go.
+    dropped: Option<SessionId>,
     /// Whether the browser gets the id's cookie.
     send_id: bool,
+    /// Whether the store keeps a record of the session once the request wrote it, as the id's cookie says (#236).
+    kept: bool,
     /// Whether the session's cookie the browser brought no longer fits, so it goes unless a new one takes its place.
     drop_carried: bool,
 }
@@ -915,7 +982,6 @@ pub(crate) struct Closing {
 enum Write {
     Nothing,
     Save(Bytes, Duration),
-    Remove,
 }
 
 impl Closing {
@@ -926,39 +992,83 @@ impl Closing {
 }
 
 impl Sessions {
+    /// The name of the session id's cookie: with the `__Host-` prefix in production (#236).
+    fn id_cookie(&self) -> &'static str {
+        if self.host_cookies {
+            HOST_SESSION_COOKIE
+        } else {
+            SESSION_COOKIE
+        }
+    }
+
+    /// The name of the cookie of a session kept in the browser: with the `__Host-` prefix in production (#236).
+    fn data_cookie(&self) -> &'static str {
+        if self.host_cookies {
+            HOST_SESSION_DATA_COOKIE
+        } else {
+            SESSION_DATA_COOKIE
+        }
+    }
+
+    /// The session id the request's cookie holds, when the application signed it (#236); `None` for a cookie of
+    /// another form, one signed with another secret, or one of the bare name in production.
+    pub(crate) fn sent(&self, headers: &HeaderMap) -> Option<SentId> {
+        cookie(headers, self.id_cookie()).and_then(|value| security::read_session_id_cookie(&self.secrets, value))
+    }
+
     /// The session the request brings: its id, and what the store keeps for it. An error when the store fails, or the
     /// session's cookie was changed: the request is then answered with that error.
+    ///
+    /// The request adopts the id the browser sent (#236) only when the application signed its cookie, and the store
+    /// keeps a record of it that lives, or kept none, as the cookie says. Else the session gets a new id: when the
+    /// cookie says the store kept a record that it no longer keeps, as it expired, was taken or evicted, and when the
+    /// record expired by the application's clock, or no longer fits; the store forgets that record, and the states of
+    /// the old id's pages go at the end of the request.
     pub(crate) async fn open(&self, headers: &HeaderMap) -> (RequestSession, Result<()>) {
-        let sent = SessionId::from_cookies(headers);
-        let carried = cookie(headers, SESSION_DATA_COOKIE).filter(|value| !value.is_empty());
-        let mut session = RequestSession::new(self.ty, sent.clone(), carried.is_some());
-        let Some(id) = sent else {
+        let sent = self.sent(headers);
+        let carried = cookie(headers, self.data_cookie()).filter(|value| !value.is_empty());
+        let mut session = RequestSession::new(self.ty, carried.is_some());
+        let Some(sent) = sent else {
             return (session, Ok(()));
         };
-        let bytes = match self.store.load(&id, carried).await {
+        session.sent = Some(sent.id.clone());
+        let bytes = match self.store.load(&sent.id, carried).await {
             Ok(Some(bytes)) => bytes,
-            Ok(None) => return (session, Ok(())),
-            Err(error) => return (session, Err(error)),
+            // The record its cookie names ended: the session starts anew, under a new id.
+            Ok(None) if sent.kept => return (session, Ok(())),
+            Ok(None) => {
+                session.adopt(sent);
+                return (session, Ok(()));
+            }
+            Err(error) => {
+                session.adopt(sent);
+                return (session, Err(error));
+            }
         };
-        match postcard::from_bytes::<Record>(&bytes) {
-            Ok(record) if self.expired(&record, now_millis()) => {
-                if let Err(error) = self.store.remove(&id).await {
+        let record = match postcard::from_bytes::<Record>(&bytes) {
+            Ok(record) if !self.expired(&record, now_millis()) => record,
+            other => {
+                if let Err(error) = &other {
+                    tracing::debug!("the session no longer fits its record, so it starts anew: {error}");
+                }
+                // Its time ran out by the application's clock, or it no longer reads: it ends, and the session starts
+                // anew under a new id.
+                if let Err(error) = self.store.take(&sent.id).await {
                     return (session, Err(error));
                 }
+                return (session, Ok(()));
             }
-            Ok(record) => {
-                session.language = record.language.as_deref().and_then(Language::parse);
-                session.calls = record
-                    .calls
-                    .as_deref()
-                    .and_then(|calls| serde_json::from_str(calls).ok())
-                    .unwrap_or_default();
-                session.spent.clone_from(&record.spent);
-                session.client.clone_from(&record.client);
-                session.stored = Some(record);
-            }
-            Err(error) => tracing::debug!("the session no longer fits its record, so it starts anew: {error}"),
-        }
+        };
+        session.adopt(sent);
+        session.language = record.language.as_deref().and_then(Language::parse);
+        session.calls = record
+            .calls
+            .as_deref()
+            .and_then(|calls| serde_json::from_str(calls).ok())
+            .unwrap_or_default();
+        session.spent.clone_from(&record.spent);
+        session.client.clone_from(&record.client);
+        session.stored = Some(record);
         (session, Ok(()))
     }
 
@@ -984,7 +1094,9 @@ impl Sessions {
             id: session.id.clone(),
             write: Write::Nothing,
             ended: None,
+            dropped: session.sent.clone().filter(|_| !session.adopted),
             send_id: false,
+            kept: false,
             drop_carried: session.carried && session.stored.is_none(),
         };
         if !kept && (!session.spends || session.moved()) {
@@ -1024,12 +1136,10 @@ impl Sessions {
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none();
-        if data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() && client.is_none() {
-            if kept_now.is_some() {
-                closing.write = Write::Remove;
-                closing.drop_carried = session.carried;
-            }
-        } else {
+        let nothing = data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() && client.is_none();
+        // A record, once kept, is kept with nothing in it rather than removed, as the id's cookie says the store keeps
+        // one (#236): the session ends at a logout or with its time.
+        if !(nothing && kept_now.is_none()) {
             let created = session.stored.as_ref().map_or(now, |record| record.created);
             let record = Record {
                 created,
@@ -1056,10 +1166,11 @@ impl Sessions {
                 closing.write = Write::Save(Bytes::from(bytes), ttl);
             }
         }
-        if session.moved() {
+        if session.moved() && session.adopted {
             closing.ended = session.sent.clone();
         }
-        closing.send_id = session.sent.as_ref() != Some(&session.id);
+        closing.kept = kept_now.is_some() || matches!(closing.write, Write::Save(..));
+        closing.send_id = !session.adopted || session.moved() || session.resign || closing.kept != session.sent_kept;
         Ok(closing)
     }
 
@@ -1068,17 +1179,25 @@ impl Sessions {
     pub(crate) async fn close(&self, closing: Closing, states: &dyn StateStore) -> Result<Vec<HeaderValue>> {
         let mut cookies = Vec::new();
         if closing.send_id {
-            cookies.push(header(&closing.id.set_cookie())?);
+            let secret = self.secrets.first().expect("the application has a secret");
+            cookies.push(header(&format!(
+                "{}={}; Path=/; Secure; HttpOnly; SameSite=Lax",
+                self.id_cookie(),
+                security::session_id_cookie(secret, &closing.id, closing.kept)
+            ))?);
         }
         let mut carried = None;
         match closing.write {
             Write::Nothing => {}
             Write::Save(session, ttl) => carried = self.store.save(&closing.id, session, ttl).await?,
-            Write::Remove => self.store.remove(&closing.id).await?,
         }
         if let Some(ended) = &closing.ended {
             self.store.remove(ended).await?;
             states.remove_session(ended).await?;
+        }
+        if let Some(dropped) = &closing.dropped {
+            // The store forgot the record, or keeps it for `take_expired`.
+            states.remove_session(dropped).await?;
         }
         match carried {
             Some(value) => {
@@ -1093,11 +1212,13 @@ impl Sessions {
                     ));
                 }
                 cookies.push(header(&format!(
-                    "{SESSION_DATA_COOKIE}={value}; Path=/; Secure; HttpOnly; SameSite=Lax"
+                    "{}={value}; Path=/; Secure; HttpOnly; SameSite=Lax",
+                    self.data_cookie()
                 ))?);
             }
             None if closing.drop_carried => cookies.push(header(&format!(
-                "{SESSION_DATA_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"
+                "{}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+                self.data_cookie()
             ))?),
             None => {}
         }
@@ -1108,7 +1229,7 @@ impl Sessions {
 /// A request's session, for the tests of the contexts.
 #[cfg(test)]
 pub(crate) fn for_tests<S: SessionData>() -> SessionCell {
-    SessionCell::new(RequestSession::new(Some(SessionType::of::<S>()), None, false))
+    SessionCell::new(RequestSession::new(Some(SessionType::of::<S>()), false))
 }
 
 fn header(value: &str) -> Result<HeaderValue> {
@@ -1351,7 +1472,7 @@ mod tests {
             "{error}"
         );
 
-        let none = SessionCell::new(RequestSession::new(None, None, false));
+        let none = SessionCell::new(RequestSession::new(None, false));
         let error = none.data::<Visit>().unwrap_err();
         assert!(error.message().contains("AppBuilder::session"), "{error}");
     }
@@ -1374,13 +1495,24 @@ mod tests {
             ty: Some(SessionType::of::<Visit>()),
             idle: HOUR,
             absolute: HOUR * 12,
+            secrets: vec![[7; 32]],
+            host_cookies: false,
         }
+    }
+
+    /// A session whose id the request brought, its cookie saying whether the store `kept` a record of it.
+    fn brought(ty: Option<SessionType>, kept: bool) -> RequestSession {
+        let mut session = RequestSession::new(ty, false);
+        let id = SessionId::generate();
+        session.sent = Some(id.clone());
+        session.adopt(SentId { id, kept, key: 0 });
+        session
     }
 
     #[test]
     fn a_session_with_nothing_to_keep_is_not_written() {
         let sessions = sessions();
-        let session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
+        let session = brought(sessions.ty, false);
 
         let closing = sessions.closing(&session, true).unwrap();
 
@@ -1400,7 +1532,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
         };
-        let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
+        let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
 
         session.stored = Some(record(now_millis()));
@@ -1437,7 +1569,7 @@ mod tests {
 
     #[test]
     fn a_download_ticket_is_spent_once_until_it_expires() {
-        let mut session = RequestSession::new(None, Some(SessionId::generate()), false);
+        let mut session = brought(None, false);
         let (one, two) = ([1; 16], [2; 16]);
 
         assert!(session.spend(one, 2_000, 1_000));
@@ -1449,7 +1581,7 @@ mod tests {
 
     #[test]
     fn a_session_keeps_the_last_spent_tickets_alone() {
-        let mut session = RequestSession::new(None, Some(SessionId::generate()), false);
+        let mut session = brought(None, false);
         let id = |n: usize| {
             let mut id = [0; 16];
             id[..8].copy_from_slice(&(n as u64).to_be_bytes());
@@ -1467,7 +1599,7 @@ mod tests {
     #[test]
     fn a_spent_ticket_is_kept_whatever_the_answer_and_forgotten_once_it_expires() {
         let sessions = sessions();
-        let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), false);
+        let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
         session.stored = Some(Record {
             created: 0,
@@ -1495,16 +1627,20 @@ mod tests {
             "what the failed request changed is not kept"
         );
 
-        // Once it expired, the session has nothing to keep.
+        // Once it expired, the session has nothing in it, and its record is kept empty, as its id's cookie says the
+        // store keeps one (#236).
         session.language = None;
         session.stored = Some(Record {
             language: None,
             ..record
         });
-        assert!(matches!(
-            sessions.closing_at(&session, true, 61_000).unwrap().write,
-            Write::Remove
-        ));
+        let closing = sessions.closing_at(&session, true, 61_000).unwrap();
+        let Write::Save(bytes, _) = closing.write else {
+            panic!("a record kept is kept empty");
+        };
+        let record: Record = postcard::from_bytes(&bytes).unwrap();
+        assert!(record.spent.is_empty() && record.language.is_none() && record.data.is_none());
+        assert!(closing.kept && !closing.send_id);
     }
 
     #[tokio::test]
@@ -1514,7 +1650,7 @@ mod tests {
             ..sessions()
         };
         let states = crate::MemoryStore::new();
-        let cell = SessionCell::new(RequestSession::new(sessions.ty, None, false));
+        let cell = SessionCell::new(RequestSession::new(sessions.ty, false));
         cell.data::<Visit>().unwrap().visits = 1;
 
         let closing = sessions.closing(&cell.lock(), true).unwrap();
@@ -1532,7 +1668,8 @@ mod tests {
             "{cookies:?}"
         );
 
-        let mut session = RequestSession::new(sessions.ty, Some(SessionId::generate()), true);
+        let mut session = brought(sessions.ty, true);
+        session.carried = true;
         session.end();
         let closing = sessions.closing(&session, true).unwrap();
         let cookies = sessions.close(closing, &states).await.unwrap();
@@ -1544,10 +1681,95 @@ mod tests {
         );
     }
 
+    /// The headers of a request that brings `id`'s cookie, signed by `sessions`, saying whether the store `kept` it.
+    fn bringing(sessions: &Sessions, id: &SessionId, kept: bool) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        let value = security::session_id_cookie(&sessions.secrets[0], id, kept);
+        headers.insert(
+            http::header::COOKIE,
+            HeaderValue::from_str(&format!("other=1; {SESSION_COOKIE}={value}")).unwrap(),
+        );
+        headers
+    }
+
+    #[tokio::test]
+    async fn a_session_expired_by_the_applications_clock_or_unreadable_starts_anew_under_a_new_id() {
+        let store = Arc::new(MemorySessionStore::new());
+        let sessions = Sessions {
+            store: Box::new(Arc::clone(&store)),
+            ..sessions()
+        };
+        let old = Record {
+            created: 0,
+            seen: 0,
+            language: Some("es".into()),
+            data: None,
+            calls: None,
+            spent: Vec::new(),
+            client: None,
+        };
+        let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
+        let bytes = Bytes::from(postcard::to_allocvec(&old).unwrap());
+        store.save(&expired, bytes, HOUR).await.unwrap();
+        store
+            .save(&unreadable, Bytes::from_static(&[0xff; 3]), HOUR)
+            .await
+            .unwrap();
+
+        for id in [&expired, &unreadable] {
+            let (session, opened) = sessions.open(&bringing(&sessions, id, true)).await;
+            opened.unwrap();
+            assert!(!session.brought() && session.id() != id && session.stored.is_none());
+            assert_eq!(store.load(id, None).await.unwrap(), None, "the store forgot it");
+
+            let closing = sessions.closing(&session, true).unwrap();
+            assert_eq!(closing.dropped.as_ref(), Some(id), "the old id's pages go");
+            assert!(closing.ended.is_none() && closing.send_id && !closing.kept);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_id_is_adopted_when_its_record_lives_or_its_cookie_says_it_has_none() {
+        let store = Arc::new(MemorySessionStore::new());
+        let sessions = Sessions {
+            store: Box::new(Arc::clone(&store)),
+            ..sessions()
+        };
+        let (kept, keeps_nothing, forgotten) = (SessionId::generate(), SessionId::generate(), SessionId::generate());
+        let record = Record {
+            created: now_millis(),
+            seen: now_millis(),
+            language: Some("es".into()),
+            data: None,
+            calls: None,
+            spent: Vec::new(),
+            client: None,
+        };
+        store
+            .save(&kept, Bytes::from(postcard::to_allocvec(&record).unwrap()), HOUR)
+            .await
+            .unwrap();
+
+        let (session, _) = sessions.open(&bringing(&sessions, &kept, true)).await;
+        assert!(session.brought() && session.id() == &kept && session.stored.is_some());
+        let closing = sessions.closing(&session, true).unwrap();
+        assert!(closing.kept && !closing.send_id && closing.dropped.is_none());
+
+        let (session, _) = sessions.open(&bringing(&sessions, &keeps_nothing, false)).await;
+        assert!(session.brought() && session.id() == &keeps_nothing && session.stored.is_none());
+        assert!(!sessions.closing(&session, true).unwrap().send_id);
+
+        // Its cookie says the store kept it, which no longer keeps it: a new id.
+        let (session, _) = sessions.open(&bringing(&sessions, &forgotten, true)).await;
+        assert!(!session.brought() && session.id() != &forgotten);
+    }
+
     #[test]
     fn what_a_failed_request_did_to_the_session_is_not_kept() {
         let sessions = sessions();
-        let cell = SessionCell::new(RequestSession::new(sessions.ty, Some(SessionId::generate()), true));
+        let mut session = brought(sessions.ty, false);
+        session.carried = true;
+        let cell = SessionCell::new(session);
         cell.data::<Visit>().unwrap().visits = 3;
         cell.lock().renew();
 

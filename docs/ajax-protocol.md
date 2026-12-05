@@ -842,7 +842,9 @@ c=w7bS…&bails-token=yED4Hs0n
 The answer is `204` with `Cache-Control: no-store` and the answer's `Set-Cookie` headers as they were, with their
 attributes. The cookies are encrypted, so the page's scripts cannot read the session's id, which `HttpOnly` keeps
 from them, and good for 30 seconds, for the browser whose session cookies, its id's and its data's, the socket knew
-when the event went: another browser's request, or this one's once its cookies changed, sets nothing. The request
+when the event went: another browser's request, or this one's once its cookies changed, sets nothing. Of the id's
+cookie only the id counts, not its mark of whether the store keeps the session (#236), which an answer by Ajax may
+have changed meanwhile. The request
 must come from the page's own site, with the session's request token, as an event; otherwise it is answered `403`, or
 `405` for another method, and sets nothing.
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken};
 use bails_redis::{RedisStore, RedisStoreLimits};
-use bails_test::stores::{SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
@@ -139,6 +139,7 @@ async fn the_redis_store_passes_the_session_store_suite() {
     let store = server.store().await;
 
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionIdSuite::new(store.sessions()).run().await;
 }
 
 #[tokio::test]

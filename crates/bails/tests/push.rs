@@ -13,7 +13,7 @@ use bails::push::{
 use bails::state::SESSION_COOKIE;
 use bails::{
     App, Body, Button, Component, ComponentExt, Container, DataPage, Form, Label, Link, Loaded, MemorySessionStore,
-    Mode, Page, PageContext, Result, SessionId, SessionStore, TextField, lens, template,
+    Mode, Page, PageContext, Result, SessionStore, TextField, lens, template,
 };
 use bails_test::Tester;
 use http::header::HOST;
@@ -610,7 +610,7 @@ async fn a_quiet_connection_beats_and_ends_once_the_store_lost_its_session() {
     ana.assert_no_push();
     assert!(ana.is_connected(), "a heartbeat, and the session lives");
 
-    let id = SessionId::new(ana.cookie(SESSION_COOKIE).unwrap());
+    let id = ana.session_id().unwrap();
     store.remove(&id).await.unwrap();
     tokio::time::sleep(Duration::from_secs(31)).await;
     ana.receive().await;

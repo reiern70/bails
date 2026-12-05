@@ -13,7 +13,7 @@ use bails::socket::{Accepted, COOKIE_FIELD, COOKIE_PATH, Close, Outgoing, SOCKET
 use bails::state::{SESSION_COOKIE, SealingKey};
 use bails::{
     App, Body, Component, ComponentExt, Container, Label, Link, MemorySessionStore, Mode, Page, PageContext, Result,
-    SealedSessionStore, SessionId, SessionStore, template,
+    SealedSessionStore, SessionStore, template,
 };
 use bails_test::Tester;
 use http::header::{HOST, ORIGIN, SET_COOKIE};
@@ -677,7 +677,7 @@ async fn a_quiet_socket_pings_and_ends_once_the_store_lost_its_session() {
     assert_eq!(beat(&mut socket).await, Some(Outgoing::Ping), "a heartbeat");
     assert!(quiet(&mut socket), "and the session lives");
 
-    let id = SessionId::new(page.tester.cookie(SESSION_COOKIE).unwrap());
+    let id = page.tester.session_id().unwrap();
     store.remove(&id).await.unwrap();
     assert_eq!(beat(&mut socket).await, Some(Outgoing::Ping));
     assert_eq!(frame(&mut socket).await, json!({ "push": { "v": 1, "end": true } }));

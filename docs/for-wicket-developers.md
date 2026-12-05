@@ -362,6 +362,13 @@ let app = App::builder().session::<Visit>().build();
 
 From the documentation of [`crates/bails/src/session.rs`](../crates/bails/src/session.rs).
 
+Where a servlet container keeps a session for every visitor of a stateful page, Bails keeps one only once there is
+something in it; until then the visitor's id, which its pages' states are kept under, lives in its cookie alone. The
+cookie is signed with the application's secret, and says whether the store keeps a record of the session, so an id the
+application did not give, or one whose session ended, is never taken: the request gets a new id, as a container does
+with a `JSESSIONID` it does not know (#236). In production the cookie is `__Host-bails-session`, which another site of
+the domain cannot set.
+
 Rendering does not read the session: a page's `load` reads what it shows of it. The language the user chose is kept
 in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. A session ends within the hour; to keep
 the choice longer, or across the hosts of one domain, the builder keeps it in a cookie as well
