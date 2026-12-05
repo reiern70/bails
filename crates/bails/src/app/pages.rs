@@ -19,6 +19,7 @@ use crate::form::{Feedback, FormPart};
 use crate::push::Topic;
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
+use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
     Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext, EventUrls,
     Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext, ResourceContext, Result,
@@ -482,21 +483,30 @@ fn render<P: DataPage>(
     let request_token = security::request_token(&app.secret, &exchange.session_id());
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
-    let html = with_meta(cx.finish(), token.as_str(), &request_token, &calls, &head);
+    let socket = app.push.sockets.then_some(SOCKET_PATH);
+    let html = with_meta(cx.finish(), token.as_str(), &request_token, socket, &calls, &head);
     Ok(html_response(StatusCode::OK, html))
 }
 
-/// Puts the page's state token, the session's request token, the calls the page makes once loaded (#63), the
-/// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
+/// Puts the page's state token, the session's request token, the path of its WebSocket when the application takes
+/// them (#14), the calls the page makes once loaded (#63), the JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
 /// `<bails:head>`s (#36) into the page's `<head>`: before
 /// `</head>`; without one, after the doctype, where the browser puts them into the head it makes. The client's script
 /// is not deferred, so the page's scripts after it find `window.Bails`.
-fn with_meta(mut html: String, state: &str, request_token: &str, calls: &[Call], head: &Head<'_>) -> String {
+fn with_meta(
+    mut html: String,
+    state: &str,
+    request_token: &str,
+    socket: Option<&str>,
+    calls: &[Call],
+    head: &Head<'_>,
+) -> String {
     let mut meta = HtmlWriter::new();
     let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
     let metas = [
         (STATE_FIELD, Some(state)),
         (TOKEN_FIELD, Some(request_token)),
+        (SOCKET_META, socket),
         (CALLS_META, calls.as_deref()),
     ];
     for (name, content) in metas {
@@ -589,13 +599,34 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", &[], &Head::new());
+        let html = with_meta(page.to_owned(), "1.2", "t&k", None, &[], &Head::new());
 
         assert_eq!(
             html,
             format!(
                 "<!DOCTYPE html><html><HEAD><title>x</title><meta name=\"bails-state\" content=\"1.2\">\
                  <meta name=\"bails-token\" content=\"t&amp;k\">{}</HEAD><body></body></html>",
+                script()
+            )
+        );
+    }
+
+    #[test]
+    fn the_path_of_the_socket_follows_the_tokens_when_the_application_takes_sockets() {
+        let html = with_meta(
+            "<html><head></head></html>".to_owned(),
+            "1",
+            "t",
+            Some(SOCKET_PATH),
+            &[],
+            &Head::new(),
+        );
+
+        assert_eq!(
+            html,
+            format!(
+                "<html><head><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">\
+                 <meta name=\"bails-socket\" content=\"/_bails/socket\">{}</head></html>",
                 script()
             )
         );
@@ -614,7 +645,14 @@ mod tests {
             },
         ];
 
-        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &calls, &Head::new());
+        let html = with_meta(
+            "<html><head></head></html>".to_owned(),
+            "1",
+            "t",
+            None,
+            &calls,
+            &Head::new(),
+        );
 
         assert_eq!(
             html,
@@ -633,7 +671,7 @@ mod tests {
         let mut head = Head::new();
         head.style("/a.css").script("/a.js");
 
-        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", &[], &head);
+        let html = with_meta("<html><head></head></html>".to_owned(), "1", "t", None, &[], &head);
 
         assert_eq!(
             html,
@@ -649,14 +687,21 @@ mod tests {
     #[test]
     fn without_a_head_the_tokens_and_the_client_go_after_the_doctype() {
         assert_eq!(
-            with_meta("\n<!doctype html><p>x</p>".to_owned(), "1", "t", &[], &Head::new()),
+            with_meta(
+                "\n<!doctype html><p>x</p>".to_owned(),
+                "1",
+                "t",
+                None,
+                &[],
+                &Head::new()
+            ),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", &[], &Head::new()),
+            with_meta("<p>x</p>".to_owned(), "1", "t", None, &[], &Head::new()),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

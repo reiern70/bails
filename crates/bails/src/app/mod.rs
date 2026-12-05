@@ -58,6 +58,7 @@ pub(crate) mod push;
 pub(crate) mod resources;
 pub(crate) mod routes;
 pub(crate) mod security;
+pub(crate) mod socket;
 mod updates;
 
 use std::borrow::Cow;
@@ -84,6 +85,7 @@ use crate::asset::{Asset, Assets};
 use crate::form::FileParts;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{SessionCell, SessionType, Sessions};
+use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, Language,
     MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId, SessionKey, SessionStore,
@@ -186,6 +188,8 @@ pub(crate) struct PushOptions {
     pub(crate) per_session: usize,
     pub(crate) per_server: usize,
     pub(crate) replay: usize,
+    /// Whether the pages connect by WebSocket (#14).
+    pub(crate) sockets: bool,
 }
 
 impl Default for PushOptions {
@@ -196,6 +200,7 @@ impl Default for PushOptions {
             per_session: 8,
             per_server: 10_000,
             replay: 256,
+            sockets: false,
         }
     }
 }
@@ -453,6 +458,16 @@ impl AppBuilder {
         self
     }
 
+    /// Lets the pages connect by WebSocket (#14), for two-way, quick pages such as a chat: a page that subscribes to
+    /// topics gets its pushes over a socket rather than over server-sent events, and sends its events over it rather
+    /// than by Ajax, with the same answers ([`bails::socket`](crate::socket)). The socket needs a server's adapter that
+    /// upgrades it, as `bails-axum`'s; a page whose socket cannot open, refused by a proxy or the server, keeps to
+    /// server-sent events and Ajax, as do the pages of an application that does not call this.
+    pub fn websockets(mut self) -> Self {
+        self.push.sockets = true;
+        self
+    }
+
     /// The application.
     pub fn build(self) -> App {
         let secret = self.secret.unwrap_or_else(|| {
@@ -516,12 +531,17 @@ where
     fn call(&mut self, request: Request<B>) -> Self::Future {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            if request.uri().path() == PUSH_PATH {
-                let (mut parts, _) = request.into_parts();
+            let path = request.uri().path();
+            if path == PUSH_PATH || path == SOCKET_PATH || path == COOKIE_PATH {
+                let (mut parts, body) = request.into_parts();
                 for extend in &inner.extensions {
                     extend(&mut parts.extensions);
                 }
-                return Ok(inner.push(&parts).await);
+                return Ok(match parts.uri.path() {
+                    PUSH_PATH => inner.push(&parts).await,
+                    SOCKET_PATH => inner.socket(parts).await,
+                    _ => inner.cookies(&parts, body).await,
+                });
             }
             Ok(inner.answer(request).await)
         })

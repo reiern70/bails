@@ -38,6 +38,8 @@
 //! - [`push`]: server push over server-sent events (#13): what is pushed, a [`Push`](push::Push), to whom, an
 //!   [`Audience`](push::Audience), the [`Pusher`](push::Pusher) that sends it and the [`PushBus`](push::PushBus) that
 //!   brings it to every server.
+//! - [`socket`]: WebSockets (#14), the two-way connection over which a page gets its pushes and sends its events,
+//!   for applications that take them: the [`Socket`](socket::Socket) a server's adapter upgrades a request to.
 //! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
 //!   at URLs with a hash of their content, kept by browsers for a year (#61).
 //!
@@ -63,6 +65,7 @@ pub mod path;
 pub mod push;
 pub mod resource;
 pub mod session;
+pub mod socket;
 pub mod state;
 pub mod table;
 pub mod text;

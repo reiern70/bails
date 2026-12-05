@@ -293,16 +293,75 @@ impl fmt::Debug for Connection {
 /// Whether the session a connection was made for lives still.
 type Check = BoxFuture<'static, bool>;
 
-/// The server-sent events of a connection: a comment first, so proxies pass the headers on at once; then each push as
-/// an event, with its id; a comment as a heartbeat when nothing was pushed for a while, at which the session is
-/// checked when the store kept it.
-struct EventStream {
-    connection: Connection,
-    started: bool,
+/// What a page's connection checks, apart from its pushes, for both transports: a heartbeat when nothing was sent for
+/// a while, so proxies keep it open and the server finds those that broke; and at each, whether the page's session
+/// lives still, when the store kept it when the page rendered.
+pub(crate) struct Pulse {
     beat: Option<Beat>,
     check: Option<Check>,
-    /// Checks the session anew, when the store kept it when the page rendered.
-    checker: Option<Arc<dyn Fn() -> Check + Send + Sync>>,
+    /// The application, which checks the session, when the store kept it when the page rendered.
+    checker: Option<Weak<Inner>>,
+}
+
+/// What a [`Pulse`] found.
+pub(crate) enum Pulsed {
+    /// A heartbeat is due.
+    Beat,
+    /// The session is gone: the connection ends.
+    Gone,
+}
+
+impl Pulse {
+    pub(crate) fn new(timer: Option<Timer>, interval: Duration, checker: Option<Weak<Inner>>) -> Self {
+        Self {
+            beat: timer.map(|timer| Beat::new(timer, interval)),
+            check: None,
+            checker,
+        }
+    }
+
+    /// Something was sent: the next heartbeat waits a whole interval.
+    pub(crate) fn sent(&mut self) {
+        if let Some(beat) = &mut self.beat {
+            beat.again();
+        }
+    }
+
+    /// Whether a heartbeat is due, or the session was found gone; the check of the session the request's `headers`
+    /// bring starts with each heartbeat. The next poll, which follows the heartbeat's frame, polls the new sleep and
+    /// the check.
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap) -> Poll<Pulsed> {
+        if let Some(check) = &mut self.check
+            && let Poll::Ready(alive) = check.as_mut().poll(cx)
+        {
+            self.check = None;
+            if !alive {
+                return Poll::Ready(Pulsed::Gone);
+            }
+        }
+        if let Some(beat) = &mut self.beat
+            && beat.sleep.as_mut().poll(cx).is_ready()
+        {
+            beat.again();
+            if self.check.is_none()
+                && let Some(checker) = &self.checker
+            {
+                self.check = Some(check(checker.clone(), headers.clone()));
+            }
+            return Poll::Ready(Pulsed::Beat);
+        }
+        Poll::Pending
+    }
+}
+
+/// Whether the session the request's `headers` bring lives still; not once the application is gone.
+fn check(inner: Weak<Inner>, headers: HeaderMap) -> Check {
+    Box::pin(async move {
+        match inner.upgrade() {
+            Some(inner) => inner.session_lives(&headers).await,
+            None => false,
+        }
+    })
 }
 
 struct Beat {
@@ -322,6 +381,16 @@ impl Beat {
     }
 }
 
+/// The server-sent events of a connection: a comment first, so proxies pass the headers on at once; then each push as
+/// an event, with its id; a comment as a heartbeat when nothing was pushed for a while.
+struct EventStream {
+    connection: Connection,
+    started: bool,
+    pulse: Pulse,
+    /// The headers of the request, whose cookies bring the session the pulse checks.
+    headers: HeaderMap,
+}
+
 impl http_body::Body for EventStream {
     type Data = Bytes;
     type Error = Infallible;
@@ -336,9 +405,7 @@ impl http_body::Body for EventStream {
         loop {
             match this.connection.poll_next(cx) {
                 Poll::Ready(Some(entry)) => {
-                    if let Some(beat) = &mut this.beat {
-                        beat.again();
-                    }
+                    this.pulse.sent();
                     let id = &entry.pushed.id;
                     let event = if id.is_empty() {
                         format!("data: {}\n\n", entry.json)
@@ -350,46 +417,65 @@ impl http_body::Body for EventStream {
                 Poll::Ready(None) => return Poll::Ready(None),
                 Poll::Pending => {}
             }
-            if let Some(check) = &mut this.check
-                && let Poll::Ready(alive) = check.as_mut().poll(cx)
-            {
-                this.check = None;
-                if !alive {
-                    // The session is gone: the connection ends, with a push that says so.
-                    this.connection.end();
-                    continue;
-                }
+            match this.pulse.poll(cx, &this.headers) {
+                // The session is gone: the connection ends, with a push that says so.
+                Poll::Ready(Pulsed::Gone) => this.connection.end(),
+                Poll::Ready(Pulsed::Beat) => return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT))))),
+                Poll::Pending => return Poll::Pending,
             }
-            if let Some(beat) = &mut this.beat
-                && beat.sleep.as_mut().poll(cx).is_ready()
-            {
-                // The next poll, which follows the frame, polls the new sleep and the check.
-                beat.again();
-                if this.check.is_none()
-                    && let Some(checker) = &this.checker
-                {
-                    this.check = Some(checker());
-                }
-                return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT)))));
-            }
-            return Poll::Pending;
         }
     }
+}
+
+/// Who a page's connection is for, as its request says, for both transports.
+pub(crate) struct Subscribed {
+    pub(crate) subscriber: Subscriber,
+    /// The id of the last push the page got.
+    pub(crate) last: Option<String>,
+    /// Whether the store kept the session when the page rendered, so the connection ends once it no longer does.
+    pub(crate) kept: bool,
 }
 
 impl Inner {
     /// Answers a request for [`PUSH_PATH`](crate::push::PUSH_PATH): the page's connection, as server-sent events.
     pub(crate) async fn push(self: &Arc<Self>, parts: &Parts) -> Response<Body> {
+        let subscribed = match self.subscribed(parts) {
+            Ok(subscribed) => subscribed,
+            Err(refused) => return refused,
+        };
+        let (connection, pulse) = match self.connect(parts, subscribed).await {
+            Ok(connected) => connected,
+            Err(refused) => return refused,
+        };
+        let stream = EventStream {
+            connection,
+            started: false,
+            pulse,
+            headers: parts.headers.clone(),
+        };
+        let mut response = Response::new(Body::stream(stream));
+        let headers = response.headers_mut();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        // Nginx passes the events on as they come, rather than gathering them.
+        headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+        response
+    }
+
+    /// Who the request for a page's connection is for, by either transport (#13, #14): a `GET` from the page's own site,
+    /// with the session's cookie and 1 to 64 tokens of the page's subscriptions, all of one page and signed for that
+    /// session; otherwise its refusal: `405`, `403` or `400`.
+    pub(crate) fn subscribed(&self, parts: &Parts) -> Result<Subscribed, Response<Body>> {
         if parts.method != Method::GET {
             let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
             response.headers_mut().insert(ALLOW, HeaderValue::from_static("GET"));
-            return response;
+            return Err(response);
         }
         if !security::is_same_origin(parts, &self.origins) {
-            return plain(StatusCode::FORBIDDEN, "Forbidden");
+            return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
         }
         let Some(id) = SessionId::from_cookies(&parts.headers) else {
-            return plain(StatusCode::FORBIDDEN, "Forbidden");
+            return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
         };
         let session = SessionKey::new(security::session_key(&self.secret, &id));
         let query: Vec<(String, String)> = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
@@ -401,72 +487,65 @@ impl Inner {
             .map(|(_, value)| value.as_str())
             .collect();
         if tokens.is_empty() || tokens.len() > MAX_TOKENS {
-            return plain(StatusCode::BAD_REQUEST, "Bad Request");
+            return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
         }
         let mut topics = HashSet::new();
         let mut page: Option<InstanceId> = None;
         let mut kept = false;
         for token in tokens {
             let Some((topic, instance, kept_then)) = security::read_push_token(&self.secret, &session, token) else {
-                return plain(StatusCode::FORBIDDEN, "Forbidden");
+                return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
             };
             if page.is_some_and(|page| page != instance) {
-                return plain(StatusCode::BAD_REQUEST, "Bad Request");
+                return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
             }
             page = Some(instance);
             kept |= kept_then;
             topics.insert(topic);
         }
         let Some(instance) = page else {
-            return plain(StatusCode::BAD_REQUEST, "Bad Request");
+            return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
         };
-        let headers = parts.headers.clone();
-        let checker: Option<Arc<dyn Fn() -> Check + Send + Sync>> = kept.then(|| {
-            let inner = Arc::downgrade(self);
-            Arc::new(move || -> Check {
-                let inner = inner.clone();
-                let headers = headers.clone();
-                Box::pin(async move {
-                    match inner.upgrade() {
-                        Some(inner) => inner.session_lives(&headers).await,
-                        None => false,
-                    }
-                })
-            }) as Arc<dyn Fn() -> Check + Send + Sync>
-        });
         let last = query
             .iter()
             .find(|(name, _)| name == LAST_PARAM)
-            .map(|(_, value)| value.as_str())
-            .or_else(|| parts.headers.get("last-event-id").and_then(|value| value.to_str().ok()));
-        let subscriber = Subscriber {
-            page: security::page_key(&self.secret, &session, instance),
-            session,
-            topics,
+            .map(|(_, value)| value.clone())
+            .or_else(|| {
+                parts
+                    .headers
+                    .get("last-event-id")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned)
+            });
+        Ok(Subscribed {
+            subscriber: Subscriber {
+                page: security::page_key(&self.secret, &session, instance),
+                session,
+                topics,
+            },
+            last,
+            kept,
+        })
+    }
+
+    /// The connection of `subscribed` to this server's hub, with its pulse, which the runtime's timer in the request's
+    /// extensions beats; `503` when the hub takes no more. A connection whose session is gone already ends at once,
+    /// with a push that says so.
+    pub(crate) async fn connect(
+        self: &Arc<Self>,
+        parts: &Parts,
+        subscribed: Subscribed,
+    ) -> Result<(Connection, Pulse), Response<Body>> {
+        let Subscribed { subscriber, last, kept } = subscribed;
+        let Ok(connection) = self.hub.connect(subscriber, last.as_deref()) else {
+            return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"));
         };
-        let Ok(connection) = self.hub.connect(subscriber, last) else {
-            return plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable");
-        };
-        if let Some(checker) = &checker
-            && !checker().await
-        {
+        if kept && !self.session_lives(&parts.headers).await {
             connection.end();
         }
         let timer = parts.extensions.get::<Timer>().cloned();
-        let stream = EventStream {
-            connection,
-            started: false,
-            beat: timer.map(|timer| Beat::new(timer, self.push.heartbeat)),
-            check: None,
-            checker,
-        };
-        let mut response = Response::new(Body::stream(stream));
-        let headers = response.headers_mut();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        // Nginx passes the events on as they come, rather than gathering them.
-        headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-        response
+        let pulse = Pulse::new(timer, self.push.heartbeat, kept.then(|| Arc::downgrade(self)));
+        Ok((connection, pulse))
     }
 
     /// Whether the session the request's cookies bring lives still: the store keeps it, and it has not timed out. When
@@ -484,7 +563,7 @@ impl Inner {
     }
 }
 
-fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
+pub(crate) fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
     let mut response = Response::new(Body::from(text));
     *response.status_mut() = status;
     let headers = response.headers_mut();
