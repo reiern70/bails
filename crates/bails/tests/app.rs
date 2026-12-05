@@ -6,6 +6,7 @@
 //! Ajax answers, and the requests no page would send, go through a `Browser` that builds its requests by hand.
 
 use bails::ajax::client_url;
+use bails::asset::Asset;
 use bails::{
     App, Component, ComponentExt, DefaultErrorPages, Error, ErrorKind, ErrorPage, ErrorPages, Label, Link, Mode, Page,
     PageContext, Result, template,
@@ -749,6 +750,71 @@ async fn bails_own_path_holds_nothing_else() {
     let post = browser.post(client_url(), &[]).await;
     assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(post.headers[ALLOW], "GET, HEAD");
+}
+
+/// The style sheet of a crate built on Bails, served with a hash of its content in its URL.
+static STYLE: Asset = Asset::new(
+    "widgets/look.css",
+    "text/css; charset=utf-8",
+    b".antilia { color: red }",
+);
+
+/// A chunk a bundler named with a hash of its content, served under its own name.
+static CHUNK: Asset = Asset::hashed(
+    "widgets/chunk-5XQ2KZ7P.js",
+    "text/javascript; charset=utf-8",
+    b"export const x = 1;",
+);
+
+#[tokio::test]
+async fn the_assets_of_other_crates_are_served_under_bails_own_path_to_be_kept_for_long() {
+    let app = App::builder()
+        .mount::<CounterPage>("/counter")
+        .asset(&STYLE)
+        .assets([&CHUNK, &STYLE])
+        .build();
+    let mut browser = Browser::new(app);
+
+    let style = browser.get(STYLE.url()).await;
+    assert!(STYLE.url().starts_with("/_bails/widgets/look-"), "{}", STYLE.url());
+    assert_eq!(style.status, StatusCode::OK);
+    assert_eq!(style.headers[CONTENT_TYPE], "text/css; charset=utf-8");
+    assert_eq!(style.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
+    assert!(style.headers.get(SET_COOKIE).is_none(), "an asset makes no session");
+    assert_eq!(style.body, ".antilia { color: red }");
+
+    let again = browser
+        .send(
+            Request::get(STYLE.url()).header(IF_NONE_MATCH, style.headers[ETAG].clone()),
+            String::new(),
+        )
+        .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+
+    let chunk = browser.get("/_bails/widgets/chunk-5XQ2KZ7P.js").await;
+    assert_eq!(chunk.status, StatusCode::OK);
+    assert_eq!(chunk.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
+    assert_eq!(chunk.body, "export const x = 1;");
+
+    for url in ["/_bails/widgets/look.css", "/_bails/widgets/look-0000000000000000.css"] {
+        assert_eq!(browser.get(url).await.status, StatusCode::NOT_FOUND, "{url}");
+    }
+    assert_eq!(browser.get(client_url()).await.status, StatusCode::OK);
+}
+
+#[test]
+#[should_panic(expected = "have the same URL")]
+fn two_assets_with_one_url_are_refused() {
+    static CLIENT: Asset = Asset::hashed("client.js", "text/javascript", b"");
+    static OTHER: Asset = Asset::hashed("client.js", "text/javascript", b"other");
+    App::builder().asset(&CLIENT).asset(&OTHER);
+}
+
+#[test]
+#[should_panic(expected = "the asset `widgets/../client.js` cannot be served")]
+fn an_asset_outside_bails_own_path_is_refused() {
+    static OUTSIDE: Asset = Asset::new("widgets/../client.js", "text/javascript", b"");
+    App::builder().asset(&OUTSIDE);
 }
 
 #[test]
