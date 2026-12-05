@@ -39,6 +39,12 @@ rest of the workspace's.
   server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
   its own session, and says who did what with a notification of Advanced Widgets; or, with `BAILS_WEBSOCKETS=1`, over
   one WebSocket each, which brings the pushes and takes the page's events.
+- [`notes`](notes/): a notebook with the menu of Advanced Widgets: a bar along the top whose drop-downs and submenus
+  hold the note's commands, each with its icon, and a menu down the side whose notebooks open in place. The items are
+  links to pages or events whose handlers update the page by Ajax, the menu too when its items change: «Save» is
+  enabled while the note has changes, the look chosen in «View» is the current one, and the administration's
+  drop-down shows once the user signed in as an administrator. Without JavaScript the bar's links and events work as
+  links.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
@@ -56,12 +62,13 @@ cargo run --example contacts
 cargo run --example booking
 cargo run --example account
 cargo run --example album
+cargo run --example notes
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p notes
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

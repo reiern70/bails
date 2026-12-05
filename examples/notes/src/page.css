@@ -1,0 +1,37 @@
+/* The page of the notes, its colors those of the look its body is under (bails_widgets::Look). */
+body {
+	max-width: 56em;
+	margin: 1.5em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+header h1 {
+	margin: 0 0 0.4em;
+	font-size: 1.6em;
+}
+
+.columns {
+	display: flex;
+	gap: 1.5em;
+	margin-top: 1.5em;
+	align-items: flex-start;
+}
+
+.columns > nav {
+	flex: 0 0 13em;
+}
+
+main {
+	flex: 1;
+	min-width: 0;
+}
+
+main h2 {
+	margin-top: 0;
+}
+
+.status {
+	color: var(--antilia-theme-muted, #5b6474);
+	font-size: 0.9em;
+}

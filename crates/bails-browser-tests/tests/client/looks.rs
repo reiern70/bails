@@ -77,6 +77,7 @@ async fn every_example_with_widgets_is_light_in_a_light_browser_and_dark_all_ove
             album::app(Mode::Development, &folder).expect("the album's folders"),
         ),
         ("coupons", coupons::app(Mode::Development)),
+        ("notes", notes::app(Mode::Development)),
     ];
     let browser = Browser::launch().await;
     for (example, app) in examples {

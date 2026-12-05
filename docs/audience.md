@@ -39,9 +39,9 @@ its issue. The first version, built in the milestone
   scripts and style sheets components need are files too, named by their URLs (#60). So pages work under a strict
   Content Security Policy (#18, #10). Works today; the application sets the policy's header itself.
 - **The look of Advanced Widgets** (#23): its data table, dialogs, notifications, tabs, wizard, inputs and uploader,
-  reusing their browser side, in `bails-widgets`. Works today. Its browser code has one source, built by Advanced
-  Widgets for Bails and for Wicket (#119); its menu, tree, split panel, infinite list and breadcrumb come in #113 to
-  #117.
+  reusing their browser side, and its menu (#113), in `bails-widgets`. Works today. Its browser code has one source,
+  built by Advanced Widgets for Bails and for Wicket (#119); its tree, split panel, infinite list and breadcrumb come
+  in #114 to #117.
 
 ## What works against it
 

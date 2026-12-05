@@ -31,6 +31,7 @@ contacts = { path = "../../examples/contacts" }
 coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
 http.workspace = true
+notes = { path = "../../examples/notes" }
 people = { path = "../../examples/people" }
 tasks = { path = "../../examples/tasks" }
 

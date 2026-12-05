@@ -134,6 +134,11 @@ antilia-upload-missing = Una subida no terminó o ya no está: elija su archivo 
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Todas las pestañas
 
+## The menu (#113).
+
+# The accessible name of the menu bar, which a page names its own way for one menu.
+antilia-menu-label = Menú
+
 ## The wizard (#65).
 
 # Its buttons: the step before, the step after, and the end, on the last step.
