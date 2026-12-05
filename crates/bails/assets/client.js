@@ -1,9 +1,11 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. MIT OR Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';class Listeners{#listeners=[];#what;constructor(what){this.#what=what;}
-add(listener){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${this.#what} is a function`);}
-const own=(value)=>listener(value);this.#listeners.push(own);return()=>{this.#listeners=this.#listeners.filter((other)=>other!==own);};}
-notify(value){for(const listener of this.#listeners.slice()){try{listener(value);}catch(error){console.error(`Bails: a listener of ${this.#what} failed`,error);}}}}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const Topic=Object.freeze({AJAX_CALL_INIT:'/ajax/call/init',AJAX_CALL_BEFORE:'/ajax/call/before',AJAX_CALL_PRECONDITION:'/ajax/call/precondition',AJAX_CALL_BEFORE_SEND:'/ajax/call/beforeSend',AJAX_CALL_AFTER:'/ajax/call/after',AJAX_CALL_SUCCESS:'/ajax/call/success',AJAX_CALL_FAILURE:'/ajax/call/failure',AJAX_CALL_COMPLETE:'/ajax/call/complete',AJAX_CALL_DONE:'/ajax/call/done',DOM_NODE_ADDED:'/dom/node/added',DOM_NODE_REMOVING:'/dom/node/removing',WEBSOCKET_OPEN:'/websocket/open',WEBSOCKET_MESSAGE:'/websocket/message',WEBSOCKET_CLOSED:'/websocket/closed',WEBSOCKET_ERROR:'/websocket/error',PUSH_OPEN:'/push/open',PUSH_MESSAGE:'/push/message',PUSH_CLOSED:'/push/closed'});const ALL_TOPICS='*';class Topics{#subscribers=new Map();subscribe(topic,subscriber){if(typeof topic!=='string'||topic===''||typeof subscriber!=='function'){throw new TypeError('Bails: subscribe a function to a topic');}
+const own={subscriber};this.#subscribers.set(topic,[...(this.#subscribers.get(topic)??[]),own]);return()=>this.#remove(topic,(other)=>other===own);}
+unsubscribe(topic,subscriber){if(topic===undefined||topic===null){this.#subscribers.clear();}else if(subscriber===undefined||subscriber===null){this.#subscribers.delete(topic);}else{this.#remove(topic,(other)=>other.subscriber===subscriber);}}
+publish(topic,...args){const event=Object.freeze({type:topic});let passed=true;const subscriptions=[...(this.#subscribers.get(topic)??[]),...(this.#subscribers.get(ALL_TOPICS)??[])];for(const{subscriber}of subscriptions){try{if((subscriber)(event,...args)===false){passed=false;}}catch(error){console.error(`Bails: a subscriber of ${topic} failed`,error);}}
+return passed;}
+#remove(topic,removed){const kept=(this.#subscribers.get(topic)??[]).filter((other)=>!removed(other));if(kept.length>0){this.#subscribers.set(topic,kept);}else{this.#subscribers.delete(topic);}}}
 const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=html;return page.body;}
 const template=document.createElement('template');template.innerHTML=html;const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
 function morph(target,next,cx){morphNode(target,next,cx);}
@@ -50,10 +52,11 @@ showMessage(text){if(!this.#message){const message=this.#document.createElement(
 this.#message.textContent=text;if(!this.#message.isConnected){this.#parent().append(this.#message);}}
 #hideMessage(){this.#message?.remove();}
 #parent(){return this.#document.body??this.#document.documentElement;}}
-const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#openSocket;#receive;#failed;#source=null;#socket=null;#greeted=false;#events=false;#socketUrl='';#refused=false;#pending=null;#sent=0;#tokens=[];#mark='';#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive,openSocket,failed){this.#open=open;this.#receive=receive;this.#openSocket=openSocket??null;this.#failed=failed??null;}
+const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#openSocket;#receive;#failed;#tell;#source=null;#socket=null;#greeted=false;#opened=false;#events=false;#socketUrl='';#refused=false;#pending=null;#sent=0;#tokens=[];#mark='';#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive,openSocket,failed,tell){this.#open=open;this.#receive=receive;this.#openSocket=openSocket??null;this.#failed=failed??null;this.#tell=tell??(()=>undefined);}
 update(tokens,socket='',mark=''){const same=tokens.length===this.#tokens.length&&tokens.every((token,i)=>token===this.#tokens[i]);if(same&&(this.#source!==null||this.#socket!==null||this.#timer!==undefined||this.#ended)){return;}
 this.close();this.#tokens=tokens;this.#mark=mark;this.#socketUrl=this.#openSocket&&!this.#refused?socket:'';this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
-close(){const source=this.#source;this.#source=null;source?.close();const socket=this.#socket;this.#socket=null;this.#greeted=false;this.#events=false;socket?.close();this.#fail(new Error('the socket closed'));clearTimeout(this.#timer);this.#timer=undefined;}
+close(){const source=this.#source;const opened=source!==null&&this.#opened;this.#source=null;this.#opened=false;source?.close();const socket=this.#socket;const greeted=socket!==null&&this.#greeted;this.#socket=null;this.#greeted=false;this.#events=false;socket?.close();this.#fail(new Error('the socket closed'));clearTimeout(this.#timer);this.#timer=undefined;if(opened){this.#tell(Topic.PUSH_CLOSED);}
+if(greeted){this.#tell(Topic.WEBSOCKET_CLOSED);}}
 get events(){return this.#socket!==null&&this.#greeted&&this.#events&&this.#pending===null;}
 send(url,body,signal){const socket=this.#socket;if(!socket||!this.events){return Promise.reject(new Error('the socket takes no events'));}
 const re=++this.#sent;return new Promise((resolve,reject)=>{const pending={re,resolve,reject};this.#pending=pending;signal.addEventListener('abort',()=>{if(this.#pending===pending){this.#pending=null;reject(new DOMException('aborted','AbortError'));}},{once:true});try{socket.send(JSON.stringify({event:re,url,body}));}catch(error){this.#pending=null;reject(error);}});}
@@ -62,38 +65,44 @@ if(this.#mark!==''){query.append(MARK_PARAM,this.#mark);}
 if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
 if(this.#socketUrl!==''){this.#connectSocket(`${this.#socketUrl}?${query}`);return;}
 const url=`${PUSH_PATH}?${query}`;let source;try{source=this.#open(url);}catch(error){console.error('Bails: the connection for pushes could not be opened',error);this.#retry();return;}
-this.#source=source;let opened=false;source.addEventListener('open',()=>{if(this.#source===source){opened=true;this.#failures=0;}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
+this.#source=source;let opened=false;source.addEventListener('open',()=>{if(this.#source===source){opened=true;this.#opened=true;this.#failures=0;this.#tell(Topic.PUSH_OPEN);}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
 this.#message(event.data);}});source.addEventListener('error',()=>{if(this.#source===source){const first=!opened&&this.#failures===0;this.close();this.#retry();if(first){this.#failed?.(url);}}});}
 #connectSocket(url){let socket;try{socket=this.#openSocket(url);}catch(error){console.error('Bails: the socket could not be opened',error);this.#fallBack();return;}
-this.#socket=socket;socket.addEventListener('message',(event)=>{if(this.#socket===socket){this.#frame(event.data);}});socket.addEventListener('close',()=>{if(this.#socket===socket){this.#lost();}});}
+this.#socket=socket;socket.addEventListener('message',(event)=>{if(this.#socket===socket){this.#frame(event.data);}});socket.addEventListener('error',()=>{if(this.#socket===socket){this.#tell(Topic.WEBSOCKET_ERROR);}});socket.addEventListener('close',()=>{if(this.#socket===socket){this.#lost();}});}
 #frame(data){let frame;try{frame=JSON.parse(String(data));}catch(error){console.error('Bails: the socket sent what is not JSON',error);return;}
 if(typeof frame!=='object'||frame===null){return;}
 if(!this.#greeted){if(frame.v!==PROTOCOL_VERSION){console.error('Bails: the socket is not of this version of the protocol, so the page keeps to server-sent events');this.#fallBack();return;}
-this.#greeted=true;this.#failures=0;this.#events=frame.events===true;}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
-this.#pushed(frame.push);}else if(typeof frame.re==='number'){const pending=this.#pending;if(pending?.re===frame.re){this.#pending=null;pending.resolve(frame);}}else if(frame.events===false){this.#events=false;}}
+this.#greeted=true;this.#failures=0;this.#events=frame.events===true;this.#tell(Topic.WEBSOCKET_OPEN);}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
+this.#pushed(frame.push,true);}else if(typeof frame.re==='number'){const pending=this.#pending;if(pending?.re===frame.re){this.#pending=null;pending.resolve(frame);}}else if(frame.events===false){this.#events=false;}}
 #lost(){const greeted=this.#greeted;this.close();if(greeted){this.#retry();}else{this.#fallBack();}}
 #fallBack(){this.close();this.#refused=true;this.#socketUrl='';this.#connect();}
 #fail(error){const pending=this.#pending;this.#pending=null;pending?.reject(error);}
 #message(data){let push;try{push=JSON.parse(String(data));}catch(error){console.error('Bails: the server pushed what is not JSON',error);return;}
-this.#pushed(push);}
-#pushed(push){if(typeof push!=='object'||push===null||(push).v!==PROTOCOL_VERSION){console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');this.#end();return;}
+this.#pushed(push,false);}
+#pushed(push,socket){if(typeof push!=='object'||push===null||(push).v!==PROTOCOL_VERSION){console.error('Bails: the server pushed what is not of this version of the protocol, so the page gets no more');this.#end();return;}
 if((push).end===true){this.#end();}
-this.#receive(push);}
+this.#receive(push,socket);}
 #end(){this.close();this.#ended=true;}
 #retry(){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);this.#failures++;const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
-const REFUSED_KEY='bails-push-refused';const REFUSED_WAIT=60_000;const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.',websocket:true};added=new Listeners('the elements added');removing=new Listeners('the elements removed');messages=new Listeners('the messages');#functions=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;#probe=null;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events
-?new PushConnection(events,(push)=>this.#pushed(push),environment.socket,(url)=>void this.#refused(url))
+const REFUSED_KEY='bails-push-refused';const REFUSED_WAIT=60_000;const EVENTS=['click','dblclick','change','input','submit','keydown','keyup','focusin','focusout'];const MOMENTS=Object.freeze({init:Topic.AJAX_CALL_INIT,before:Topic.AJAX_CALL_BEFORE,precondition:Topic.AJAX_CALL_PRECONDITION,beforeSend:Topic.AJAX_CALL_BEFORE_SEND,after:Topic.AJAX_CALL_AFTER,success:Topic.AJAX_CALL_SUCCESS,failure:Topic.AJAX_CALL_FAILURE,complete:Topic.AJAX_CALL_COMPLETE,done:Topic.AJAX_CALL_DONE});const CALL_LISTENER_NAME=/^[A-Za-z0-9._-]+$/;const NOT_TYPED=new Set(['checkbox','radio','file','hidden','submit','button','reset','image','range','color']);class Client{options={veilDelay:300,timeout:60_000,errorText:'The page could not be updated. Please try again.',websocket:true};topics=new Topics();#functions=new Map();#callListeners=new Map();#environment;#document;#busy;#queue=[];#current=null;#controller=null;#leaving=false;#stopped=false;#edits=new WeakMap();#editCount=0;#push;#probe=null;constructor(environment){this.#environment=environment;this.#document=environment.window.document;this.#busy=new Busy(this.#document,()=>this.options.veilDelay);const events=environment.events;this.#push=events
+?new PushConnection(events,(push,socket)=>this.#pushed(push,socket),environment.socket,(url)=>void this.#refused(url),(topic)=>this.#publish(topic))
 :null;}
 listen(){this.#stopped=false;const window=this.#environment.window;const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=false;this.#busy.stop();this.#subscribe();}};const hidden=()=>this.#push?.close();this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
 window.addEventListener('pageshow',shown);window.addEventListener('pagehide',hidden);let loaded=false;const load=()=>{if(!loaded){loaded=true;this.#pageCalls();this.#subscribe();}};if(this.#document.readyState==='loading'){this.#document.addEventListener('DOMContentLoaded',load,{once:true});}else{queueMicrotask(load);}
 return()=>{loaded=true;this.#document.removeEventListener('input',edited,true);this.#document.removeEventListener('change',edited,true);for(const type of EVENTS){this.#document.removeEventListener(type,handle);}
 this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventListener('pageshow',shown);window.removeEventListener('pagehide',hidden);this.#halt();};}
-api(){return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),onNodeAdded:(listener)=>this.added.add(listener),onNodeRemoving:(listener)=>this.removing.add(listener),onMessage:(listener)=>this.messages.add(listener),configure:(options)=>this.configure(options)});}
+api(){const topics=this.topics;return Object.freeze({fire:(element,event,fields)=>this.fire(element,event,fields),register:(name,fn)=>this.register(name,fn),ajaxCallListener:(name,listener)=>this.ajaxCallListener(name,listener),onNodeAdded:(listener)=>this.#alias([Topic.DOM_NODE_ADDED],listener,'the elements added'),onNodeRemoving:(listener)=>this.#alias([Topic.DOM_NODE_REMOVING],listener,'the elements removed'),onMessage:(listener)=>this.#alias([Topic.PUSH_MESSAGE,Topic.WEBSOCKET_MESSAGE],listener,'the messages'),configure:(options)=>this.configure(options),Event:Object.freeze({Topic,subscribe:(topic,subscriber)=>topics.subscribe(topic,subscriber),unsubscribe:(topic,subscriber)=>topics.unsubscribe(topic,subscriber),publish:(topic,...args)=>{if(typeof topic!=='string'||topic===''){throw new TypeError('Bails: publish a topic');}
+topics.publish(topic,...args);}})});}
+#alias(names,listener,what){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${what} is a function`);}
+const stops=names.map((topic)=>this.topics.subscribe(topic,(_event,value)=>(listener)(value)));return()=>{for(const stop of stops){stop();}};}
 fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
 const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
-this.#enqueue({url,source,event,form:null,control:null,fields:sent});return true;}
+this.#enqueue(requestOf(url,source,event,sent));return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
 this.#functions.set(name,fn);}
+ajaxCallListener(name,listener){if(typeof name!=='string'||!CALL_LISTENER_NAME.test(name)||typeof listener!=='object'||listener===null){throw new TypeError('Bails: register an Ajax call listener, an object of handlers, under a name of ASCII letters, digits, -, _ and .');}
+for(const[moment,handler]of Object.entries(listener)){if(!(moment in MOMENTS)||typeof handler!=='function'){throw new TypeError(`Bails: ${moment} is no handler of an Ajax call listener`);}}
+this.#callListeners.set(name,{...listener});}
 configure(options){const{veilDelay,timeout,errorText,websocket}=options??{};if(typeof veilDelay==='number'&&!Number.isNaN(veilDelay)){this.options.veilDelay=veilDelay;}
 if(typeof timeout==='number'&&timeout>=0){this.options.timeout=timeout;}
 if(typeof errorText==='string'){this.options.errorText=errorText;}
@@ -105,41 +114,56 @@ if(this.#leaving){return;}
 this.#enqueue(this.#request(event,source,url));}
 #enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
 const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner?.getAttribute(attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
-event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue({url,source:inner,event:'submit',form,control:null,fields:formFields(form,null)});}}
-#request(event,source,url){const request={url,source,event:event.type,form:null,control:null,fields:[]};if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){request.form=form;request.fields=formFields(form,(event).submitter??null);}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){request.control=control;request.fields=controlFields(control);}}
-return request;}
+event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
+#request(event,source,url){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}else if(event.type==='change'||event.type==='input'){const control=[event.target,source].find(isNamedControl)??null;if(control){return requestOf(url,source,event.type,controlFields(control),{control,cause:event});}}
+return requestOf(url,source,event.type,[],{cause:event});}
 #enqueue(request){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
-const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;return;}
-if(request.quiet){const topic=topicOf(request);this.#queue=this.#queue.filter((other)=>!(isRequest(other)&&other.quiet&&other.source===request.source&&topicOf(other)===topic));}else{this.#busy.start();}
+for(const name of request.listeners){if(!this.#callListeners.has(name)){console.error(`Bails: no Ajax call listener is registered as "${name}"`);}}
+this.#moment('init',request);if(this.#leaving||this.#stopped){return;}
+const last=this.#queue[this.#queue.length-1];if(isRequest(last)&&(request.event==='input'||request.event==='change')&&last.event===request.event&&last.source===request.source&&last.control===request.control){this.#queue[this.#queue.length-1]=request;this.#drop([last]);return;}
+if(request.quiet){const topic=topicOf(request);const older=(other)=>isRequest(other)&&other.quiet===true&&other.source===request.source&&topicOf(other)===topic;const dropped=this.#queue.filter(older);this.#queue=this.#queue.filter((other)=>!older(other));this.#drop(dropped);}else{this.#busy.start();}
 this.#queue.push(request);this.#next();}
+#drop(items){for(const item of items){if(isRequest(item)){this.#moment('done',item);}}}
+#moment(moment,request,...args){if(this.#stopped){return moment!=='precondition';}
+const attrs=request.attrs;for(const name of request.listeners){const listener=this.#callListeners.get(name);const handler=listener?.[moment];if(typeof handler!=='function'){continue;}
+try{if(handler.call(listener,attrs,...args)===false&&moment==='precondition'){return false;}}catch(error){console.error(`Bails: the ${moment} of the Ajax call listener "${name}" failed`,error);}}
+const passed=this.topics.publish(MOMENTS[moment],attrs,...args);return moment!=='precondition'||passed;}
+#publish(topic,...args){if(!this.#stopped){this.topics.publish(topic,...args);}}
 #next(){if(this.#current||this.#leaving||this.#stopped){return;}
 const item=this.#queue.shift();if(!item){this.#busy.stop();return;}
 this.#current=item;void(isRequest(item)?this.#send(item):this.#applyPush(item));}
-async#send(request){const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const files=request.fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of request.fields){body.append(name,value);}}
-const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;const push=this.#push;if(push?.events===true&&!files){try{const reply=await push.send(request.url,body.toString(),controller.signal);if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
+async#send(request){this.#moment('before',request);if(this.#current!==request){return;}
+if(!this.#moment('precondition',request)){this.#moment('done',request);if(this.#current===request){this.#current=null;this.#next();}
+return;}
+if(this.#current!==request){return;}
+const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of fields){body.append(name,value);}}
+const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
+const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.options.timeout;const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
 if(typeof reply.error==='number'){status=reply.error;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
-status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(status,error);}
+status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status);return;}
-try{const response=await this.#environment.fetch(request.url,{method:'POST',headers:files
+let fetching;try{fetching=this.#environment.fetch(request.url,{method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
-:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal});status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
-answer=await response.json();}catch(error){if(this.#current===request){this.#fail(status,error);}
+:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal});}catch(error){fetching=Promise.reject(error);}
+this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
+answer=await response.json();}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status);}
 async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
-try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(status,error);}
+try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}
+if(this.#current===request){this.#moment('success',request,answer,status);this.#moment('complete',request,status);this.#moment('done',request);}
 if(this.#current===request){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
 async#setCookies(sealed,token,signal){const body=new URLSearchParams();body.append(COOKIE_FIELD,sealed);body.append(TOKEN_FIELD,token);const response=await this.#environment.fetch(COOKIE_PATH,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString(),credentials:'same-origin',signal});if(response.status!==204){throw new Error(`the cookies of the answer were not set (${response.status})`);}}
-#pushed(push){if(this.#leaving||this.#stopped){return;}
-this.#queue.push({push,since:this.#editCount});this.#next();}
-async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined,mark:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){for(const message of list(push.messages)){this.messages.notify(message);}
+#pushed(push,socket){if(this.#leaving||this.#stopped){return;}
+this.#queue.push({push,since:this.#editCount,socket});this.#next();}
+async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined,mark:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){const topic=item.socket?Topic.WEBSOCKET_MESSAGE:Topic.PUSH_MESSAGE;for(const message of list(push.messages)){this.#publish(topic,message);}
 for(const fire of list(push.fire)){this.#fire(fire);}}}catch(error){console.error('Bails: a push could not be applied',error);}
 if(this.#current===item){this.#current=null;this.#controller=null;this.#subscribe();this.#next();}}
 #fire(fire){const topic=fire?.topic;if(typeof topic!=='string'){return;}
 const fields=[[TOPIC_FIELD,topic]];if(fire.data!==undefined&&fire.data!==null){fields.push([DATA_FIELD,JSON.stringify(fire.data)]);}
-const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=source.getAttribute(attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue({url,source,event:PUSH_EVENT,form:null,control:null,fields:[...fields],quiet:true});}}}
+const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=source.getAttribute(attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue(requestOf(url,source,PUSH_EVENT,[...fields],{quiet:true}));}}}
 #subscribe(){if(!this.#push||this.#stopped||this.#leaving){return;}
 const tokens=[];for(const element of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}]`)){for(const token of tokensOf(element)){if(!tokens.includes(token)){tokens.push(token);}}}
 this.#push.update(tokens,this.#socketUrl(),meta(this.#document,MARK_META));}
@@ -150,7 +174,8 @@ this.#leave();this.#environment.reload();}
 #socketUrl(){const path=this.options.websocket?meta(this.#document,SOCKET_META):'';if(path===''){return'';}
 const url=new URL(path,this.#environment.window.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.search='';url.hash='';return url.href;}
 #halt(){this.#stopped=true;this.#push?.close();this.#probe?.abort();this.#probe=null;this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();}
-#fail(status,error){console.error(`Bails: the request failed (${status})`,error);this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}}
+#fail(request,status,error){console.error(`Bails: the request failed (${status})`,error);const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}
+this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
@@ -167,10 +192,10 @@ const element=headElement(this.#document,item.kind,url);if(!element){continue;}
 has.add(url);loading.push(loaded(element,url,signal));(this.#document.head??this.#document.documentElement).append(element);}
 if(loading.length===0){return;}
 const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
-#leave(){this.#leaving=true;this.#push?.close();this.#queue=[];this.#busy.showVeil();}
+#leave(){this.#leaving=true;this.#push?.close();const dropped=this.#queue;this.#queue=[];this.#busy.showVeil();this.#drop(dropped);}
 #update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
-const added=[];morph(target,next,{removing:(element)=>this.removing.notify(element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.added.notify(element);}}}
+const added=[];morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
 #keeps(control,since){const typing=control===this.#document.activeElement&&isTyped(control);return typing||(this.#edits.get(control)??0)>since;}
 #pageCalls(){const content=meta(this.#document,CALLS_META);if(content===''){return;}
 let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the calls of the page are not JSON',error);return;}
@@ -181,7 +206,14 @@ function fieldsOf(fields){const sent=[];for(const[name,value]of Object.entries(f
 for(const item of Array.isArray(value)?value:[value]){if(item!==null&&item!==undefined){sent.push([name,String(item)]);}}}
 return sent;}
 function isRequest(item){return item!==null&&item!==undefined&&!('push'in item);}
-function topicOf(request){return request.fields.find(([name])=>name===TOPIC_FIELD)?.[1];}
+function topicOf(request){return request.attrs.ep.find((field)=>field?.name===TOPIC_FIELD)?.value;}
+function requestOf(url,source,event,fields,more={}){const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:fields.map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{})};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
+function listenersOf(element){return(element.getAttribute(CALL_LISTENERS_ATTRIBUTE)??'').split(/\s+/).filter((name)=>name!=='');}
+function sentFields(ep){const sent=[];for(const field of list(ep)){const name=field?.name;const value=field?.value;if(typeof name!=='string'||value===null||value===undefined){continue;}
+if(name===STATE_FIELD||name===TOKEN_FIELD){console.error(`Bails: the field ${name} is the client's own, so the call does not send another`);continue;}
+sent.push([name,isBlob(value)?value:String(value)]);}
+return sent;}
+function isBlob(value){const kind=Object.prototype.toString.call(value);return kind==='[object File]'||kind==='[object Blob]';}
 function tokensOf(element){return(element.getAttribute(PUSH_ATTRIBUTE)??'').split(/\s+/).filter((token)=>token!=='');}
 function isElement(target){return(target)?.nodeType===1;}
 function isForm(target){return isElement(target)&&target.localName==='form';}

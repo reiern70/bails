@@ -39,7 +39,10 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   stored; post/redirect/get; expired and error pages.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
-  that keeps focus and input, and a veil. Links and forms work without it (#131).
+  that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
+  takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
+  listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
+  (#131).
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64); forms inside forms (#142); files, sent in pieces that pause and resume
   (#66, #124).
@@ -65,6 +68,6 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   (#140). Rendering escapes HTML slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: fragments (#157), enclosures (#158), links to a page by its type (#159), authorization in one place
-  (#160), fields bound to a getter and a setter (#69), the browser's global Ajax topics (#152).
+  (#160), fields bound to a getter and a setter (#69).
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

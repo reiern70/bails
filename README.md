@@ -26,7 +26,10 @@ Kept:
 - Ajax that re-renders components by id, over plain HTTP.
 - Listeners of every Ajax answer, registered once for the whole application (`AppBuilder::ajax_request_listener`,
   after Wicket's `AjaxRequestTarget.IListener`): they see the components an answer updates and add others, such as the
-  page's feedback panel, and calls.
+  page's feedback panel, and calls. In the browser, the client publishes the moments of every Ajax call, the elements
+  an update adds and takes out, and the page's connection, as Wicket's topics, with Wicket's names and strings
+  (`Bails.Event.subscribe('/ajax/call/failure', …)`), and an element runs the handlers of the Ajax call listeners it
+  names (`.ajax_call_listener("confirm-delete")`, `Bails.ajaxCallListener(…)`), as Wicket's `AjaxCallListener`.
 - A headless tester that drives pages the way a browser does.
 - Texts looked up by component path, with one bundle per language.
 - Bookmarkable pages with typed parameters.
@@ -146,7 +149,10 @@ What works:
   component (`.on("change", …)`), the application's listeners of every Ajax answer, which add components and calls to
   it (`.ajax_request_listener(…)`), and calls of the functions the page's scripts registered, made by the Ajax answer
   or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`). The JavaScript client sends the
-  pages' events and applies the answers, tested in a real browser; without it, links and forms still work.
+  pages' events and applies the answers, tested in a real browser; without it, links and forms still work. It
+  publishes the moments of every call, the elements an update adds and takes out, and the page's connection as topics
+  with Wicket's names, which the page's scripts subscribe to (`Bails.Event.subscribe`), and runs the handlers of the
+  Ajax call listeners an element names (`.ajax_call_listener(…)`).
 - **Resources** mounted beside the pages (files, downloads and JSON at URLs of their own, answered with `304` to a
   conditional `GET`), and resources of a component, at URLs that answer from the page's state (a table's rows as JSON,
   an export, an upload).

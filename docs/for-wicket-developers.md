@@ -27,6 +27,7 @@ say where it stands; [Benchmarks](benchmarks.md) measures one page written in bo
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
+| `AjaxCallListener`, `Wicket.Event.subscribe` | `ComponentExt::ajax_call_listener` with `Bails.ajaxCallListener`, `Bails.Event.subscribe` |
 | `AjaxFormComponentUpdatingBehavior` | `ComponentExt::on_update` |
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
@@ -487,8 +488,13 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
       .build();
   ```
 
-  From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs). The browser's global
-  Ajax topics (`Wicket.Event.subscribe('/ajax/call/…')`) come in [#152](https://github.com/reiern70/bails/issues/152).
+  From the documentation of [`crates/bails/src/listener.rs`](../crates/bails/src/listener.rs).
+- The browser's global Ajax topics keep Wicket's names and strings: a page's script, loaded from a layout's
+  `<bails:head>`, subscribes with `Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_FAILURE, (event, attrs, error,
+  status) => …)`, and `attrs` has Wicket's `u`, `e`, `c`, `f` and `ep`. An `AjaxCallListener` added in
+  `updateAjaxAttributes` is a name the component gives its element, `.ajax_call_listener("confirm-delete")`, and the
+  handlers a script registers under it, `Bails.ajaxCallListener('confirm-delete', { precondition: … })`: no
+  JavaScript goes from the server. [The client's listeners](ajax-protocol.md#listeners) has the full table.
 
 ## Markup inheritance
 
@@ -865,7 +871,6 @@ are [#37](https://github.com/reiern70/bails/issues/37).
   [#160](https://github.com/reiern70/bails/issues/160).
 - A submit of a form that also processes the forms inside it, [#163](https://github.com/reiern70/bails/issues/163);
   fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
-- The browser's global Ajax topics, [#152](https://github.com/reiern70/bails/issues/152).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

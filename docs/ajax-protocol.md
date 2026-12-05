@@ -2,7 +2,8 @@
 
 How the JavaScript client (#18) and the server (#10) talk: the markup the server writes, the requests the client
 sends, and the answers it applies; the pushes the server sends over server-sent events (#13), in the same format; and
-the client itself, where the application serves it and what it offers the page's own scripts; and WebSockets (#14),
+the client itself, where the application serves it and what it offers the page's own scripts, its topics and the
+listeners of the calls among them (#152); and WebSockets (#14),
 over which a page gets the same pushes and sends its events, answered with the same answers. The names are constants
 in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::ajax::AjaxResponse`.
 
@@ -46,6 +47,9 @@ in `bails::ajax`, `bails::push` and `bails::socket`, and the answer is `bails::a
   16 hexadecimal digits, followed by `k` when the store kept the page's session when it rendered; and a signature of
   both for the session (see [Push](#push)). When the component runs a handler for the pushes that fire a topic, the
   element also has `data-bails-on-push="<url>"`, the URL of its event `push`.
+- An element whose Ajax calls have listeners in the page's scripts (#152) has
+  `data-bails-call-listeners="<name> <name>"`, the names of the Ajax call listeners the scripts register with
+  `Bails.ajaxCallListener` (see [Listeners](#listeners)): ASCII letters, digits, `-`, `_` and `.`.
 - An element whose content a component draws itself in the browser, such as a data table's rows or a drop-down's list
   (#23), has `data-bails-widget="<version>"`. An update leaves such an element alone, its attributes and its content,
   while the version stays the same, and replaces it whole when the version changes or the attribute goes: it is never
@@ -153,12 +157,17 @@ The page's own scripts reach the client as `window.Bails`:
   It returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
   when the page is going away. A widget sends its events so (#23), as a data table its row actions (#62).
 - `Bails.register(name, fn)`: the function an answer's `calls`, or the page's, name `name`; it gets the call's `args`.
+- `Bails.Event`: the topics the client publishes, which the scripts subscribe to (see [Listeners](#listeners)).
+- `Bails.ajaxCallListener(name, listener)`: the handlers of the Ajax calls of the elements that name `name` (see
+  [Listeners](#listeners)).
 - `Bails.onNodeAdded(listener)`: `listener(element)` is called once an update has put `element` into the page: the
-  element added, not each of its descendants. It returns a function that stops listening.
+  element added, not each of its descendants. It returns a function that stops listening. It is short for a subscriber
+  of `/dom/node/added` that leaves out the topic's event.
 - `Bails.onNodeRemoving(listener)`: `listener(element)` is called before an update takes `element` out of the page,
-  likewise.
+  likewise, for `/dom/node/removing`.
 - `Bails.onMessage(listener)`: `listener(message)` gets the messages the server pushes (#13), a push's `messages`,
-  in order. It returns a function that stops listening.
+  in order, whether they came by server-sent events or over the socket: it subscribes to `/push/message` and
+  `/websocket/message`. It returns a function that stops listening.
 - `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
   after which a request with no answer is an error (60 000); `errorText`, the message of an error; `websocket`, whether
   a page of an application that takes WebSockets connects by socket (`true`), or by server-sent events, with its events
@@ -166,6 +175,149 @@ The page's own scripts reach the client as `window.Bails`:
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+### Listeners
+
+The listeners of the Ajax calls and their answers (#152) are of three kinds: the application's on the server, which see
+and add to every answer that updates a page; the page's scripts', which subscribe to the topics the client publishes,
+the moments of every call among them; and an element's, the handlers a script registers under a name that the element
+gives its calls. Their names, and the order of the moments, are those of Apache Wicket's API, the model of this design,
+so that a Wicket developer knows them (see the table below).
+
+#### The application's
+
+An `AjaxRequestListener`, added with `AppBuilder::ajax_request_listener`, runs for every answer that keeps the page and
+updates it, whichever page and component it is for and however the event came: by Ajax, over the socket, or from a
+topic a push fired. Its `on_before_respond` sees the event, the page and its state, the feedback messages and what the
+handler asked the answer for, and adds components, the focus and calls; a component that a page does not have is left
+out of its answers, so one listener serves every page, as one that adds the feedback panel. Its `on_after_respond` sees
+the answer as it goes, and adds calls to it. The listeners run in the order they were added; one that panics behaves
+as a handler that panics (#156). The Rust documentation of `bails::listener` tells the rest.
+
+Wicket's listeners have a third method, `updateAjaxAttributes`, which changes the attributes of every Ajax call. Bails'
+calls have no attributes such a method could change yet: it comes with those that need it, such as throttling or
+channels. Until then, a page's script that subscribes to `/ajax/call/init` or `/ajax/call/before` sees, and adds to,
+every call.
+
+#### The page's scripts'
+
+A page loads its scripts as any other, as modules, never inline: one that a component asks for (`Component::head`), or a
+`<script type="module" src="…"></script>` in the `<bails:head>` of a layout (#36, see
+[Layouts](layouts.md#bailshead)), which then every page that extends the layout has. Modules run once the page is read,
+before its calls and its connection, so they hear everything:
+
+```js
+// /assets/audit.js, in the layout's <bails:head>
+const { Topic } = Bails.Event;
+Bails.Event.subscribe(Topic.AJAX_CALL_BEFORE, (event, attrs) => {
+    attrs.ep.push({ name: 'tab', value: sessionStorage.getItem('tab') });
+});
+Bails.Event.subscribe(Topic.AJAX_CALL_FAILURE, (event, attrs, error, status) => {
+    console.warn(`${attrs.e} of ${attrs.c} failed`, status, error);
+});
+```
+
+- `Bails.Event.subscribe(topic, subscriber)` adds `subscriber` to the topic's subscribers, and returns a function that
+  takes it away again, and no other subscription of the same function. The topic `*` gets every topic.
+- `Bails.Event.unsubscribe(topic, subscriber)` takes `subscriber` away from the topic's; without `subscriber`, every
+  subscriber of the topic; without `topic`, every subscriber of every topic, the client's aliases' too.
+- `Bails.Event.publish(topic, ...args)` publishes a topic of the scripts' own to its subscribers.
+- `Bails.Event.Topic` holds the names of the client's topics.
+
+A subscriber gets an event first, `{ type }`, whose `type` is the topic published, then the topic's arguments. The
+subscribers run in the order they subscribed, the topic's before those of `*`. One that throws is logged on the
+console, and stops neither the others nor the call.
+
+| `Bails.Event.Topic` | Topic | Arguments after the event | Published when |
+|---|---|---|---|
+| `AJAX_CALL_INIT` | `/ajax/call/init` | `attrs` | the event happened, and the call joins the queue |
+| `AJAX_CALL_BEFORE` | `/ajax/call/before` | `attrs` | the call's turn came |
+| `AJAX_CALL_PRECONDITION` | `/ajax/call/precondition` | `attrs` | its element's preconditions passed; `false` from a subscriber cancels the call |
+| `AJAX_CALL_BEFORE_SEND` | `/ajax/call/beforeSend` | `attrs` | the call's body is written, and it is about to go |
+| `AJAX_CALL_AFTER` | `/ajax/call/after` | `attrs` | the call went, and its answer has not come yet |
+| `AJAX_CALL_SUCCESS` | `/ajax/call/success` | `attrs`, `answer`, `status` | the answer, the JSON above, was applied; `status` is 200 |
+| `AJAX_CALL_FAILURE` | `/ajax/call/failure` | `attrs`, `error`, `status` | the call failed, as above: `status` is the answer's, or `0` for none |
+| `AJAX_CALL_COMPLETE` | `/ajax/call/complete` | `attrs`, `status` | after its success or failure |
+| `AJAX_CALL_DONE` | `/ajax/call/done` | `attrs` | the call is over, whatever became of it |
+| `DOM_NODE_ADDED` | `/dom/node/added` | `element` | an update put `element` into the page, as `onNodeAdded` |
+| `DOM_NODE_REMOVING` | `/dom/node/removing` | `element` | an update is about to take `element` out, as `onNodeRemoving` |
+| `WEBSOCKET_OPEN` | `/websocket/open` | | the page's socket opened (#14) |
+| `WEBSOCKET_MESSAGE` | `/websocket/message` | `message` | a push that came over the socket brought `message` |
+| `WEBSOCKET_CLOSED` | `/websocket/closed` | | the socket, which had opened, closed |
+| `WEBSOCKET_ERROR` | `/websocket/error` | | the socket failed; it closes then |
+| `PUSH_OPEN` | `/push/open` | | the page's connection of server-sent events opened (#13) |
+| `PUSH_MESSAGE` | `/push/message` | `message` | a push that came by server-sent events brought `message` |
+| `PUSH_CLOSED` | `/push/closed` | | the connection, which had opened, closed |
+
+The attributes of a call, `attrs`, are one object from its `init` to its `done`:
+
+- `u`: the URL the call posts to.
+- `e`: the event's name: `click`, `submit`, a script's, `push`.
+- `c`: the id of the element that sends the event; empty when it has none.
+- `f`: the id of the form a submit sends; absent for another event.
+- `ep`: the fields the call sends after the page's tokens, read when the event happened, as `{ name, value }` objects:
+  a form's, a control's, a script's. A listener adds to them, or changes them, up to the precondition; from
+  `beforeSend` on, the body is written. A value is text, a number or a boolean, or a file; `null` and `undefined` send
+  nothing, and `bails-state` and `bails-token` are the client's own, so a field of theirs is logged and left out.
+- `element`: the element that sends the event.
+- `event`: the browser's event that made the call; absent for one a script fires, or a push.
+- `socket`: whether the call goes over the page's socket, known from `beforeSend` on.
+
+Every call that has its `init` has its `done`, once: the call that went, whether it succeeded or failed; the call
+cancelled by a precondition; and the calls the queue dropped: a call superseded by a later one of the same control (an
+`input` while the user types), a push's call that gives way to the user's, the calls that waited behind one that failed,
+and those that waited when an answer sends the browser elsewhere. A second submit of a form whose submit waits is no
+call, and has neither. Once the client stopped, it publishes nothing more. On a failure, the `bails:error` event above
+comes after the `failure` moment and before `complete`.
+
+`AJAX_CALL_PRECONDITION` is a Bails addition: Wicket publishes the topic once the preconditions passed, and its
+subscribers cannot cancel. In Bails, a subscriber that returns `false` cancels the call as an element's precondition
+does, so that one script guards every call of the pages, as a confirmation before leaving unsaved work. The topics of
+the server-sent events, `/push/…`, are Bails' own too: Wicket has the socket's alone.
+
+#### An element's
+
+`ComponentExt::ajax_call_listener(name)` names an Ajax call listener for the calls of the component's element: its
+attribute `data-bails-call-listeners` gets `name`, after the names given before. A page's script registers its handlers
+under the name:
+
+```rust
+let delete = Link::new(|orders: &mut Orders, cx| { /* … */ }).ajax_call_listener("confirm-delete");
+```
+
+```js
+Bails.ajaxCallListener('confirm-delete', {
+    precondition: (attrs) => confirm('Delete the order?'),
+    done: (attrs) => attrs.element.focus()
+});
+```
+
+The handlers are `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete` and `done`,
+each optional. Each gets the call's attributes first, then the arguments of its topic: `success(attrs, answer,
+status)`, `failure(attrs, error, status)` and `complete(attrs, status)`. A `precondition` that returns `false` cancels
+the call: the handlers after it, and the topic, do not run, and the call is done. At each moment, the handlers of the
+element's listeners run in the order the element names them, then the subscribers of the topic. A handler that throws is
+logged and stops neither the others nor the call. A name registered again replaces the handlers registered before; a
+call whose element names a listener that no script registered logs it, and goes on.
+
+#### Wicket → Bails
+
+| Wicket | Bails |
+|---|---|
+| `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
+| `onBeforeRespond(map, target)` | `on_before_respond(&self, cx)`, with `cx.updates()` and `cx.add(path)` |
+| `onAfterRespond(map, response)` | `on_after_respond(&self, cx, answer)`, with `answer.calls` |
+| `updateAjaxAttributes(behavior, attributes)` | none yet: see "The application's" |
+| `getAjaxRequestTargetListeners().add(listener)` | `AppBuilder::ajax_request_listener(listener)` |
+| `AjaxCallListener`, added to a behavior's attributes | `Bails.ajaxCallListener(name, { … })` in a script, and `ComponentExt::ajax_call_listener(name)` |
+| `onInit`, `onBefore`, `onPrecondition`, `onBeforeSend`, `onAfter`, `onSuccess`, `onFailure`, `onComplete`, `onDone` | `init`, `before`, `precondition`, `beforeSend`, `after`, `success`, `failure`, `complete`, `done` |
+| `Wicket.Event.subscribe(topic, fn)` | `Bails.Event.subscribe(topic, fn)`, which returns a function that stops it |
+| `Wicket.Event.unsubscribe(topic, fn)` | `Bails.Event.unsubscribe(topic, fn)` |
+| `Wicket.Event.publish(topic, …)` | `Bails.Event.publish(topic, …)` |
+| `Wicket.Event.Topic.AJAX_CALL_INIT` and the other moments, `DOM_NODE_ADDED`, `DOM_NODE_REMOVING` | `Bails.Event.Topic`, the same names and strings |
+| `'/websocket/open'`, `'/websocket/message'`, `'/websocket/closed'`, `'/websocket/error'` | the same strings, and `Bails.Event.Topic.WEBSOCKET_OPEN` and the others |
+| the attributes `u`, `e`, `c`, `f`, `ep` | the same, and `element`, `event` and `socket` |
+| a subscriber's `jqEvent, attrs, jqXHR, data, textStatus` | `event, attrs, answer, status` |
 
 ## Push
 

@@ -10,13 +10,13 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
-use crate::ajax::EVENT_ATTRIBUTE_PREFIX;
+use crate::ajax::{CALL_LISTENERS_ATTRIBUTE, EVENT_ATTRIBUTE_PREFIX};
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
-    Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup,
-    Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
+    Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext,
+    Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -40,7 +40,7 @@ pub struct Label<M> {
 }
 
 impl<M> Label<M> {
-    /// A label showing `model`'s value: a closure over the state, a lens, or a [`Constant`](crate::Constant).
+    /// A label showing `model`'s value: a closure over the state, a lens, or a [`Constant`].
     pub fn new(model: M) -> Self {
         Self { model }
     }
@@ -553,6 +553,30 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_update_error(handler)
     }
 
+    /// Names the Ajax call listener `name` for the Ajax calls of the component's element (#152), as Wicket's
+    /// `AjaxCallListener`: the client runs the handlers a page's script registered under `name` around each of them,
+    /// `init`, `before`, `precondition`, which cancels the call by returning `false`, `beforeSend`, `after`, `success`,
+    /// `failure`, `complete` and `done` (`docs/ajax-protocol.md`). The page has no inline JavaScript: the element gets
+    /// the name in [`CALL_LISTENERS_ATTRIBUTE`], after those named before.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Link};
+    /// # struct Order;
+    /// // With `Bails.ajaxCallListener('confirm-delete', { precondition: () => confirm('Delete it?') })` in a script.
+    /// let delete = Link::new(|_: &mut Order, cx| cx.add("orders")).ajax_call_listener("confirm-delete");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or holds characters other than ASCII letters, digits, `-`, `_` and `.`: a mistake of the
+    /// code.
+    fn ajax_call_listener(self, name: impl Into<Cow<'static, str>>) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).ajax_call_listener(name)
+    }
+
     /// Subscribes the page to the pushes to `topic` while the component is on it (#13): its element gets the topic's
     /// token in [`PUSH_ATTRIBUTE`], signed for the page and its session, and the page opens its connection to the
     /// server, which brings it the pushes to the topic, to its session and to itself (see [`push`](crate::push)). For a
@@ -770,6 +794,27 @@ impl<S, C> Decorated<S, C> {
         self.handlers.retain(|handler| handler.event != event);
         self.handlers.push(Handler { event, run, updates });
         self
+    }
+
+    /// Names the Ajax call listener `name` for the Ajax calls of the component's element: see
+    /// [`ComponentExt::ajax_call_listener`].
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or holds characters other than ASCII letters, digits, `-`, `_` and `.`.
+    pub fn ajax_call_listener(self, name: impl Into<Cow<'static, str>>) -> Self
+    where
+        S: 'static,
+    {
+        let name = name.into();
+        assert!(
+            !name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')),
+            "`{name}` is no Ajax call listener's name: ASCII letters, digits, `-`, `_` and `.`"
+        );
+        self.append_attribute(CALL_LISTENERS_ATTRIBUTE, Constant(name.into_owned()), " ")
     }
 
     /// Subscribes the page to the pushes to `topic` while the component is on it: see [`ComponentExt::subscribe`].

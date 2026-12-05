@@ -3,10 +3,10 @@
  * time, and applies the answers.
  */
 
-import { Listeners, type Unsubscribe } from './listeners.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_HEADER,
+	CALL_LISTENERS_ATTRIBUTE,
 	CALLS_META,
 	COOKIE_FIELD,
 	COOKIE_PATH,
@@ -32,6 +32,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
+import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy } from './veil.ts';
 
 /** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
@@ -79,13 +80,97 @@ export type Fields = Record<string, unknown>;
 export interface Api {
 	fire(element: Element, event: string, fields?: Fields): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
+	ajaxCallListener(name: string, listener: AjaxCallListener): void;
 	onNodeAdded(listener: (element: Element) => void): Unsubscribe;
 	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
 	onMessage(listener: (message: unknown) => void): Unsubscribe;
 	configure(options: Partial<Options>): void;
+	Event: EventApi;
 }
 
-/** An event to send. */
+/** The topics the client publishes, which the page's scripts reach as `Bails.Event` (#152). */
+export interface EventApi {
+	/** The topics' names. */
+	Topic: typeof Topic;
+	/** Adds `subscriber` to `topic`'s subscribers, or to every topic's with `*`; the function returned removes it. */
+	subscribe(topic: string, subscriber: Subscriber): Unsubscribe;
+	/** Removes `subscriber` from `topic`'s; without it, every subscriber of `topic`; without `topic`, every one. */
+	unsubscribe(topic?: string, subscriber?: Subscriber): void;
+	/** Publishes `topic`, a script's own, with `args`. */
+	publish(topic: string, ...args: unknown[]): void;
+}
+
+/** A field an Ajax call sends: an item of {@link Attributes.ep}. */
+export interface Field {
+	name: string;
+	value: unknown;
+}
+
+/**
+ * The attributes of an Ajax call (#152), which its listeners get, named as Wicket names the attributes of its own: the
+ * URL, the event, the element's id, the form's, and the fields. Listeners read them, and add to `ep`.
+ */
+export interface Attributes {
+	/** The URL the call posts to. */
+	readonly u: string;
+	/** The event's name: `click`, `submit`, a script's, `push`. */
+	readonly e: string;
+	/** The id of the element that sends the event; empty when it has none. */
+	readonly c: string;
+	/** The id of the form a submit sends; absent for another event. */
+	readonly f?: string;
+	/**
+	 * The fields the call sends after the page's tokens, read when the event happened: a form's, a control's, a
+	 * script's. A listener adds to them, or changes them, up to the precondition; from `beforeSend` on, the body is
+	 * written. A value is text, a number or a boolean, or a file; null and undefined send nothing, and `bails-state` and
+	 * `bails-token` are the client's own.
+	 */
+	ep: Field[];
+	/** The element that sends the event. */
+	readonly element: Element;
+	/** The browser's event that made the call; absent for one a script fires or a push. */
+	readonly event?: Event;
+	/** Whether the call goes over the page's socket (#14), known from `beforeSend` on. */
+	socket?: boolean;
+}
+
+/**
+ * The handlers of an Ajax call listener (#152), after Wicket's `AjaxCallListener`: the functions a page's script
+ * registers under a name with `Bails.ajaxCallListener`, which run for the calls of the elements that name it
+ * (`ComponentExt::ajax_call_listener`), each before the topic of its moment. Each gets the call's attributes, and some
+ * more: `precondition` cancels the call by returning `false`.
+ */
+export interface AjaxCallListener {
+	init?(attrs: Attributes): void;
+	before?(attrs: Attributes): void;
+	precondition?(attrs: Attributes): unknown;
+	beforeSend?(attrs: Attributes): void;
+	after?(attrs: Attributes): void;
+	success?(attrs: Attributes, answer: unknown, status: number): void;
+	failure?(attrs: Attributes, error: unknown, status: number): void;
+	complete?(attrs: Attributes, status: number): void;
+	done?(attrs: Attributes): void;
+}
+
+/** The moments of an Ajax call, each with its topic. */
+const MOMENTS = Object.freeze({
+	init: Topic.AJAX_CALL_INIT,
+	before: Topic.AJAX_CALL_BEFORE,
+	precondition: Topic.AJAX_CALL_PRECONDITION,
+	beforeSend: Topic.AJAX_CALL_BEFORE_SEND,
+	after: Topic.AJAX_CALL_AFTER,
+	success: Topic.AJAX_CALL_SUCCESS,
+	failure: Topic.AJAX_CALL_FAILURE,
+	complete: Topic.AJAX_CALL_COMPLETE,
+	done: Topic.AJAX_CALL_DONE
+});
+
+type Moment = keyof typeof MOMENTS;
+
+/** The name of an Ajax call listener. */
+const CALL_LISTENER_NAME = /^[A-Za-z0-9._-]+$/;
+
+/** An event to send: an Ajax call. */
 interface Request {
 	url: string;
 	/** The element with the event's attribute. */
@@ -95,10 +180,12 @@ interface Request {
 	form: HTMLFormElement | null;
 	/** The control a change or an input comes from. */
 	control: Element | null;
-	/** The fields, read when the event happened: a submit's files too (#66). */
-	fields: Array<[string, string | File]>;
 	/** Whether it shows no veil: the event of a topic a push fired (#13). */
 	quiet?: boolean;
+	/** Its attributes, its fields among them, read when the event happened: a submit's files too (#66). */
+	attrs: Attributes;
+	/** The names of its element's Ajax call listeners. */
+	listeners: string[];
 }
 
 /** A push to apply, in order with the answers (#13). */
@@ -106,6 +193,8 @@ interface Pushed {
 	push: Push;
 	/** The count of the user's changes when it came. */
 	since: number;
+	/** Whether it came over the page's socket (#14). */
+	socket: boolean;
 }
 
 /** Where the focus was before an answer was applied. */
@@ -125,10 +214,10 @@ export class Client {
 		errorText: 'The page could not be updated. Please try again.',
 		websocket: true
 	};
-	readonly added = new Listeners<Element>('the elements added');
-	readonly removing = new Listeners<Element>('the elements removed');
-	readonly messages = new Listeners<unknown>('the messages');
+	/** The topics' subscribers (#152). */
+	readonly topics = new Topics();
 	readonly #functions = new Map<string, (...args: unknown[]) => unknown>();
+	readonly #callListeners = new Map<string, AjaxCallListener>();
 	readonly #environment: Environment;
 	readonly #document: Document;
 	readonly #busy: Busy;
@@ -156,9 +245,10 @@ export class Client {
 		this.#push = events
 			? new PushConnection(
 					events,
-					(push) => this.#pushed(push),
+					(push, socket) => this.#pushed(push, socket),
 					environment.socket,
-					(url) => void this.#refused(url)
+					(url) => void this.#refused(url),
+					(topic) => this.#publish(topic)
 				)
 			: null;
 	}
@@ -223,14 +313,45 @@ export class Client {
 
 	/** What the page's scripts reach as `window.Bails`. */
 	api(): Api {
+		const topics = this.topics;
 		return Object.freeze({
 			fire: (element: Element, event: string, fields?: Fields) => this.fire(element, event, fields),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
-			onNodeAdded: (listener: (element: Element) => void) => this.added.add(listener),
-			onNodeRemoving: (listener: (element: Element) => void) => this.removing.add(listener),
-			onMessage: (listener: (message: unknown) => void) => this.messages.add(listener),
-			configure: (options: Partial<Options>) => this.configure(options)
+			ajaxCallListener: (name: string, listener: AjaxCallListener) => this.ajaxCallListener(name, listener),
+			onNodeAdded: (listener: (element: Element) => void) =>
+				this.#alias([Topic.DOM_NODE_ADDED], listener, 'the elements added'),
+			onNodeRemoving: (listener: (element: Element) => void) =>
+				this.#alias([Topic.DOM_NODE_REMOVING], listener, 'the elements removed'),
+			onMessage: (listener: (message: unknown) => void) =>
+				this.#alias([Topic.PUSH_MESSAGE, Topic.WEBSOCKET_MESSAGE], listener, 'the messages'),
+			configure: (options: Partial<Options>) => this.configure(options),
+			Event: Object.freeze({
+				Topic,
+				subscribe: (topic: string, subscriber: Subscriber) => topics.subscribe(topic, subscriber),
+				unsubscribe: (topic?: string, subscriber?: Subscriber) => topics.unsubscribe(topic, subscriber),
+				publish: (topic: string, ...args: unknown[]) => {
+					if (typeof topic !== 'string' || topic === '') {
+						throw new TypeError('Bails: publish a topic');
+					}
+					topics.publish(topic, ...args);
+				}
+			})
 		});
+	}
+
+	/** Subscribes `listener` to `topics` with the value each publishes, as the names before the topics did. */
+	#alias(names: string[], listener: (value: never) => void, what: string): Unsubscribe {
+		if (typeof listener !== 'function') {
+			throw new TypeError(`Bails: a listener of ${what} is a function`);
+		}
+		const stops = names.map((topic) =>
+			this.topics.subscribe(topic, (_event, value) => (listener as (value: unknown) => void)(value))
+		);
+		return () => {
+			for (const stop of stops) {
+				stop();
+			}
+		};
 	}
 
 	/**
@@ -253,7 +374,7 @@ export class Client {
 		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
 		}
-		this.#enqueue({ url, source, event, form: null, control: null, fields: sent });
+		this.#enqueue(requestOf(url, source, event, sent));
 		return true;
 	}
 
@@ -263,6 +384,24 @@ export class Client {
 			throw new TypeError('Bails: register a function under a name');
 		}
 		this.#functions.set(name, fn as (...args: unknown[]) => unknown);
+	}
+
+	/**
+	 * Registers the Ajax call listener `name` (#152): the handlers of the calls of the elements that name it in their
+	 * `data-bails-call-listeners`, in place of those registered under the name before.
+	 */
+	ajaxCallListener(name: string, listener: AjaxCallListener): void {
+		if (typeof name !== 'string' || !CALL_LISTENER_NAME.test(name) || typeof listener !== 'object' || listener === null) {
+			throw new TypeError(
+				'Bails: register an Ajax call listener, an object of handlers, under a name of ASCII letters, digits, -, _ and .'
+			);
+		}
+		for (const [moment, handler] of Object.entries(listener)) {
+			if (!(moment in MOMENTS) || typeof handler !== 'function') {
+				throw new TypeError(`Bails: ${moment} is no handler of an Ajax call listener`);
+			}
+		}
+		this.#callListeners.set(name, { ...listener });
 	}
 
 	/** Changes the options given; the others stay. */
@@ -336,28 +475,31 @@ export class Client {
 		if (button) {
 			form.requestSubmit(button as HTMLButtonElement);
 		} else if (!this.#leaving) {
-			this.#enqueue({ url, source: inner, event: 'submit', form, control: null, fields: formFields(form, null) });
+			this.#enqueue(requestOf(url, inner, 'submit', formFields(form, null), { form, cause: event }));
 		}
 	}
 
 	#request(event: Event, source: Element, url: string): Request {
-		const request: Request = { url, source, event: event.type, form: null, control: null, fields: [] };
 		if (event.type === 'submit') {
 			const form = isForm(event.target) ? event.target : source.closest('form');
 			if (form) {
-				request.form = form;
-				request.fields = formFields(form, (event as SubmitEvent).submitter ?? null);
+				const fields = formFields(form, (event as SubmitEvent).submitter ?? null);
+				return requestOf(url, source, event.type, fields, { form, cause: event });
 			}
 		} else if (event.type === 'change' || event.type === 'input') {
 			const control = [event.target, source].find(isNamedControl) ?? null;
 			if (control) {
-				request.control = control;
-				request.fields = controlFields(control);
+				return requestOf(url, source, event.type, controlFields(control), { control, cause: event });
 			}
 		}
-		return request;
+		return requestOf(url, source, event.type, [], { cause: event });
 	}
 
+	/**
+	 * Puts `request` in the queue, once its call's `init` ran (#152), unless the same form's submit waits or is on its
+	 * way. It takes the place of the `input` or `change` of the same control that waits last, and the event of a topic
+	 * that of the same element and topic: the call that gives way is done.
+	 */
 	#enqueue(request: Request): void {
 		if (request.event === 'submit' && request.form) {
 			const same = (other: Request | Pushed | null): boolean =>
@@ -365,6 +507,15 @@ export class Client {
 			if (same(this.#current) || this.#queue.some(same)) {
 				return;
 			}
+		}
+		for (const name of request.listeners) {
+			if (!this.#callListeners.has(name)) {
+				console.error(`Bails: no Ajax call listener is registered as "${name}"`);
+			}
+		}
+		this.#moment('init', request);
+		if (this.#leaving || this.#stopped) {
+			return;
 		}
 		const last = this.#queue[this.#queue.length - 1];
 		if (
@@ -375,19 +526,68 @@ export class Client {
 			last.control === request.control
 		) {
 			this.#queue[this.#queue.length - 1] = request;
+			this.#drop([last]);
 			return;
 		}
 		if (request.quiet) {
 			// The event of a topic gives way to a newer one of the same element and topic, which goes last.
 			const topic = topicOf(request);
-			this.#queue = this.#queue.filter(
-				(other) => !(isRequest(other) && other.quiet && other.source === request.source && topicOf(other) === topic)
-			);
+			const older = (other: Request | Pushed): boolean =>
+				isRequest(other) && other.quiet === true && other.source === request.source && topicOf(other) === topic;
+			const dropped = this.#queue.filter(older);
+			this.#queue = this.#queue.filter((other) => !older(other));
+			this.#drop(dropped);
 		} else {
 			this.#busy.start();
 		}
 		this.#queue.push(request);
 		this.#next();
+	}
+
+	/** The calls among `items`, taken out of the queue unsent, are done (#152). */
+	#drop(items: Array<Request | Pushed>): void {
+		for (const item of items) {
+			if (isRequest(item)) {
+				this.#moment('done', item);
+			}
+		}
+	}
+
+	/**
+	 * Runs the handlers of `moment` of the Ajax call listeners of `request`'s element, then publishes its topic, with
+	 * the call's attributes and `args` (#152), as Wicket does; nothing once the client stopped. One that throws is
+	 * logged and stops none of the others.
+	 *
+	 * @returns whether the call goes on: `false` when a `precondition` returned `false`
+	 */
+	#moment(moment: Moment, request: Request, ...args: unknown[]): boolean {
+		if (this.#stopped) {
+			return moment !== 'precondition';
+		}
+		const attrs = request.attrs;
+		for (const name of request.listeners) {
+			const listener = this.#callListeners.get(name);
+			const handler = listener?.[moment] as ((...args: unknown[]) => unknown) | undefined;
+			if (typeof handler !== 'function') {
+				continue;
+			}
+			try {
+				if (handler.call(listener, attrs, ...args) === false && moment === 'precondition') {
+					return false;
+				}
+			} catch (error) {
+				console.error(`Bails: the ${moment} of the Ajax call listener "${name}" failed`, error);
+			}
+		}
+		const passed = this.topics.publish(MOMENTS[moment], attrs, ...args);
+		return moment !== 'precondition' || passed;
+	}
+
+	/** Publishes `topic` with `args`, unless the client stopped. */
+	#publish(topic: string, ...args: unknown[]): void {
+		if (!this.#stopped) {
+			this.topics.publish(topic, ...args);
+		}
 	}
 
 	/** Sends the next request, unless one is on its way. */
@@ -404,28 +604,56 @@ export class Client {
 		void (isRequest(item) ? this.#send(item) : this.#applyPush(item));
 	}
 
+	/**
+	 * Sends `request`, when its turn came: its call's `before`, then its preconditions, which may cancel it, then its
+	 * `beforeSend`, and its `after` once it is on its way (#152).
+	 */
 	async #send(request: Request): Promise<void> {
+		this.#moment('before', request);
+		if (this.#current !== request) {
+			return;
+		}
+		if (!this.#moment('precondition', request)) {
+			this.#moment('done', request);
+			if (this.#current === request) {
+				this.#current = null;
+				this.#next();
+			}
+			return;
+		}
+		if (this.#current !== request) {
+			return;
+		}
 		const state = meta(this.#document, STATE_FIELD);
 		const token = meta(this.#document, TOKEN_FIELD);
+		const fields = sentFields(request.attrs.ep);
 		// A submit whose form holds a file goes as multipart/form-data (#66), the tokens first, so the server knows
 		// where it comes from before the files' bytes; the browser writes its Content-Type, with the boundary.
-		const files = request.fields.some(([, value]) => typeof value !== 'string');
+		const files = fields.some(([, value]) => typeof value !== 'string');
 		let body: URLSearchParams | FormData;
 		if (files) {
 			const window = this.#document.defaultView;
 			body = window ? new window.FormData() : new FormData();
 			body.append(STATE_FIELD, state);
 			body.append(TOKEN_FIELD, token);
-			for (const [name, value] of request.fields) {
+			for (const [name, value] of fields) {
 				body.append(name, value);
 			}
 		} else {
 			body = new URLSearchParams();
 			body.append(STATE_FIELD, state);
 			body.append(TOKEN_FIELD, token);
-			for (const [name, value] of request.fields) {
+			for (const [name, value] of fields) {
 				body.append(name, value as string);
 			}
+		}
+		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
+		const push = this.#push;
+		const socket = push?.events === true && !files;
+		request.attrs.socket = socket;
+		this.#moment('beforeSend', request);
+		if (this.#current !== request) {
+			return;
 		}
 		const since = this.#editCount;
 		const controller = new AbortController();
@@ -435,11 +663,11 @@ export class Client {
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
 		let answer: unknown;
-		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
-		const push = this.#push;
-		if (push?.events === true && !files) {
+		if (socket && push) {
+			const sending = push.send(request.url, body.toString(), controller.signal);
+			this.#moment('after', request);
 			try {
-				const reply = await push.send(request.url, body.toString(), controller.signal);
+				const reply = await sending;
 				if (typeof reply.cookie === 'string') {
 					await this.#setCookies(reply.cookie, token, controller.signal);
 				}
@@ -451,7 +679,7 @@ export class Client {
 				answer = reply.answer;
 			} catch (error) {
 				if (this.#current === request) {
-					this.#fail(status, error);
+					this.#fail(request, status, error);
 				}
 				return;
 			} finally {
@@ -460,8 +688,9 @@ export class Client {
 			await this.#answered(request, answer, since, controller, status);
 			return;
 		}
+		let fetching: Promise<Response>;
 		try {
-			const response = await this.#environment.fetch(request.url, {
+			fetching = this.#environment.fetch(request.url, {
 				method: 'POST',
 				headers: files
 					? { [AJAX_HEADER]: '1', Accept: 'application/json' }
@@ -474,6 +703,12 @@ export class Client {
 				credentials: 'same-origin',
 				signal: controller.signal
 			});
+		} catch (error) {
+			fetching = Promise.reject(error);
+		}
+		this.#moment('after', request);
+		try {
+			const response = await fetching;
 			status = response.status;
 			if (status !== 200 || !isJson(response)) {
 				throw new Error(`the answer is ${status}, not JSON`);
@@ -481,7 +716,7 @@ export class Client {
 			answer = await response.json();
 		} catch (error) {
 			if (this.#current === request) {
-				this.#fail(status, error);
+				this.#fail(request, status, error);
 			}
 			return;
 		} finally {
@@ -490,7 +725,10 @@ export class Client {
 		await this.#answered(request, answer, since, controller, status);
 	}
 
-	/** Applies the answer to `request`, then sends the next request. */
+	/**
+	 * Applies the answer to `request`, then its call's `success`, `complete` and `done` (#152), then sends the next
+	 * request.
+	 */
 	async #answered(request: Request, answer: unknown, since: number, controller: AbortController, status: number): Promise<void> {
 		// A client stopped while the request was on its way applies nothing of its answer.
 		if (this.#current !== request) {
@@ -500,9 +738,14 @@ export class Client {
 			await this.#apply(answer, since, controller.signal);
 		} catch (error) {
 			if (this.#current === request) {
-				this.#fail(status, error);
+				this.#fail(request, status, error);
 			}
 			return;
+		}
+		if (this.#current === request) {
+			this.#moment('success', request, answer, status);
+			this.#moment('complete', request, status);
+			this.#moment('done', request);
 		}
 		if (this.#current === request) {
 			this.#current = null;
@@ -532,12 +775,12 @@ export class Client {
 		}
 	}
 
-	/** A push came (#13): it waits for the answers before it, and shows no veil. */
-	#pushed(push: Push): void {
+	/** A push came (#13), over the socket or not: it waits for the answers before it, and shows no veil. */
+	#pushed(push: Push, socket: boolean): void {
 		if (this.#leaving || this.#stopped) {
 			return;
 		}
-		this.#queue.push({ push, since: this.#editCount });
+		this.#queue.push({ push, since: this.#editCount, socket });
 		this.#next();
 	}
 
@@ -552,8 +795,9 @@ export class Client {
 		try {
 			await this.#apply({ ...push, state: undefined, url: undefined, mark: undefined }, item.since, controller.signal);
 			if (this.#current === item && !this.#leaving) {
+				const topic = item.socket ? Topic.WEBSOCKET_MESSAGE : Topic.PUSH_MESSAGE;
 				for (const message of list<unknown>(push.messages)) {
-					this.messages.notify(message);
+					this.#publish(topic, message);
 				}
 				for (const fire of list<Fire>(push.fire)) {
 					this.#fire(fire);
@@ -584,7 +828,7 @@ export class Client {
 		for (const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)) {
 			const url = source.getAttribute(attribute);
 			if (url && tokensOf(source).some((token) => token.split('~')[0] === topic)) {
-				this.#enqueue({ url, source, event: PUSH_EVENT, form: null, control: null, fields: [...fields], quiet: true });
+				this.#enqueue(requestOf(url, source, PUSH_EVENT, [...fields], { quiet: true }));
 			}
 		}
 	}
@@ -669,17 +913,26 @@ export class Client {
 		this.#busy.end();
 	}
 
-	#fail(status: number, error: unknown): void {
+	/**
+	 * The call of `request` failed: the requests that wait are dropped, its `failure` runs (#152), then the event
+	 * `bails:error`, whose default shows the message, then its `complete` and `done`, then those of the calls dropped.
+	 */
+	#fail(request: Request, status: number, error: unknown): void {
 		console.error(`Bails: the request failed (${status})`, error);
+		const dropped = this.#queue;
 		this.#queue = [];
 		this.#current = null;
 		this.#controller = null;
 		this.#busy.stop();
+		this.#moment('failure', request, error, status);
 		const window = this.#environment.window;
 		const event = new window.CustomEvent('bails:error', { detail: { status }, cancelable: true });
 		if (this.#document.dispatchEvent(event)) {
 			this.#busy.showMessage(this.options.errorText);
 		}
+		this.#moment('complete', request, status);
+		this.#moment('done', request);
+		this.#drop(dropped);
 	}
 
 	async #apply(answer: unknown, since: number, signal: AbortSignal): Promise<void> {
@@ -775,11 +1028,14 @@ export class Client {
 		clearTimeout(timer);
 	}
 
+	/** The page goes away: the requests that wait are dropped, and their calls are done (#152). */
 	#leave(): void {
 		this.#leaving = true;
 		this.#push?.close();
+		const dropped = this.#queue;
 		this.#queue = [];
 		this.#busy.showVeil();
+		this.#drop(dropped);
 	}
 
 	#update(update: Update, since: number): void {
@@ -793,13 +1049,13 @@ export class Client {
 		}
 		const added: Element[] = [];
 		morph(target, next, {
-			removing: (element) => this.removing.notify(element),
+			removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
 			added: (element) => added.push(element),
 			keeps: (control) => this.#keeps(control, since)
 		});
 		for (const element of added) {
 			if (element.isConnected) {
-				this.added.notify(element);
+				this.#publish(Topic.DOM_NODE_ADDED, element);
 			}
 		}
 	}
@@ -867,8 +1123,72 @@ function isRequest(item: Request | Pushed | null | undefined): item is Request {
 }
 
 /** The topic of the event of a topic a push fired. */
-function topicOf(request: Request): string | undefined {
-	return request.fields.find(([name]) => name === TOPIC_FIELD)?.[1] as string | undefined;
+function topicOf(request: Request): unknown {
+	return request.attrs.ep.find((field) => field?.name === TOPIC_FIELD)?.value;
+}
+
+/**
+ * The request of the call of `event` from `source` to `url`, with `fields`, read when the event happened, and its
+ * attributes (#152): `cause` is the browser's event that made it.
+ */
+function requestOf(
+	url: string,
+	source: Element,
+	event: string,
+	fields: Array<[string, string | File]>,
+	more: { form?: HTMLFormElement; control?: Element; quiet?: boolean; cause?: Event } = {}
+): Request {
+	const attrs: Attributes = {
+		u: url,
+		e: event,
+		c: source.id,
+		...(more.form ? { f: more.form.id } : {}),
+		ep: fields.map(([name, value]) => ({ name, value })),
+		element: source,
+		...(more.cause ? { event: more.cause } : {})
+	};
+	return {
+		url,
+		source,
+		event,
+		form: more.form ?? null,
+		control: more.control ?? null,
+		quiet: more.quiet === true,
+		attrs,
+		listeners: listenersOf(source)
+	};
+}
+
+/** The names of the Ajax call listeners `element` names (#152). */
+function listenersOf(element: Element): string[] {
+	return (element.getAttribute(CALL_LISTENERS_ATTRIBUTE) ?? '').split(/\s+/).filter((name) => name !== '');
+}
+
+/**
+ * The fields of a call's `ep` it sends, in order: text, and files (#66). One without a name, or whose value is null or
+ * undefined, sends nothing; one of the client's own names is left out, which is logged.
+ */
+function sentFields(ep: unknown): Array<[string, string | Blob]> {
+	const sent: Array<[string, string | Blob]> = [];
+	for (const field of list<Field>(ep)) {
+		const name = field?.name;
+		const value = field?.value;
+		if (typeof name !== 'string' || value === null || value === undefined) {
+			continue;
+		}
+		if (name === STATE_FIELD || name === TOKEN_FIELD) {
+			console.error(`Bails: the field ${name} is the client's own, so the call does not send another`);
+			continue;
+		}
+		sent.push([name, isBlob(value) ? value : String(value)]);
+	}
+	return sent;
+}
+
+/** Whether `value` is a file, or a blob, of whatever window. */
+function isBlob(value: unknown): value is Blob {
+	const kind = Object.prototype.toString.call(value);
+	return kind === '[object File]' || kind === '[object Blob]';
 }
 
 /** The tokens of an element's subscriptions. */

@@ -6,7 +6,8 @@
 //! and the looks, which paint the pages under them (#99) and which an Ajax answer changes under started widgets
 //! (#104), what the server pushes to the pages (#13), over server-sent events or WebSockets (#14), Bails' own data
 //! table, rendered on the server (#32), the pages without the client, whose links and forms the browser sends
-//! itself (#131), and a form inside a form, with the client and without it (#142).
+//! itself (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and
+//! answers: the application's, the page's scripts' and its elements' (#152).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -21,6 +22,7 @@ mod fire;
 mod fixtures;
 mod head;
 mod inputs;
+mod listeners;
 mod look_ajax;
 mod looks;
 mod morph;

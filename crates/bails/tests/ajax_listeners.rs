@@ -1,7 +1,8 @@
 //! The application's listeners of its Ajax answers (#152): they run, in order, for every answer that updates a page,
 //! whether its event came by Ajax, over the page's socket or from a topic a push fired; they see what the handler asked
 //! for, the page and its state, and add components, which a page without them leaves out, the focus and calls; they see
-//! the answer as it goes; and they do not run for answers that send the browser elsewhere.
+//! the answer as it goes; and they do not run for answers that send the browser elsewhere. An element names the Ajax
+//! call listeners of the page's scripts that run around its calls in the browser.
 
 use std::sync::{Arc, Mutex};
 
@@ -54,7 +55,9 @@ impl Page for ListenedPage {
                 cx.success("Added.");
                 cx.add("count");
                 cx.call("highlight", Vec::new());
-            }),
+            })
+            .ajax_call_listener("confirm-add")
+            .ajax_call_listener("audit"),
             keep: Link::new(|_: &mut Basket, cx| {
                 cx.info("Nothing changed.");
                 cx.keep_page();
@@ -326,4 +329,21 @@ async fn a_listener_that_adds_a_malformed_path_or_the_page_s_root_is_an_internal
         tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
         tester.assert_contains("an Ajax listener added");
     }
+}
+
+#[tokio::test]
+async fn an_element_names_the_ajax_call_listeners_of_its_calls() {
+    let log = Log::default();
+    let mut tester = listened(builder(&log).build()).await;
+
+    tester.assert_attribute("add", "data-bails-call-listeners", "confirm-add audit");
+
+    tester.click("add").await;
+    tester.assert_text("count", "1");
+}
+
+#[test]
+#[should_panic(expected = "`confirm add` is no Ajax call listener's name")]
+fn an_ajax_call_listener_s_name_is_a_single_word() {
+    let _ = Link::new(|_: &mut Basket, _cx| {}).ajax_call_listener("confirm add");
 }

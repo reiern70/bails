@@ -61,7 +61,17 @@ describe('the built client', () => {
 
 		run(readFileSync(OUTPUT, 'utf8'));
 		const bails = window.Bails!;
-		expect(Object.keys(bails).sort()).toEqual(['configure', 'fire', 'onMessage', 'onNodeAdded', 'onNodeRemoving', 'register']);
+		expect(Object.keys(bails).sort()).toEqual([
+			'Event',
+			'ajaxCallListener',
+			'configure',
+			'fire',
+			'onMessage',
+			'onNodeAdded',
+			'onNodeRemoving',
+			'register'
+		]);
+		expect(Object.keys(bails.Event).sort()).toEqual(['Topic', 'publish', 'subscribe', 'unsubscribe']);
 		bails.register('done', done);
 		run(readFileSync(OUTPUT, 'utf8'));
 		expect(window.Bails).toBe(bails);
