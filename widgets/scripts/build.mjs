@@ -23,7 +23,8 @@ export const WIDGETS = [
 	{ name: 'date-picker', styles: ['date-picker.css'] },
 	{ name: 'dialog', styles: ['modal.css'] },
 	{ name: 'dropdown', styles: ['dropdown.css', 'chips.css', 'scrollbar.css'] },
-	{ name: 'notifications', styles: ['notifications.css'] }
+	{ name: 'notifications', styles: ['notifications.css'] },
+	{ name: 'uploader', styles: ['button.css', 'progress-bar.css', 'upload.css'] }
 ];
 
 /** Where the files go. */

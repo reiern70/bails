@@ -69,6 +69,8 @@
 //!   open in the page state; dialogs stack (#63).
 //! - [`notifications`]: messages in a corner of the window, which a handler sends, `cx.notify(Level::Success,
 //!   "Saved.")`, to the next page the browser shows, and the page's feedback messages shown so (#63).
+//! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
+//!   tus server and can resume after a break, and whose value is the finished uploads (#66).
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
@@ -123,6 +125,7 @@
 //! ```
 
 pub mod table;
+pub mod upload;
 
 /// Reads the table of the files that `widgets/scripts/build.mjs` writes into `assets/`: each its kind, its static and
 /// its file. The scripts of the widgets and their style sheets are served with a hash of their content in their URLs;

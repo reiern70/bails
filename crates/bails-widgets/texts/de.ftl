@@ -67,3 +67,64 @@ antilia-notifications-success = Erfolg
 antilia-notifications-error = Fehler
 antilia-notifications-warning = Warnung
 antilia-notifications-info = Information
+
+## The uploader (#66).
+
+antilia-uploader-list = Uploads
+antilia-uploader-ready = Bereit zum Senden
+antilia-uploader-queued = Wartet, bis sie an der Reihe ist
+antilia-uploader-starting = Startet…
+antilia-uploader-sent = { $sent } von { $size }
+antilia-uploader-rate = { $rate }/s
+antilia-uploader-remaining = noch { $time }
+antilia-uploader-paused = Angehalten bei { $sent } von { $size }
+antilia-uploader-retrying = Die Verbindung ist abgebrochen, neuer Versuch in { $time }
+antilia-uploader-offline = Offline: geht weiter, sobald das Netz zurück ist
+antilia-uploader-interrupted = Angehalten bei { $sent } von { $size }: wählen Sie die Datei erneut, um fortzufahren
+antilia-uploader-disconnected = Verbindung verloren bei { $sent } von { $size }: wartet auf sie
+antilia-uploader-done = { $size } hochgeladen
+antilia-uploader-failed = Der Upload ist fehlgeschlagen
+antilia-uploader-lost = Die Verbindung zum Server ist abgebrochen
+antilia-uploader-server-error = Der Server hat den Upload abgelehnt ({ $status })
+antilia-uploader-canceled = Abgebrochen
+antilia-uploader-too-large = Größer als { $size }, das Maximum für eine Datei
+antilia-uploader-start = { $file } starten
+antilia-uploader-pause = { $file } anhalten
+antilia-uploader-resume = { $file } fortsetzen
+antilia-uploader-cancel = { $file } abbrechen
+antilia-uploader-remove = { $file } aus der Liste entfernen
+antilia-uploader-pause-all = Alle anhalten
+antilia-uploader-resume-all = Alle fortsetzen
+antilia-uploader-clear-finished = Beendete entfernen
+antilia-uploader-reconnected = Die Verbindung ist wieder da. Die Uploads fortsetzen?
+antilia-uploader-recalled = Früher begonnene Uploads sind nicht fertig geworden. Fortsetzen? Wählen Sie ihre Dateien erneut.
+antilia-uploader-resume-uploads = Fortsetzen
+antilia-uploader-cancel-uploads = Abbrechen
+antilia-uploader-continue-uploads = Weiter
+antilia-uploader-discard-uploads = Verwerfen
+antilia-uploader-continue-file = { $file } fortsetzen: erneut wählen
+antilia-picker-choose = Datei auswählen…
+antilia-picker-choose-many = Dateien auswählen…
+antilia-picker-drop = Datei hierher ziehen oder
+antilia-picker-drop-many = Dateien hierher ziehen oder
+antilia-picker-browse = durchsuchen
+antilia-picker-none = Keine Datei ausgewählt
+antilia-picker-chosen = { $count } Dateien, { $size }
+antilia-picker-clear = Auswahl aufheben
+antilia-picker-rejected = Nicht angenommen: { $file }
+antilia-picker-too-large = { $file }: größer als { $most }, das Höchste für eine Datei
+antilia-picker-too-many = { $count } Dateien, mehr als die { $most }, die auf einmal gehen
+antilia-picker-too-much = { $size } zusammen, mehr als die { $most }, die auf einmal gehen
+antilia-picker-remove = { $file } entfernen
+antilia-upload-too-large = Größer als { $size }, das Maximum für eine Datei.
+antilia-upload-too-many =
+    { $count ->
+        [one] Höchstens eine Datei: entfernen Sie sie zuerst.
+       *[other] Höchstens { $count } Dateien: entfernen Sie zuerst eine.
+    }
+antilia-upload-too-many-at-once = Höchstens { $count } Uploads zugleich: beenden oder brechen Sie zuerst einen ab.
+antilia-upload-wrong-type = Die Datei ist von keiner Art, die dieses Feld annimmt.
+antilia-upload-grant = Diese Seite ist zu alt, um den Upload fortzusetzen: laden Sie sie neu.
+antilia-upload-no-room = Der Server hat gerade keinen Platz für die Datei: versuchen Sie es später erneut.
+antilia-upload-lost = Der Server hat den Upload nicht mehr: wählen Sie die Datei erneut.
+antilia-upload-missing = Ein Upload ist nicht fertig oder nicht mehr da: wählen Sie seine Datei erneut.
