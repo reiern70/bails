@@ -16,12 +16,85 @@ struct Part {
     /// The templates it sits in, for its texts.
     scope: Scope,
     kind: Kind,
+    /// The form it belongs to, by its index in [`Forms::all`]: the submitted form's, `0`, or one inside it (#163).
+    form: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Field,
     Button { validates: bool },
+}
+
+/// A form the submit processes: the one submitted, or one inside it that is not
+/// [independent](FormHandler::independent), at any depth (#163).
+struct Processed {
+    /// Its path from the submitted form, segment by segment: none for the submitted form.
+    segments: Vec<String>,
+    /// The templates it sits in, for its texts.
+    scope: Scope,
+    /// The form around it, by its index; none for the submitted form.
+    around: Option<usize>,
+}
+
+/// The submitted form, and the forms inside it it processes with it (#163).
+struct Forms<'a, S> {
+    form: &'a dyn Component<S>,
+    markup: &'a Markup,
+    handler: &'a dyn FormHandler<S>,
+    /// The submitted form's path.
+    base: ComponentPath,
+    /// The submitted form first, then the forms inside it, in the order of the markup.
+    all: Vec<Processed>,
+    /// Their indexes, the innermost first and the submitted form last, as Wicket calls its forms' handlers.
+    innermost_first: Vec<usize>,
+}
+
+impl<S> Forms<'_, S> {
+    /// Marks the form `index` in `flags`, and the forms around it.
+    fn mark(&self, flags: &mut [bool], index: usize) {
+        let mut at = Some(index);
+        while let Some(index) = at {
+            flags[index] = true;
+            at = self.all[index].around;
+        }
+    }
+
+    /// The path of the form `index`.
+    fn path(&self, index: usize) -> Result<ComponentPath> {
+        path_of(&self.base, &self.all[index].segments)
+    }
+
+    /// Calls `f` with the handler of the form `index` and the state, the context acting for the form; not at all when
+    /// the form is no longer there, as when a handler before changed the tree.
+    fn run(
+        &self,
+        index: usize,
+        state: &mut S,
+        cx: &mut EventContext<'_>,
+        f: &mut dyn FnMut(&dyn FormHandler<S>, &mut S, &mut EventContext<'_>),
+    ) -> Result<()> {
+        if index == 0 {
+            f(self.handler, state, cx);
+            return Ok(());
+        }
+        let path = self.path(index)?;
+        let inner = &self.all[index];
+        with_part(
+            self.form,
+            self.markup,
+            state,
+            &inner.segments,
+            &mut |component, state| {
+                if let Some(FormPart::Form(handler)) = component.form_part() {
+                    let outer = cx.enter(path.clone(), inner.scope.clone());
+                    f(handler, state, cx);
+                    cx.leave(outer);
+                }
+            },
+        );
+        Ok(())
+    }
 }
 
 /// An input refused: the component the message is about, its templates, why, and what the field was sent.
@@ -32,8 +105,9 @@ struct Refusal {
     input: Option<String>,
 }
 
-/// Processes `event`, a submit, for `form`, whose element is `markup` and whose handler is `handler`; `cx` acts for
-/// the form. When the input is refused, `cx` is [rejected](EventContext::reject) and the caller puts the state back.
+/// Processes `event`, a submit, for `form`, whose element is `markup` and whose handler is `handler`, with the forms
+/// inside it that are not [independent](FormHandler::independent) (#163); `cx` acts for the form. When the input is
+/// refused, `cx` is [rejected](EventContext::reject) and the caller puts the state back.
 pub(crate) async fn submit<S: Send + Sync>(
     form: &dyn Component<S>,
     markup: &Markup,
@@ -44,20 +118,38 @@ pub(crate) async fn submit<S: Send + Sync>(
 ) -> Result<()> {
     let base = cx.path().clone();
     let form_scope = cx.scope().clone();
-    let mut parts = Vec::new();
     // Its fields are named after their paths from it, or from the outermost form around it (#142); the buttons'
     // handlers find their names so.
     let outermost = cx.in_form(base.depth());
     let mut at: Vec<String> = base.segments().skip(outermost).map(str::to_owned).collect();
     let prefix = at.len();
-    collect(form, markup, state, &mut at, &form_scope, &mut parts)?;
-    for part in &mut parts {
-        part.segments.drain(..prefix);
+    let mut forms = Forms {
+        form,
+        markup,
+        handler,
+        base: base.clone(),
+        all: vec![Processed {
+            segments: at.clone(),
+            scope: form_scope.clone(),
+            around: None,
+        }],
+        innermost_first: Vec::new(),
+    };
+    let mut parts = Vec::new();
+    collect(form, markup, state, &mut at, &form_scope, 0, &mut forms, &mut parts)?;
+    forms.innermost_first.push(0);
+    for segments in parts
+        .iter_mut()
+        .map(|part| &mut part.segments)
+        .chain(forms.all.iter_mut().map(|form| &mut form.segments))
+    {
+        segments.drain(..prefix);
     }
     let sent = event.form();
+    // The button is the submitted form's own: a button of a form inside it submits that form.
     let button = parts
         .iter()
-        .find(|part| matches!(part.kind, Kind::Button { .. }) && sent.get(&part.name).is_some());
+        .find(|part| part.form == 0 && matches!(part.kind, Kind::Button { .. }) && sent.get(&part.name).is_some());
 
     if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
         return press(form, markup, button, &base, state, cx);
@@ -65,6 +157,9 @@ pub(crate) async fn submit<S: Send + Sync>(
 
     let mut input = Vec::new();
     let mut refusals = Vec::new();
+    // The forms with a field refused, in them or in a form inside them, and those with any refusal.
+    let mut fields_refused = vec![false; forms.all.len()];
+    let mut refused = vec![false; forms.all.len()];
     let page = cx.page_context();
     for part in parts.iter().filter(|part| part.kind == Kind::Field) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
@@ -81,25 +176,40 @@ pub(crate) async fn submit<S: Send + Sync>(
                 error,
                 input: Some(values.join(", ")),
             });
+            forms.mark(&mut fields_refused, part.form);
+            forms.mark(&mut refused, part.form);
         }
         input.push((path, values));
     }
-    if refusals.is_empty() {
-        for error in handler.validate(state) {
+    // Each form's own checks, once its fields passed, those of the forms inside it too.
+    for &index in &forms.innermost_first {
+        if fields_refused[index] {
+            continue;
+        }
+        let mut errors = Vec::new();
+        forms.run(index, state, cx, &mut |handler, state, _| {
+            errors = handler.validate(state)
+        })?;
+        let within = &forms.all[index];
+        for error in errors {
             let (path, scope) = match error.path() {
-                None => (base.clone(), form_scope.clone()),
+                None => (forms.path(index)?, within.scope.clone()),
                 Some(relative) => {
-                    let segments: Vec<String> = relative.split(ComponentPath::SEPARATOR).map(str::to_owned).collect();
+                    let mut segments = within.segments.clone();
+                    segments.extend(relative.split(ComponentPath::SEPARATOR).map(str::to_owned));
                     let path = path_of(&base, &segments).map_err(|_| {
                         Error::new(
                             ErrorKind::Internal,
-                            format!("a validator of the form at `{base}` names `{relative}`, which is no path"),
+                            format!(
+                                "a validator of the form at `{}` names `{relative}`, which is no path",
+                                forms.path(index).unwrap_or_else(|_| base.clone())
+                            ),
                         )
                     })?;
                     let scope = parts
                         .iter()
                         .find(|part| part.segments == segments)
-                        .map_or_else(|| form_scope.clone(), |part| part.scope.clone());
+                        .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
                     (path, scope)
                 }
             };
@@ -109,6 +219,7 @@ pub(crate) async fn submit<S: Send + Sync>(
                 error,
                 input: None,
             });
+            forms.mark(&mut refused, index);
         }
     }
 
@@ -118,13 +229,18 @@ pub(crate) async fn submit<S: Send + Sync>(
             cx.message_for(refusal.path, Level::Error, text);
         }
         cx.reject(input);
-        handler.refuse(state, cx);
+        // As Wicket's: the forms that hold a refusal, in them or in a form inside them, the innermost first.
+        for &index in forms.innermost_first.iter().filter(|&&index| refused[index]) {
+            forms.run(index, state, cx, &mut |handler, state, cx| handler.refuse(state, cx))?;
+        }
         return Ok(());
     }
     if let Some(button) = button {
         press(form, markup, button, &base, state, cx)?;
     }
-    handler.submit(state, cx);
+    for &index in &forms.innermost_first {
+        forms.run(index, state, cx, &mut |handler, state, cx| handler.submit(state, cx))?;
+    }
     Ok(())
 }
 
@@ -165,13 +281,18 @@ pub(crate) async fn update_field<S: Send>(
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `at` the path from
-/// the form, in the templates of `scope`. A form inside is left out, with what it holds.
+/// the form, in the templates of `scope`, as parts of the form `within`. A visible and enabled form inside, unless it
+/// is [independent](FormHandler::independent), is noted in `forms` and its parts are collected as its own (#163);
+/// an independent one is left out, with what it holds.
+#[allow(clippy::too_many_arguments)]
 fn collect<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
     at: &mut Vec<String>,
     scope: &Scope,
+    within: usize,
+    forms: &mut Forms<'_, S>,
     parts: &mut Vec<Part>,
 ) -> Result<()> {
     component.for_each_child(markup, state, &mut |id, child| {
@@ -179,13 +300,17 @@ fn collect<S>(
         if !inner.is_visible(state) || !inner.is_enabled(state) {
             return Ok(());
         }
-        let kind = match inner.form_part() {
-            Some(FormPart::Form(_)) => return Ok(()),
-            Some(FormPart::Field(_)) => Some(Kind::Field),
-            Some(FormPart::Button(button)) => Some(Kind::Button {
-                validates: button.validates(),
-            }),
-            None => None,
+        let (kind, is_form) = match inner.form_part() {
+            Some(FormPart::Form(handler)) if handler.independent() => return Ok(()),
+            Some(FormPart::Form(_)) => (None, true),
+            Some(FormPart::Field(_)) => (Some(Kind::Field), false),
+            Some(FormPart::Button(button)) => (
+                Some(Kind::Button {
+                    validates: button.validates(),
+                }),
+                false,
+            ),
+            None => (None, false),
         };
         at.push(id.to_owned());
         let mut scope = scope.clone();
@@ -196,9 +321,22 @@ fn collect<S>(
                 name: at.join(":"),
                 scope: scope.clone(),
                 kind,
+                form: within,
             });
         }
-        let result = collect(inner, child.markup(), state, at, &scope, parts);
+        let mut holder = within;
+        if is_form {
+            forms.all.push(Processed {
+                segments: at.clone(),
+                scope: scope.clone(),
+                around: Some(within),
+            });
+            holder = forms.all.len() - 1;
+        }
+        let result = collect(inner, child.markup(), state, at, &scope, holder, forms, parts);
+        if is_form {
+            forms.innermost_first.push(holder);
+        }
         at.pop();
         result
     })

@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head><title>A person and an address</title></head>
+<body>
+<p bails:id="log"></p>
+<p bails:id="summary"></p>
+<a bails:id="show">Show the note</a>
+<div bails:id="feedback"></div>
+<form bails:id="person">
+  <input type="text" bails:id="name">
+  <form bails:id="address">
+    <input type="text" bails:id="street"> <span bails:id="street-feedback"></span>
+    <form bails:id="town"><input type="text" bails:id="name"><button bails:id="check">Check</button></form>
+    <form bails:id="search">
+      <input type="text" bails:id="query">
+      <form bails:id="deep"><input type="text" bails:id="text"></form>
+      <button bails:id="find">Find</button>
+    </form>
+    <button bails:id="add">Add</button>
+    <button bails:id="forget">Forget</button>
+  </form>
+  <form bails:id="note"><input type="text" bails:id="text"></form>
+  <form bails:id="frozen"><input type="text" bails:id="text"></form>
+  <button bails:id="save">Save</button>
+</form>
+</body>
+</html>

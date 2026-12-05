@@ -1416,6 +1416,7 @@ struct Nested {
     text: String,
     after: String,
     saved: String,
+    typed: String,
 }
 
 #[template("templates/nested_forms.html")]
@@ -1434,6 +1435,7 @@ impl Page for NestedPage {
     fn build(_state: &Nested) -> Box<dyn Component<Nested>> {
         Box::new(NestedView {
             saved: Label::new(|nested: &Nested| nested.saved.clone()),
+            typed: Label::new(|nested: &Nested| nested.typed.clone()),
             feedback: FeedbackPanel::new(),
             outer: Form::new(nested_view::Outer {
                 name: TextField::new(lens!(Nested => name)).required(),
@@ -1453,7 +1455,7 @@ impl Page for NestedPage {
                 plain: Form::new(nested_view::outer::Plain {
                     text: TextField::new(lens!(Nested => text)),
                 })
-                .on_submit(|nested: &mut Nested, _| nested.saved = format!("text {}", nested.text)),
+                .on_submit(|nested: &mut Nested, _| nested.typed = format!("text {}", nested.text)),
                 after: TextField::new(lens!(Nested => after)),
             }),
             off: Form::new(nested_view::Off {
@@ -1491,7 +1493,12 @@ async fn only_the_outermost_enabled_form_writes_the_tokens() {
     );
 
     tester.set_javascript(false);
-    tester.form("outer").fill("name", "Ana").submit_with("save").await;
+    tester
+        .form("outer")
+        .fill("name", "Ana")
+        .fill("inner:name", "Hi")
+        .submit_with("save")
+        .await;
     tester.assert_text("saved", "Ana|");
 }
 
@@ -1556,15 +1563,17 @@ async fn a_form_inside_a_form_processes_only_its_own_fields_with_javascript_and_
             .assert_value("outer:name", "")
             .assert_value("outer:inner:name", "Hi");
 
-        // The outer form takes the field after the inner one, and leaves the inner one's alone.
+        // The outer form takes the field after the inner one, and the inner forms' with its own (#163).
         tester
             .form("outer")
             .fill("name", "Ana")
+            .fill("plain:text", "t")
             .fill("after", "Lee")
             .submit_with("save")
             .await;
         tester
             .assert_text("saved", "Ana|Lee")
+            .assert_text("typed", "text t")
             .assert_value("outer:inner:name", "Hi");
 
         // The inner form refuses its input alone.
@@ -1589,14 +1598,15 @@ async fn a_form_inside_a_form_processes_only_its_own_fields_with_javascript_and_
 async fn a_form_inside_a_form_without_buttons_is_submitted_by_the_client_and_without_it_by_the_outer_form() {
     let mut tester = nested_tester().await;
     tester.form("outer:plain").fill("text", "t").submit().await;
-    tester.assert_text("saved", "text t");
+    tester.assert_text("typed", "text t");
 
-    // Without the client, Enter posts the outer <form> without a button: the outer form processes it.
+    // Without the client, Enter posts the outer <form> without a button: the outer form processes it, with the forms
+    // inside it (#163), whose required fields, the outer form's and the inner form's, refuse it.
     let mut tester = nested_tester().await;
     tester.set_javascript(false);
     tester.form("outer:plain").fill("text", "t").submit().await;
     tester
-        .assert_text("saved", "")
-        .assert_value("outer:plain:text", "")
-        .assert_feedback("feedback", &["name is required."]);
+        .assert_text("typed", "")
+        .assert_value("outer:plain:text", "t")
+        .assert_feedback("feedback", &["name is required.", "name is required."]);
 }

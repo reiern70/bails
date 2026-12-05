@@ -434,8 +434,18 @@ a `DataPage`'s `Loaded`.
 The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
 `form.name.Required`, then `Required`. A form inside a form renders as a `<div>` in the outer `<form>`, as in Wicket,
 and its buttons submit it alone ([#142](https://github.com/reiern70/bails/issues/142)). A submit of the outer form
-leaves the inner forms out today, where Wicket processes them too:
-[#163](https://github.com/reiern70/bails/issues/163).
+processes the forms inside it too, as Wicket's does ([#163](https://github.com/reiern70/bails/issues/163)): their
+fields are checked with the outer form's, a failure in any of them refuses the whole submit and runs the `on_error`
+handlers of the forms that hold one, and once nothing failed the forms' `on_submit` handlers run after the button's,
+the innermost first. A form whose `wantSubmitOnParentFormSubmit()` is `false` is an independent one, which only its own
+buttons submit:
+
+```rust
+// A search box in the person's form: «Save» leaves it alone.
+Form::new(children).independent()
+```
+
+From the documentation of `Form::independent`, [`crates/bails/src/form/mod.rs`](../crates/bails/src/form/mod.rs).
 
 ## Ajax: links, behaviors and `AjaxRequestTarget`
 
@@ -873,8 +883,7 @@ are [#37](https://github.com/reiern70/bails/issues/37).
   automatic links, [#159](https://github.com/reiern70/bails/issues/159).
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
-- A submit of a form that also processes the forms inside it, [#163](https://github.com/reiern70/bails/issues/163);
-  fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - A reusable CRUD panel, [#155](https://github.com/reiern70/bails/issues/155).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

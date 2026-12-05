@@ -53,22 +53,27 @@
 //! A form sends the event `submit` with its fields, as the browser collects them, and the name of the button that
 //! submitted it (`docs/ajax-protocol.md`). Bails processes it in Wicket's order, against the page as it was rendered:
 //!
-//! 1. It finds the form's visible and enabled fields and buttons, and the button the request names. A form inside the
-//!    form is left out, with its fields.
+//! 1. It finds the form's visible and enabled fields and buttons, with those of the visible and enabled forms inside
+//!    it, at any depth, unless one is [independent](Form::independent) (#163), and the button the request names, one
+//!    of the form's own.
 //! 2. A button that [skips validation](Button::skip_validation), such as Cancel, runs its handler, and that is all:
 //!    the fields' input is not read.
 //! 3. Otherwise each field reads its input from the request's form body ([`Event::form`](crate::Event::form)),
 //!    checks that it is there when it is required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
 //!    writes the value into the state through its lens. A field of its own may read the request as it converts
-//!    ([`Field::update`]), as an auto-complete finds the value its key names in the database (#64).
-//! 4. When every field passed, the form's own validators ([`Form::validator`]) check the state with the input written
-//!    into it, so one can compare several fields.
+//!    ([`Field::update`]), as an auto-complete finds the value its key names in the database (#64). What the fields
+//!    write goes into the page's state alone, which is why putting the state back (step 5) undoes it all.
+//! 4. Each form's own validators ([`Form::validator`]), the innermost form's first, check the state with the input
+//!    written into it, so one can compare several fields: once every field of the form, and of the forms inside it,
+//!    passed.
 //! 5. When something failed, the state goes back to what it was before the event, each failure becomes an error
-//!    message of its field, or of the form, and the fields keep the input they were sent, which they show again in
-//!    place of their values. Only the form's [`on_error`](Form::on_error) handler runs, if it has one.
-//! 6. Otherwise the button's handler runs, then the form's own ([`Form::on_submit`]), then the form's Ajax behavior
-//!    for `submit`, when it has one ([`ComponentExt::on`](crate::ComponentExt::on)), which adds the components the
-//!    Ajax answer updates (#10).
+//!    message of its field, or of its form, and the fields keep the input they were sent, which they show again in
+//!    place of their values. Only the [`on_error`](Form::on_error) handlers run: those of the forms that hold a
+//!    failure, in them or in a form inside them, the innermost first, the submitted form's last.
+//! 6. Otherwise the button's handler runs, then the [`on_submit`](Form::on_submit) handlers of the forms inside, the
+//!    innermost first, then the form's own, then the form's Ajax behavior for `submit`, when it has one
+//!    ([`ComponentExt::on`](crate::ComponentExt::on)), which adds the components the Ajax answer updates (#10); the
+//!    Ajax behaviors of the forms inside it do not run.
 //!
 //! What the event leaves, its messages and a refused input, is kept with the version of the page's state it made: the
 //! page shows it next, and shows it again when that version is reloaded; the next event starts without it. A field
@@ -76,7 +81,8 @@
 //!
 //! The handlers are those of [`Link`](crate::Link): they change the state and may add messages
 //! ([`EventContext::success`] and its kin), or send the browser to another page. While a button's handler runs, the
-//! context acts for the button: its [`path`](EventContext::path) is the button's, and so are its texts.
+//! context acts for the button: its [`path`](EventContext::path) is the button's, and so are its texts; while a form's
+//! handler runs, for that form.
 //!
 //! The JavaScript client sends a submit by Ajax, and it goes through the same steps. When no handler adds components
 //! to update, the browser loads the page's new version whole, as it does without JavaScript: after a refused input
@@ -110,14 +116,27 @@
 //!
 //! A form inside another renders as a `<div>` (#142), as in Wicket, and its fields go with the outer form's when the
 //! browser posts it: they are named after their paths from the outermost form ([Names](#names)), so the two forms'
-//! fields keep apart. A submit still processes one form: the one around the button that submitted it, with only its
-//! own fields, those of the forms inside it left out (step 1 above). With the JavaScript client, the submit goes to
-//! the form around that button, and Enter in a field of the inner form submits the inner form, with its first button,
-//! as a browser does a form of its own. Without the client, the inner form's buttons post the outer `<form>` to the
-//! inner form's `submit`, with their `formaction`; Enter in a field is the browser's: it submits the outer `<form>`
-//! with its first button, so the form that button belongs to processes it, or the outer form when it has none.
+//! fields keep apart.
 //!
-//! The outer form's submit ignores the inner forms' fields for now (#163).
+//! A submit processes the form around the button that submitted it, and with it, as Wicket does, every form inside
+//! it, at any depth, as one (#163): a panel with a form of its own, an address, inside a person's form is saved by the
+//! person's «Save». Every field of them all is read, checked and written first, then each form's own validators run
+//! (steps 3 and 4 above); a failure in any of them refuses the whole submit, and its message shows beside its field.
+//! Only when nothing failed do the handlers run: the button's, then the [`on_submit`](Form::on_submit) handlers of
+//! the forms inside, the innermost first, then the submitted form's. A refused submit runs the
+//! [`on_error`](Form::on_error) handlers of the forms that hold a failure, in them or in a form inside them, the
+//! innermost first, then the submitted form's. Each runs with the context acting for its form, so a form inside
+//! another adds its own parts to the Ajax answer, as the wizard of `bails-widgets` does, which renders them with their
+//! names from the outermost form and the input they were sent. A form inside that is hidden or disabled is left out,
+//! with its fields, as a hidden or disabled field is; and so is an [independent](Form::independent) one, with the
+//! forms inside it: only its own buttons submit it.
+//!
+//! A form inside another is submitted by its own buttons, and then processes only itself, with the forms inside it,
+//! not the form around it. With the JavaScript client, the submit goes to the form around the button that submitted
+//! it, and Enter in a field of the inner form submits the inner form, with its first button, as a browser does a form
+//! of its own. Without the client, the inner form's buttons post the outer `<form>` to the inner form's `submit`, with
+//! their `formaction`; Enter in a field is the browser's: it submits the outer `<form>` with its first button, so the
+//! form that button belongs to processes it, or the outer form when it has none.
 //!
 //! # Names
 //!
@@ -202,6 +221,12 @@ pub trait FormHandler<S>: Send + Sync {
     fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
         let _ = (state, cx);
     }
+
+    /// Whether a submit of a form around it leaves it out, with the forms inside it: it is then processed only when
+    /// it is submitted itself (#163); see [Forms inside forms](self#forms-inside-forms). `false` by default.
+    fn independent(&self) -> bool {
+        false
+    }
 }
 
 /// A field: a component whose form control the browser sends, which the form reads on a submit.
@@ -255,6 +280,7 @@ pub struct Form<S, C = ()> {
     on_submit: Option<Handler<S>>,
     on_error: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
+    independent: bool,
 }
 
 impl<S, C> Form<S, C> {
@@ -265,7 +291,26 @@ impl<S, C> Form<S, C> {
             on_submit: None,
             on_error: None,
             validators: Vec::new(),
+            independent: false,
         }
+    }
+
+    /// The same form, independent of the forms around it: a submit of one of them neither reads, checks nor writes
+    /// its fields, nor those of the forms inside it, and runs none of its handlers; only its own buttons, or Enter in
+    /// its fields with the JavaScript client, submit it (#163). A form inside another is processed with it by
+    /// default; see [Forms inside forms](self#forms-inside-forms).
+    ///
+    /// ```
+    /// # use bails::Form;
+    /// # struct Person;
+    /// # fn search<C>(children: C) -> Form<Person, C> {
+    /// // A search box in the person's form: «Save» leaves it alone.
+    /// Form::new(children).independent()
+    /// # }
+    /// ```
+    pub fn independent(mut self) -> Self {
+        self.independent = true;
+        self
     }
 
     /// Runs `handler` when the input passed every check, after the handler of the button that submitted the form;
@@ -393,6 +438,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
         if let Some(handler) = &self.on_error {
             handler(state, cx);
         }
+    }
+
+    fn independent(&self) -> bool {
+        self.independent
     }
 }
 

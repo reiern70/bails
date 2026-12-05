@@ -1,7 +1,9 @@
 //! A form inside a form (#142), which renders as a `<div>` in the outer `<form>`: in a real browser, a field after
 //! the inner form is posted with the outer form, and a button of the inner form submits the inner form alone, with
 //! the client and without it; Enter in the inner form's field submits the inner form with the client, and is the
-//! browser's without it, which submits the outer `<form>` with its first button.
+//! browser's without it, which submits the outer `<form>` with its first button. A button of the outer form submits
+//! the inner form with it (#163): an empty required field of the inner form refuses the outer form's submit, and once
+//! filled, the outer form writes it with its own.
 
 use axum::Router;
 use bails::form::FeedbackPanel;
@@ -37,6 +39,7 @@ impl Page for NestedPage {
     fn build(_state: &Nested) -> Box<dyn Component<Nested>> {
         Box::new(NestedView {
             saved: Label::new(|nested: &Nested| nested.saved.clone()),
+            note: Label::new(|nested: &Nested| nested.note.clone()),
             messages: FeedbackPanel::new(),
             outer: Form::new(nested_view::Outer {
                 name: TextField::new(lens!(Nested => name)).required(),
@@ -173,4 +176,44 @@ async fn without_the_client_a_form_inside_a_form_submits_its_own_fields() {
     assert_eq!(names(&posts[2]), pressed("save"));
     assert_eq!(posts[2].field("inner:name"), Some("Hi!"));
     browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_outer_form_s_button_submits_the_inner_form_with_it_with_the_client_and_without() {
+    let message = "document.querySelector('#bails-messages li')?.textContent.trim()";
+    for javascript in [true, false] {
+        let router = Router::new().bails(app());
+        let server = Server::start(if javascript { router } else { without_client(router) }).await;
+        let browser = Browser::launch().await;
+        let tab = browser.open(&server.url("/")).await;
+        if javascript {
+            tab.wait_for("window.Bails !== undefined").await;
+        }
+
+        // The inner form's required field is empty: the whole submit is refused, and the page says why.
+        tab.type_into(&by_id("bails-outer:name"), "Ana").await;
+        tab.click(&by_id("bails-outer:save")).await;
+        tab.wait_for(&format!("{message} === 'name is required.'")).await;
+        assert_eq!(tab.eval::<String>(&text_of("bails-saved")).await, "");
+
+        // Filled, the inner form's field is written with the outer form's, by the outer form's button.
+        if javascript {
+            tab.wait_for("window.Bails !== undefined").await;
+        }
+        tab.type_into(&by_id("bails-outer:inner:name"), "Hi").await;
+        tab.click(&by_id("bails-outer:save")).await;
+        tab.wait_for(&format!(
+            "{} === 'Ana|' && {} === 'Hi'",
+            text_of("bails-saved"),
+            text_of("bails-note")
+        ))
+        .await;
+
+        let sent: Vec<Exchange> = if javascript { server.ajax() } else { events(&server) };
+        let submits: Vec<_> = sent.iter().filter_map(Exchange::event).collect();
+        assert_eq!(submits, ["outer.submit", "outer.submit"], "{sent:?}");
+        assert_eq!(sent[1].field("inner:name"), Some("Hi"));
+        browser.close().await;
+    }
 }

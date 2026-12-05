@@ -382,6 +382,10 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
             form.refuse(&mut page.state, cx);
         }
     }
+
+    fn independent(&self) -> bool {
+        matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
 }
 
 /// A field written for the state, in the tree of a [`DataPage`]: it writes into the state.

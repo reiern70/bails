@@ -643,7 +643,7 @@ fn sibling_name(name: &str, path: &str) -> String {
 }
 
 /// Collects the names of the visible and enabled fields in `component`, whose element is `markup`, `at` the path from
-/// the form, as the form reads them; a form inside is left out.
+/// the form, as the form reads them: with those of a form inside, unless it is independent (#163).
 fn fields<S>(
     component: &dyn Component<S>,
     markup: &Markup,
@@ -658,7 +658,7 @@ fn fields<S>(
         }
         at.push(id.to_owned());
         let result = match inner.form_part() {
-            Some(FormPart::Form(_)) => Ok(()),
+            Some(FormPart::Form(form)) if form.independent() => Ok(()),
             Some(FormPart::Field(_)) => {
                 names.push(at.join(&ComponentPath::SEPARATOR.to_string()));
                 fields(inner, child.markup(), state, at, names)
