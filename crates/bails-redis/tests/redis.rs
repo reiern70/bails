@@ -1,0 +1,212 @@
+//! The Redis store on a Redis server (#15): the one `BAILS_REDIS_URL` names, as CI's service container, or one in
+//! Docker through testcontainers, with the feature `containers`. Without either, the tests are ignored:
+//! `BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis -- --include-ignored`.
+
+use std::time::Duration;
+
+use bails::state::{InstanceId, SessionId, StateKey, StateStore, StateToken};
+use bails_redis::{RedisStore, RedisStoreLimits};
+use bails_test::stores::StoreSuite;
+use bytes::Bytes;
+use redis::AsyncCommands;
+use redis::aio::ConnectionManager;
+
+const HOUR: Duration = Duration::from_secs(3600);
+
+/// A Redis server for one test, with what keeps it running.
+struct Server {
+    url: String,
+    #[cfg(feature = "containers")]
+    _container: Option<testcontainers_modules::testcontainers::ContainerAsync<testcontainers_modules::redis::Redis>>,
+}
+
+impl Server {
+    async fn start() -> Self {
+        if let Ok(url) = std::env::var("BAILS_REDIS_URL") {
+            return Self {
+                url,
+                #[cfg(feature = "containers")]
+                _container: None,
+            };
+        }
+        #[cfg(feature = "containers")]
+        {
+            use testcontainers_modules::testcontainers::ImageExt;
+            use testcontainers_modules::testcontainers::runners::AsyncRunner;
+
+            let container = testcontainers_modules::redis::Redis::default()
+                .with_tag("7.4-alpine")
+                .start()
+                .await
+                .expect("Redis starts");
+            let port = container.get_host_port_ipv4(6379).await.unwrap();
+            Self {
+                url: format!("redis://127.0.0.1:{port}"),
+                _container: Some(container),
+            }
+        }
+        #[cfg(not(feature = "containers"))]
+        panic!("set BAILS_REDIS_URL to a Redis server, or run with the feature `containers`")
+    }
+
+    async fn store(&self) -> RedisStore {
+        // Each test keeps its keys apart, since they may share one server.
+        let prefix = format!("test-{}", SessionId::generate().as_str());
+        RedisStore::connect(self.url.as_str())
+            .await
+            .expect("Redis answers")
+            .prefix(&prefix)
+    }
+
+    async fn keys(&self, pattern: &str) -> Vec<String> {
+        let client = redis::Client::open(self.url.as_str()).unwrap();
+        let mut connection = ConnectionManager::new(client).await.unwrap();
+        let mut keys: Vec<String> = connection.keys(pattern).await.unwrap();
+        keys.sort();
+        keys
+    }
+}
+
+fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
+    StateKey {
+        session: session.clone(),
+        instance: InstanceId(instance),
+        version,
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_store_passes_the_store_suite() {
+    let server = Server::start().await;
+    let store = server.store().await;
+
+    let limits = RedisStoreLimits::default();
+    StoreSuite::new(&store)
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
+        .run()
+        .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_store_passes_the_store_suite_with_tight_limits() {
+    let server = Server::start().await;
+    let store = server.store().await.limits(RedisStoreLimits {
+        pages_per_session: 2,
+        versions_per_page: 2,
+    });
+
+    StoreSuite::new(&store)
+        .versions_per_page(2)
+        .pages_per_session(2)
+        .run()
+        .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
+    let server = Server::start().await;
+    let store = server.store().await.prefix("shop-keys").limits(RedisStoreLimits {
+        pages_per_session: 1,
+        versions_per_page: 1,
+    });
+    let session = SessionId::new("0123456789abcdef0123456789abcdef");
+    store.remove_session(&session).await.unwrap();
+    store
+        .save(&key(&session, 7, 1), Bytes::from_static(b"one"), HOUR)
+        .await
+        .unwrap();
+    store
+        .save(&key(&session, 7, 2), Bytes::from_static(b"two"), HOUR)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        server.keys("shop-keys:*").await,
+        [
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:2",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:versions",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
+        ]
+    );
+
+    store
+        .save(&key(&session, 8, 1), Bytes::from_static(b"other page"), HOUR)
+        .await
+        .unwrap();
+    assert_eq!(
+        server.keys("shop-keys:*").await,
+        [
+            "shop-keys:{0123456789abcdef0123456789abcdef}:8:1",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:8:versions",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
+        ],
+        "the page saved longest ago went, with its versions"
+    );
+
+    store.remove_session(&session).await.unwrap();
+    assert!(
+        server.keys("shop-keys:*").await.is_empty(),
+        "an ended session leaves no key"
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn two_applications_share_one_redis() {
+    let server = Server::start().await;
+    let (shop, blog) = (server.store().await, server.store().await);
+    let session = SessionId::generate();
+
+    let token = shop
+        .save(&key(&session, 1, 1), Bytes::from_static(b"cart"), HOUR)
+        .await
+        .unwrap();
+
+    assert_eq!(blog.load(&session, &token).await.unwrap(), None);
+    blog.remove_session(&session).await.unwrap();
+    assert_eq!(shop.load(&session, &token).await.unwrap().unwrap().state, "cart");
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_session_id_with_braces_is_refused() {
+    let server = Server::start().await;
+    let store = server.store().await;
+    let session = SessionId::new("a}b");
+
+    let error = store.save(&key(&session, 1, 1), Bytes::new(), HOUR).await.unwrap_err();
+
+    assert!(error.to_string().contains("braces"), "{error}");
+    assert_eq!(store.load(&session, &StateToken::new("1.1")).await.unwrap(), None);
+    store.remove_session(&session).await.unwrap();
+}
+
+#[tokio::test]
+#[should_panic(expected = "a prefix of the keys is not empty and holds no braces")]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_prefix_with_braces_is_refused() {
+    let server = Server::start().await;
+    let _ = server.store().await.prefix("shop{1}");
+}

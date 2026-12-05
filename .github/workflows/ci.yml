@@ -16,6 +16,12 @@ jobs:
   stable:
     name: Format, lints, tests and docs on stable
     runs-on: ubuntu-latest
+    # The Redis store's tests run against this one.
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -37,6 +43,11 @@ jobs:
           cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # Without a Redis server the Redis store's tests are ignored; here the service is one.
+      - name: The Redis store, tested on Redis
+        run: cargo test -p bails-redis --locked -- --include-ignored
+        env:
+          BAILS_REDIS_URL: redis://127.0.0.1:6379
 
   msrv:
     name: Build on the minimum supported Rust version

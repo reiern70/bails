@@ -33,9 +33,9 @@ Dropped:
 ## Design
 
 - The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
-- Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, or in a SQL
-  database (SQLite, PostgreSQL, MySQL and MariaDB), with Redis to follow. Small state makes running several servers
-  behind one load balancer easy.
+- Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, in a SQL
+  database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis. Small state makes running several servers behind one
+  load balancer easy.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
   user chose, in a `SessionStore` of the same kinds: in memory, or sealed into a cookie. It gets a new id at login,
   and ends at logout or after its idle and absolute timeouts.
@@ -53,6 +53,7 @@ Dropped:
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each.
+- `bails-redis`: the state store in Redis, on one node or a cluster.
 
 The JavaScript client's TypeScript sources and tests are in [`client/`](client/). Its build is committed as
 `crates/bails/assets/client.js`, so building Bails needs no Node.
@@ -73,6 +74,14 @@ cargo test -p bails-sqlx --features sqlite,postgres,mysql
 cargo test -p bails-sqlx --features sqlite,containers --test containers
 ```
 
+The Redis store's tests need a Redis server: the one `BAILS_REDIS_URL` names, as in CI, or one in Docker with the
+feature `containers`. Without either they are ignored.
+
+```sh
+BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis -- --include-ignored
+cargo test -p bails-redis --features containers
+```
+
 The client needs Node 24:
 
 ```sh
@@ -88,7 +97,7 @@ npm run build   # after a change to its sources
 The first, minimal version is being built. Working already: templates read at compile time (`#[template]`), the built-in
 components (labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
 behaviors), models and lenses into the page state (`lens!(Order => lines[key].quantity)`), the page state and its stores
-(in memory, sealed into the page, or in a SQL database), the application as a `tower` service: pages mounted at URLs with typed parameters,
+(in memory, sealed into the page, in a SQL database, or in Redis), the application as a `tower` service: pages mounted at URLs with typed parameters,
 events by `POST` with post/redirect/get, Ajax answers that update just the components a handler adds (`cx.add("count")`)
 and Ajax behaviors on any component (`.on("change", …)`), expired pages and error pages, which `bails-axum` mounts in an
 Axum router behind tower middleware, resources mounted beside the pages (files, downloads and JSON at URLs of their own,
