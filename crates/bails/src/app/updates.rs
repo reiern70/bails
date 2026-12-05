@@ -46,6 +46,7 @@ pub(crate) struct Wanted {
     /// The components to render, none within another one, in the order they came.
     updates: Vec<Target>,
     focus: Option<Target>,
+    prepended: Vec<Call>,
     calls: Vec<Call>,
 }
 
@@ -73,6 +74,7 @@ impl Wanted {
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
         let mut wanted = Self {
+            prepended: requested.prepended,
             calls: requested.calls,
             ..Self::default()
         };
@@ -106,6 +108,11 @@ impl Wanted {
     /// Makes `call` after the others.
     pub(crate) fn call(&mut self, call: Call) {
         self.calls.push(call);
+    }
+
+    /// Makes `call` before the updates, after the others made then (#186).
+    pub(crate) fn prepend(&mut self, call: Call) {
+        self.prepended.push(call);
     }
 
     /// The paths of the components to render, none within another one, in the order they came.
@@ -145,6 +152,7 @@ impl Wanted {
         };
         Ok(Some(AjaxResponse {
             head: head.into_items(),
+            prepend: self.prepended,
             updates,
             focus,
             calls: self.calls,
@@ -496,6 +504,7 @@ mod tests {
         let requested = Requested {
             updates: vec!["count".into(), String::new()],
             focus: None,
+            prepended: Vec::new(),
             calls: Vec::new(),
         };
 
@@ -507,6 +516,7 @@ mod tests {
         let requested = Requested {
             updates: vec!["form::name".into()],
             focus: None,
+            prepended: Vec::new(),
             calls: Vec::new(),
         };
 

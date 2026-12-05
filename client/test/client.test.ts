@@ -414,6 +414,26 @@ describe('answers', () => {
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
 	});
 
+	test('the calls of prepend come before the updates, which they see to come, and before the calls (#186)', async () => {
+		page(COUNTER);
+		const made: string[] = [];
+		client.register('before', (name: never) => made.push(`${name}: ${document.getElementById('bails-count')!.textContent}`));
+		client.register('after', () => made.push(`after: ${document.getElementById('bails-count')!.textContent}`));
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				prepend: [{ name: 'before', args: ['first'] }, { name: 'missing' }, { name: 'before', args: ['second'] }],
+				updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }],
+				calls: [{ name: 'after' }],
+			}),
+		);
+		await settle();
+
+		expect(made).toEqual(['first: 4', 'second: 4', 'after: 5']);
+	});
+
 	test('the fixture redirect.json goes to the URL and applies nothing else', async () => {
 		page(COUNTER);
 

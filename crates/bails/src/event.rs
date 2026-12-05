@@ -6,6 +6,7 @@ use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
+use crate::client_info::ClientInfo;
 use crate::download::{Download, Ordered};
 use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
 use crate::push::{Audience, PageKey, Push};
@@ -247,6 +248,8 @@ pub struct EventContext<'r> {
     focus: Option<String>,
     /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
     calls: Vec<(Call, bool)>,
+    /// The calls made before the updates, in order (#186).
+    prepended: Vec<Call>,
     /// The messages added and, after a refused submit, the input the form's fields keep (#9).
     feedback: Feedback,
     /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
@@ -273,10 +276,11 @@ pub(crate) struct Acting {
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
-/// as the handler gave them, the component to focus and the functions to call.
+/// as the handler gave them, the component to focus and the functions to call, before the updates and after.
 pub(crate) struct Requested {
     pub(crate) updates: Vec<String>,
     pub(crate) focus: Option<String>,
+    pub(crate) prepended: Vec<Call>,
     pub(crate) calls: Vec<Call>,
 }
 
@@ -304,6 +308,7 @@ impl<'r> EventContext<'r> {
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),
+            prepended: Vec::new(),
             feedback: Feedback::new(),
             rejected: false,
             form: None,
@@ -470,6 +475,19 @@ impl<'r> EventContext<'r> {
         self.session.data()
     }
 
+    /// What the browser told of itself, its time zone, languages and screen (#186), kept in the session since a page
+    /// asked with [`ComponentExt::on_client_info`](crate::ComponentExt::on_client_info): in that component's handler,
+    /// what the browser just sent. `None` until a page asked. See [`client_info`](crate::client_info).
+    pub fn client_info(&self) -> Option<ClientInfo> {
+        self.session.lock().client_info().cloned()
+    }
+
+    /// Reads what the browser told of itself from the event's fields, and keeps it in the session (#186).
+    pub(crate) fn keep_client_info(&mut self) {
+        let client = ClientInfo::from_fields(self.params);
+        self.session.lock().set_client_info(client);
+    }
+
     /// Gives the session a new id, keeping its data: at login, against session fixation (#28). The old id's cookie
     /// then finds nothing, and its pages' states expire; the request token changes with the id. So the browser goes on
     /// to a page: the one [`redirect`](Self::redirect) names, or the next version of this page, kept under the new id.
@@ -582,6 +600,20 @@ impl<'r> EventContext<'r> {
             args,
         };
         self.calls.push((call, false));
+    }
+
+    /// Calls the function the application registered with the JavaScript client under `name` with `args` before the
+    /// Ajax answer's updates are applied, once the scripts they need have loaded, and [keeps the page](Self::keep_page)
+    /// (#186), as Wicket's `prependJavaScript`: the elements the updates replace are still in the page, so the function
+    /// can read them, as where a list was scrolled to, or let them go, as with an animation that has to start before
+    /// they leave. The calls go in the order they were asked for, before those of [`call`](Self::call). They never
+    /// follow the browser to another page: a handler that sends it elsewhere makes none.
+    pub fn prepend_call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
+        self.keep = true;
+        self.prepended.push(Call {
+            name: name.into(),
+            args,
+        });
     }
 
     /// Calls the function registered with the JavaScript client under `name` with `args` in the next page the browser
@@ -814,6 +846,7 @@ impl<'r> EventContext<'r> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
             focus: self.focus.take(),
+            prepended: std::mem::take(&mut self.prepended),
             calls: std::mem::take(&mut self.calls)
                 .into_iter()
                 .map(|(call, _)| call)

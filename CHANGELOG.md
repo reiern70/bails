@@ -74,7 +74,10 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   (`.dynamic_params`, `Bails.parameters`), read typed by the handler (`cx.param::<T>`), whose bad value fails the call
   with a 400 (`cx.fail`); a busy indicator per component in place of the veil (`.indicator`), shown by the `workshop`
   example; timers (`.on_timer(Timer::every(…).when(…), …)`, `.self_updating(…)`), one tick at a time, without the
-  veil, waiting while the page is hidden, as the `workshop` example's clock; set per component
+  veil, waiting while the page is hidden, as the `workshop` example's clock; what the browser tells of itself, its
+  time zone, languages, screen and window, sent once the page shows an element that asks (`.on_client_info`) and kept
+  in the session, typed and bounded (`cx.client_info()`); calls of the page's functions made before an answer's
+  updates (`cx.prepend_call`), as Wicket's `prependJavaScript`; set per component
   (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
@@ -146,5 +149,8 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), authorization in one place (#160), fields bound to a getter and
   a setter (#69).
+- A session's record is encoded by position, without a version: what the browser tells of itself (#186) added a
+  field to it, so a session written before no longer reads, and starts anew. Before 0.1 no application has sessions to
+  keep; the record gets a version, for servers that run two versions at once while one is deployed, in #233.
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

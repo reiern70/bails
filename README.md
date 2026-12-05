@@ -174,8 +174,9 @@ What works:
   with Wicket's names, which the page's scripts subscribe to (`Bails.Event.subscribe`), and runs the handlers of the
   Ajax call listeners an element names (`.ajax_call_listener(…)`). Each call has Wicket's Ajax attributes, set by its
   component or by the application's listeners: channels, throttles and debounces, prevent default, propagation, a
-  timeout, a child selector, extra and dynamic parameters, which handlers read typed, and a busy indicator; and
-  timers, which update a component at an interval (#186).
+  timeout, a child selector, extra and dynamic parameters, which handlers read typed, and a busy indicator; timers,
+  which update a component at an interval; what the browser tells of itself, kept in the session
+  (`.on_client_info(…)`); and calls made before an answer's updates (`cx.prepend_call`) (#186).
 - **Announcements** between the components of a page, as Wicket's events: a handler announces a value of a type of
   the application's (`cx.announce(Saved { … })`), and the components that listen for that type
   (`.on_announce(|saved: &Saved, state, cx| …)`), the page's root and the application hear it in the same request,
@@ -250,8 +251,8 @@ resume, a repair claim whose photo and attachments go whole with its form, with 
 tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
 SQLite in the CRUD panel, in English and Spanish, and a workshop whose seats are reserved by Ajax calls with
-attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, and a sign-up form that
-checks itself as the visitor types, show more, each with its tests:
+attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
+told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests:
 
 ```sh
 cargo run --example counter

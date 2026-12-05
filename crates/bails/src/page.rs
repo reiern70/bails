@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::app::Exchange;
+use crate::client_info::ClientInfo;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
@@ -573,6 +574,14 @@ impl<'r> PageContext<'r> {
     /// `Accept-Language` asks for (#11, #28). The page's data can be loaded in it.
     pub fn language(&self) -> &'r Language {
         self.language
+    }
+
+    /// What the browser told of itself, its time zone, languages and screen (#186), kept in the session since a page
+    /// asked with [`ComponentExt::on_client_info`](crate::ComponentExt::on_client_info); `None` until one did. A
+    /// component reads it while it renders through [`RenderContext::page_context`](crate::RenderContext::page_context).
+    /// See [`client_info`](crate::client_info).
+    pub fn client_info(&self) -> Option<ClientInfo> {
+        self.session.lock().client_info().cloned()
     }
 
     /// The session's data, to read and to change: the user's own, kept across the pages of the visit (#28). `S` is

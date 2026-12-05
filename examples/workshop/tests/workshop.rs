@@ -1,12 +1,14 @@
 //! The workshop, driven by the tester, with the client and without it: the reserve links carry their attributes, a
 //! reservation reads the visitor's time zone typed and refuses one that is none, a full session's link is disabled,
-//! the clock ticks, and the sign-up form checks what is typed as it goes and takes it when it is sent. What the client does with the attributes, the indicator and the page script's parameters, is tested in a
-//! real Chromium by `bails-browser-tests`.
+//! the clock ticks, the page says what the browser told of itself, and the sign-up form checks what is typed as it
+//! goes and takes it when it is sent. What the client does with the attributes, the indicator and the page script's
+//! parameters, is tested in a real Chromium by `bails-browser-tests`.
 
 use std::time::{Duration, UNIX_EPOCH};
 
 use bails::Mode;
 use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
+use bails::client_info::CLIENT_INFO_EVENT;
 use bails_test::{StatusCode, Tester};
 use workshop::{SCRIPT, SEATS, WorkshopPage, clock};
 
@@ -112,6 +114,36 @@ async fn without_javascript_the_links_reserve_as_links() {
         "page:said",
         "A seat is yours in the afternoon session. The reminder goes the day before, at 9:00 the workshop's time.",
     );
+}
+
+#[tokio::test]
+async fn the_page_says_what_the_browser_told_of_itself() {
+    let mut tester = started().await;
+    tester.assert_text("page:browser", "Your browser has told nothing of itself yet.");
+
+    tester
+        .fire_with(
+            "page:browser",
+            CLIENT_INFO_EVENT,
+            &[
+                ("time-zone", "Europe/Madrid"),
+                ("language", "es-ES"),
+                ("language", "en"),
+                ("language", "ca"),
+                ("window-width", "1280"),
+                ("window-height", "720"),
+                ("dark", "true"),
+            ],
+        )
+        .await;
+
+    tester.assert_updated("page:browser").assert_text(
+        "page:browser",
+        "Your browser told of the time zone Europe/Madrid, the languages es-ES, en and ca, a window of 1280 × 720, \
+         a dark scheme.",
+    );
+    tester.fire_with("page:browser", CLIENT_INFO_EVENT, &[]).await;
+    tester.assert_text("page:browser", "Your browser told nothing of itself.");
 }
 
 #[tokio::test]

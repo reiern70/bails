@@ -77,8 +77,8 @@ pub trait AjaxRequestListener: Send + Sync + 'static {
 
     /// Runs once the answer is written, before it goes: `answer` is the page's new state token and URL, the components
     /// rendered, the scripts and style sheets they ask for, the focus and the calls, those kept for the next page the
-    /// browser shows first (#63). The listener adds to its [`calls`](AjaxResponse::calls), as Wicket's `onAfterRespond`
-    /// adds JavaScript; it leaves the state token, the URL and the push mark (#139) as they are. Does nothing by
+    /// browser shows first (#63). The listener adds to its [`calls`](AjaxResponse::calls), and to those made before the
+    /// updates, its [`prepend`](AjaxResponse::prepend) (#186), as Wicket's `onAfterRespond` adds JavaScript; it leaves the state token, the URL and the push mark (#139) as they are. Does nothing by
     /// default.
     fn on_after_respond(&self, cx: &AjaxAnswerContext<'_>, answer: &mut AjaxResponse) {
         let _ = (cx, answer);
@@ -251,6 +251,16 @@ impl<'r> AjaxAnswerContext<'r> {
     /// [`EventContext::call`](crate::EventContext::call) does.
     pub fn call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
         self.wanted.call(Call {
+            name: name.into(),
+            args,
+        });
+    }
+
+    /// Calls the function registered with the JavaScript client under `name` with `args` before the answer's updates
+    /// are applied (#186), after the handler's and those of the listeners before, as
+    /// [`EventContext::prepend_call`](crate::EventContext::prepend_call) does.
+    pub fn prepend_call(&mut self, name: impl Into<String>, args: Vec<serde_json::Value>) {
+        self.wanted.prepend(Call {
             name: name.into(),
             args,
         });

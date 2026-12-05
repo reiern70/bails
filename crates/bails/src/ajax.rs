@@ -160,7 +160,7 @@ pub fn client_url() -> &'static str {
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
 /// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `head`,
-/// whose items it waits for; then `updates`, `focus` and `calls`; then `download`.
+/// whose items it waits for; then `prepend`, `updates`, `focus` and `calls`; then `download`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
     /// The protocol version, [`PROTOCOL_VERSION`].
@@ -184,6 +184,11 @@ pub struct AjaxResponse {
     /// the page lacks and waits for them to load before it applies the updates and the calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub head: Vec<HeadItem>,
+
+    /// The functions to call before the updates are applied, once the head's items have loaded, in order (#186), as
+    /// Wicket's `prependJavaScript` runs: the elements the updates replace are still in the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepend: Vec<Call>,
 
     /// The components to replace, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -218,6 +223,7 @@ impl Default for AjaxResponse {
             url: None,
             mark: None,
             head: Vec::new(),
+            prepend: Vec::new(),
             updates: Vec::new(),
             focus: None,
             calls: Vec::new(),
