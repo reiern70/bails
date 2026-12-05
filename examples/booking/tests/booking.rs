@@ -1,6 +1,7 @@
 //! The booking form, driven by the tester: its inputs, the choices of its guests, a booking, a refused one, the
 //! pickup told by Ajax, another look by Ajax, and the form without the client.
 
+use antilia_widgets::Theme;
 use bails::Mode;
 use bails_test::Tester;
 use booking::BookingPage;
@@ -159,16 +160,23 @@ async fn the_form_works_without_the_client() {
 }
 
 #[tokio::test]
-async fn another_look_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
+async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
     let mut tester = booking().await;
+    tester.assert_attribute("page", "class", &Theme::BROWSER.classes());
     let country = version(&tester, "page:form:country");
 
-    tester.click("page:dark").await;
+    tester
+        .assert_contains("<option value=\"navy\">")
+        .assert_not_contains("<option value=\"bootstrap\"");
+
+    tester
+        .fire_with("page:theme", "change", &[("page:theme", "dark")])
+        .await;
 
     tester
         .assert_updated("page")
-        .assert_attribute("page", "class", "antilia-theme antilia-theme-dark")
-        .assert_attribute("page:dark", "aria-disabled", "true");
+        .assert_attribute("page", "class", &Theme::DARK.classes())
+        .assert_value("page:theme", "dark");
     assert!(
         tester.ajax_answer().expect("an Ajax answer").redirect.is_none(),
         "the page is not loaded again"

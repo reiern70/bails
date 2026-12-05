@@ -150,8 +150,8 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
   adds its own with `Theme::custom`; `ThemeChoice` is the drop-down that changes it by Ajax, with each theme's label in
-  the widgets' languages. `Theme` takes the place of `Look`, which had light, dark and the browser's: `Look::Light` is
-  `Theme::DEFAULT`.
+  the widgets' languages, as on the booking example. `Theme` takes the place of `Look`, which had light, dark and the
+  browser's: `Look::Light` is `Theme::DEFAULT`.
 - **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
   `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
   visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site, behind its Caddy.
