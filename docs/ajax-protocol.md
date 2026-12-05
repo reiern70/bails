@@ -41,7 +41,13 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
 - The body is `application/x-www-form-urlencoded` and always holds `bails-state` and `bails-token`, with the
   client's current values. Besides:
   - `submit`: the form's fields, as the browser would send them, and the name and value of the button that submitted
-    it. (Forms with files come later.)
+    it. A file input that holds no file sends nothing.
+  - a `submit` whose form holds a file (#66) goes as `multipart/form-data` instead: `bails-state` and `bails-token`
+    first, then the form's fields in the order of the form, each file a part with its file name and type, then the
+    button. The server reads the body as it comes, checks the request token before a file's first byte goes anywhere,
+    and gives each file to the application's `FileParts`, whose text is the field's input in place of the file; a file
+    it refuses is the field's error. Its fields together are within the application's body limit, its files within its
+    file limit (`413` past either), and a file before the request token is refused (`403`).
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - other events: nothing more.

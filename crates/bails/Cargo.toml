@@ -25,6 +25,7 @@ http-body.workspace = true
 http-body-util.workspace = true
 httpdate.workspace = true
 inventory.workspace = true
+multer.workspace = true
 percent-encoding.workspace = true
 postcard.workspace = true
 regex = { workspace = true, optional = true }

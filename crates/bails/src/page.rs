@@ -488,6 +488,8 @@ pub struct PageContext<'r> {
     parts: &'r Parts,
     session: &'r SessionCell,
     language: &'r Language,
+    /// The path of the field whose input is being read, in [`Field::update`].
+    field: Option<&'r crate::ComponentPath>,
 }
 
 impl<'r> PageContext<'r> {
@@ -501,7 +503,25 @@ impl<'r> PageContext<'r> {
             parts,
             session,
             language,
+            field: None,
         }
+    }
+
+    /// The same context, for the field at `path` whose input is being read.
+    pub(crate) fn for_field<'p>(self, path: &'p crate::ComponentPath) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            field: Some(path),
+            ..self
+        }
+    }
+
+    /// The path of the field whose input is being read, in [`Field::update`]: a field that takes only values made for
+    /// it, as the uploads it started (#66), tells them by it. `None` elsewhere.
+    pub fn field_path(&self) -> Option<&'r crate::ComponentPath> {
+        self.field
     }
 
     /// The language the request is answered in: the one the user chose, kept in the session, or else the one its

@@ -69,8 +69,8 @@ interface Request {
 	form: HTMLFormElement | null;
 	/** The control a change or an input comes from. */
 	control: Element | null;
-	/** The fields, read when the event happened. */
-	fields: Array<[string, string]>;
+	/** The fields, read when the event happened: a submit's files too (#66). */
+	fields: Array<[string, string | File]>;
 }
 
 /** Where the focus was before an answer was applied. */
@@ -287,11 +287,27 @@ export class Client {
 	}
 
 	async #send(request: Request): Promise<void> {
-		const body = new URLSearchParams();
-		body.append(STATE_FIELD, meta(this.#document, STATE_FIELD));
-		body.append(TOKEN_FIELD, meta(this.#document, TOKEN_FIELD));
-		for (const [name, value] of request.fields) {
-			body.append(name, value);
+		const state = meta(this.#document, STATE_FIELD);
+		const token = meta(this.#document, TOKEN_FIELD);
+		// A submit whose form holds a file goes as multipart/form-data (#66), the tokens first, so the server knows
+		// where it comes from before the files' bytes; the browser writes its Content-Type, with the boundary.
+		const files = request.fields.some(([, value]) => typeof value !== 'string');
+		let body: URLSearchParams | FormData;
+		if (files) {
+			const window = this.#document.defaultView;
+			body = window ? new window.FormData() : new FormData();
+			body.append(STATE_FIELD, state);
+			body.append(TOKEN_FIELD, token);
+			for (const [name, value] of request.fields) {
+				body.append(name, value);
+			}
+		} else {
+			body = new URLSearchParams();
+			body.append(STATE_FIELD, state);
+			body.append(TOKEN_FIELD, token);
+			for (const [name, value] of request.fields) {
+				body.append(name, value as string);
+			}
 		}
 		const since = this.#editCount;
 		const controller = new AbortController();
@@ -302,12 +318,14 @@ export class Client {
 		try {
 			const response = await this.#environment.fetch(request.url, {
 				method: 'POST',
-				headers: {
-					[AJAX_HEADER]: '1',
-					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-					Accept: 'application/json'
-				},
-				body: body.toString(),
+				headers: files
+					? { [AJAX_HEADER]: '1', Accept: 'application/json' }
+					: {
+							[AJAX_HEADER]: '1',
+							'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+							Accept: 'application/json'
+						},
+				body: files ? body : body.toString(),
 				credentials: 'same-origin',
 				signal: controller.signal
 			});
@@ -538,13 +556,18 @@ function isTyped(control: Element): boolean {
 	);
 }
 
-/** A form's fields as the browser would send them, and the button that submitted it. */
-function formFields(form: HTMLFormElement, submitter: HTMLElement | null): Array<[string, string]> {
-	const fields: Array<[string, string]> = [];
+/**
+ * A form's fields as the browser would send them, the files its file inputs hold among them (#66), and the button that
+ * submitted it. A file input that holds no file sends nothing.
+ */
+function formFields(form: HTMLFormElement, submitter: HTMLElement | null): Array<[string, string | File]> {
+	const fields: Array<[string, string | File]> = [];
 	const window = form.ownerDocument.defaultView;
 	const data = window ? new window.FormData(form) : new FormData(form);
 	for (const [name, value] of data) {
 		if (typeof value === 'string') {
+			fields.push([name, value]);
+		} else if (value.name !== '' || value.size > 0) {
 			fields.push([name, value]);
 		}
 	}

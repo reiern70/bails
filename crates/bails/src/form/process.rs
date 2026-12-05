@@ -60,7 +60,11 @@ pub(crate) async fn submit<S: Send + Sync>(
     for part in parts.iter().filter(|part| part.kind == Kind::Field) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
         let path = path_of(&base, &part.segments)?;
-        let result = update(form, markup, state, &part.segments, &values, &page).await;
+        let result = match event.refused_file(&part.name) {
+            // A file the application refused as it came (#66).
+            Some(error) => Some(Err(error.clone())),
+            None => update(form, markup, state, &part.segments, &values, &page.for_field(&path)).await,
+        };
         if let Some(Err(error)) = result {
             refusals.push(Refusal {
                 path: path.clone(),
@@ -125,10 +129,15 @@ pub(crate) async fn update_field<S: Send>(
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<bool> {
-    let values: Vec<String> = event.form().get_all(&cx.field_name()).map(str::to_owned).collect();
-    let result = {
-        let page = cx.page_context();
-        field.update(&values, state, &page).await
+    let name = cx.field_name();
+    let values: Vec<String> = event.form().get_all(&name).map(str::to_owned).collect();
+    let result = match event.refused_file(&name) {
+        Some(error) => Err(error.clone()),
+        None => {
+            let path = cx.path().clone();
+            let page = cx.page_context();
+            field.update(&values, state, &page.for_field(&path)).await
+        }
     };
     let Err(error) = result else {
         return Ok(true);

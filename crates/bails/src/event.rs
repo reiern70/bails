@@ -5,7 +5,7 @@ use http::request::Parts;
 use crate::ajax::Call;
 use crate::app::routes::Routes;
 use crate::app::{Exchange, accept_language};
-use crate::form::{Feedback, Level, Message};
+use crate::form::{Feedback, Level, Message, ValidationError};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{Args, ComponentPath, DataPage, Language, PageContext, Resource, Result, SessionData, SessionGuard, Texts};
@@ -16,7 +16,15 @@ pub struct Event {
     name: String,
     params: Params,
     form: Params,
+    refused: RefusedFiles,
 }
+
+/// The files of a submit the application refused (#66), by their fields' names.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct RefusedFiles(Vec<(String, ValidationError)>);
+
+// A refusal's arguments are compared as they are; none is a NaN.
+impl Eq for RefusedFiles {}
 
 impl Event {
     /// An event named `name`, with the request's `params`.
@@ -25,6 +33,7 @@ impl Event {
             name: name.into(),
             params,
             form: Params::new(),
+            refused: RefusedFiles::default(),
         }
     }
 
@@ -32,6 +41,23 @@ impl Event {
     pub fn with_form(mut self, form: Params) -> Self {
         self.form = form;
         self
+    }
+
+    /// The same event, with the files of its submit the application refused (#66), each with its field's name.
+    pub(crate) fn with_refused_files(mut self, refused: Vec<(String, ValidationError)>) -> Self {
+        self.refused = RefusedFiles(refused);
+        self
+    }
+
+    /// Why the application refused the file the submit brought for the field `name`, as too large
+    /// ([`FileParts`](crate::form::FileParts), #66); the first, when it refused several. The form gives it to the
+    /// field as its error.
+    pub fn refused_file(&self, name: &str) -> Option<&ValidationError> {
+        self.refused
+            .0
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, error)| error)
     }
 
     /// The event's name: `click`, `submit`, `change`.
