@@ -1,14 +1,15 @@
 //! The files of a form (#66): a submit sent as `multipart/form-data`, whose text parts are the form's fields and whose
 //! file parts go to the application's `FileParts` as they come, once the request token proved where the request comes
 //! from; the text the application gives in place of a file is the field's input, a file it refuses is the field's
-//! error, and a file is kept only once the whole body came within the limits.
+//! error, and a file is kept only once the whole body came within the limits. A form that holds a control that takes
+//! files is `multipart/form-data` without JavaScript too (#124).
 
 use std::sync::{Arc, Mutex};
 
 use bails::form::{FeedbackPanel, Field, FilePart, FileParts, FileSink, FormPart, ValidationError};
 use bails::{
-    App, BoxFuture, Button, Component, Form, Label, Markup, Mode, Page, PageContext, RenderContext, Result, TextField,
-    Texts, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, Constant, Form, Label, Markup, Mode, Page, PageContext,
+    RenderContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -427,4 +428,116 @@ async fn a_file_input_with_no_file_chosen_is_nothing() {
 
     assert_eq!(nothing, StatusCode::SEE_OTHER);
     tester.assert_text("got", "Trip | | form:where");
+}
+
+// The enctype of a form (#124): a form that holds a control that takes files is sent as `multipart/form-data` by a
+// browser without JavaScript too, which would send a file's name only as `application/x-www-form-urlencoded`.
+
+#[template("templates/enctype.html")]
+struct EnctypeView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Shapes {
+    title: String,
+    file: String,
+}
+
+/// A field that writes its file input itself, inside its element, as an upload field does.
+struct OwnFileInput;
+
+impl Component<Shapes> for OwnFileInput {
+    fn render(&self, markup: &Markup, _state: &Shapes, cx: &mut RenderContext<'_>) -> Result<()> {
+        let name = cx.field_name();
+        cx.open_tag(markup);
+        cx.takes_files();
+        let out = cx.out();
+        out.markup("<input type=\"file\"");
+        out.attribute("name", &name);
+        out.markup(">");
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+struct EnctypePage;
+
+impl Page for EnctypePage {
+    type Params = ();
+    type State = Shapes;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shapes> {
+        Ok(Shapes::default())
+    }
+
+    fn build(_state: &Shapes) -> Box<dyn Component<Shapes>> {
+        let file = || TextField::new(lens!(Shapes => file));
+        Box::new(EnctypeView {
+            photo: Form::new(enctype_view::Photo { file: file() }),
+            plain: Form::new(enctype_view::Plain {
+                title: TextField::new(lens!(Shapes => title)),
+            }),
+            given: Form::new(enctype_view::Given { file: file() }),
+            told: Form::new(enctype_view::Told { file: file() }).set_attribute("enctype", Constant("text/plain")),
+            locked: Form::new(enctype_view::Locked {
+                file: file().enabled_when(Constant(false)),
+            }),
+            hidden: Form::new(enctype_view::Hidden {
+                file: file().visible_when(Constant(false)),
+            }),
+            off: Form::new(enctype_view::Off { file: file() }).enabled_when(Constant(false)),
+            outer: Form::new(enctype_view::Outer {
+                title: TextField::new(lens!(Shapes => title)),
+                inner: Form::new(enctype_view::outer::Inner { file: file() }),
+            }),
+            raw: Form::new(enctype_view::Raw { file: OwnFileInput }),
+        })
+    }
+}
+
+/// The start tag of the element of the component at `path`, as the page writes it in development.
+fn start_tag<'a>(html: &'a str, path: &str) -> &'a str {
+    let at = html
+        .find(&format!(" bails:path=\"{path}\""))
+        .unwrap_or_else(|| panic!("the page shows no `{path}`: {html}"));
+    let start = html[..at].rfind('<').expect("the start of the tag");
+    let end = at + html[at..].find('>').expect("the end of the tag");
+    &html[start..=end]
+}
+
+#[tokio::test]
+async fn a_form_that_holds_a_control_that_takes_files_is_multipart_unless_its_element_says_otherwise() {
+    let app = App::builder()
+        .mount::<EnctypePage>("/enctype")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<EnctypePage>(()).await;
+
+    // A file field, one in a form inside, and a component that writes its file input itself make their forms, and
+    // the forms around them, multipart; they post.
+    for form in ["photo", "outer", "raw"] {
+        tester
+            .assert_attribute(form, "enctype", "multipart/form-data")
+            .assert_attribute(form, "method", "post");
+    }
+    // A browser drops the tag of a form inside a form, as the tester does, and posts the outer one; the inner one is
+    // multipart too.
+    assert!(
+        start_tag(tester.html(), "outer:inner").contains(" method=\"post\"")
+            && start_tag(tester.html(), "outer:inner").contains(" enctype=\"multipart/form-data\""),
+        "{}",
+        start_tag(tester.html(), "outer:inner")
+    );
+    // A form without files, or whose files the browser does not send, has none.
+    for form in ["plain", "locked", "hidden", "off"] {
+        tester.assert_no_attribute(form, "enctype");
+    }
+    tester.assert_no_attribute("off", "method");
+    // An enctype of the form's own, in its markup or from a behavior, stays as it is, alone.
+    tester
+        .assert_attribute("given", "enctype", "application/x-www-form-urlencoded")
+        .assert_attribute("told", "enctype", "text/plain");
+    for form in ["given", "told", "outer"] {
+        assert_eq!(start_tag(tester.html(), form).matches("enctype=").count(), 1, "{form}");
+    }
 }

@@ -447,11 +447,16 @@ impl Tester {
             .filter_map(ElementRef::wrap)
             .filter_map(Control::of)
             .collect();
+        let multipart = form
+            .value()
+            .attr("enctype")
+            .is_some_and(|enctype| enctype.trim().eq_ignore_ascii_case("multipart/form-data"));
         FormTester {
             tester: self,
             path: path.to_owned(),
             url,
             controls,
+            multipart,
         }
     }
 
@@ -1173,8 +1178,11 @@ fn updated(answer: &AjaxResponse) -> Vec<&str> {
 ///
 /// A submit with a file goes as `multipart/form-data` (#66), as the client sends it (`docs/ajax-protocol.md`): the
 /// page's state and request tokens first, then the form's fields in their order, each file a part with its file name
-/// and type in its input's place, then the button; with and without JavaScript. A submit without files goes as
-/// `application/x-www-form-urlencoded`.
+/// and type in its input's place, then the button. A submit without files goes as `application/x-www-form-urlencoded`.
+/// Without JavaScript ([`Tester::set_javascript`]) the form's `enctype` says how, as in a browser (#124):
+/// `multipart/form-data` sends the files so, and a file input that holds none as a part without a file name or bytes;
+/// any other sends the fields as `application/x-www-form-urlencoded`, each file input with its files' names only, or
+/// an empty name when it holds none, and so loses the files.
 ///
 /// It sends only what a browser could: a field it fills must be shown, enabled and of the right kind, and a choice
 /// one of the options. A test that needs to send what no page offers builds its request itself.
@@ -1183,6 +1191,8 @@ pub struct FormTester<'t> {
     path: String,
     url: String,
     controls: Vec<Control>,
+    /// Whether the form's `enctype` is `multipart/form-data`, how a browser without JavaScript sends it (#124).
+    multipart: bool,
 }
 
 /// A form control, as the browser sends it.
@@ -1334,6 +1344,7 @@ impl fmt::Debug for FormTester<'_> {
             .field("path", &self.path)
             .field("url", &self.url)
             .field("controls", &self.controls)
+            .field("multipart", &self.multipart)
             .finish_non_exhaustive()
     }
 }
@@ -1430,7 +1441,8 @@ impl<'t> FormTester<'t> {
     /// takes each file attached to it, in order. An empty type is sent as `application/octet-stream`, as browsers do
     /// for a file of a type they do not know. The input's `accept` is not checked: a user can choose any file.
     ///
-    /// The form's submit then goes as `multipart/form-data`, each file in its input's place.
+    /// The form's submit then goes as `multipart/form-data`, each file in its input's place; without JavaScript, as the
+    /// form's `enctype` says (#124).
     ///
     /// # Panics
     ///
@@ -1502,12 +1514,24 @@ impl<'t> FormTester<'t> {
         self.send(fields)
     }
 
-    /// The fields the form sends, its files in their inputs' places, then the button's name and value.
+    /// The fields the form sends, its files in their inputs' places, then the button's name and value. Without
+    /// JavaScript, a file input that holds no file sends an empty one, as a browser does (#124); the client sends
+    /// nothing of it.
     fn fields(&self, button: Option<(String, String)>) -> Vec<Entry> {
         let mut fields: Vec<Entry> = Vec::new();
         for control in self.controls.iter().filter(|control| !control.disabled) {
             match &control.kind {
                 ControlKind::Button { .. } => {}
+                ControlKind::File { files, .. } if files.is_empty() && !self.tester.javascript => {
+                    fields.push(Entry::File(
+                        control.name.clone(),
+                        Attached {
+                            name: String::new(),
+                            content_type: "application/octet-stream".to_owned(),
+                            bytes: Bytes::new(),
+                        },
+                    ))
+                }
                 ControlKind::File { files, .. } => {
                     fields.extend(files.iter().map(|file| Entry::File(control.name.clone(), file.clone())))
                 }
@@ -1523,7 +1547,8 @@ impl<'t> FormTester<'t> {
         fields
     }
 
-    /// Sends the form's `submit` with the page's tokens and `fields`: as `multipart/form-data` when they hold a file.
+    /// Sends the form's `submit` with the page's tokens and `fields`: as `multipart/form-data` when they hold a file;
+    /// without JavaScript, when the form's `enctype` says so, and else with each file's name in its place (#124).
     #[track_caller]
     fn send(self, fields: Vec<Entry>) -> impl Future<Output = &'t mut Tester> {
         let mut all: Vec<Entry> = match self.tester.tokens() {
@@ -1534,14 +1559,19 @@ impl<'t> FormTester<'t> {
             Err(why) => self.fail(format_args!("cannot submit the form `{}`: {why}", self.path)),
         };
         all.extend(fields);
-        let body = if all.iter().any(|entry| matches!(entry, Entry::File(..))) {
+        let multipart = if self.tester.javascript {
+            all.iter().any(|entry| matches!(entry, Entry::File(..)))
+        } else {
+            self.multipart
+        };
+        let body = if multipart {
             Posted::multipart(&all)
         } else {
             let pairs: Vec<(String, String)> = all
                 .into_iter()
-                .filter_map(|entry| match entry {
-                    Entry::Text(name, value) => Some((name, value)),
-                    Entry::File(..) => None,
+                .map(|entry| match entry {
+                    Entry::Text(name, value) => (name, value),
+                    Entry::File(name, file) => (name, file.name),
                 })
                 .collect();
             Posted::form(&pairs)

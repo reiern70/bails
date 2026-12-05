@@ -352,12 +352,24 @@ pub struct RenderContext<'r> {
     feedback: &'r Feedback,
     /// The depth of the form being rendered, whose fields are named after their paths from it (#9).
     form: Option<usize>,
+    /// The forms being rendered, the outermost first, which take `multipart/form-data` when a control in them takes
+    /// files (#124).
+    forms: Vec<FormTag>,
     /// The scripts and style sheets the components rendered asked for (#60).
     head: Head<'r>,
     /// The input the fields at these paths show in place of their values, unless a form refused theirs (#65).
     shown: Vec<(ComponentPath, Vec<String>)>,
     /// The request the page renders for; none outside an application.
     page: Option<PageContext<'r>>,
+}
+
+/// A form being rendered (#124).
+struct FormTag {
+    /// Where its start tag ends in the HTML written, before its `>`; `None` when it has an `enctype` of its own, which
+    /// it keeps, or wrote no tag.
+    end: Option<usize>,
+    /// Whether a control in it takes files.
+    files: bool,
 }
 
 /// A change to the attributes of the next element opened with [`RenderContext::open_tag`].
@@ -398,6 +410,7 @@ impl<'r> RenderContext<'r> {
             first: None,
             feedback: Feedback::none(),
             form: None,
+            forms: Vec::new(),
             head: Head::new(),
             shown: Vec::new(),
             page: None,
@@ -516,15 +529,46 @@ impl<'r> RenderContext<'r> {
         segments.join(":")
     }
 
-    /// The component being rendered is a form, whose fields are named after their paths from it; gives back the
-    /// form around it, for [`leave_form`](Self::leave_form).
-    pub(crate) fn enter_form(&mut self) -> Option<usize> {
+    /// Opens the element of the component being rendered, a form, whose fields are named after their paths from it
+    /// (#9); gives back the form around it, for [`close_form`](Self::close_form).
+    pub(crate) fn open_form(&mut self, markup: &Markup) -> Option<usize> {
+        let tag = self.write_open_tag(markup);
+        self.forms.push(FormTag {
+            end: tag.filter(|tag| !tag.enctype).map(|tag| tag.end),
+            files: false,
+        });
         self.form.replace(self.path.depth())
     }
 
-    /// The form is rendered: its fields are named after their paths from `outer` again.
-    pub(crate) fn leave_form(&mut self, outer: Option<usize>) {
+    /// Closes the element of the form being rendered, whose fields are named after their paths from `outer` again.
+    /// When a control in it takes files, its start tag gets `enctype="multipart/form-data"`, unless it has an
+    /// `enctype` of its own (#124): a browser without JavaScript sends the files then, and not only their names.
+    pub(crate) fn close_form(&mut self, markup: &Markup, outer: Option<usize>) {
+        self.close_tag(markup);
         self.form = outer;
+        if let Some(FormTag {
+            end: Some(end),
+            files: true,
+        }) = self.forms.pop()
+        {
+            self.out.insert_raw(end, " enctype=\"multipart/form-data\"");
+        }
+    }
+
+    /// The component being rendered writes a control that takes files: an `<input type="file">` it writes itself,
+    /// not with [`open_tag`](Self::open_tag), which tells it on its own. The forms around it get
+    /// `enctype="multipart/form-data"`, so a browser without JavaScript sends the files (#124); nothing when the
+    /// component is disabled, as the browser sends nothing of it.
+    ///
+    /// A control that only an Ajax update (#10) brings into a form needs nothing more: the JavaScript client sends a
+    /// form that holds a file as `multipart/form-data` whatever its `enctype`, and without JavaScript the page is
+    /// rendered whole.
+    pub fn takes_files(&mut self) {
+        if self.enabled {
+            for form in &mut self.forms {
+                form.files = true;
+            }
+        }
     }
 
     /// The language the page is rendered in (#11).
@@ -845,12 +889,17 @@ impl<'r> RenderContext<'r> {
     ///
     /// In [`Mode::Production`] the `bails:` attributes are left out; in [`Mode::Development`] they stay, and
     /// `bails:path` is added.
+    ///
+    /// An enabled `<input type="file">` makes the forms around it take files ([`takes_files`](Self::takes_files)).
     pub fn open_tag(&mut self, markup: &Markup) {
+        self.write_open_tag(markup);
+    }
+
+    /// [`open_tag`](Self::open_tag); gives where the start tag ends, when it wrote one.
+    fn write_open_tag(&mut self, markup: &Markup) -> Option<OpenTag> {
         let mut changes = std::mem::take(&mut self.changes);
         changes.sort_by_key(|change| change.behavior);
-        let Some(element) = markup.element().filter(|_| markup.has_tag()) else {
-            return;
-        };
+        let element = markup.element().filter(|_| markup.has_tag())?;
         let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> = element
             .attributes()
             .iter()
@@ -896,6 +945,22 @@ impl<'r> RenderContext<'r> {
             ));
         }
 
+        // The value of the attribute `wanted`, `Some(None)` for one without a value; `None` when there is none.
+        let value = |wanted: &str| {
+            attributes
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(wanted))
+                .map(|(_, value)| value.as_deref())
+        };
+        let file_input = element.name().eq_ignore_ascii_case("input")
+            && value("type")
+                .flatten()
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("file"));
+        if file_input && value("disabled").is_none() {
+            self.takes_files();
+        }
+        let enctype = value("enctype").is_some();
+
         self.out.push_raw("<");
         self.out.push_raw(element.name());
         for (name, value) in &attributes {
@@ -907,7 +972,9 @@ impl<'r> RenderContext<'r> {
                 self.out.push_raw("\"");
             }
         }
+        let end = self.out.as_str().len();
         self.out.push_raw(">");
+        Some(OpenTag { end, enctype })
     }
 
     /// Writes the end tag of `markup`'s element; nothing for void elements, the root of a template or a
@@ -944,6 +1011,12 @@ impl<'r> RenderContext<'r> {
         }
         self.out.push_raw("></template>");
     }
+}
+
+/// A start tag written: where it ends, before its `>`, and whether it has an `enctype`.
+struct OpenTag {
+    end: usize,
+    enctype: bool,
 }
 
 /// The address of `markup`, to tell whether two components render into the same markup.

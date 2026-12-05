@@ -56,6 +56,12 @@ impl HtmlWriter {
     pub(crate) fn push_raw(&mut self, html: &str) {
         self.html.push_str(html);
     }
+
+    /// Writes HTML that the framework built and escaped itself at `at`, a place it wrote before, as an attribute
+    /// into a start tag written (#124).
+    pub(crate) fn insert_raw(&mut self, at: usize, html: &str) {
+        self.html.insert_str(at, html);
+    }
 }
 
 /// Escapes `&`, `<`, `>`, `"` and `'`, which is safe both in element content and in quoted attribute values.

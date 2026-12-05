@@ -53,7 +53,9 @@ in `bails::ajax`, and the answer is `bails::ajax::AjaxResponse`.
     button. The server reads the body as it comes, checks the request token before a file's first byte goes anywhere,
     and gives each file to the application's `FileParts`, whose text is the field's input in place of the file; a file
     it refuses is the field's error. Its fields together are within the application's body limit, its files within its
-    file limit (`413` past either), and a file before the request token is refused (`403`).
+    file limit (`413` past either), and a file before the request token is refused (`403`). The client sends it so
+    whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all the same once a field in it takes
+    files, for a browser without the client (#124).
   - `change` and `input` on a form control with a `name`: that control's name and value.
   - an event a script fires with `Bails.fire`: the fields it gives, in their order.
   - other events: nothing more.

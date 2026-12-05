@@ -305,6 +305,7 @@ async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
     let tester = visit(&setup).await;
 
     tester
+        .assert_attribute("form", "enctype", "multipart/form-data")
         .assert_attribute("form:photos", "data-antilia", "uploader")
         .assert_attribute("form:photos", "aria-required", "true")
         .assert_contains(r#"<input type="file" name="photos" multiple accept="image/png,.png,image/jpeg,.jpg,.jpeg">"#)

@@ -326,6 +326,8 @@ where
             cx.append_attribute("class", bails::form::INVALID_CLASS, " ");
         }
         cx.open_tag(markup);
+        // Its form sends the files whole without JavaScript (#124).
+        cx.takes_files();
         let out = cx.out();
         // Before the file input, so a form that sends the files whole sends the grant first.
         out.markup("<input type=\"hidden\"");

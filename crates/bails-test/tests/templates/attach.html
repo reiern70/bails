@@ -3,11 +3,13 @@
 <head><title>Attach</title></head>
 <body>
 <p>Got: <span bails:id="got"></span></p>
+<p>Sent as: <span bails:id="sent"></span></p>
 <form bails:id="form">
   <input type="text" bails:id="title">
   <input type="file" bails:id="photo">
   <div bails:id="papers"><input type="hidden" name="papers.note" value="Before the papers."><input type="file" name="papers" multiple></div>
   <input type="file" bails:id="locked">
+  <input type="hidden" bails:id="kind">
   <button bails:id="save">Save</button>
 </form>
 </body>
