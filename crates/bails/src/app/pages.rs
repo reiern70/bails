@@ -263,7 +263,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version
                 }
             };
-            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), event.params(), &app.texts)
+            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &app.texts)
                 .for_page(stored.key.instance);
             dispatch(
                 root.as_ref(),
@@ -364,6 +364,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 language: &exchange.language,
                 feedback: &feedback,
                 page: PageContext::new(exchange),
+                listeners: &app.ajax_listeners,
             };
             let mut answer = wanted.answer(root.as_ref(), &page, &rendering)?;
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
@@ -787,6 +788,7 @@ fn render<P: DataPage>(
         .with_size_hint(route.size_hint())
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
+        .with_listeners(&app.ajax_listeners)
         .with_feedback(feedback)
         .with_page(PageContext::new(exchange))
         .with_nonce(exchange.nonce());

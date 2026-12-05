@@ -53,7 +53,12 @@ JavaScript. Rust 1.88 or later (edition 2024). MIT or Apache-2.0.
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
-  (#131).
+  (#131). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
+  drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
+  prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
+  reads (`cx.child()`); set per component (`.ajax_attributes("input", …)`) and for the whole application
+  (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
+  mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
 - **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the
   components around it, those inside it or inside another one, or one component (`cx.announce`, `cx.announce_to`,
   `Reach`), and the components that listen for that type (`ComponentExt::on_announce`, `Component::on_announcement`),

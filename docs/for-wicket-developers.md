@@ -527,7 +527,15 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   Wicket's; writing ids only where they are needed is [#140](https://github.com/reiern70/bails/issues/140).
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
 - `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
-  `submit`, keys and focus.
+  `submit`, keys, focus, the mouse's buttons and moves over an element, the context menu and the clipboard. Several
+  events, `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came.
+- A behavior's `updateAjaxAttributes(attributes)` is `.ajax_attributes("input", AjaxAttributes::new()…)` on the
+  component, for its own events or a behavior's (#186): a channel (`Channel::drop("search")`), a throttle or a debounce
+  (`.debounce(Duration::from_millis(300))`), `prevent_default()`, the event's propagation, a request timeout and a
+  child selector, whose child's id the handler reads with `cx.child()`. The application's
+  `AjaxRequestTarget.IListener.updateAjaxAttributes` is `AjaxRequestListener::update_ajax_attributes`. Unlike Wicket's,
+  a page's channels share one queue, so no two calls of a page go at once; there is no `GET` for events, nor
+  synchronous calls, nor a data type: [the protocol's table](ajax-protocol.md#wicket--bails) says why.
 - `target.focusComponent(c)` is `cx.focus("path")`.
 - `target.appendJavaScript("…")` has no equivalent on purpose: the server never sends code, so pages keep a strict
   Content Security Policy. `cx.call("name", args)` calls a function the page's own script registered with

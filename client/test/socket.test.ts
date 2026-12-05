@@ -427,6 +427,25 @@ describe('the socket', () => {
 		await settle();
 		expect(document.getElementById('bails-count')!.textContent).toBe('0');
 	});
+
+	test("keeps to an element's Ajax attributes (#186): its channel, its throttle and its timeout", async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const calls = JSON.stringify({ click: { ch: 'post|active', tr: { d: 100 }, rt: 500 } }).replaceAll('"', '&quot;');
+		page(BOARD.replace('data-bails-on-click', `data-bails-ajax="${calls}" data-bails-on-click`));
+		await settle();
+		socket().greet();
+
+		post();
+		post();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(socket().sent).toHaveLength(1);
+		post();
+		await vi.advanceTimersByTimeAsync(100);
+		expect(socket().sent).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(400);
+
+		expect(document.querySelector('.bails-error')).not.toBeNull();
+	});
 });
 
 describe('the topics of the socket (#152)', () => {

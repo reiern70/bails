@@ -6,8 +6,10 @@
 import { fetchDownload, type Outcome } from './download.ts';
 import { morph, parse } from './morph.ts';
 import {
+	AJAX_ATTRIBUTE,
 	AJAX_HEADER,
 	CALL_LISTENERS_ATTRIBUTE,
+	CHILD_FIELD,
 	CALLS_META,
 	COOKIE_FIELD,
 	COOKIE_PATH,
@@ -32,10 +34,12 @@ import {
 	UPLOAD_PROGRESS_ATTRIBUTE,
 	type Answer,
 	type Call,
+	type CallAttributes,
 	type Download,
 	type Fire,
 	type HeadItem,
 	type Push,
+	type Throttle,
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
@@ -48,8 +52,33 @@ export const REFUSED_KEY = 'bails-push-refused';
 /** The milliseconds after such a load in which a refused connection loads no page again, so a page never loops. */
 export const REFUSED_WAIT = 60_000;
 
-/** The events the client listens for; an element names one with `data-bails-on-<event>`. */
-export const EVENTS = ['click', 'dblclick', 'change', 'input', 'submit', 'keydown', 'keyup', 'focusin', 'focusout'];
+/**
+ * The events the client listens for, which an element sends from itself and the elements inside it; an element names
+ * one with `data-bails-on-<event>`. Not `select` nor `close`: a widget's script fires events of those names (#186).
+ */
+export const EVENTS = [
+	'click',
+	'dblclick',
+	'change',
+	'input',
+	'submit',
+	'reset',
+	'keydown',
+	'keyup',
+	'focusin',
+	'focusout',
+	'mousedown',
+	'mouseup',
+	'mouseover',
+	'mouseout',
+	'contextmenu',
+	'copy',
+	'cut',
+	'paste'
+];
+
+/** The events the client listens for that do not bubble, which an element sends from itself alone (#186). */
+export const TARGET_EVENTS = ['focus', 'blur', 'mouseenter', 'mouseleave'];
 
 /** What the page's scripts can change. */
 export interface Options {
@@ -167,6 +196,18 @@ export interface Attributes {
 	readonly event?: Event;
 	/** Whether the call goes over the page's socket (#14), known from `beforeSend` on. */
 	socket?: boolean;
+	/** Its channel (#186), `<name>|<queue|drop|active>`, which an `init` may change; absent for the page's queue. */
+	ch?: string;
+	/** Its throttle (#186), which held it before its `init`. */
+	readonly tr?: Throttle;
+	/** Whether the client prevented the browser's default action of its event for it (#186). */
+	readonly pd?: boolean;
+	/** How far its event went (#186): `bubble`, `stop` or `stop-immediate`. */
+	readonly sp?: string;
+	/** The milliseconds after which it is an error without an answer (#186), which a listener may change up to `beforeSend`. */
+	rt?: number;
+	/** The selector of the children whose events its element takes (#186). */
+	readonly sel?: string;
 }
 
 /**
@@ -267,6 +308,8 @@ export class Client {
 	#leaving = false;
 	/** Whether the function `listen` returned stopped the client: it sends nothing more (#72). */
 	#stopped = false;
+	/** The events a throttle holds (#186), by the id they are held under. */
+	readonly #held = new Map<string, { request: Request; timer: ReturnType<typeof setTimeout> }>();
 	/** When each form control was last changed by the user, by the count of changes. */
 	readonly #edits = new WeakMap<Element, number>();
 	#editCount = 0;
@@ -321,6 +364,9 @@ export class Client {
 		for (const type of EVENTS) {
 			this.#document.addEventListener(type, handle);
 		}
+		for (const type of TARGET_EVENTS) {
+			this.#document.addEventListener(type, handle, true);
+		}
 		window.addEventListener('pageshow', shown);
 		window.addEventListener('pagehide', hidden);
 		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
@@ -344,6 +390,9 @@ export class Client {
 			this.#document.removeEventListener('change', edited, true);
 			for (const type of EVENTS) {
 				this.#document.removeEventListener(type, handle);
+			}
+			for (const type of TARGET_EVENTS) {
+				this.#document.removeEventListener(type, handle, true);
 			}
 			this.#document.removeEventListener('DOMContentLoaded', load);
 			window.removeEventListener('pageshow', shown);
@@ -399,11 +448,11 @@ export class Client {
 	/**
 	 * Sends `event` as the page's elements send theirs, for a script such as a widget's: to the URL of the attribute
 	 * `data-bails-on-<event>` of `element` or the closest element around it that has one, with `fields` after the
-	 * tokens, through the same queue. The event may have any name of ASCII letters, digits and `-`: the client listens
-	 * for none of its own, so only scripts send it.
+	 * tokens, through the same queue, held by the element's throttle and in its channel (#186). The event may have any
+	 * name of ASCII letters, digits and `-`: the client listens for none of its own, so only scripts send it.
 	 *
-	 * @returns whether the event is sent: not when no element has the attribute, as when the component is disabled, or
-	 *          when the page is going away
+	 * @returns whether the client took the event: not when no element has the attribute, as when the component is
+	 *          disabled, or when the page is going away
 	 */
 	fire(element: Element, event: string, fields?: Fields): boolean {
 		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
@@ -416,7 +465,7 @@ export class Client {
 		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
 		}
-		this.#enqueue(requestOf(url, source, event, sent));
+		this.#take(requestOf(url, source, event, sent));
 		return true;
 	}
 
@@ -463,24 +512,90 @@ export class Client {
 		}
 	}
 
+	/**
+	 * Sends the call of the closest element, from the event's target up, with the event's attribute; one that takes the
+	 * events of its children that match its selector, only for them (#186). An event that does not bubble goes from its
+	 * target alone, or a child its selector matches. The element's attributes say whether the browser's default action
+	 * is prevented and how far the event goes: to the calls of the elements around it too, with `bubble`.
+	 */
 	#handle(event: Event): void {
-		if (event.type === 'keydown') {
+		const type = event.type;
+		if (type === 'keydown') {
 			this.#enter(event as KeyboardEvent);
 		}
 		const target = event.target;
-		const attribute = EVENT_ATTRIBUTE_PREFIX + event.type;
-		const source = isElement(target) ? sourceOf(event, target, attribute) : null;
-		const url = source?.getAttribute(attribute);
-		if (!source || !url || event.defaultPrevented) {
+		if (!isElement(target) || event.defaultPrevented) {
 			return;
 		}
-		if (event.type === 'submit' || (event.type === 'click' && isLinkOrButton(source))) {
-			event.preventDefault();
+		const attribute = EVENT_ATTRIBUTE_PREFIX + type;
+		const bubbles = !TARGET_EVENTS.includes(type);
+		let source = bubbles ? sourceOf(event, target, attribute) : target.closest(`[${attribute}]`);
+		for (; source; source = source.parentElement?.closest(`[${attribute}]`) ?? null) {
+			const call = callOf(source, type);
+			const child = call.sel ? childOf(target, source, call.sel, bubbles) : null;
+			if (call.sel ? !child : !bubbles && source !== target) {
+				continue;
+			}
+			const url = source.getAttribute(attribute);
+			if (!url) {
+				return;
+			}
+			if (call.pd || type === 'submit' || (type === 'click' && isLinkOrButton(child ?? source))) {
+				event.preventDefault();
+			}
+			if (call.sp === 'stop') {
+				event.stopPropagation();
+			} else if (call.sp === 'stop-immediate') {
+				event.stopImmediatePropagation();
+			}
+			if (this.#leaving) {
+				return;
+			}
+			const request = this.#request(event, source, url);
+			if (child) {
+				request.attrs.ep.push({ name: CHILD_FIELD, value: child.id });
+			}
+			this.#take(request);
+			if (call.sp !== 'bubble') {
+				return;
+			}
 		}
-		if (this.#leaving) {
+	}
+
+	/** Sends `request` now, or once its throttle lets it (#186): a newer event held under the same id takes its place. */
+	#take(request: Request): void {
+		const throttle = request.attrs.tr;
+		if (!throttle) {
+			this.#enqueue(request);
 			return;
 		}
-		this.#enqueue(this.#request(event, source, url));
+		const key = typeof throttle.id === 'string' && throttle.id !== '' ? `#${throttle.id}` : `${keyOf(request.source)}.${request.event}`;
+		const held = this.#held.get(key);
+		const release = (): void => {
+			const now = this.#held.get(key);
+			this.#held.delete(key);
+			if (now && !this.#leaving && !this.#stopped) {
+				this.#enqueue(now.request);
+			}
+		};
+		const delay = Math.max(0, Number(throttle.d) || 0);
+		if (!held) {
+			this.#held.set(key, { request, timer: setTimeout(release, delay) });
+			return;
+		}
+		held.request = request;
+		if (throttle.p === true) {
+			clearTimeout(held.timer);
+			held.timer = setTimeout(release, delay);
+		}
+	}
+
+	/** Lets go of the events the throttles hold, unsent: they had no `init`, so they have no `done`. */
+	#release(): void {
+		for (const { timer } of this.#held.values()) {
+			clearTimeout(timer);
+		}
+		this.#held.clear();
 	}
 
 	/**
@@ -558,6 +673,21 @@ export class Client {
 		this.#moment('init', request);
 		if (this.#leaving || this.#stopped) {
 			return;
+		}
+		// Every channel goes through the page's one queue, so no call goes with the state another one went with (#176);
+		// a channel chooses which of its calls are dropped before they go (#186).
+		const [channel, kind] = channelOf(request.attrs.ch);
+		if (channel !== '') {
+			const same = (other: Request | Pushed | null): boolean => isRequest(other) && channelOf(other.attrs.ch)[0] === channel;
+			if (kind === 'active' && (same(this.#current) || this.#queue.some(same))) {
+				this.#moment('done', request);
+				return;
+			}
+			if (kind === 'drop') {
+				const dropped = this.#queue.filter(same);
+				this.#queue = this.#queue.filter((other) => !same(other));
+				this.#drop(dropped);
+			}
 		}
 		const last = this.#queue[this.#queue.length - 1];
 		if (
@@ -704,7 +834,7 @@ export class Client {
 		const since = this.#editCount;
 		const controller = new AbortController();
 		this.#controller = controller;
-		const timeout = this.options.timeout;
+		const timeout = this.#timeout(request);
 		const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : undefined;
 		controller.signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 		let status = 0;
@@ -849,7 +979,7 @@ export class Client {
 		const stop = new AbortController();
 		const abort = (): void => stop.abort();
 		signal.addEventListener('abort', abort, { once: true });
-		const timeout = this.options.timeout;
+		const timeout = this.#timeout(request);
 		const timer = timeout > 0 ? setTimeout(abort, timeout) : undefined;
 		let outcome: Outcome;
 		try {
@@ -872,6 +1002,12 @@ export class Client {
 			this.#publish(Topic.DOWNLOAD_FAILURE, request.attrs, download, outcome.status, outcome.text);
 		}
 		return outcome;
+	}
+
+	/** The milliseconds `request` waits for its answer, and its download: its own `rt` (#186), or the option's. */
+	#timeout(request: Request): number {
+		const own = request.attrs.rt;
+		return typeof own === 'number' && own >= 0 ? own : this.options.timeout;
 	}
 
 	/**
@@ -1053,6 +1189,7 @@ export class Client {
 	/** Stops the client: what waits is dropped, what is on its way aborted, and the page is no longer busy. */
 	#halt(): void {
 		this.#stopped = true;
+		this.#release();
 		this.#push?.close();
 		this.#probe?.abort();
 		this.#probe = null;
@@ -1182,6 +1319,7 @@ export class Client {
 	/** The page goes away: the requests that wait are dropped, and their calls are done (#152). */
 	#leave(): void {
 		this.#leaving = true;
+		this.#release();
 		this.#push?.close();
 		const dropped = this.#queue;
 		this.#queue = [];
@@ -1296,7 +1434,8 @@ function requestOf(
 		...(more.form ? { f: more.form.id } : {}),
 		ep: fields.map(([name, value]) => ({ name, value })),
 		element: source,
-		...(more.cause ? { event: more.cause } : {})
+		...(more.cause ? { event: more.cause } : {}),
+		...callOf(source, event)
 	};
 	return {
 		url,
@@ -1308,6 +1447,82 @@ function requestOf(
 		attrs,
 		listeners: listenersOf(source)
 	};
+}
+
+/**
+ * The attributes of `element`'s calls of `event` (#186), from its `data-bails-ajax`, each of its type; none for an
+ * element without them. One that is not JSON is logged.
+ */
+function callOf(element: Element, event: string): CallAttributes {
+	const json = element.getAttribute(AJAX_ATTRIBUTE);
+	if (!json) {
+		return {};
+	}
+	let own: Record<string, unknown>;
+	try {
+		own = Object(Object(JSON.parse(json))[event]) as Record<string, unknown>;
+	} catch (error) {
+		console.error('Bails: the Ajax attributes of an element are not JSON', error);
+		return {};
+	}
+	const call: CallAttributes = {};
+	const { ch, tr, pd, sp, rt, sel } = own;
+	if (typeof ch === 'string') {
+		call.ch = ch;
+	}
+	if (typeof tr === 'object' && tr !== null && typeof (tr as Throttle).d === 'number') {
+		const { id, d, p } = tr as Throttle;
+		call.tr = { ...(typeof id === 'string' ? { id } : {}), d, p: p === true };
+	}
+	if (pd === true) {
+		call.pd = true;
+	}
+	if (typeof sp === 'string') {
+		call.sp = sp;
+	}
+	if (typeof rt === 'number') {
+		call.rt = rt;
+	}
+	if (typeof sel === 'string') {
+		call.sel = sel;
+	}
+	return call;
+}
+
+/** The name and the kind of the channel `ch` (#186): `queue` when it says none; no name for the page's queue. */
+function channelOf(ch: unknown): [string, string] {
+	if (typeof ch !== 'string' || ch === '') {
+		return ['', 'queue'];
+	}
+	const at = ch.lastIndexOf('|');
+	return at < 0 ? [ch, 'queue'] : [ch.slice(0, at), ch.slice(at + 1)];
+}
+
+/**
+ * The child of `source` whose event it takes through its selector (#186): the closest element that matches it, from
+ * `target` up, inside `source`; for an event that does not bubble, `target` alone. One that is no CSS selector matches
+ * none, which is logged.
+ */
+function childOf(target: Element, source: Element, selector: string, bubbles: boolean): Element | null {
+	try {
+		const child = bubbles ? target.closest(selector) : target.matches(selector) ? target : null;
+		return child && child !== source && source.contains(child) ? child : null;
+	} catch (error) {
+		console.error(`Bails: "${selector}" is no CSS selector`, error);
+		return null;
+	}
+}
+
+/** A key of `element` of its own, for the throttle of its events (#186). */
+const KEYS = new WeakMap<Element, number>();
+let lastKey = 0;
+function keyOf(element: Element): number {
+	let key = KEYS.get(element);
+	if (key === undefined) {
+		key = ++lastKey;
+		KEYS.set(element, key);
+	}
+	return key;
 }
 
 /** The names of the Ajax call listeners `element` names (#152). */

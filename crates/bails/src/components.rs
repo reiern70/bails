@@ -11,7 +11,9 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
-use crate::ajax::{CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX};
+use crate::ajax::{
+    AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
+};
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::html::escape_owned;
@@ -489,19 +491,26 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// Runs `handler` when the browser sends `event` to the component's element, by Ajax: an Ajax behavior (#10).
     ///
     /// The element gets `data-bails-on-<event>` with the event's URL while the component and its ancestors are
-    /// enabled, and the JavaScript client sends the event there (#18): `click`, `dblclick`, `change`, `input`,
-    /// `submit`, `keydown`, `keyup`, `focusin` or `focusout`. The handler changes the state and
-    /// [adds](EventContext::add) the components to render again; the page is [kept](EventContext::keep_page), so the
-    /// answer updates no others. A `change` or `input` of a form control brings its name and value in
-    /// [`EventContext::params`]. Without JavaScript the event is not sent: what must work without it belongs to a
-    /// [`Link`] or a form (#9).
+    /// enabled, and the JavaScript client sends the event there (#18). It hears `click`, `dblclick`, `change`, `input`,
+    /// `submit`, `reset`, `keydown`, `keyup`, `focusin`, `focusout`, `mousedown`, `mouseup`, `mouseover`, `mouseout`,
+    /// `contextmenu`, `copy`, `cut` and `paste` from the element and the elements inside it, and `focus`, `blur`,
+    /// `mouseenter` and `mouseleave`, which do not bubble, from the element itself (#186); an event of another name is
+    /// one a script fires (`Bails.fire`). The handler changes the state and [adds](EventContext::add) the components to
+    /// render again; the page is [kept](EventContext::keep_page), so the answer updates no others. A `change` or
+    /// `input` of a form control brings its name and value in [`EventContext::params`]. Without JavaScript the event is
+    /// not sent: what must work without it belongs to a [`Link`] or a form (#9).
     ///
-    /// The behavior answers `event` in the component's place; the component's own events of other names still reach
-    /// it. The component must write an element of its own.
+    /// `event` may name several events, separated by spaces, as Wicket's `AjaxEventBehavior("click keyup")`: the
+    /// handler answers each, and [`EventContext::event`] tells which came. [`ajax_attributes`](Self::ajax_attributes)
+    /// tunes how the client sends them: a throttle, a channel, a timeout.
+    ///
+    /// The behavior answers its events in the component's place; the component's own events of other names still
+    /// reach it. The component must write an element of its own.
     ///
     /// # Panics
     ///
-    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`: a mistake of the code.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`: a mistake of the
+    /// code.
     fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
@@ -554,6 +563,38 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         Decorated::new(self).on_update_error(handler)
+    }
+
+    /// Sets the attributes of the Ajax calls of `events` of the component's element (#186), as Wicket's
+    /// `updateAjaxAttributes`: how the client sends them, with a [channel](crate::ajax::Channel), a
+    /// [throttle](crate::ajax::Throttle), a timeout, a child selector. `events` names one event or several, separated
+    /// by spaces, whatever sends them: the component's own, as a [`Link`]'s `click` or a form's `submit`, or a
+    /// behavior's ([`on`](Self::on)). Attributes set again for an event add to those before, each set one winning; the
+    /// application's listeners change them after
+    /// ([`AjaxRequestListener::update_ajax_attributes`](crate::AjaxRequestListener::update_ajax_attributes)).
+    ///
+    /// ```no_run
+    /// # use std::time::Duration;
+    /// # use bails::ajax::{AjaxAttributes, Channel};
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # struct Search { text: String }
+    /// // One search once the user stopped typing for 300 ms; a newer one takes the place of the one that waits.
+    /// let text = TextField::new(lens!(Search => text))
+    ///     .on_update("input", |_: &mut Search, cx| cx.add("results"))
+    ///     .ajax_attributes(
+    ///         "input",
+    ///         AjaxAttributes::new().debounce(Duration::from_millis(300)).channel(Channel::drop("search")),
+    ///     );
+    /// ```
+    ///
+    /// The element gets them in [`AJAX_ATTRIBUTE`](crate::ajax::AJAX_ATTRIBUTE) while it sends the events: not while the
+    /// component is disabled. Without JavaScript they mean nothing.
+    ///
+    /// # Panics
+    ///
+    /// As [`on`](Self::on).
+    fn ajax_attributes(self, events: &str, attributes: AjaxAttributes) -> Decorated<S, Self> {
+        Decorated::new(self).ajax_attributes(events, attributes)
     }
 
     /// Names the Ajax call listener `name` for the Ajax calls of the component's element (#152), as Wicket's
@@ -736,6 +777,8 @@ pub struct Decorated<S, C> {
     download_failed: Option<Box<FailedHandler<S>>>,
     /// The types of payloads the component hears, each with its handler (#185).
     hears: Vec<(TypeId, Box<HearHandler<S>>)>,
+    /// The attributes of the Ajax calls of its element's events, each event's in the order they came (#186).
+    ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
 }
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
@@ -748,9 +791,9 @@ type HearHandler<S> = dyn Fn(&mut Announcement<'_, S>) + Send + Sync;
 /// What [`ComponentExt::on_push`] runs when a push fires its topic.
 type PushHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync;
 
-/// An Ajax behavior: the event it answers, its handler, and whether the field takes the event's input first.
+/// An Ajax behavior: the events it answers, its handler, and whether the field takes the event's input first.
 struct Handler<S> {
-    event: Cow<'static, str>,
+    events: Vec<Cow<'static, str>>,
     run: Box<HandlerFn<S>>,
     updates: bool,
 }
@@ -787,6 +830,7 @@ impl<S, C> Decorated<S, C> {
             topics: Vec::new(),
             download_failed: None,
             hears: Vec::new(),
+            ajax: Vec::new(),
         }
     }
 
@@ -838,11 +882,12 @@ impl<S, C> Decorated<S, C> {
         self
     }
 
-    /// Runs `handler` when the browser sends `event` to the component's element, by Ajax: see [`ComponentExt::on`].
+    /// Runs `handler` when the browser sends `event`, or one of the events it names, separated by spaces, to the
+    /// component's element, by Ajax: see [`ComponentExt::on`].
     ///
     /// # Panics
     ///
-    /// When `event` is empty or holds characters other than ASCII letters, digits and `-`.
+    /// When `event` names no event, or one with characters other than ASCII letters, digits and `-`.
     pub fn on<F>(self, event: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         S: 'static,
@@ -896,12 +941,26 @@ impl<S, C> Decorated<S, C> {
     }
 
     fn handler(mut self, event: Cow<'static, str>, run: Box<HandlerFn<S>>, updates: bool) -> Self {
-        assert!(
-            !event.is_empty() && event.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
-            "`{event}` is no event's name: ASCII letters, digits and `-`"
-        );
-        self.handlers.retain(|handler| handler.event != event);
-        self.handlers.push(Handler { event, run, updates });
+        let events = event_names(event);
+        // An event answered before goes to the new handler; a handler left with none goes.
+        for handler in &mut self.handlers {
+            handler.events.retain(|own| !events.contains(own));
+        }
+        self.handlers.retain(|handler| !handler.events.is_empty());
+        self.handlers.push(Handler { events, run, updates });
+        self
+    }
+
+    /// Sets the attributes of the Ajax calls of `events` of the component's element: see
+    /// [`ComponentExt::ajax_attributes`].
+    ///
+    /// # Panics
+    ///
+    /// When `events` names no event, or one with characters other than ASCII letters, digits and `-`.
+    pub fn ajax_attributes(mut self, events: &str, attributes: AjaxAttributes) -> Self {
+        for event in event_names(Cow::Owned(events.to_owned())) {
+            self.ajax.push((event, attributes.clone()));
+        }
         self
     }
 
@@ -1009,6 +1068,33 @@ impl<S, C> Decorated<S, C> {
     }
 }
 
+/// The names of the events `events` names, separated by spaces, each once.
+///
+/// # Panics
+///
+/// When it names none, or one with characters other than ASCII letters, digits and `-`: a mistake of the code.
+fn event_names(events: Cow<'static, str>) -> Vec<Cow<'static, str>> {
+    let names: Vec<Cow<'static, str>> = match &events {
+        Cow::Borrowed(one) if !one.is_empty() && !one.contains(char::is_whitespace) => vec![Cow::Borrowed(*one)],
+        _ => events
+            .split_whitespace()
+            .map(|name| Cow::Owned(name.to_owned()))
+            .collect(),
+    };
+    assert!(!names.is_empty(), "`{events}` names no event");
+    let mut unique: Vec<Cow<'static, str>> = Vec::with_capacity(names.len());
+    for name in names {
+        assert!(
+            name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+            "`{name}` is no event's name: ASCII letters, digits and `-`"
+        );
+        if !unique.contains(&name) {
+            unique.push(name);
+        }
+    }
+    unique
+}
+
 impl<S, C> Decorated<S, C> {
     /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
     /// asks for nothing. The page is kept either way.
@@ -1055,10 +1141,13 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
             cx.change(behavior.name.clone(), change, true);
         }
         if cx.is_enabled() {
-            for handler in &self.handlers {
-                let url = escape_owned(cx.event_url(&handler.event));
-                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{}", handler.event);
+            for event in self.handlers.iter().flat_map(|handler| &handler.events) {
+                let url = escape_owned(cx.event_url(event));
+                let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+            }
+            for (event, attributes) in &self.ajax {
+                cx.set_ajax_attributes(event.clone(), attributes.clone());
             }
             if self.download_failed.is_some() {
                 let url = escape_owned(cx.event_url(DOWNLOAD_FAILED_EVENT));
@@ -1127,7 +1216,11 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
                 handler(state, cx, &failure);
             })));
         }
-        match self.handlers.iter().find(|handler| handler.event == event.name()) {
+        match self
+            .handlers
+            .iter()
+            .find(|handler| handler.events.iter().any(|own| own == event.name()))
+        {
             Some(handler) if handler.updates => Box::pin(async move {
                 let Some(FormPart::Field(field)) = self.inner.form_part() else {
                     return Err(Error::new(

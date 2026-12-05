@@ -29,16 +29,38 @@
 //! [`on_after_respond`](AjaxRequestListener::on_after_respond). A listener that panics behaves as a handler that panics
 //! (#156).
 //!
-//! Wicket's listeners have a third method, `updateAjaxAttributes`, which changes the attributes of every Ajax behavior.
-//! Bails' Ajax attributes are the event's URL alone, so there is nothing such a method could change yet: it comes with
-//! attributes that need it, such as throttling or channels. A page's script that subscribes to the client's topics sees
-//! every call, with its element and event (`docs/ajax-protocol.md`).
+//! # The attributes of every call
+//!
+//! A listener's third method, [`update_ajax_attributes`](AjaxRequestListener::update_ajax_attributes), as Wicket's
+//! `updateAjaxAttributes`, runs while a page renders, for each event of each element that sends one, and changes the
+//! [attributes](AjaxAttributes) of its calls (#186): a channel, a throttle, a timeout for every call of the application,
+//! or of a page, or of an event. It sees those the component set
+//! ([`ComponentExt::ajax_attributes`](crate::ComponentExt::ajax_attributes)), and the listeners run in the order they
+//! were added, so the last one's word stands.
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use bails::ajax::AjaxAttributes;
+//! use bails::{AjaxAttributesContext, AjaxRequestListener, App};
+//!
+//! /// Every call waits 10 seconds for its answer, unless its component chose otherwise.
+//! struct Timeouts;
+//!
+//! impl AjaxRequestListener for Timeouts {
+//!     fn update_ajax_attributes(&self, _cx: &AjaxAttributesContext<'_>, attributes: &mut AjaxAttributes) {
+//!         attributes.timeout.get_or_insert(Duration::from_secs(10));
+//!     }
+//! }
+//!
+//! let app = App::builder().ajax_request_listener(Timeouts).build();
+//! ```
 //!
 //! [`Push::answer`]: crate::push::Push::answer
 
 use std::any::{Any, TypeId};
 
-use crate::ajax::{AjaxResponse, Call};
+use crate::ajax::{AjaxAttributes, AjaxResponse, Call};
 use crate::app::updates::Wanted;
 use crate::form::Message;
 use crate::{ComponentPath, DataPage, Error, ErrorKind, PageContext, Result};
@@ -60,6 +82,44 @@ pub trait AjaxRequestListener: Send + Sync + 'static {
     /// default.
     fn on_after_respond(&self, cx: &AjaxAnswerContext<'_>, answer: &mut AjaxResponse) {
         let _ = (cx, answer);
+    }
+
+    /// Runs while a page renders, for each event of each element that sends one, whatever component writes it, a
+    /// [`Link`](crate::Link)'s click, a form's submit or a behavior's event, with the attributes of its calls as the
+    /// component set them (#186): the listener changes them, as Wicket's `updateAjaxAttributes`. The element gets the
+    /// attributes that are not the client's default ([`AJAX_ATTRIBUTE`](crate::ajax::AJAX_ATTRIBUTE)). Does nothing by
+    /// default.
+    ///
+    /// It runs once for each event of each element of every page rendered, and of every component an Ajax answer
+    /// renders, so it is quick: it reads the event, the path and the request, and loads nothing.
+    fn update_ajax_attributes(&self, cx: &AjaxAttributesContext<'_>, attributes: &mut AjaxAttributes) {
+        let _ = (cx, attributes);
+    }
+}
+
+/// What an [`AjaxRequestListener`] sees of an event whose Ajax attributes it changes (#186): the event, the component
+/// that sends it, and the request the page renders for.
+pub struct AjaxAttributesContext<'r> {
+    pub(crate) path: &'r ComponentPath,
+    pub(crate) event: &'r str,
+    pub(crate) page: Option<&'r PageContext<'r>>,
+}
+
+impl<'r> AjaxAttributesContext<'r> {
+    /// The event's name: `click`, `submit`, `input`, or a script's, as `action`.
+    pub fn event(&self) -> &'r str {
+        self.event
+    }
+
+    /// The path of the component whose element sends the event.
+    pub fn path(&self) -> &'r ComponentPath {
+        self.path
+    }
+
+    /// What the listener can see of the request the page renders for: its headers and extensions, its language and
+    /// its session; `None` outside an application, as in tests of components.
+    pub fn page_context(&self) -> Option<&'r PageContext<'r>> {
+        self.page
     }
 }
 

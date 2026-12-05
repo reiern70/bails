@@ -1,0 +1,404 @@
+/*
+ * The attributes of an element's Ajax calls (#186): the events the client hears, channels, throttles, the browser's
+ * default action, how far an event goes, a call's timeout, and child selectors.
+ */
+
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+import { type Attributes, Client, type Environment } from '../src/client.ts';
+import { Topic } from '../src/topics.ts';
+
+function json(answer: unknown): Response {
+	return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+}
+
+/** A fetch whose answers the test gives, one by one, when it wants. */
+class Server {
+	readonly requests: Array<{ url: string; init: RequestInit; answer(response: Response): void }> = [];
+	readonly fetch = vi.fn(
+		(url: string, init: RequestInit) =>
+			new Promise<Response>((resolve, reject) => {
+				this.requests.push({ url, init, answer: resolve });
+				init.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+			})
+	);
+
+	get urls(): string[] {
+		return this.requests.map((request) => request.url);
+	}
+
+	/** The fields of request `n` after the tokens. */
+	fields(n: number): Array<[string, string]> {
+		return Array.from(new URLSearchParams(String(this.requests[n].init.body))).slice(2);
+	}
+
+	/** Answers the last request, and lets the client apply it. */
+	async answer(): Promise<void> {
+		this.requests[this.requests.length - 1].answer(json({ v: 1 }));
+		await settle();
+	}
+}
+
+let server: Server;
+let client: Client;
+let stop: () => void;
+
+async function settle(): Promise<void> {
+	await vi.advanceTimersByTimeAsync(0);
+}
+
+function page(body: string): void {
+	document.head.innerHTML = '<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">';
+	document.body.innerHTML = body;
+}
+
+/** The attribute of the Ajax attributes `calls`, escaped for the markup. */
+function ajax(calls: Record<string, unknown>): string {
+	return `data-bails-ajax="${JSON.stringify(calls).replaceAll('"', '&quot;')}"`;
+}
+
+function dispatch(selector: string, type: string, init: EventInit = { bubbles: true, cancelable: true }): Event {
+	const event = new Event(type, init);
+	document.querySelector(selector)!.dispatchEvent(event);
+	return event;
+}
+
+function click(selector: string): boolean {
+	return document.querySelector(selector)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+}
+
+function type(selector: string, value: string): void {
+	const input = document.querySelector<HTMLInputElement>(selector)!;
+	input.value = value;
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+/** The moments published, as `<topic> <url>`. */
+function moments(): string[] {
+	const told: string[] = [];
+	for (const topic of [Topic.AJAX_CALL_INIT, Topic.AJAX_CALL_DONE]) {
+		client.topics.subscribe(topic, (event, attrs) => {
+			const call = attrs as Attributes;
+			told.push(`${event.type.split('/').pop()} ${call.u}${call.ep.length > 0 ? ` ${String(call.ep[0].value)}` : ''}`);
+		});
+	}
+	return told;
+}
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	server = new Server();
+	const environment: Environment = { window, fetch: server.fetch, assign: vi.fn(), reload: vi.fn() };
+	client = new Client(environment);
+	stop = client.listen();
+});
+
+afterEach(() => {
+	stop();
+	expect(vi.getTimerCount()).toBe(0);
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+	document.body.innerHTML = '';
+	document.documentElement.className = '';
+});
+
+describe('the events the client hears', () => {
+	test('one that bubbles comes from the element or one inside it', () => {
+		page('<div data-bails-on-contextmenu="/p?e=card.contextmenu"><span id="in">x</span></div><textarea id="t" data-bails-on-paste="/p?e=t.paste"></textarea>');
+
+		dispatch('#in', 'contextmenu');
+		dispatch('#t', 'paste');
+
+		expect(server.urls).toEqual(['/p?e=card.contextmenu']);
+	});
+
+	test('one that does not bubble comes from the element itself alone', async () => {
+		page('<div id="card" data-bails-on-mouseenter="/p?e=card.mouseenter"><span id="in">x</span></div><input id="f" data-bails-on-blur="/p?e=f.blur">');
+
+		dispatch('#in', 'mouseenter', { bubbles: false });
+		expect(server.urls).toEqual([]);
+		dispatch('#card', 'mouseenter', { bubbles: false });
+		dispatch('#f', 'blur', { bubbles: false });
+		await server.answer();
+
+		expect(server.urls).toEqual(['/p?e=card.mouseenter', '/p?e=f.blur']);
+	});
+
+	test("the browser's select and close are not heard: scripts fire events of those names", () => {
+		page('<div data-bails-on-select="/p?e=tabs.select"><input id="f" value="text"></div><dialog id="d" data-bails-on-close="/p?e=d.close"></dialog>');
+
+		dispatch('#f', 'select');
+		dispatch('#d', 'close', { bubbles: false });
+
+		expect(server.urls).toEqual([]);
+	});
+
+	test('a behavior of several events sends each', async () => {
+		page('<input id="k" data-bails-on-keydown="/p?e=k.keydown" data-bails-on-keyup="/p?e=k.keyup">');
+
+		dispatch('#k', 'keydown');
+		dispatch('#k', 'keyup');
+		await server.answer();
+
+		expect(server.urls).toEqual(['/p?e=k.keydown', '/p?e=k.keyup']);
+	});
+
+	test('attributes that are not JSON are logged, and the event is sent as without them', () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page('<a id="a" href="#" data-bails-on-click="/p?e=a.click" data-bails-ajax="{nope">A</a>');
+
+		click('#a');
+
+		expect(server.urls).toEqual(['/p?e=a.click']);
+		expect(error).toHaveBeenCalledWith('Bails: the Ajax attributes of an element are not JSON', expect.anything());
+	});
+});
+
+describe('channels', () => {
+	test('a call of a drop channel takes the place of the one of its channel that waits, which is done unsent', async () => {
+		const told = moments();
+		const search = ajax({ input: { ch: 'search|drop' } });
+		page(`<a id="a" href="#" data-bails-on-click="/p?e=a.click">A</a><input id="q" name="q" data-bails-on-input="/p?e=q.input" ${search}><input id="r" name="r" data-bails-on-input="/p?e=r.input" ${search}>`);
+
+		click('#a');
+		type('#q', 'b');
+		type('#r', 'bo');
+		type('#q', 'boo');
+		await server.answer();
+		await server.answer();
+
+		expect(server.urls).toEqual(['/p?e=a.click', '/p?e=q.input']);
+		expect(server.fields(1)).toEqual([['q', 'boo']]);
+		expect(told).toEqual([
+			'init /p?e=a.click',
+			'init /p?e=q.input b',
+			'init /p?e=r.input bo',
+			'done /p?e=q.input b',
+			'init /p?e=q.input boo',
+			'done /p?e=r.input bo',
+			'done /p?e=a.click',
+			'done /p?e=q.input boo'
+		]);
+	});
+
+	test('a call of an active channel is not sent while one of its channel waits or is on its way', async () => {
+		const told = moments();
+		const save = ajax({ click: { ch: 'save|active' } });
+		page(`<a id="s" href="#" data-bails-on-click="/p?e=s.click" ${save}>Save</a><a id="t" href="#" data-bails-on-click="/p?e=t.click" ${save}>Too</a>`);
+
+		click('#s');
+		click('#s');
+		click('#t');
+		await server.answer();
+		click('#t');
+
+		expect(server.urls).toEqual(['/p?e=s.click', '/p?e=t.click']);
+		expect(told.slice(0, 5)).toEqual([
+			'init /p?e=s.click',
+			'init /p?e=s.click',
+			'done /p?e=s.click',
+			'init /p?e=t.click',
+			'done /p?e=t.click'
+		]);
+	});
+
+	test("a queue channel waits in order, and an init may choose a call's channel", async () => {
+		client.topics.subscribe(Topic.AJAX_CALL_INIT, (_event, attrs) => {
+			(attrs as Attributes).ch = 'all|active';
+		});
+		page('<a id="a" href="#" data-bails-on-click="/p?e=a.click">A</a><a id="b" href="#" data-bails-on-click="/p?e=b.click">B</a>');
+
+		click('#a');
+		click('#b');
+		await server.answer();
+
+		expect(server.urls).toEqual(['/p?e=a.click']);
+	});
+});
+
+describe('throttles', () => {
+	test('hold an event, and send the newest that came meanwhile once the delay is over', async () => {
+		page(`<input id="q" name="q" data-bails-on-input="/p?e=q.input" ${ajax({ input: { tr: { d: 300 } } })}>`);
+
+		type('#q', 'a');
+		await vi.advanceTimersByTimeAsync(200);
+		type('#q', 'ab');
+		await vi.advanceTimersByTimeAsync(99);
+		expect(server.urls).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(server.fields(0)).toEqual([['q', 'ab']]);
+
+		type('#q', 'abc');
+		await server.answer();
+		await vi.advanceTimersByTimeAsync(300);
+		expect(server.fields(1)).toEqual([['q', 'abc']]);
+	});
+
+	test('that postpone start the delay again with each event: a debounce', async () => {
+		page(`<input id="q" name="q" data-bails-on-input="/p?e=q.input" ${ajax({ input: { tr: { d: 300, p: true } } })}>`);
+
+		for (const text of ['a', 'ab', 'abc']) {
+			type('#q', text);
+			await vi.advanceTimersByTimeAsync(200);
+		}
+		expect(server.urls).toEqual([]);
+		await vi.advanceTimersByTimeAsync(100);
+
+		expect(server.fields(0)).toEqual([['q', 'abc']]);
+	});
+
+	test('of one id hold the events of several elements together, and run no moment for those replaced', async () => {
+		const told = moments();
+		const rows = ajax({ click: { tr: { id: 'rows', d: 100 } } });
+		page(`<a id="a" href="#" data-bails-on-click="/p?e=a.click" ${rows}>A</a><a id="b" href="#" data-bails-on-click="/p?e=b.click" ${rows}>B</a>`);
+
+		click('#a');
+		click('#b');
+		await vi.advanceTimersByTimeAsync(100);
+
+		expect(server.urls).toEqual(['/p?e=b.click']);
+		expect(told).toEqual(['init /p?e=b.click']);
+	});
+
+	test('hold the events a script fires too', async () => {
+		page(`<div id="w" data-bails-on-action="/p?e=w.action" ${ajax({ action: { tr: { d: 50, p: true } } })}></div>`);
+		const element = document.getElementById('w')!;
+
+		expect(client.fire(element, 'action', { n: 1 })).toBe(true);
+		client.fire(element, 'action', { n: 2 });
+		await vi.advanceTimersByTimeAsync(50);
+
+		expect(server.fields(0)).toEqual([['n', '2']]);
+	});
+
+	test('let go of what they hold when the client stops', () => {
+		page(`<input id="q" name="q" data-bails-on-input="/p?e=q.input" ${ajax({ input: { tr: { d: 300 } } })}>`);
+
+		type('#q', 'a');
+		expect(vi.getTimerCount()).toBe(1);
+		stop();
+
+		expect(vi.getTimerCount()).toBe(0);
+	});
+});
+
+describe("the browser's default action and how far an event goes", () => {
+	test('an element prevents the default action of any event it asks to', () => {
+		page(`<input id="k" data-bails-on-keydown="/p?e=k.keydown" ${ajax({ keydown: { pd: true } })}><div id="d" data-bails-on-click="/p?e=d.click">D</div>`);
+
+		expect(dispatch('#k', 'keydown').defaultPrevented).toBe(true);
+		expect(click('#d')).toBe(true);
+	});
+
+	test("by default the closest element's call goes, and the event reaches the window", async () => {
+		const heard = vi.fn();
+		window.addEventListener('click', heard);
+		page('<div data-bails-on-click="/p?e=outer.click"><a id="in" href="#" data-bails-on-click="/p?e=in.click">In</a></div>');
+
+		click('#in');
+		await server.answer();
+		window.removeEventListener('click', heard);
+
+		expect(server.urls).toEqual(['/p?e=in.click']);
+		expect(heard).toHaveBeenCalledOnce();
+	});
+
+	test("bubble sends the calls of the elements around it too, the inner one's first", async () => {
+		const bubble = ajax({ click: { sp: 'bubble' } });
+		page(`<section data-bails-on-click="/p?e=top.click"><div data-bails-on-click="/p?e=outer.click" ${bubble}><a id="in" href="#" data-bails-on-click="/p?e=in.click" ${bubble}>In</a></div></section>`);
+
+		click('#in');
+		await server.answer();
+		await server.answer();
+
+		expect(server.urls).toEqual(['/p?e=in.click', '/p?e=outer.click', '/p?e=top.click']);
+	});
+
+	test('stop keeps the event from the window, and stop-immediate from the listeners after the client', () => {
+		const window_ = vi.fn();
+		const after = vi.fn();
+		window.addEventListener('click', window_);
+		document.addEventListener('click', after);
+		page(`<a id="s" href="#" data-bails-on-click="/p?e=s.click" ${ajax({ click: { sp: 'stop' } })}>S</a><a id="i" href="#" data-bails-on-click="/p?e=i.click" ${ajax({ click: { sp: 'stop-immediate' } })}>I</a>`);
+
+		click('#s');
+		expect([window_.mock.calls.length, after.mock.calls.length]).toEqual([0, 1]);
+		click('#i');
+		window.removeEventListener('click', window_);
+		document.removeEventListener('click', after);
+
+		expect([window_.mock.calls.length, after.mock.calls.length]).toEqual([0, 1]);
+	});
+});
+
+describe('timeouts', () => {
+	test("a call's own timeout takes the place of the client's", async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(`<a id="a" href="#" data-bails-on-click="/p?e=a.click" ${ajax({ click: { rt: 500 } })}>A</a>`);
+
+		click('#a');
+		await vi.advanceTimersByTimeAsync(499);
+		expect(document.querySelector('.bails-error')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(document.querySelector('.bails-error')).not.toBeNull();
+	});
+
+	test('a listener may change it before the call goes, and zero is no time limit', async () => {
+		client.topics.subscribe(Topic.AJAX_CALL_BEFORE, (_event, attrs) => {
+			(attrs as Attributes).rt = 0;
+		});
+		page(`<a id="a" href="#" data-bails-on-click="/p?e=a.click" ${ajax({ click: { rt: 500 } })}>A</a>`);
+
+		click('#a');
+		await vi.advanceTimersByTimeAsync(120_000);
+
+		expect(document.querySelector('.bails-error')).toBeNull();
+		await server.answer();
+	});
+});
+
+describe('child selectors', () => {
+	const LIST = (selector = 'li') =>
+		`<ul id="list" data-bails-on-click="/p?e=list.click" ${ajax({ click: { sel: selector } })}>` +
+		'<li id="bails-list:1"><span id="one">One</span></li><li><b id="two">Two</b> <a id="three" href="#three">Three</a></li></ul>';
+
+	test("an element takes the events of its children that match, and sends the child's id", async () => {
+		page(LIST());
+
+		click('#one');
+		await server.answer();
+		expect(click('#two')).toBe(true);
+		await server.answer();
+		click('#list');
+
+		expect(server.urls).toEqual(['/p?e=list.click', '/p?e=list.click']);
+		expect(server.fields(0)).toEqual([['bails-child', 'bails-list:1']]);
+		expect(server.fields(1)).toEqual([['bails-child', '']]);
+	});
+
+	test("a link child's click is the client's, not the browser's", () => {
+		page(LIST('a'));
+
+		expect(click('#three')).toBe(false);
+		expect(server.fields(0)).toEqual([['bails-child', 'three']]);
+	});
+
+	test('an event from no child that matches goes to the element around it', () => {
+		page(`<div data-bails-on-click="/p?e=outer.click">${LIST('a')}</div>`);
+
+		click('#one');
+
+		expect(server.urls).toEqual(['/p?e=outer.click']);
+	});
+
+	test('a selector that is no CSS selector matches nothing, which is logged', () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(LIST('li[['));
+
+		click('#one');
+
+		expect(server.urls).toEqual([]);
+		expect(error).toHaveBeenCalledWith('Bails: "li[[" is no CSS selector', expect.anything());
+	});
+});

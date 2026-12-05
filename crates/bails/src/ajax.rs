@@ -7,6 +7,9 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
+pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle};
+
+mod attributes;
 
 /// The version of the protocol, the `v` of every answer.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -44,6 +47,20 @@ pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
 /// [`ComponentExt::ajax_call_listener`](crate::ComponentExt::ajax_call_listener). The client runs the handlers the page's
 /// scripts registered under each name with `Bails.ajaxCallListener` around every Ajax call of the element.
 pub const CALL_LISTENERS_ATTRIBUTE: &str = "data-bails-call-listeners";
+
+/// The attribute of an element whose Ajax calls have attributes (#186): JSON of an object that holds, under each event's
+/// name, the [`AjaxAttributes`] of its calls, those not at the client's default, with the short names of the client's
+/// `attrs`: `data-bails-ajax="{&quot;input&quot;:{&quot;tr&quot;:{&quot;d&quot;:300,&quot;p&quot;:true}}}"`. It is
+/// data the client reads, never code. The page writes it for an element that has an event's attribute
+/// ([`EVENT_ATTRIBUTE_PREFIX`]) whose calls have attributes: a component's
+/// ([`ComponentExt::ajax_attributes`](crate::ComponentExt::ajax_attributes)), and the application's
+/// ([`AjaxRequestListener::update_ajax_attributes`](crate::AjaxRequestListener::update_ajax_attributes)).
+pub const AJAX_ATTRIBUTE: &str = "data-bails-ajax";
+
+/// The field of an Ajax call that holds the id of the child whose event an element took through its
+/// [child selector](AjaxAttributes::child_selector) (#186): the client's own, read by
+/// [`EventContext::child`](crate::EventContext::child).
+pub const CHILD_FIELD: &str = "bails-child";
 
 /// The attribute of a form's `<progress>` elements that show how much of the files of its Ajax submit went (#177),
 /// written by [`UploadProgress`](crate::form::UploadProgress): `data-bails-upload-progress`. The client shows them while

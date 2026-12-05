@@ -28,6 +28,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) feedback: &'a Feedback,
     /// The request the components render for (#66).
     pub(crate) page: PageContext<'a>,
+    /// The application's listeners, which change the Ajax attributes of the elements rendered (#186).
+    pub(crate) listeners: &'a [Box<dyn crate::AjaxRequestListener>],
 }
 
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
@@ -160,6 +162,7 @@ fn update<S>(
         let cx = RenderContext::new(parent.clone(), rendering.mode, rendering.urls)
             .with_texts(rendering.texts, rendering.language.clone())
             .with_routes(rendering.routes)
+            .with_listeners(rendering.listeners)
             .with_feedback(rendering.feedback)
             .with_page(rendering.page)
             .at_parent(leaf.scope, leaf.parent, leaf.enabled)
