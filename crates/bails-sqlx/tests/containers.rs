@@ -1,13 +1,21 @@
-//! The database store on PostgreSQL, MySQL and MariaDB, each in Docker through testcontainers (#15).
+//! The database store on PostgreSQL, MySQL and MariaDB, each in Docker through testcontainers (#15), and the records
+//! in a table of PostgreSQL (#155).
 //!
 //! They need Docker, so they run only with the feature `containers`, and not in CI:
 //! `cargo test -p bails-sqlx --features containers,sqlite --test containers`.
 
+#[path = "suite/records.rs"]
+mod suite;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use bails::state::{InstanceId, SessionId, StateKey, StateStore};
+use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
+use bails_sqlx::sqlx::postgres::PgRow;
+use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_sqlx::{DatabaseStore, DatabaseStoreLimits, Dialect, MySqlStore, PostgresStore};
 use bails_test::stores::{SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
@@ -16,6 +24,8 @@ use testcontainers_modules::mysql::Mysql;
 use testcontainers_modules::postgres::Postgres;
 use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
+
+use suite::{Note, Ops, owner};
 
 #[tokio::test]
 async fn the_postgres_store_passes_the_store_suite() {
@@ -115,4 +125,51 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
     let (first, second) = tokio::join!(store.clean_up(), other_server.clean_up());
     let rounds = [first.unwrap(), second.unwrap()];
     assert!(rounds.contains(&Some(0)), "{rounds:?}");
+}
+
+impl FromRow<'_, PgRow> for Note {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            text: row.try_get("text")?,
+            rank: row.try_get("rank")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Postgres> for Note {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
+        values.add(self.text.as_str()).add(self.rank);
+    }
+}
+
+#[tokio::test]
+async fn the_records_in_a_table_of_postgres_pass_the_suite() {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("PostgreSQL starts");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
+        .await
+        .expect("PostgreSQL answers");
+    sqlx::query(
+        "CREATE TABLE note (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, version BIGINT NOT NULL, \
+         owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the table is created");
+
+    let table = Table::new("note")
+        .columns(["text", "rank"])
+        .searched(["text"])
+        .sort("rank", "rank");
+    let scoped: SqlRecords<bails_sqlx::Postgres, Note> =
+        SqlRecords::new(pool.clone(), table.clone()).scope("owner", owner);
+    let everyone: SqlRecords<bails_sqlx::Postgres, Note> = SqlRecords::new(pool, table);
+    suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 }

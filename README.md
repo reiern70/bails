@@ -70,7 +70,7 @@ Dropped:
 - `bails-axum`: the Axum adapter.
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
-  each.
+  each; and an application's records in a table of SQLite or PostgreSQL, which a screen lists and edits (#155).
 - `bails-redis`: the state and session store in Redis, on one node or a cluster, and the bus that carries what the
   servers push to the pages between them.
 - `bails-widgets`: the components of Advanced Widgets, drawn in the browser by their `@antilia/core` (#23), with their

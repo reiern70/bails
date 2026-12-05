@@ -29,6 +29,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 bails-test.workspace = true
+http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [[test]]
