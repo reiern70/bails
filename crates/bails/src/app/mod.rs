@@ -141,7 +141,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -174,8 +174,9 @@ use crate::lifecycle::{
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
-use crate::session::{RequestSession, SessionCell, SessionType, Sessions};
+use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
+use crate::state::PAGE_STATE_FORMAT;
 use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
@@ -288,6 +289,7 @@ pub struct AppBuilder {
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
     state_limit: usize,
+    page_state_format: u8,
     stale_wait: Duration,
     detached_events: usize,
     body_limit: usize,
@@ -300,6 +302,7 @@ pub struct AppBuilder {
     session_type: Option<SessionType>,
     session_idle: Duration,
     session_absolute: Duration,
+    session_format: u8,
     assets: Assets,
     extensions: Vec<AddExtension>,
     file_parts: Option<Box<dyn FileParts>>,
@@ -363,6 +366,7 @@ impl Default for AppBuilder {
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
             state_limit: 64 * 1024,
+            page_state_format: PAGE_STATE_FORMAT,
             stale_wait: Duration::from_secs(10),
             detached_events: 256,
             body_limit: 1024 * 1024,
@@ -375,6 +379,7 @@ impl Default for AppBuilder {
             session_type: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
+            session_format: SESSION_FORMAT,
             assets: Assets::new(),
             extensions: Vec::new(),
             file_parts: None,
@@ -536,6 +541,16 @@ impl AppBuilder {
     /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error.
     pub fn state_limit(mut self, bytes: usize) -> Self {
         self.state_limit = bytes;
+        self
+    }
+
+    /// Writes the versions of the pages' states in `format` (#233), an older one than
+    /// [`PAGE_STATE_FORMAT`], the newest, which is written by default: for the first
+    /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
+    /// the servers of the version before read what the new ones write. The application reads every format it knows,
+    /// whatever it writes. [`build`](Self::build) refuses a format Bails does not know.
+    pub fn page_state_format(mut self, format: u8) -> Self {
+        self.page_state_format = format;
         self
     }
 
@@ -711,6 +726,17 @@ impl AppBuilder {
     /// How long a session lives at most, however often requests renew it; 12 hours by default.
     pub fn session_absolute_timeout(mut self, timeout: Duration) -> Self {
         self.session_absolute = timeout;
+        self
+    }
+
+    /// Writes the sessions' records in `format` (#233), an older one than
+    /// [`SESSION_FORMAT`], the newest, which is written by default: for the first
+    /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
+    /// the servers of the version before read what the new ones write. What came in a newer format is not written,
+    /// and a session that kept it loses it. The application reads every format it knows, whatever it writes.
+    /// [`build`](Self::build) refuses a format Bails does not know.
+    pub fn session_format(mut self, format: u8) -> Self {
+        self.session_format = format;
         self
     }
 
@@ -968,7 +994,22 @@ impl AppBuilder {
     }
 
     /// The application.
+    ///
+    /// # Panics
+    ///
+    /// When the [session format](Self::session_format) or the [page state format](Self::page_state_format) it is
+    /// given is one Bails does not know (#233).
     pub fn build(mut self) -> App {
+        assert!(
+            (1..=SESSION_FORMAT).contains(&self.session_format),
+            "Bails writes the session formats 1 to {SESSION_FORMAT}, not {}",
+            self.session_format
+        );
+        assert!(
+            (1..=PAGE_STATE_FORMAT).contains(&self.page_state_format),
+            "Bails writes the page state formats 1 to {PAGE_STATE_FORMAT}, not {}",
+            self.page_state_format
+        );
         panics::install();
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
@@ -1014,6 +1055,8 @@ impl AppBuilder {
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
+                page_state_format: self.page_state_format,
+                newer_page_found: AtomicBool::new(false),
                 stale_wait: self.stale_wait,
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
@@ -1053,6 +1096,8 @@ impl AppBuilder {
                     absolute: self.session_absolute,
                     secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
                     host_cookies: self.mode == Mode::Production,
+                    format: self.session_format,
+                    newer_found: AtomicBool::new(false),
                 },
             }),
         };
@@ -1111,6 +1156,10 @@ pub(crate) struct Inner {
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
+    /// The format the versions of the pages' states are written in (#233).
+    pub(crate) page_state_format: u8,
+    /// Whether a version of a page's state of a newer format was found, which is logged once (#233).
+    pub(crate) newer_page_found: AtomicBool,
     stale_wait: Duration,
     /// How many events may run detached from their connections at once (#176).
     detached_events: usize,
