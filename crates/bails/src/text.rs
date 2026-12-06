@@ -106,7 +106,7 @@ use fluent_syntax::ast;
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
 use crate::markup::{HeadPart, Message, Node};
-use crate::reread::{Stamp, stamp};
+use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
 mod reload;
@@ -664,7 +664,8 @@ impl TextsBuilder {
 
     /// Reads the texts in `dir` when the texts are built: the application's in `<language>.ftl`, such as `en.ftl`,
     /// and those of the template `<template>.html` in `<language>/<template>.ftl`. Other files and hidden ones are left
-    /// alone.
+    /// alone. A file is read only when it is inside the directory, symbolic links resolved, and holds at most 4 MiB of
+    /// UTF-8; any other is a problem [`build`](Self::build) reports.
     ///
     /// The directory is read again when the application's texts are ([`App::reload_texts`](crate::App::reload_texts)),
     /// and, in [`Mode::Development`](crate::Mode::Development), when one of its `.ftl` files changes (#255).
@@ -701,14 +702,14 @@ impl Recipe {
                     for (file, language, template) in ftl_files(dir, &mut problems) {
                         // Looked at before it is read, so that a change while it is read is seen the next time.
                         files.insert(file.clone(), stamp(&file));
-                        match std::fs::read_to_string(&file) {
+                        match read_ftl(&file, dir) {
                             Ok(ftl) => read.push(Cow::Owned(Source {
                                 language,
                                 template,
                                 origin: file.display().to_string(),
                                 ftl,
                             })),
-                            Err(error) => problems.push(format!("cannot read {}: {error}", file.display())),
+                            Err(problem) => problems.push(problem),
                         }
                     }
                 }
@@ -810,6 +811,23 @@ impl Recipe {
             }
         }
         files
+    }
+}
+
+/// The most a file of texts may hold: 4 MiB.
+const LIMIT: u64 = 4 * 1024 * 1024;
+
+/// What the Fluent file `file` of the directory `dir` holds; a problem when it is not a file of at most [`LIMIT`] bytes
+/// of UTF-8 whose canonical path, symbolic links resolved, is inside the directory's (#255).
+fn read_ftl(file: &Path, dir: &Path) -> std::result::Result<String, String> {
+    let shown = file.display();
+    match confined(file, dir, LIMIT) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| format!("cannot read {shown}: it is not UTF-8")),
+        Err(Refused::Outside) => Err(format!(
+            "{shown} is outside the texts' directory, {}, through a symbolic link, so it is not read",
+            dir.display()
+        )),
+        Err(Refused::Because(why)) => Err(format!("cannot read {shown}: {why}")),
     }
 }
 

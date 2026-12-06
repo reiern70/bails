@@ -447,6 +447,9 @@ pub(crate) struct Pulse {
     check: Option<Check>,
     /// The application, which checks the session, when the store kept it when the page rendered.
     checker: Option<Weak<Inner>>,
+    /// The application whose pages reload by themselves in development (#255), which looks at its files at each
+    /// beat of this.
+    watcher: Option<(Weak<Inner>, Beat)>,
 }
 
 /// What a [`Pulse`] found.
@@ -458,8 +461,19 @@ pub(crate) enum Pulsed {
 }
 
 impl Pulse {
-    pub(crate) fn new(timer: Option<Timer>, interval: Duration, checker: Option<Weak<Inner>>) -> Self {
+    /// A pulse of a heartbeat each `interval`, with `timer`; `checker` checks the session at each, and `watcher` looks
+    /// at its files each `look`.
+    pub(crate) fn new(
+        timer: Option<Timer>,
+        interval: Duration,
+        checker: Option<Weak<Inner>>,
+        watcher: Option<(Weak<Inner>, Duration)>,
+    ) -> Self {
         Self {
+            watcher: timer
+                .clone()
+                .zip(watcher)
+                .map(|(timer, (app, look))| (app, Beat::new(timer, look))),
             beat: timer.map(|timer| Beat::new(timer, interval)),
             check: None,
             checker,
@@ -477,6 +491,22 @@ impl Pulse {
     /// bring starts with each heartbeat. The next poll, which follows the heartbeat's frame, polls the new sleep and
     /// the check.
     pub(crate) fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap) -> Poll<Pulsed> {
+        let mut gone = false;
+        if let Some((app, look)) = &mut self.watcher {
+            while look.sleep.as_mut().poll(cx).is_ready() {
+                look.again();
+                match app.upgrade() {
+                    Some(app) => app.look_for_changes(),
+                    None => {
+                        gone = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if gone {
+            self.watcher = None;
+        }
         if let Some(check) = &mut self.check
             && let Poll::Ready(alive) = check.as_mut().poll(cx)
         {
@@ -706,7 +736,12 @@ impl Inner {
             connection.end();
         }
         let timer = parts.extensions.get::<Timer>().cloned();
-        let pulse = Pulse::new(timer, self.push.heartbeat, kept.then(|| Arc::downgrade(self)));
+        // In development, the connections of the pages that reload by themselves look at the files (#255).
+        let watcher = self.live_reload.as_ref().map(|_| {
+            let look = self.poll_interval.max(super::live_reload::LEAST);
+            (Arc::downgrade(self), look)
+        });
+        let pulse = Pulse::new(timer, self.push.heartbeat, kept.then(|| Arc::downgrade(self)), watcher);
         Ok((connection, pulse))
     }
 

@@ -217,6 +217,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **Pages that reload by themselves in development** (#255): with `AppBuilder::live_reload(true)`, the pages of an
+  application in `Mode::Development` reload when a file development reads again changes: a template a page rendered,
+  an asset, or a `.ftl` file of the texts' directories. Each page subscribes, in its `<html>`, to the application's own
+  topic of development with a signed token, and its connection looks at the files at the poll interval, at least 100 ms
+  apart, by their time and size; on a change the application pushes a reload to that topic, so to its own pages only.
+  It needs the runtime's `Timer`, which `bails-axum` gives. Off by default, and never in production.
 - **Texts read again while the application runs** (#246, #255): `App::reload_texts` reads the application's texts
   again from their sources, the directories of `TextsBuilder::dir` as they are now and the sources added as they
   were, and in `Mode::Development` a request does when a `.ftl` file of those directories was added, removed or
@@ -224,7 +230,8 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   end, and `App::texts` gives those of now. New texts that cannot be read, or in which `Texts::check` finds a problem
   the texts before did not have, are not taken: the texts stay as they were, and development logs why.
   `TextsBuilder::dir` now reads its directory when the texts are built, and reports there, as before, what it cannot
-  read.
+  read; it reads a file only when it is inside the directory, symbolic links resolved, and holds at most 4 MiB, so a
+  link out of it, or a file too large, is a problem.
 - **`bails:asset` in a template's `<bails:head>`** (#255): `<link rel="stylesheet" bails:asset="cart.css">` and
   `<script type="module" bails:asset="cart.js"></script>` ask for the file next to the template, or to the layout
   whose head holds them, compiled in as an asset as by `asset!`: named below the path of the template's module, read

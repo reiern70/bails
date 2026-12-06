@@ -53,6 +53,8 @@ pub(crate) struct Changed {
 /// What development mode knows of an asset's file.
 #[derive(Default)]
 struct Seen {
+    /// The file.
+    file: &'static str,
     /// When the file was last looked at.
     looked: Option<Instant>,
     /// Its modification time and length then.
@@ -73,13 +75,34 @@ static CHANGES: AtomicUsize = AtomicUsize::new(0);
 /// at when `poll` passed since the last time.
 pub(crate) fn changed(asset: &Asset, source: &'static File, poll: Duration) -> Option<Changed> {
     let mut all = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
-    let seen = all.entry(std::ptr::from_ref(source) as usize).or_default();
+    let seen = all.entry(std::ptr::from_ref(source) as usize).or_insert_with(|| Seen {
+        file: source.file,
+        ..Seen::default()
+    });
     let now = Instant::now();
     if !seen.outside && seen.looked.is_none_or(|looked| now.duration_since(looked) >= poll) {
         seen.looked = Some(now);
         look(asset, source, seen);
     }
     seen.changed.clone()
+}
+
+/// The files of the assets development served or wrote the URL of, which it may read again, each with its time and
+/// size when it was looked at last: what the pages' live reload looks at (#255).
+pub(crate) fn watched() -> Vec<(&'static str, Option<Stamp>)> {
+    let all = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    all.values()
+        .filter(|seen| !seen.outside)
+        .map(|seen| (seen.file, seen.stamp))
+        .collect()
+}
+
+/// Has the next request for each asset look at its file, however recently it did: one of them changed.
+pub(crate) fn look_again() {
+    let mut all = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    for seen in all.values_mut() {
+        seen.looked = None;
+    }
 }
 
 /// Looks at the file of `asset` again, and reads it when it changed.

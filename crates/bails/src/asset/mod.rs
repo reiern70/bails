@@ -72,6 +72,7 @@ use sha2::{Digest, Sha256, Sha384};
 
 pub use bundle::Bundle;
 pub(crate) use bundle::Bundles;
+pub(crate) use development::{look_again, watched};
 
 use crate::ajax::RESOURCES_PATH;
 use crate::app::resources::{allow, takes};

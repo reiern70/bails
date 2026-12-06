@@ -31,7 +31,7 @@ use crate::form::{Feedback, FormPart, Level, Message};
 use crate::head::WrittenHead;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
-use crate::push::{MARK_META, Topic};
+use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
@@ -1073,7 +1073,13 @@ fn render<P: DataPage>(
         .whole_page();
     cx.render_root(root.as_ref(), page)?;
     let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
-    let html_attributes = cx.take_html_attributes();
+    let mut html_attributes = cx.take_html_attributes();
+    // In development, the page subscribes to the application's own topic, to reload when a file changes (#255).
+    if let Some(live) = &app.live_reload
+        && let Some(token) = urls.push_token(&live.topic)
+    {
+        html_attributes.append(PUSH_ATTRIBUTE, &token, " ");
+    }
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
