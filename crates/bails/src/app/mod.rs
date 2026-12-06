@@ -163,6 +163,7 @@ use crate::asset::{Asset, Assets};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
+use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::lifecycle::{Begun, OverSocket, RequestListener, Resolved, Tracked, UrlListener};
 use crate::listener::AjaxRequestListener;
@@ -282,6 +283,7 @@ pub struct AppBuilder {
     request_listeners: Vec<Box<dyn RequestListener>>,
     forward_panics: bool,
     security_headers: SecurityHeaders,
+    head: PageHead,
 }
 
 /// How the application pushes to pages (#13).
@@ -346,6 +348,7 @@ impl Default for AppBuilder {
             request_listeners: Vec::new(),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
+            head: PageHead::default(),
         }
     }
 }
@@ -716,6 +719,50 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `item` to the head of every page, or of those it names, and of their Ajax answers (#182), as Wicket's
+    /// header contributor listeners: a style sheet, a script, an icon or a `<meta>` that no page then writes itself.
+    /// A [`HeadItem`](crate::HeadItem) goes to every page, before the items its components ask for; a
+    /// [`GlobalHeadItem`] may go after them, or only to the pages of a type or mounted
+    /// under a path. The items come in the order added. The pages of the [`ErrorPages`] get none. See
+    /// [`head`](crate::head).
+    ///
+    /// ```
+    /// use bails::head::{CrossOrigin, HeadItem, LinkRel};
+    ///
+    /// let app = bails::App::builder()
+    ///     .head(HeadItem::meta("viewport", "width=device-width, initial-scale=1"))
+    ///     .head(HeadItem::link(LinkRel::Icon, "/favicon.svg"))
+    ///     .head(HeadItem::style("/assets/site-5d41402a.css"))
+    ///     .head(
+    ///         HeadItem::script("https://cdn.example.com/stats.js")
+    ///             .classic()
+    ///             .asynchronous()
+    ///             .integrity("sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC")
+    ///             .crossorigin(CrossOrigin::Anonymous),
+    ///     )
+    ///     .build();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the item would not be written: a script, a style sheet or a link whose URL has another scheme than
+    /// `http` and `https`, a user name, a backslash or a space, a malformed integrity, a `<meta>` named `http-equiv`
+    /// or `charset`; or when a path it goes under is malformed or has a `{…}` segment: mistakes of the code, found at
+    /// startup.
+    pub fn head(mut self, item: impl Into<GlobalHeadItem>) -> Self {
+        self.head.add(item.into());
+        self
+    }
+
+    /// Adds `decorator`, after those added before: it sees, and changes, the head items of every page and of every
+    /// Ajax answer before they are written (#182), as Wicket's header response decorators: it reorders them, drops,
+    /// replaces or adds items, defers scripts or moves them to the end of the `<body>`. See
+    /// [`HeadDecorator`].
+    pub fn head_decorator(mut self, decorator: impl HeadDecorator) -> Self {
+        self.head.decorate(Box::new(decorator));
+        self
+    }
+
     /// Runs `handler` when a component of any page announces a payload of type `T` to the whole page, or to the
     /// components around it, as Wicket's `Application.onEvent` (#185, [`announce`](crate::announce)): after those
     /// added before, and, for an announcement to the whole page, before its components hear it. The context acts for
@@ -818,6 +865,7 @@ impl AppBuilder {
                 request_listeners: self.request_listeners,
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
+                head: self.head,
                 csp_reports: CspReports::default(),
                 sessions: Sessions {
                     store: self
@@ -915,6 +963,8 @@ pub(crate) struct Inner {
     pub(crate) forward_panics: bool,
     /// The security headers of every answer (#188).
     security_headers: SecurityHeaders,
+    /// The application's head items and decorators (#182).
+    pub(crate) head: PageHead,
     /// The reports of violations of the Content Security Policy taken, when the policy asks for them (#183).
     csp_reports: CspReports,
 }

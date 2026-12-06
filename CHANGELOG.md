@@ -164,6 +164,15 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
   with limits, and `frame-ancestors` from the framing, which can name the sites that may show the pages. The tester
   fails on a page or an Ajax update the policy refuses, and the browser tests on any violation.
+- **Head items for every page** (#182): `AppBuilder::head` adds style sheets, scripts, icons, links and `<meta>`s
+  to every page, or to the pages of a type or mounted under a path, before or after the components' items, and to
+  their Ajax answers; `AppBuilder::head_decorator` sees and changes all the items of each page and Ajax answer, to
+  reorder, drop, replace or add them, defer scripts or move them to the end of the `<body>`. Items are never inline
+  code: a URL of another scheme than `http` and `https`, with a user name or a backslash, is refused wherever it comes
+  from; scripts and style sheets take `integrity` and `crossorigin`, and get the page's nonce from the page alone. Two
+  items of one key that differ in kind, integrity, `crossorigin` or module against classic fail in development; in
+  production the application's wins, with a warning. `HeadItem`'s `key()` gives a `Cow<str>`, and `HeadKind` has
+  two more kinds.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax

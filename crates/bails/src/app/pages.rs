@@ -26,14 +26,15 @@ use crate::ajax::{
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
+use crate::head::WrittenHead;
 use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event,
-    EventContext, EventUrls, Head, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
-    RenderContext, RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
+    EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params, RenderContext,
+    RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
 };
 
 /// The render an event's state token names (#176), and whether the request spent it already.
@@ -387,6 +388,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
             };
+            // The application's head items and decorators, as on the page, so the page and its updates agree (#182).
+            answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.calls);
@@ -400,8 +403,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(download) = &download {
                 answer.download = Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
             }
-            for listener in &app.ajax_listeners {
-                listener.on_after_respond(&listened, &mut answer);
+            if !app.ajax_listeners.is_empty() {
+                for listener in &app.ajax_listeners {
+                    listener.on_after_respond(&listened, &mut answer);
+                }
+                // What the listeners added is checked as the rest (#182).
+                answer.head = app.head.check(std::mem::take(&mut answer.head), app.mode)?;
             }
             Ok(json_response(&answer))
         })
@@ -834,7 +841,7 @@ fn render<P: DataPage>(
         .with_page(PageContext::new(exchange))
         .with_nonce(exchange.nonce());
     cx.render_root(root.as_ref(), page)?;
-    let head = cx.take_head();
+    let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
@@ -868,11 +875,12 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
 
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), the
-/// JavaScript client's `<script>`, the `head` items of its components (#60) and the markup of its templates'
-/// `<bails:head>`s (#36) into the page's `<head>`: before `</head>`; without one, after the doctype, where the browser
-/// puts them into the head it makes. The client's script is not deferred, so the page's scripts after it find
-/// `window.Bails`. The client's script and the head items carry `nonce`, the answer's, under a Content Security
-/// Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
+/// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
+/// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
+/// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
+/// go before its last `</body>`, or at the end of the page without one. The client's script is not deferred, so the
+/// page's scripts after it find `window.Bails`. The client's script and the head items carry `nonce`, the answer's,
+/// under a Content Security Policy (#183); the client reads its own, the page's, for the items Ajax answers bring.
 #[allow(clippy::too_many_arguments)]
 fn with_meta(
     mut html: String,
@@ -881,7 +889,7 @@ fn with_meta(
     socket: Option<&str>,
     mark: Option<&str>,
     calls: &[Call],
-    head: &Head<'_>,
+    head: &WrittenHead,
     nonce: Option<&str>,
 ) -> String {
     let mut meta = HtmlWriter::new();
@@ -908,7 +916,11 @@ fn with_meta(
         meta.attribute("nonce", nonce);
     }
     meta.markup("></script>");
-    head.write(&mut meta, nonce);
+    meta.push_raw(&head.head);
+    if !head.body.is_empty() {
+        let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
+        html.insert_str(end, &head.body);
+    }
     let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -1015,6 +1027,18 @@ fn find_ignoring_case(html: &str, tag: &str) -> Option<usize> {
     None
 }
 
+/// Where `html` last holds `tag`, which starts with `<`, in ASCII letters of either case.
+fn rfind_ignoring_case(html: &str, tag: &str) -> Option<usize> {
+    let mut to = html.len();
+    while let Some(at) = html[..to].rfind('<') {
+        if starts_with_ignoring_case(&html[at..], tag) {
+            return Some(at);
+        }
+        to = at;
+    }
+    None
+}
+
 /// Whether `html` starts with `prefix`, in ASCII letters of either case.
 fn starts_with_ignoring_case(html: &str, prefix: &str) -> bool {
     html.as_bytes()
@@ -1078,6 +1102,14 @@ impl PageHandler for () {
 mod tests {
     use super::*;
 
+    /// What a page of no decorator writes of `head`.
+    fn written(head: crate::Head<'_>) -> WrittenHead {
+        let route = super::super::routes::Route::for_test::<()>("/");
+        crate::head::PageHead::default()
+            .page(head, &route, crate::Mode::Production, None)
+            .unwrap()
+    }
+
     /// The client's `<script>`, as the pages get it.
     fn script() -> String {
         format!("<script src=\"{}\"></script>", client_url())
@@ -1087,7 +1119,16 @@ mod tests {
     fn the_tokens_and_the_client_go_into_the_head() {
         let page = "<!DOCTYPE html><html><HEAD><title>x</title></HEAD><body></body></html>";
 
-        let html = with_meta(page.to_owned(), "1.2", "t&k", None, None, &[], &Head::new(), None);
+        let html = with_meta(
+            page.to_owned(),
+            "1.2",
+            "t&k",
+            None,
+            None,
+            &[],
+            &WrittenHead::default(),
+            None,
+        );
 
         assert_eq!(
             html,
@@ -1108,7 +1149,7 @@ mod tests {
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
             &[],
-            &Head::new(),
+            &WrittenHead::default(),
             None,
         );
 
@@ -1143,7 +1184,7 @@ mod tests {
             None,
             None,
             &calls,
-            &Head::new(),
+            &WrittenHead::default(),
             None,
         );
 
@@ -1161,8 +1202,9 @@ mod tests {
 
     #[test]
     fn the_head_items_follow_the_client() {
-        let mut head = Head::new();
+        let mut head = crate::Head::new();
         head.style("/a.css").script("/a.js");
+        let head = written(head);
 
         let html = with_meta(
             "<html><head></head></html>".to_owned(),
@@ -1183,6 +1225,39 @@ mod tests {
                  <script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script></head></html>",
                 script()
             )
+        );
+    }
+
+    #[test]
+    fn the_items_at_the_body_end_go_before_its_last_end_tag() {
+        let mut head = crate::Head::new();
+        head.add(crate::HeadItem::script("/a.js").at_body_end());
+        head.style("/a.css");
+        let head = written(head);
+        let item = "<script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\"></script>";
+        let style = "<link rel=\"stylesheet\" href=\"/a.css\" data-bails-head=\"/a.css\">";
+        let meta = "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">";
+
+        assert_eq!(
+            with_meta(
+                "<html><head></head><BODY><p>&lt;/body&gt;</p></body></BODY></html>".to_owned(),
+                "1",
+                "t",
+                None,
+                None,
+                &[],
+                &head,
+                None
+            ),
+            format!(
+                "<html><head>{meta}{}{style}</head><BODY><p>&lt;/body&gt;</p></body>{item}</BODY></html>",
+                script()
+            )
+        );
+        assert_eq!(
+            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &head, None),
+            format!("{meta}{}{style}<p>x</p>{item}", script()),
+            "without a </body>, at the end"
         );
     }
 
@@ -1215,8 +1290,9 @@ mod tests {
             "",
         ];
         for page in pages {
-            let mut head = Head::new();
+            let mut head = crate::Head::new();
             head.style("/a.css");
+            let head = written(head);
             let meta = with_meta(String::new(), "1", "t", None, None, &[], &head, None);
             let at = lowercased(page);
 
@@ -1238,7 +1314,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                &Head::new(),
+                &WrittenHead::default(),
                 None
             ),
             format!(
@@ -1247,7 +1323,16 @@ mod tests {
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &Head::new(), None),
+            with_meta(
+                "<p>x</p>".to_owned(),
+                "1",
+                "t",
+                None,
+                None,
+                &[],
+                &WrittenHead::default(),
+                None
+            ),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
                 script()

@@ -175,9 +175,10 @@ use bails::ajax::{
     DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
     STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD,
 };
+use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SessionId};
-use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
+use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
@@ -676,9 +677,9 @@ impl Tester {
         self.current().nonce.as_deref()
     }
 
-    /// The scripts and style sheets in the current page's `<head>` that its components asked for (#60): the elements
-    /// with a `data-bails-head` attribute, in order, with those an Ajax answer added. A component that asked for
-    /// a URL twice, or two that asked for the same one, show here once.
+    /// The head items of the current page (#60, #182): the elements with a `data-bails-head` attribute, in order, the
+    /// application's and its components', those at the end of the `<body>` too, with those an Ajax answer added. A
+    /// component that asked for a URL twice, or two that asked for the same one, show here once.
     #[track_caller]
     pub fn head(&self) -> Vec<HeadItem> {
         let document = Html::parse_document(self.html());
@@ -686,18 +687,8 @@ impl Tester {
             .tree
             .nodes()
             .filter_map(ElementRef::wrap)
-            .filter_map(|element| {
-                let url = element.value().attr(HEAD_ATTRIBUTE)?;
-                let kind = match element.value().name() {
-                    "script" => HeadKind::Script,
-                    "link" => HeadKind::Style,
-                    other => panic!("the page has a <{other}> with {HEAD_ATTRIBUTE}: no script or style sheet"),
-                };
-                Some(HeadItem {
-                    kind,
-                    url: url.to_owned(),
-                })
-            })
+            .filter(|element| element.value().attr(HEAD_ATTRIBUTE).is_some())
+            .map(head_item)
             .collect()
     }
 
@@ -1395,11 +1386,16 @@ impl Tester {
             page.url = resolve(&page.url, url);
         }
         for item in &ajax.head {
-            if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.url) {
+            if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
                 continue;
             }
-            if let Some(at) = markup::head_end(&page.body) {
-                page.body.insert_str(at, &head_element(item));
+            let at = if item.is_at_body_end() {
+                Some(markup::body_end(&page.body))
+            } else {
+                markup::head_end(&page.body)
+            };
+            if let Some(at) = at {
+                page.body.insert_str(at, &item.html());
             }
         }
         for update in &ajax.updates {
@@ -1548,13 +1544,47 @@ impl Tester {
     }
 }
 
-/// The element of a script or a style sheet of the page's `<head>`, as the page writes it and the client adds it (#60).
-fn head_element(item: &HeadItem) -> String {
-    let url = markup::escape(&item.url);
-    match item.kind {
-        HeadKind::Script => format!("<script type=\"module\" src=\"{url}\" {HEAD_ATTRIBUTE}=\"{url}\"></script>"),
-        HeadKind::Style => format!("<link rel=\"stylesheet\" href=\"{url}\" {HEAD_ATTRIBUTE}=\"{url}\">"),
+/// The head item an element with a `data-bails-head` attribute is, as the page wrote it (#60, #182).
+#[track_caller]
+fn head_item(element: ElementRef<'_>) -> HeadItem {
+    let value = element.value();
+    let attr = |name: &str| value.attr(name).unwrap_or_default();
+    let mut item = match value.name() {
+        "script" if value.attr("type") == Some("module") => HeadItem::script(attr("src")),
+        "script" => HeadItem::script(attr("src")).classic(),
+        "link" if attr("rel").eq_ignore_ascii_case("stylesheet") => HeadItem::style(attr("href")),
+        "link" => match (LinkRel::parse(attr("rel")), Preload::parse(attr("as"))) {
+            (Some(LinkRel::Preload), Some(what)) => HeadItem::preload(what, attr("href")),
+            (Some(rel), _) => HeadItem::link(rel, attr("href")),
+            (None, _) => panic!("the page has a <link rel={:?}> with {HEAD_ATTRIBUTE}", attr("rel")),
+        },
+        "meta" => match value.attr("property") {
+            Some(property) => HeadItem::meta_property(property, attr("content")),
+            None => HeadItem::meta(attr("name"), attr("content")),
+        },
+        other => panic!("the page has a <{other}> with {HEAD_ATTRIBUTE}: no head item"),
+    };
+    if value.attr("defer").is_some() {
+        item = item.defer();
     }
+    if value.attr("async").is_some() {
+        item = item.asynchronous();
+    }
+    if let Some(media) = value.attr("media") {
+        item = item.media(media);
+    }
+    if let Some(integrity) = value.attr("integrity") {
+        item = item.integrity(integrity);
+    }
+    item = item.crossorigin(value.attr("crossorigin").and_then(CrossOrigin::parse));
+    let in_body = element
+        .ancestors()
+        .filter_map(ElementRef::wrap)
+        .any(|ancestor| ancestor.value().name() == "body");
+    if in_body {
+        item = item.at_body_end();
+    }
+    item
 }
 
 /// The ids of the elements an Ajax answer updates.
