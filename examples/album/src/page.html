@@ -2,27 +2,27 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Album</title></bails:head>
+<bails:head><title><bails:message key="title"/></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body bails:id="page">
-<h1>Album</h1>
-<p class="looks">Theme: <a href="#" bails:id="light">light</a> <a href="#" bails:id="dark">dark</a>
-<a href="#" bails:id="browser">the browser's</a></p>
+<h1><bails:message key="title"/></h1>
+<p class="looks"><bails:message key="theme"/> <a href="#" bails:id="light"><bails:message key="light"/></a> <a href="#" bails:id="dark"><bails:message key="dark"/></a>
+<a href="#" bails:id="browser"><bails:message key="browser"/></a></p>
 <ul class="messages" bails:id="messages"></ul>
 <form bails:id="form">
-<p class="field"><label>Title <input type="text" bails:id="title"></label></p>
-<div class="field"><h2>Photos</h2>
-<p class="hint">Up to four images, PNG, JPEG, GIF or WebP, of up to 8 MB each.</p>
+<p class="field"><label><bails:message key="album-title"/> <input type="text" bails:id="title"></label></p>
+<div class="field"><h2><bails:message key="photos"/></h2>
+<p class="hint"><bails:message key="photos-hint"/></p>
 <div bails:id="photos"></div></div>
-<div class="field"><h2>Notes</h2>
-<p class="hint">One text file of up to 64 KB, if you like.</p>
+<div class="field"><h2><bails:message key="notes"/></h2>
+<p class="hint"><bails:message key="notes-hint"/></p>
 <div bails:id="notes"></div></div>
-<p><button bails:id="save">Save</button></p>
+<p><button bails:id="save"><bails:message key="save"/></button></p>
 </form>
-<h2>Kept</h2>
+<h2><bails:message key="kept"/></h2>
 <div bails:id="kept">
-<p bails:id="empty">Nothing yet.</p>
+<p bails:id="empty"><bails:message key="nothing"/></p>
 <ul class="kept">
 <li bails:id="rows"><strong bails:id="album">Summer</strong>: <span bails:id="file">beach.png</span></li>
 </ul>

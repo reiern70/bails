@@ -2,24 +2,24 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Repair claims</title></bails:head>
+<bails:head><title><bails:message key="title"/></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body bails:id="page">
-<h1>Repair claims</h1>
+<h1><bails:message key="title"/></h1>
 <ul class="messages" bails:id="messages"></ul>
 <form bails:id="form">
-<p class="field"><label>What broke <input type="text" bails:id="what"></label></p>
-<p class="field"><label>A photo of it <input type="file" bails:id="photo"></label>
-<span class="hint">One PNG or JPEG image of up to 5 MB.</span></p>
-<p class="field"><label>Attachments <input type="file" bails:id="attachments"></label>
-<span class="hint">Up to five PDF, text or image files of up to 10 MB each, 20 MB together, if you like.</span></p>
-<p class="send"><button bails:id="save">Send the claim</button>
-<progress bails:id="sent" aria-label="Sending the files">Sending the files…</progress></p>
+<p class="field"><label><bails:message key="what"/> <input type="text" bails:id="what"></label></p>
+<p class="field"><label><bails:message key="photo"/> <input type="file" bails:id="photo"></label>
+<span class="hint"><bails:message key="photo-hint"/></span></p>
+<p class="field"><label><bails:message key="attachments"/> <input type="file" bails:id="attachments"></label>
+<span class="hint"><bails:message key="attachments-hint"/></span></p>
+<p class="send"><button bails:id="save"><bails:message key="send"/></button>
+<progress bails:id="sent"><bails:message key="sending"/>…</progress></p>
 </form>
-<h2>Claims</h2>
+<h2><bails:message key="claims"/></h2>
 <div bails:id="claims">
-<p bails:id="none">No claim yet.</p>
+<p bails:id="none"><bails:message key="none"/></p>
 <ul class="claims">
 <li bails:id="rows"><strong bails:id="what">A window</strong>: <span bails:id="files">window.png (PNG, 2 MB)</span></li>
 </ul>

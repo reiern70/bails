@@ -1,20 +1,29 @@
 //! Every example speaks English, Spanish, French and German, with the same texts in each (#224): its `texts/` folder
 //! has the same Fluent files for each language, the application's (`en.ftl`) and its templates' (`en/page.ftl`), and
 //! each file the same keys as in the others. Each example's own test checks its texts with `Texts::check` as well,
-//! which knows the keys its templates use.
-//!
-//! The examples not translated yet are in [`PENDING`], which shrinks as they are; one in it that speaks the four
-//! languages already fails the test, so it is taken out.
+//! which knows the keys its templates use. And each example's page carries the language it was asked in, in its
+//! `<html lang>`: the site's examples at their hosts, the others ([`OFF_SITE`]) on their own.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use axum::Router;
+use axum::body::Body;
+use bails::Mode;
+use bails_axum::RouterExt;
+use bails_site::{EXAMPLES, Settings, site};
+use http::Request;
+use http::header::{ACCEPT_LANGUAGE, HOST};
+use http_body_util::BodyExt;
+use tower::ServiceExt;
+
 /// The languages every example speaks.
 const LANGUAGES: [&str; 4] = ["en", "es", "fr", "de"];
 
-/// The examples whose texts are still to come (#224).
-const PENDING: &[&str] = &["album", "claims", "tasks"];
+/// The examples the site does not serve, which keep visitors' files or push to every visitor (#200), or show what the
+/// browser tells of itself.
+const OFF_SITE: [&str; 4] = ["album", "claims", "tasks", "workshop"];
 
 /// The crates in `examples/` that are not applications: the favicon's files, and the style sheets of the frameworks
 /// of CSS that the widgets' looks are made of (#223).
@@ -88,13 +97,6 @@ fn every_example_has_the_same_texts_in_every_language() {
             .iter()
             .map(|&language| (language, files(&texts, language)))
             .collect();
-        let speaks_all = by_language.iter().all(|(_, files)| !files.is_empty());
-        if PENDING.contains(&name.as_str()) {
-            if speaks_all {
-                problems.push(format!("{name} speaks every language: take it out of PENDING"));
-            }
-            continue;
-        }
         let (_, english) = &by_language[0];
         if english.is_empty() {
             problems.push(format!("{name} has no texts in English"));
@@ -129,11 +131,69 @@ fn every_example_has_the_same_texts_in_every_language() {
     assert!(problems.is_empty(), "the examples' texts:\n{}", problems.join("\n"));
 }
 
+/// The page at `/` of `router`, asked at `host` in `language`.
+async fn page(router: &Router, host: &str, language: &str) -> String {
+    let request = Request::get("/")
+        .header(HOST, host)
+        .header("x-forwarded-for", "203.0.113.9")
+        .header(ACCEPT_LANGUAGE, language)
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8_lossy(&body).into_owned()
+}
+
+/// The application of the example `name` that the site does not serve, its files kept under `folder`.
+fn off_site(name: &str, folder: &Path) -> Router {
+    let app = match name {
+        "album" => album::app(Mode::Production, &folder.join(name)).expect("the album starts"),
+        "claims" => claims::app(Mode::Production, &folder.join(name)).expect("the claims start"),
+        "tasks" => tasks::app(Mode::Production, tasks::Board::new(), false),
+        "workshop" => workshop::app(Mode::Production),
+        other => panic!("{other} is no example off the site"),
+    };
+    Router::new().bails(app)
+}
+
+#[tokio::test]
+async fn every_examples_page_carries_the_language_it_was_asked_in() {
+    let site = site(Settings::default()).await;
+    let folder = std::env::temp_dir().join(format!("bails-site-texts-{}", std::process::id()));
+    let mut problems = Vec::new();
+    for name in names() {
+        let on_site = EXAMPLES.iter().any(|(example, _)| *example == name);
+        if !on_site && !OFF_SITE.contains(&name.as_str()) {
+            problems.push(format!("{name} is neither on the site nor in OFF_SITE"));
+            continue;
+        }
+        let (router, host) = if on_site {
+            (site.clone(), format!("{name}.bails.example.com"))
+        } else {
+            (off_site(&name, &folder), "localhost".to_owned())
+        };
+        for language in LANGUAGES {
+            let page = page(&router, &host, language).await;
+            if !page.contains(&format!("<html lang=\"{language}\"")) {
+                let tag = page.find("<html").map(|at| &page[at..]).unwrap_or(&page);
+                let tag = &tag[..tag.find('>').map_or(tag.len(), |end| end + 1)];
+                problems.push(format!("{name} in {language}: {tag}"));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&folder);
+    assert!(problems.is_empty(), "the examples' pages:\n{}", problems.join("\n"));
+}
+
 #[test]
-fn pending_names_examples() {
+fn off_site_names_examples_the_site_does_not_serve() {
     let names = names();
-    for pending in PENDING {
-        assert!(names.iter().any(|name| name == pending), "{pending} is no example");
+    for name in OFF_SITE {
+        assert!(names.iter().any(|example| example == name), "{name} is no example");
+        assert!(
+            EXAMPLES.iter().all(|(example, _)| *example != name),
+            "{name} is on the site"
+        );
     }
 }
 

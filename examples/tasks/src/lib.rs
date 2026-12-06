@@ -14,19 +14,24 @@
 //! The application takes WebSockets when asked (#14): each page then gets its pushes, and sends its events, over one
 //! socket, rather than over server-sent events and Ajax; the page says which.
 //!
+//! The page speaks English, Spanish, French and German (#224), each page in its own visitor's language: a push carries
+//! what happened, not a sentence, and each page's handler says it in its own. A text can't hold a component yet
+//! (#263), so the link to open the page as someone else ends its paragraph, and a template's attribute can't be a text
+//! (#242), so the field's placeholder is set from the code.
+//!
 //! `main.rs` serves the application on Axum, and `tests/tasks.rs` drives two visitors with the tester.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use antilia_widgets::{Notifications, NotifyExt, WidgetsExt};
+use antilia_widgets::{Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::Level;
 use bails::push::{Audience, Push};
 use bails::{
-    App, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext, FeedbackPanel, Form,
-    Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, TextField,
-    WithChildren, lens, template,
+    App, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext, FeedbackPanel,
+    Form, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, TextField,
+    Texts, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -160,20 +165,23 @@ impl DataPage for TasksPage {
         Box::new(PageView {
             page: Body(page_view::Page {
                 notifications: Notifications::new(),
-                name: Label::new(|page: &View| page.name.clone()),
-                other: Container::new(page_view::page::Other {
-                    name: Label::new(|page: &View| other(&page.name).to_owned()),
-                })
-                .set_attribute("href", |page: &View| format!("/?name={}", other(&page.name))),
+                you: Label::new(|page: &View| text("you-are", &Args::new().with("name", page.name.clone()))),
+                other: Label::new(|page: &View| text("open-as", &Args::new().with("name", other(&page.name))))
+                    .set_attribute("href", |page: &View| format!("/?name={}", other(&page.name))),
                 transport: Label::new(|page: &View| {
-                    if page.websocket {
-                        "Changes come over a WebSocket, over which the page sends its own too."
-                    } else {
-                        "Changes come over server-sent events, and the page sends its own by Ajax."
-                    }
+                    text(
+                        if page.websocket {
+                            "over-websocket"
+                        } else {
+                            "over-events"
+                        },
+                        &Args::new(),
+                    )
                 }),
                 form: Form::new(page_view::page::Form {
-                    text: TextField::new(InState(lens!(Desk => draft))).required(),
+                    text: TextField::new(InState(lens!(Desk => draft)))
+                        .required()
+                        .set_attribute("placeholder", |_: &View| text("what-to-do", &Args::new())),
                     add: Button::new(|page: &mut View, cx| {
                         let text = std::mem::take(&mut page.draft);
                         if let Some(board) = cx.extension::<Board>() {
@@ -204,10 +212,14 @@ impl DataPage for TasksPage {
                                     task(page, id, |task| task.done.to_string())
                                 })
                                 .set_attribute("title", move |page: &View| {
-                                    task(page, id, |task| if task.done { "Not done" } else { "Done" }.to_owned())
+                                    task(page, id, |task| {
+                                        text(if task.done { "mark-not-done" } else { "mark-done" }, &Args::new())
+                                    })
                                 }),
                                 text: Label::new(move |page: &View| task(page, id, |task| task.text.clone())),
-                                by: Label::new(move |page: &View| task(page, id, |task| task.by.clone())),
+                                by: Label::new(move |page: &View| {
+                                    task(page, id, |task| text("by", &Args::new().with("name", task.by.clone())))
+                                }),
                                 remove: Link::new(move |page: &mut View, cx| {
                                     if let Some(task) = cx.extension::<Board>().and_then(|board| board.remove(id)) {
                                         tell(cx, &page.name, "removed", &task);
@@ -235,7 +247,7 @@ impl DataPage for TasksPage {
                         return;
                     }
                     cx.add("page:tasks");
-                    if let Some(text) = news(data) {
+                    if let Some(text) = news(cx, data) {
                         cx.notify(Level::Info, text);
                     }
                 }),
@@ -263,18 +275,27 @@ fn tell(cx: &mut EventContext<'_>, name: &str, did: &str, task: &Task) {
     );
 }
 
-/// What a push to the topic says happened, as a notification: `Bea added «Buy milk».`
-pub fn news(data: &Value) -> Option<String> {
+/// What a push to the topic says happened, as a notification in the event's language: `Bea added «Buy milk».`
+fn news(cx: &EventContext<'_>, data: &Value) -> Option<String> {
     let by = data["by"].as_str()?;
     let text = data["text"].as_str()?;
-    let did = match data["did"].as_str()? {
-        "added" => "added",
-        "done" => "finished",
-        "reopened" => "reopened",
-        "removed" => "removed",
+    let key = match data["did"].as_str()? {
+        "added" => "news-added",
+        "done" => "news-done",
+        "reopened" => "news-reopened",
+        "removed" => "news-removed",
         _ => return None,
     };
-    Some(format!("{by} {did} «{text}»."))
+    let args = Args::new().with("by", by.to_owned()).with("text", text.to_owned());
+    cx.text_with(key, &args).ok()
+}
+
+/// The text `key` with `args` in the request's language; the key itself when there is no such text. A label's model
+/// has no context to ask (#243), so it asks the request.
+fn text(key: &str, args: &Args) -> String {
+    current::request()
+        .and_then(|request| request.text_with(key, args).ok())
+        .unwrap_or_else(|| key.to_owned())
 }
 
 /// Someone else than `name`, to open the page as.
@@ -282,13 +303,12 @@ fn other(name: &str) -> &'static str {
     if name == "Bea" { "Ana" } else { "Bea" }
 }
 
-/// How many tasks there are, and how many are done.
+/// How many tasks there are, and how many are done; nothing when there are none.
 fn summary(tasks: &[Task]) -> String {
     let done = tasks.iter().filter(|task| task.done).count();
     match tasks.len() {
         0 => String::new(),
-        1 => format!("1 task, {done} done"),
-        count => format!("{count} tasks, {done} done"),
+        count => text("tasks-summary", &Args::new().with("count", count).with("done", done)),
     }
 }
 
@@ -332,13 +352,31 @@ impl<C: Children<View>> Component<View> for Body<C> {
     }
 }
 
+/// The texts of the application and its page, and the widgets', in English, Spanish, French and German.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the tasks' texts read")
+}
+
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. Its pages share `board`; it serves the widgets' scripts and style sheets, and the page's. With
-/// `websockets`, its pages connect by WebSocket (#14), and keep to server-sent events and Ajax where a socket does not
-/// open.
+/// paths in the page. Its pages share `board`; it has [`texts`], and serves the widgets' scripts and style sheets, and
+/// the page's. With `websockets`, its pages connect by WebSocket (#14), and keep to server-sent events and Ajax where a
+/// socket does not open.
 pub fn app(mode: Mode, board: Board, websockets: bool) -> App {
     let builder = App::builder()
         .mount::<TasksPage>("/")
+        .texts(texts())
         .widgets()
         .asset(&STYLE)
         .extension(board)

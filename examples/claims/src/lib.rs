@@ -14,6 +14,9 @@
 //! The resumable uploader of Advanced Widgets (`antilia-widgets`, the `album` example) sends large files in pieces that
 //! survive a broken connection; these fields send them whole with the form, with nothing more than Bails.
 //!
+//! The page and the fields' messages speak English, Spanish, French and German (#224). A template's attribute can't be
+//! a text yet (#242), so the progress's `aria-label` is set from the code.
+//!
 //! `main.rs` serves the application on Axum, and `tests/claims.rs` drives it with the tester.
 
 use std::fs;
@@ -22,11 +25,11 @@ use std::path::{Path, PathBuf};
 
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{FileType, FilesField, UploadedFile};
+use bails::form::{FileTextsExt, FileType, FilesField, UploadedFile};
 use bails::{
-    App, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel, FileField, Form,
-    Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, UploadProgress,
-    WithChildren, lens, template,
+    App, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel, FileField,
+    Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
+    UploadProgress, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -83,18 +86,19 @@ fn size(bytes: u64) -> String {
     }
 }
 
-/// What the page says of `file`: its name, as the browser told it, cleaned to be shown; its kind, as its bytes tell;
-/// and its size.
-fn shown(file: &UploadedFile) -> String {
-    let kind = file.file_type().map_or("?", |kind| match kind {
-        FileType::Png => "PNG",
-        FileType::Jpeg => "JPEG",
-        FileType::Gif => "GIF",
-        FileType::Webp => "WebP",
-        FileType::Pdf => "PDF",
-        FileType::Zip => "ZIP",
-        FileType::Text => "text",
-    });
+/// What the page says of `file`, in the event's language: its name, as the browser told it, cleaned to be shown; its
+/// kind, as its bytes tell; and its size.
+fn shown(cx: &EventContext<'_>, file: &UploadedFile) -> String {
+    let kind = match file.file_type() {
+        Some(FileType::Png) => "PNG".to_owned(),
+        Some(FileType::Jpeg) => "JPEG".to_owned(),
+        Some(FileType::Gif) => "GIF".to_owned(),
+        Some(FileType::Webp) => "WebP".to_owned(),
+        Some(FileType::Pdf) => "PDF".to_owned(),
+        Some(FileType::Zip) => "ZIP".to_owned(),
+        Some(FileType::Text) => told(cx, "kind-text", &Args::new()),
+        None => "?".to_owned(),
+    };
     format!("{} ({kind}, {})", file.file_name(), size(file.size()))
 }
 
@@ -139,7 +143,11 @@ impl Page for ClaimsPage {
                         .max_total(ATTACHMENTS_SIZE)
                         .types(&[FileType::Pdf, FileType::Text, FileType::Png, FileType::Jpeg]),
                     save: Button::new(send),
-                    sent: UploadProgress::new(),
+                    sent: UploadProgress::new().set_attribute("aria-label", |_: &Claims| {
+                        current::request()
+                            .and_then(|request| request.text("sending").ok())
+                            .unwrap_or_default()
+                    }),
                 }),
                 claims: Container::new(page_view::page::Claims {
                     none: Container::empty().visible_when(|claims: &Claims| claims.sent.is_empty()),
@@ -160,7 +168,8 @@ impl Page for ClaimsPage {
 /// the form. By Ajax, the answer updates the form, the messages and the claims.
 fn send(claims: &mut Claims, cx: &mut EventContext<'_>) {
     let Some(Folder(folder)) = cx.extension::<Folder>() else {
-        cx.error("The claims have nowhere to keep their files.");
+        let nowhere = told(cx, "nowhere", &Args::new());
+        cx.error(nowhere);
         return;
     };
     let folder = folder.clone();
@@ -174,20 +183,32 @@ fn send(claims: &mut Claims, cx: &mut EventContext<'_>) {
     let mut listed = Vec::new();
     for (at, file) in files.iter().enumerate() {
         match keep(file, &folder, number, at) {
-            Ok(()) => listed.push(shown(file)),
-            Err(error) => cx.error(format!("{} could not be kept: {error}", file.file_name())),
+            Ok(()) => listed.push(shown(cx, file)),
+            Err(error) => {
+                let args = Args::new()
+                    .with("file", file.file_name().to_owned())
+                    .with("reason", error.to_string());
+                let refused = told(cx, "not-kept", &args);
+                cx.error(refused);
+            }
         }
     }
     claims.sent.push(Sent {
         what: std::mem::take(&mut claims.what),
         files: listed.join(", "),
     });
-    cx.success("The claim was sent.");
+    let sent = told(cx, "sent", &Args::new());
+    cx.success(sent);
     if cx.is_ajax() {
         cx.add("page:messages");
         cx.add("page:form");
         cx.add("page:claims");
     }
+}
+
+/// The text `key` with `args` in the event's language; the key itself when there is no such text.
+fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
+    cx.text_with(key, args).unwrap_or_else(|_| key.to_owned())
 }
 
 /// Moves `file`, the `at`-th of claim `number`, into `folder`, as `claim-<number>-<at>.<extension>`, its extension
@@ -238,18 +259,30 @@ impl<C: Children<Claims>> Component<Claims> for Body<C> {
     }
 }
 
-/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. It keeps the files sent under `folder`, and serves the page's style sheet.
-pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
-    let texts = Texts::builder()
-        .add("en", "")
+/// The texts of the application and its page, and the file fields' messages, in English, Spanish, French and German.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .file_texts(&["en", "es", "fr", "de"])
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
         .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .default_language("en")
         .build()
-        .expect("the claims' texts read");
+        .expect("the claims' texts read")
+}
+
+/// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
+/// paths in the page. It keeps the files sent under `folder`, has [`texts`], and serves the page's style sheet.
+pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
     fs::create_dir_all(folder)?;
     Ok(App::builder()
         .mount::<ClaimsPage>("/")
-        .texts(texts)
+        .texts(texts())
         .extension(Folder(folder.to_owned()))
         .asset(&STYLE)
         .mode(mode)

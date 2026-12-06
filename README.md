@@ -260,9 +260,8 @@ tasks whose changes the server pushes to every browser open on it, over server-s
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
 SQLite in the CRUD panel, and a workshop whose seats are reserved by Ajax calls with
 attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
-told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests. The
-counter, the guestbook, the coupons, the contacts, the shop, the account, the notebook, the workshop, the booking and
-the people speak English, Spanish, French and German (#224):
+told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests. Every
+one speaks English, Spanish, French and German (#224):
 
 ```sh
 cargo run --example counter

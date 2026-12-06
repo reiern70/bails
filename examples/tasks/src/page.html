@@ -2,33 +2,32 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Tasks</title></bails:head>
+<bails:head><title><bails:message key="title"/></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body class="antilia-theme antilia-theme-browser" bails:id="page">
 <div bails:id="notifications"></div>
 <header>
-<h1>Tasks</h1>
-<p class="who">You are <strong bails:id="name">Ana</strong>. Open this page in another browser, or in another tab
-<a href="/?name=Bea" target="_blank" bails:id="other">as <span bails:id="name">Bea</span></a>: what one does shows in
-the other at once.</p>
+<h1><bails:message key="title"/></h1>
+<p class="who"><strong bails:id="you">You are Ana.</strong> <bails:message key="others"/>
+<a href="/?name=Bea" target="_blank" bails:id="other">Open it as Bea</a></p>
 <p class="transport" bails:id="transport">Changes come over server-sent events, and the page sends its own by Ajax.</p>
 </header>
 <form class="new" bails:id="form" novalidate>
-<label for="task-text">New task</label>
-<input type="text" id="task-text" placeholder="What is there to do?" bails:id="text">
-<button bails:id="add">Add</button>
+<label for="task-text"><bails:message key="new-task"/></label>
+<input type="text" id="task-text" bails:id="text">
+<button bails:id="add"><bails:message key="add"/></button>
 <ul class="messages" bails:id="messages"></ul>
 </form>
 <section bails:id="tasks">
 <p class="summary" bails:id="summary">2 tasks, 1 done</p>
-<p class="empty" bails:id="empty">Nothing to do.</p>
+<p class="empty" bails:id="empty"><bails:message key="nothing"/></p>
 <ul class="list">
 <li bails:id="rows"><div class="task" bails:id="task">
 <a class="toggle" href="#" bails:id="toggle"></a>
 <span class="text" bails:id="text">Buy milk</span>
-<span class="by">by <span bails:id="by">Ana</span></span>
-<a class="remove" href="#" bails:id="remove">Remove</a>
+<span class="by" bails:id="by">by Ana</span>
+<a class="remove" href="#" bails:id="remove"><bails:message key="remove"/></a>
 </div></li>
 </ul>
 </section>
