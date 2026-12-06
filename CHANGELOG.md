@@ -49,6 +49,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Components** (#3, #31): labels, containers, links, `ListView`, `RepeatingView`, panels; visibility, enabling,
   placeholders and attributes on any component; the scripts and style sheets a component needs in the page's head
   (#60), and assets served at hashed URLs (#61).
+- **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
+  the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
+  component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never
+  seen. An Ajax update renders a component as its page does: on the way down to it, each component around it is asked
+  once, from the root down. `provide` must be pure, from the state alone; the values live for one render and are never
+  stored, and a page whose components give nothing allocates nothing for them. Components that wrap another forward
+  it, as `Decorated` does.
 - **Models and lenses** (#4): closures as models, and `lens!(Order => lines[key].quantity)` into the state, checked
   by the compiler.
 - **Pages and state** (#5, #6, #15, #29): typed URL parameters; a `serde` state for each version of a page, stored in

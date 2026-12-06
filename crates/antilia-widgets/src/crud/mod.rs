@@ -1671,6 +1671,10 @@ where
         self.form.on_announcement(announcement);
     }
 
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        self.form.provide(state, given);
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, T>> {
         Some(FormPart::Form(self))
     }
@@ -1778,6 +1782,12 @@ where
         match self.draft.get(state) {
             Some(record) => self.panel.head(record, head),
             None => Ok(()),
+        }
+    }
+
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        if let Some(record) = self.draft.get(state) {
+            self.panel.provide(record, given);
         }
     }
 
@@ -1896,6 +1906,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
         match self.draft.get(state) {
             Some(record) => self.inner().head(record, head),
             None => Ok(()),
+        }
+    }
+
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        if let Some(record) = self.draft.get(state) {
+            self.inner().provide(record, given);
         }
     }
 
@@ -2053,6 +2069,10 @@ where
 
     fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
         self.form.on_announcement(announcement);
+    }
+
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        self.form.provide(state, given);
     }
 
     fn form_part(&self) -> Option<FormPart<'_, T>> {

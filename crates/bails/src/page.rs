@@ -371,6 +371,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     fn type_name(&self) -> &'static str {
         self.0.type_name()
     }
+
+    fn provide(&self, page: &Loaded<S, D>, given: &mut crate::Given<'_>) {
+        self.0.provide(&page.state, given);
+    }
 }
 
 /// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
@@ -509,6 +513,10 @@ impl<S> Component<S> for Held<'_, S> {
     }
     fn type_name(&self) -> &'static str {
         self.0.component().type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
+        self.0.component().provide(state, given);
     }
 }
 

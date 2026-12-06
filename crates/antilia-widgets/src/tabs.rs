@@ -597,6 +597,12 @@ impl<S> Component<S> for Panel<'_, S> {
         if self.rendered { self.inner.form_part() } else { None }
     }
 
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        if self.rendered {
+            self.inner.provide(state, given);
+        }
+    }
+
     /// The panel of a tab not chosen hears nothing (#185).
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
         if self.rendered {

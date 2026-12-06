@@ -18,6 +18,7 @@ use crate::app::routes::Routes;
 use crate::component::{shows, unescape};
 use crate::event::Requested;
 use crate::form::{Feedback, FormPart};
+use crate::given::{Gifts, Given};
 use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
@@ -188,7 +189,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
     let path = &target.path;
     let mut found = Updated::Hidden;
     let mut holder = None;
-    walk(root, state, target, true, &mut |reached| {
+    walk(root, state, target, true, true, &mut |reached| {
         let base = |at: ComponentPath| {
             RenderContext::new(at, rendering.mode, rendering.urls)
                 .with_poll(rendering.poll)
@@ -204,7 +205,8 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
             Reached::Leaf(leaf) => {
                 let cx = base(path.parent().unwrap_or_default())
                     .at_parent(leaf.scope, leaf.parent, leaf.enabled)
-                    .in_form(leaf.form, leaf.inner_form);
+                    .in_form(leaf.form, leaf.inner_form)
+                    .with_given(leaf.given);
                 let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
                 let id = id.ok_or_else(|| {
                     Error::new(
@@ -220,7 +222,8 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
             Reached::Enclosure(leaf) => {
                 let cx = base(ancestor(path, leaf.at))
                     .at_parent(leaf.scope, leaf.markup, leaf.enabled)
-                    .in_form(leaf.form, leaf.inner_form);
+                    .in_form(leaf.form, leaf.inner_form)
+                    .with_given(leaf.given);
                 let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
                 found = Updated::Shown(Update { id, html }, head);
             }
@@ -276,7 +279,7 @@ fn ancestor(path: &ComponentPath, at: usize) -> ComponentPath {
 fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Option<String>> {
     let path = &target.path;
     let mut found = None;
-    walk(root, state, target, false, &mut |reached| {
+    walk(root, state, target, false, false, &mut |reached| {
         if let Reached::Leaf(leaf) = reached
             && leaf.component.is_visible(state)
         {
@@ -323,6 +326,8 @@ struct EnclosureLeaf<'a, S> {
     form: Option<usize>,
     /// The depth of the innermost form around them.
     inner_form: Option<usize>,
+    /// The values the components on the way give them (#287), the holder's included.
+    given: Gifts,
 }
 
 /// The component at the end of a walk, with what rendering it alone needs.
@@ -340,11 +345,14 @@ struct Leaf<'a, S> {
     form: Option<usize>,
     /// The depth of the innermost form around it.
     inner_form: Option<usize>,
+    /// The values the components around it give it (#287).
+    given: Gifts,
 }
 
 /// Walks from the page's `root` down to the component at `target`'s path, which is not the root, and calls `found` with
 /// where it ends: the component, or nowhere when the page does not show it. With `enclosing`, it ends at an enclosure
-/// on the way that shows with the component, or with one on the way to it (#158).
+/// on the way that shows with the component, or with one on the way to it (#158). With `giving`, it asks each component
+/// on the way for the values it gives the ones inside it (#287), once, from the root down, for the component's render.
 ///
 /// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at the path and the target is not
 /// lenient.
@@ -353,6 +361,7 @@ fn walk<S>(
     state: &S,
     target: &Target,
     enclosing: bool,
+    giving: bool,
     found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
 ) -> Result<()> {
     let path = &target.path;
@@ -372,6 +381,7 @@ fn walk<S>(
         enabled: true,
         form: None,
         inner_form: None,
+        given: giving.then(Gifts::new),
     };
     way.down(root, Markup::empty(), &segments, found)
 }
@@ -389,6 +399,8 @@ struct Way<'p, S> {
     enabled: bool,
     form: Option<usize>,
     inner_form: Option<usize>,
+    /// The values the components on the way give (#287), when the walk asks for them.
+    given: Option<Gifts>,
 }
 
 impl<S> Way<'_, S> {
@@ -404,6 +416,9 @@ impl<S> Way<'_, S> {
             return found(Reached::Nowhere);
         }
         self.enabled = self.enabled && component.is_enabled(self.state);
+        if let Some(given) = &mut self.given {
+            component.provide(self.state, &mut Given::new(given));
+        }
         let depth = self.path.depth() - here.len();
         if let Some(FormPart::Form(_)) = component.form_part() {
             self.form.get_or_insert(depth);
@@ -448,6 +463,7 @@ impl<S> Way<'_, S> {
                     scope: self.scope,
                     form: self.form,
                     inner_form: self.inner_form,
+                    given: self.given.unwrap_or_default(),
                 }));
             }
             if !shows(component, markup, enclosure, self.state) {
@@ -466,6 +482,7 @@ impl<S> Way<'_, S> {
                 scope: self.scope,
                 form: self.form,
                 inner_form: self.inner_form,
+                given: self.given.unwrap_or_default(),
             }));
         }
         self.down(child.component(), child.markup(), rest, found)
