@@ -140,6 +140,16 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `<prefix>:{sessions}:expiries`; the sealed store cannot tell. A save of a session's id whose record expired, as when
   a browser brings back the cookie of a session that ended, tells of the session that ended. `bails-test`'s session
   store suite checks it.
+- **Session and application listeners** (#181): `SessionListener`s, added with `AppBuilder::session_listener`, hear a
+  session `created` once the store keeps it, `renewed` by a login, its `language_changed`, and `ended`, with a
+  `SessionEnd`: a logout, in the request that takes the session's record; a record a request finds expired by the
+  application's clock or unreadable; and the sessions the store forgot on its own, in `App::sweep_sessions`, which
+  `bails-axum` runs every `AppBuilder::session_sweep` (a minute) from the first request, when the application has
+  session listeners, until it stops. Each ends once, on one server. A `SessionEvent` gives the session's key, never its
+  id, its language, its data decoded when asked, and the request's extensions. `ApplicationListener`s hear `started`
+  at the end of `build`, and `stopping` when the server calls `App::stop().await`, each within
+  `AppBuilder::stop_timeout` (30 seconds). A listener's panic is caught and logged, and the others still run. A
+  login now moves a kept session's record to its new id even when nothing is left in it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`

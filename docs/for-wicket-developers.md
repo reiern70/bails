@@ -31,6 +31,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `getResponse().addCookie(…)`, `CookieUtils` | `cx.set_cookie(Cookie::new(…))`, `cx.cookie(name)`, safe by default (#239) |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
+| `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
@@ -524,8 +525,56 @@ let app = App::builder().request_listener(Transactions).build();
   resource's or a download's URL are written onto the URL it mapped, so a parameter it adds, such as a tenant, is
   kept by every event, link and resource of the page, with or without JavaScript. It cannot change Bails' own
   parameters, `s`, `e` and `r`; the path stays the one the page is mounted at.
-- The listeners of sessions, of pages and of rendering are the next parts of
-  [#181](https://github.com/reiern70/bails/issues/181).
+- The listeners of pages and of rendering are the next parts of [#181](https://github.com/reiern70/bails/issues/181).
+
+## Sessions and the application: `ISessionListener` and `IApplicationListener`
+
+Wicket's `ISessionListener` hears a session created, `onCreated`, and its end, `onUnbound` with the session's id;
+`IApplicationListener` hears the application initialized, `onAfterInitialized`, and about to be destroyed,
+`onBeforeDestroyed`. Bails' `SessionListener` and `ApplicationListener` (#181) do so, each method with a default that
+does nothing, added with `AppBuilder::session_listener` and `AppBuilder::application_listener`:
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use bails::lifecycle::{SessionEnd, SessionEvent, SessionListener};
+
+/// How many sessions the store keeps.
+#[derive(Clone, Default)]
+struct Live(Arc<AtomicI64>);
+
+impl SessionListener for Live {
+    fn created(&self, _session: &SessionEvent<'_>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn ended(&self, session: &SessionEvent<'_>, end: SessionEnd) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+        tracing::info!(session = %session.key(), ?end, "session ended");
+    }
+}
+
+let app = App::builder().session_listener(Live::default()).build();
+```
+
+| Wicket | Bails |
+|---|---|
+| `ISessionListener.onCreated` | `created`, once the store keeps the session: a visitor who keeps nothing in it is never told of |
+| None | `renewed`, when a login gives a kept session a new id, and `language_changed` |
+| `ISessionListener.onUnbound(sessionId)` | `ended`, with the session's key, never its id, and a `SessionEnd`: `Logout`, `Expired`, `Evicted` or `Unreadable` |
+| `IApplicationListener.onAfterInitialized` | `started`, at the end of `AppBuilder::build` |
+| `IApplicationListener.onBeforeDestroyed` | `stopping`, run once by `App::stop().await`, each within `AppBuilder::stop_timeout` |
+
+- A session ends once, on one of the servers that share its store: a logout in the request that takes its record from
+  the store (`SessionStore::take`), and a session that ended on its own in the sweep that takes it
+  (`SessionStore::take_expired`), which `bails-axum` runs every `AppBuilder::session_sweep` when the application has
+  session listeners. The memory, SQL and Redis stores tell of every end; a `SealedSessionStore` keeps the session in
+  the browser, so it tells of a logout, but not of a cookie that expired or that the browser dropped.
+- The session listeners are not `async`, and run in the request that did what they hear, once the session was
+  written; what takes time goes to a task of its own. A listener's panic is caught and logged, and the others still
+  hear; `stopping` past its timeout is logged and left, so a server never hangs as it stops.
+- With `bails-axum`, call `app.stop().await` once Axum's graceful shutdown returned.
 
 ## Forms, validators and feedback
 
@@ -1338,6 +1387,8 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IResource` | `Resource`, mounted by its type |
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
+| `ISessionListener` | `SessionListener`, every method with a default |
+| `IApplicationListener` | `ApplicationListener`, every method with a default |
 | `ISessionStore` | `SessionStore`; what its `UnboundListener` hears, a store tells with `take` and `take_expired` (#181), each session's end once, on one of the servers |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
 | `IHeaderContributor` | No trait: `Component::head`, a method every component has |
@@ -1381,8 +1432,9 @@ says how Bails names them, and how inheritance maps to Rust.
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
-  the page's root and the application; the lifecycle hooks of sessions, pages and rendering are
-  [#181](https://github.com/reiern70/bails/issues/181), those of requests are `RequestListener`.
+  the page's root and the application; the lifecycle hooks of pages and rendering are
+  [#181](https://github.com/reiern70/bails/issues/181), those of requests, sessions and the application are
+  `RequestListener`, `SessionListener` and `ApplicationListener`.
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

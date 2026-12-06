@@ -126,11 +126,12 @@ mod errors;
 mod hooks;
 mod multipart;
 mod pages;
-mod panics;
+pub(crate) mod panics;
 pub(crate) mod push;
 mod renders;
 pub(crate) mod resources;
 pub(crate) mod routes;
+mod running;
 pub(crate) mod security;
 pub(crate) mod socket;
 pub(crate) mod updates;
@@ -164,7 +165,9 @@ use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
-use crate::lifecycle::{Begun, OverSocket, RequestListener, Resolved, Tracked, UrlListener};
+use crate::lifecycle::{
+    ApplicationListener, Begun, Named, OverSocket, RequestListener, Resolved, SessionListener, Tracked, UrlListener,
+};
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{RequestSession, SessionCell, SessionType, Sessions};
@@ -280,6 +283,10 @@ pub struct AppBuilder {
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     hears: Vec<AppListener>,
     request_listeners: Vec<Box<dyn RequestListener>>,
+    session_listeners: Vec<Named<dyn SessionListener>>,
+    application_listeners: Vec<Named<dyn ApplicationListener>>,
+    session_sweep: Duration,
+    stop_timeout: Duration,
     forward_panics: bool,
     security_headers: SecurityHeaders,
 }
@@ -344,6 +351,10 @@ impl Default for AppBuilder {
             ajax_listeners: Vec::new(),
             hears: Vec::new(),
             request_listeners: Vec::new(),
+            session_listeners: Vec::new(),
+            application_listeners: Vec::new(),
+            session_sweep: Duration::from_secs(60),
+            stop_timeout: Duration::from_secs(30),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
         }
@@ -716,6 +727,42 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the application's sessions (#181), after those added before: it hears a
+    /// session created, renewed by a login, its language changed, and its end ([Sessions](crate::lifecycle#sessions)).
+    pub fn session_listener<L: SessionListener>(mut self, listener: L) -> Self {
+        self.session_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
+    /// Adds `listener` to the listeners of the application's start and stop (#181), after those added before
+    /// ([The application](crate::lifecycle#the-application)).
+    pub fn application_listener<L: ApplicationListener>(mut self, listener: L) -> Self {
+        self.application_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
+    /// How often the sessions that ended on their own are swept (#181), so the session listeners hear of their end:
+    /// every minute by default. The sweep runs only when the application has session listeners
+    /// ([`App::sweep_sessions`]).
+    ///
+    /// # Panics
+    ///
+    /// When `every` is zero.
+    pub fn session_sweep(mut self, every: Duration) -> Self {
+        assert!(!every.is_zero(), "the sessions cannot be swept every 0 seconds");
+        self.session_sweep = every;
+        self
+    }
+
+    /// How long each application listener's [`stopping`](crate::lifecycle::ApplicationListener::stopping) may take
+    /// when the application stops (#181), 30 seconds by default: past it, it is logged and left, so the server does
+    /// not hang as it stops. The wait needs the runtime's [`Timer`](crate::push::Timer), which the server's adapter
+    /// gives (`bails-axum`); without one, the application waits for each to end.
+    pub fn stop_timeout(mut self, timeout: Duration) -> Self {
+        self.stop_timeout = timeout;
+        self
+    }
+
     /// Runs `handler` when a component of any page announces a payload of type `T` to the whole page, or to the
     /// components around it, as Wicket's `Application.onEvent` (#185, [`announce`](crate::announce)): after those
     /// added before, and, for an announcement to the whole page, before its components hear it. The context acts for
@@ -783,7 +830,7 @@ impl AppBuilder {
                 hub.deliver(pushed);
             }
         }));
-        App {
+        let app = App {
             inner: Arc::new(Inner {
                 pusher: Pusher::new(bus),
                 hub,
@@ -816,6 +863,9 @@ impl AppBuilder {
                 ajax_listeners: self.ajax_listeners,
                 hears: self.hears,
                 request_listeners: self.request_listeners,
+                session_listeners: self.session_listeners,
+                application_listeners: self.application_listeners,
+                running: running::Running::new(self.session_sweep, self.stop_timeout),
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
                 csp_reports: CspReports::default(),
@@ -830,7 +880,9 @@ impl AppBuilder {
                     host_cookies: self.mode == Mode::Production,
                 },
             }),
-        }
+        };
+        app.started();
+        app
     }
 }
 
@@ -911,6 +963,12 @@ pub(crate) struct Inner {
     pub(crate) hears: Vec<AppListener>,
     /// The listeners of the application's requests (#181), in order.
     request_listeners: Vec<Box<dyn RequestListener>>,
+    /// The listeners of the application's sessions (#181), in order.
+    session_listeners: Vec<Named<dyn SessionListener>>,
+    /// The listeners of the application's start and stop (#181), in order.
+    application_listeners: Vec<Named<dyn ApplicationListener>>,
+    /// Whether the application stops, and what sweeps its sessions (#181).
+    running: running::Running,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
     /// The security headers of every answer (#188).
@@ -1420,10 +1478,20 @@ impl Inner {
             Vec::new()
         };
         let kept = kept && !(exchange.resource && exchange.new_session());
+        // The session listeners (#181) hear of a record the request found ended and took, whatever its answer.
+        if !self.session_listeners.is_empty() {
+            let found_ended = exchange.session.lock().take_found_ended();
+            if let Some((id, end)) = found_ended {
+                self.tell_ended(&id, end, Some(&exchange.parts.extensions));
+            }
+        }
         let closing = self.sessions.closing(&exchange.session.lock(), kept);
         let ended = closing.as_ref().ok().and_then(|closing| closing.ended().cloned());
         let cookies = match closing {
-            Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await,
+            Ok(closing) => self.sessions.close(closing, self.store.as_ref()).await.map(|closed| {
+                self.tell_closed(&closed.told, &exchange.parts.extensions);
+                closed.cookies
+            }),
             Err(error) => Err(error),
         };
         if let (Some(ended), Ok(_)) = (ended, &cookies) {

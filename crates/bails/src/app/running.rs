@@ -1,0 +1,260 @@
+//! The application's start and stop, and the sweep of its sessions (#181): see
+//! [the lifecycle](crate::lifecycle#sessions).
+
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use http::Extensions;
+
+use super::{App, Inner, panics, security};
+use crate::lifecycle::{SessionEnd, SessionEvent, tell_sessions};
+use crate::push::Timer;
+use crate::session::Told;
+use crate::{BoxFuture, Result, SessionId, SessionKey};
+
+/// How many sessions the sweep takes from the store at once.
+const SWEEP_BATCH: usize = 256;
+
+/// Whether the application stops, and what sweeps its sessions.
+pub(crate) struct Running {
+    /// How often the sessions are swept.
+    sweep_every: Duration,
+    /// How long each application listener may take to stop.
+    stop_timeout: Duration,
+    /// Whether the application stops, which the sweep waits for besides its timer.
+    signal: Arc<Signal>,
+    /// The runtime's timer, once the server's adapter gave it.
+    timer: OnceLock<Timer>,
+    /// Whether the sweep was given to the adapter.
+    sweeping: AtomicBool,
+}
+
+impl Running {
+    pub(crate) fn new(sweep_every: Duration, stop_timeout: Duration) -> Self {
+        Self {
+            sweep_every,
+            stop_timeout,
+            signal: Arc::default(),
+            timer: OnceLock::new(),
+            sweeping: AtomicBool::new(false),
+        }
+    }
+}
+
+/// That the application stops, for the futures that wait for it.
+#[derive(Default)]
+struct Signal {
+    stopped: AtomicBool,
+    wakers: Mutex<Vec<Waker>>,
+}
+
+impl Signal {
+    /// Stops: `false` when it stopped before.
+    fn stop(&self) -> bool {
+        if self.stopped.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let wakers = std::mem::take(&mut *self.wakers.lock().unwrap_or_else(PoisonError::into_inner));
+        wakers.into_iter().for_each(Waker::wake);
+        true
+    }
+
+    /// Ready once it stopped.
+    fn poll_stopped(&self, cx: &mut Context<'_>) -> Poll<()> {
+        if self.stopped.load(Ordering::Acquire) {
+            return Poll::Ready(());
+        }
+        let mut wakers = self.wakers.lock().unwrap_or_else(PoisonError::into_inner);
+        // A task that waits again replaces its waker, so the list stays as long as the tasks that wait.
+        wakers.retain(|waker| !waker.will_wake(cx.waker()));
+        wakers.push(cx.waker().clone());
+        drop(wakers);
+        // It may have stopped while the waker was added.
+        if self.stopped.load(Ordering::Acquire) {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+impl App {
+    /// Tells the application listeners that the application was built.
+    pub(super) fn started(&self) {
+        for named in &self.inner.application_listeners {
+            if let Err(panic) = panics::catch_now(|| named.listener.started(self), self.inner.forward_panics) {
+                tracing::error!(listener = named.name, "an application listener {panic}");
+            }
+        }
+    }
+
+    /// Gives the application the runtime's `timer` (#181), for its sweep of the sessions ([`sweeping`](Self::sweeping))
+    /// and the timeout of its application listeners' [`stopping`](crate::lifecycle::ApplicationListener::stopping).
+    /// The server's adapter gives it, as `bails-axum` does; the first timer given stays.
+    pub fn set_timer(&self, timer: Timer) {
+        let _ = self.inner.running.timer.set(timer);
+    }
+
+    /// The sweep of the application's sessions (#181): [`sweep_sessions`](Self::sweep_sessions) every
+    /// [`session_sweep`](crate::AppBuilder::session_sweep), until the application [stops](Self::stop) or is dropped.
+    /// The server's adapter runs it on a task of its own, as `bails-axum` does at the first request.
+    ///
+    /// Given once: `None` after, before a [timer](Self::set_timer) was given, and when the application has no session
+    /// listeners, whom alone the sweep is for. A failure of a sweep is logged, and the next one runs.
+    pub fn sweeping(&self) -> Option<BoxFuture<'static, ()>> {
+        let running = &self.inner.running;
+        if self.inner.session_listeners.is_empty() {
+            return None;
+        }
+        if running.sweeping.load(Ordering::Acquire) {
+            return None;
+        }
+        let timer = running.timer.get()?.clone();
+        if running.sweeping.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let every = running.sweep_every;
+        let signal = Arc::clone(&running.signal);
+        let inner: Weak<Inner> = Arc::downgrade(&self.inner);
+        Some(Box::pin(async move {
+            loop {
+                let mut sleep = timer.sleep(every);
+                let stopped = poll_fn(|cx| {
+                    if signal.poll_stopped(cx).is_ready() {
+                        return Poll::Ready(true);
+                    }
+                    sleep.as_mut().poll(cx).map(|()| false)
+                })
+                .await;
+                // The sweep holds the application only while it sweeps, so an application dropped ends it.
+                let Some(inner) = inner.upgrade().filter(|_| !stopped) else {
+                    break;
+                };
+                let app = App { inner };
+                match panics::catch(app.sweep_sessions(), app.inner.forward_panics).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => tracing::warn!("the sweep of the sessions failed: {error}"),
+                    Err(panic) => tracing::error!("the sweep of the sessions {panic}"),
+                }
+            }
+        }))
+    }
+
+    /// Takes from the session store the sessions it forgot on its own (#181), whose time ran out or which it let go to
+    /// keep within its limit ([`SessionStore::take_expired`](crate::SessionStore::take_expired)), tells the session
+    /// listeners of their end, and removes the states of their pages. Gives how many it took.
+    ///
+    /// The server's adapter runs it every [`session_sweep`](crate::AppBuilder::session_sweep) when the application has
+    /// session listeners ([`sweeping`](Self::sweeping)); an application served otherwise calls it itself. Each
+    /// session's end is taken by one sweep alone, on one of the servers that share the store. A failure to remove the
+    /// states of a session's pages is logged, and they expire with their time.
+    pub async fn sweep_sessions(&self) -> Result<usize> {
+        let inner = &self.inner;
+        let mut swept = 0;
+        loop {
+            let taken = inner.sessions.store.take_expired(SWEEP_BATCH).await?;
+            let count = taken.len();
+            if count > 0 {
+                tracing::debug!(sessions = count, "swept sessions that ended on their own");
+            }
+            for (id, forgotten) in taken {
+                inner.tell_ended(&id, SessionEnd::from(forgotten), None);
+                if let Err(error) = inner.store.remove_session(&id).await {
+                    tracing::warn!("the states of the pages of a session that ended were not removed: {error}");
+                }
+            }
+            swept += count;
+            if count < SWEEP_BATCH {
+                return Ok(swept);
+            }
+        }
+    }
+
+    /// Stops the application (#181): its sweep of the sessions ends, and its application listeners'
+    /// [`stopping`](crate::lifecycle::ApplicationListener::stopping) run, in order, each within the application's
+    /// [`stop_timeout`](crate::AppBuilder::stop_timeout) when it has a [timer](Self::set_timer). The server calls it
+    /// once it answers no more requests, as after Axum's graceful shutdown (`bails-axum`). The first call runs them; a
+    /// later one returns at once.
+    pub async fn stop(&self) {
+        let running = &self.inner.running;
+        if !running.signal.stop() {
+            return;
+        }
+        let timeout = running.stop_timeout;
+        let timer = running.timer.get();
+        for named in &self.inner.application_listeners {
+            let mut stopping = panics::catch(named.listener.stopping(self), self.inner.forward_panics);
+            let mut limit = timer.map(|timer| timer.sleep(timeout));
+            let stopped = poll_fn(|cx| {
+                if let Poll::Ready(stopped) = Pin::new(&mut stopping).poll(cx) {
+                    return Poll::Ready(Some(stopped));
+                }
+                match limit.as_mut().map(|limit| limit.as_mut().poll(cx)) {
+                    Some(Poll::Ready(())) => Poll::Ready(None),
+                    _ => Poll::Pending,
+                }
+            })
+            .await;
+            match stopped {
+                Some(Ok(Ok(()))) => {}
+                Some(Ok(Err(error))) => {
+                    tracing::warn!(listener = named.name, "an application listener failed to stop: {error}");
+                }
+                Some(Err(panic)) => tracing::error!(listener = named.name, "an application listener {panic}"),
+                None => tracing::warn!(
+                    listener = named.name,
+                    "an application listener did not stop within {timeout:?}, so it was left"
+                ),
+            }
+        }
+    }
+}
+
+impl Inner {
+    /// The key of the session of `id` (#66).
+    fn session_key(&self, id: &SessionId) -> SessionKey {
+        SessionKey::new(security::session_key(&self.secret, id))
+    }
+
+    /// Tells the session listeners that the session of `id` ended, as `end` says, in the request of `extensions`.
+    pub(super) fn tell_ended(&self, id: &SessionId, end: SessionEnd, extensions: Option<&Extensions>) {
+        if self.session_listeners.is_empty() {
+            return;
+        }
+        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, extensions);
+        tell_sessions(&self.session_listeners, self.forward_panics, |listener| {
+            listener.ended(&event, end);
+        });
+    }
+
+    /// Tells the session listeners what the request of `extensions` did to its session, once it was written.
+    pub(super) fn tell_closed(&self, told: &Told, extensions: &Extensions) {
+        if self.session_listeners.is_empty() {
+            return;
+        }
+        if let Some(ended) = &told.logged_out {
+            self.tell_ended(ended, SessionEnd::Logout, Some(extensions));
+        }
+        let Some((id, saved)) = &told.saved else {
+            return;
+        };
+        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, Some(extensions)).saved(Some(saved));
+        let tell = |tell: &dyn Fn(&dyn crate::lifecycle::SessionListener)| {
+            tell_sessions(&self.session_listeners, self.forward_panics, tell);
+        };
+        if let Some(previous) = &told.renewed {
+            let previous = self.session_key(previous);
+            tell(&|listener| listener.renewed(&event, &previous));
+        }
+        if told.created {
+            tell(&|listener| listener.created(&event));
+        }
+        if told.language_changed {
+            tell(&|listener| listener.language_changed(&event));
+        }
+    }
+}
