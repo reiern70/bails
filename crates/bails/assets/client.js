@@ -348,7 +348,8 @@ const url=new URL(path,this.#environment.window.location.href);url.protocol=url.
 const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}
 this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
-if(typeof answer.redirect==='string'){this.#leave();this.#environment.assign(answer.redirect);return;}
+if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
+this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);keepVersion(this.#document,answer.state);}
 if(typeof answer.mark==='string'&&meta(this.#document,MARK_META)===''){setMeta(this.#document,MARK_META,answer.mark);}
@@ -450,6 +451,9 @@ return element;}
 function loaded(element,url,signal){return new Promise((resolve)=>{element.addEventListener('load',()=>resolve(),{once:true,signal});element.addEventListener('error',()=>{console.error(`Bails: ${url} did not load`);resolve();},{once:true,signal});});}
 function mayLoadAgain(window){try{const storage=window.sessionStorage;const now=Date.now();const then=Number(storage.getItem(REFUSED_KEY));if(then>0&&now-then<REFUSED_WAIT){return false;}
 storage.setItem(REFUSED_KEY,String(now));return true;}catch{return false;}}
+function isProtocolRelative(url){let start='';for(const character of url){if(character==='\t'||character==='\n'||character==='\r'||(start===''&&character<=' ')){continue;}
+start+=character;if(start.length===2){break;}}
+return start==='//'||start==='/\\'||start==='\\/'||start==='\\\\';}
 function sameOrigin(window,url){try{const whole=new URL(url,window.location.href);return whole.origin===window.location.origin?whole.href:null;}catch{return null;}}
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
 function keepVersion(document,state){for(const input of document.querySelectorAll(`input[type="hidden"][name="${STATE_FIELD}"]`)){input.value=state;}

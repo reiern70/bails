@@ -11,7 +11,7 @@ use bails::{
     AjaxResponse, Answer, App, Children, Component, ComponentExt, Constant, Container, Label, Link, ListView, Markup,
     Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
 };
-use bails_test::{StatusCode, Tester, without_renders};
+use bails_test::{StatusCode, Tester, without_answer_bytes, without_renders};
 use bytes::Bytes;
 use http::Request;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
@@ -227,9 +227,9 @@ async fn a_click_that_adds_components_updates_just_them() {
     tester.assert_text("count", "2").assert_visible("warning");
 
     // The page with its updates is the page of the version, as its full render shows it, but for its render's id (#176).
-    let applied = without_renders(tester.html());
+    let applied = without_answer_bytes(tester.html());
     tester.reload().await;
-    assert_eq!(without_renders(tester.html()), applied);
+    assert_eq!(without_answer_bytes(tester.html()), applied);
 
     tester.get(&first).await.assert_text("count", "0");
 }
@@ -358,9 +358,9 @@ async fn a_component_renders_alone_as_within_the_page() {
         .assert_no_attribute("panel:more", "href")
         .assert_no_attribute("panel:more", "data-bails-on-click");
     // Each render has an id of its own (#176), which the page's events bring.
-    let applied = without_renders(tester.html());
+    let applied = without_answer_bytes(tester.html());
     tester.reload().await;
-    assert_eq!(without_renders(tester.html()), applied);
+    assert_eq!(without_answer_bytes(tester.html()), applied);
 }
 
 #[tokio::test]

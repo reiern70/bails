@@ -127,7 +127,8 @@ the browser download without leaving the page (#179). The names are constants in
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
 - The page's `<head>` holds `<meta name="bails-state" content="<state token>">`, the token of the page's state with
   the id of its render (see [Each render's events count once](#each-renders-events-count-once)), and
-  `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests. The client's
+  `<meta name="bails-token" content="<request token>">`, the session's token against cross-site requests, masked
+  with a pad of the answer's own (#210, see [Compression](#compression)). The client's
   `<script>` follows them (see [The client](#the-client)), with the nonce of the page's Content Security Policy,
   `nonce="<nonce>"`, when it has one (see [Content Security Policy](#content-security-policy)).
 - The page of an application that takes WebSockets (#14) holds after them `<meta name="bails-socket"
@@ -273,7 +274,9 @@ the browser download without leaving the page (#179). The names are constants in
 `200` with `Content-Type: application/json`, an object with these keys; all but `v` may be missing:
 
 - `v` (number): the protocol version, `1`. A client that does not know the version reloads the page.
-- `redirect` (string): go to this URL, and apply nothing else.
+- `redirect` (string): go to this URL, and apply nothing else. The server sends a path of the application's, or
+  another site's URL written whole, `https://…`, never one a browser takes for another host's without a scheme,
+  `//…` or `/\…`; the client goes nowhere for such a URL, applies nothing else of the answer and logs an error (#339).
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
   expired. The page's URL then answers with the "page expired" page, or with the page started again when the
   application recreates expired pages (`ExpiredPages::Recreate`, #184).
@@ -394,6 +397,27 @@ This guards against a double submit, not against a replay: a store keeps a page'
 application, for a store that does not spend them, as the `SealedStore`, the last 16 of each session and 10 000 in all,
 in each server's memory, or each for the state's time to live in a `SpentSet` the servers share (#198). The guards against requests from other sites stay the request token, the links' keys, the
 checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
+
+## Compression
+
+A page or an Ajax answer may be compressed on its way, by a proxy or a layer of the application's. So that a compressed
+answer that reflects what an attacker chose gives away none of Bails' secrets (BREACH, #210), each answer writes those
+that hold for the whole session with random bytes of its own, drawn from the operating system's generator; an answer
+for which it gives none fails with `500`:
+
+- The request token, in the `bails-token` meta element and the forms' hidden `bails-token`: 43 characters of
+  base64url, 32 bytes, a random pad of 16 bytes, then the first 16 bytes of the session's HMAC XOR the pad. All the
+  places of one answer hold the same; each answer has its own pad. The server takes exactly that form, decodes it
+  strictly, XORs the halves and compares the result with the HMAC in constant time; it refuses the unmasked token of
+  the pages before #210, `403`. The client sends the token as the page holds it, in a field, the `Bails-Token` header
+  or a socket's frame, and never reads it.
+- The links' keys (see [Links](#links)): each answer makes its links' keys with a random nonce of 6 bytes, the same
+  for all the links it writes, which each key carries first.
+
+What a page holds of its instance, as the push tokens, the push mark, the page's public id and the file fields'
+grants, is new with each fresh visit, and lets no request go on its own. The client compares the push tokens and the
+public id from one answer to the next, so they stay the same over the answers of a page instance. `docs/hosting.md`
+says what is left to the application.
 
 ## A page in a second tab
 
@@ -1062,7 +1086,9 @@ shows on that version, with its messages, as after an Ajax submit that adds noth
 
 A form's `<form>` has `action` set to the URL of its `submit` event and `method="post"`, and its first children are
 the page's tokens, hidden: `<input type="hidden" name="bails-state" value="<state token>">` and
-`<input type="hidden" name="bails-token" value="<request token>">`. The browser posts them first, before any file of a
+`<input type="hidden" name="bails-token" value="<request token>">`, the session's request token masked with the pad of
+the answer that wrote the form, the same as its meta element's in a page, its own in an Ajax answer that updates the form
+(#210). The browser posts them first, before any file of a
 `multipart/form-data` post, which the server takes only after the request token. Only the outermost form writes them,
 and only when it is enabled. The request token goes in the body, never in a URL: it is the session's, and URLs end up
 in logs, histories and `Referer`.
@@ -1088,16 +1114,20 @@ without the client, a `GET` of the page's URL with the version and the event wit
 URL, so the page writes it there alone, and `data-bails-on-click` has no value (#140, see [Markup](#markup)):
 
 ```
-/counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~Xq3v9mJb2LkPq0aZ1yB7cQ
+/counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~8A3K_gECXq3v9mJb2LkPq0aZ1yB7cQ
 ```
 
 - `s`: the version the event goes to, as in the page's own URL, with the id of the page's render (see
   [Each render's events count once](#each-renders-events-count-once)).
-- `e`: the component's path and the event, then `~` and the link's key: 16 bytes of an HMAC, made with the
-  application's secret, of the session's key (a keyed hash of the session id, never the id), the page instance and
-  `<path>.<event>`, each with its length. It stands for the request token, which a `GET` cannot carry in a body and
-  which never goes into a URL: it lets that one event of that one page go, in that session alone. In another session,
-  for another page or another event it is refused, `403`.
+- `e`: the component's path and the event, then `~` and the link's key, 30 characters of base64url: the nonce of the
+  answer that wrote the link, 6 random bytes, then 16 bytes of an HMAC, made with the application's secret, of the
+  session's key (a keyed hash of the session id, never the id), the page instance, the nonce and `<path>.<event>`,
+  each with its length. It stands for the request token, which a `GET` cannot carry in a body and which never goes
+  into a URL: it lets that one event of that one page go, in that session alone. In another session, for another page
+  or another event it is refused, `403`, as is a key of another length, a changed nonce, or a key without one, as the
+  pages before #210 wrote. Each answer, a page or an Ajax answer, draws a nonce of its own for the links it writes
+  (#210), so two answers never write the same key for a link (see [Compression](#compression)); a key with any nonce
+  is good for its link.
 
 The server runs such a `GET` as the event's `POST`, and answers it the same way, with `Cache-Control: no-store`, so the
 history holds the version the browser lands on, not the link's URL, and the back button never sends it again. It

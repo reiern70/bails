@@ -5,7 +5,8 @@
 # certificate from Let's Encrypt by itself; DNS has bails and *.bails.
 #
 # The same headers as Advanced Widgets' site (common: HSTS with the subdomains, nosniff, Referrer-Policy,
-# X-Frame-Options, Permissions-Policy, no Server), compression, no access log. No body over 1 MB (Bails reads 1 MiB at
+# X-Frame-Options, Permissions-Policy, no Server), compression, no access log. Compressed pages give away none of
+# Bails' tokens, which each answer masks or draws anew (#210, docs/hosting.md). No body over 1 MB (Bails reads 1 MiB at
 # most), but the album's and the claims' (#200): a form sent whole with its files, 33 MiB of them at most and 1 MiB of
 # fields, so 34 MiB. The tasks' pages keep a connection open for what the server pushes, server-sent events at
 # /_bails/push, which Caddy passes on as they come, uncompressed. Caddy sets X-Forwarded-For to the client's address,

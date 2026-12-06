@@ -1162,9 +1162,10 @@ impl SessionCell {
         crate::app::security::push_token(&self.secret, &key, instance, kept, mount, params, topic)
     }
 
-    /// The session's request token, which a form writes for a post without the client (#131).
-    pub(crate) fn request_token(&self) -> String {
-        crate::app::security::request_token(&self.secret, self.lock().id())
+    /// The session's request token, which a form writes for a post without the client (#131), masked with `pad`, the
+    /// answer's (#210).
+    pub(crate) fn request_token(&self, pad: &[u8; crate::app::security::REQUEST_PAD_LEN]) -> String {
+        crate::app::security::masked_request_token(&self.secret, self.lock().id(), pad)
     }
 
     /// The keys that let the links of the page `instance` send their events to it without the client (#131), for the
