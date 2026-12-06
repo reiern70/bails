@@ -263,6 +263,7 @@ busy = Busy now
 name = Name
 number = Number
 greet = Greet
+    .title = Say \"hello\" & wave
 ";
 
 fn tester() -> Tester {
@@ -637,7 +638,8 @@ async fn the_table_writes_its_columns_from_its_html_and_its_headers_and_navigati
              data-dt-action-unchecked=\"_antilia-deselect\" aria-label=\"Select row\">",
             "{{name}}",
             "{{id}}",
-            "<button type=\"button\" data-dt-action=\"greet\">Greet {{name}}</button>",
+            "<button type=\"button\" data-dt-action=\"greet\" title=\"Say &quot;hello&quot; &amp; wave\">Greet \
+             {{name}}</button>",
         ]
     );
     let classes: Vec<Option<&str>> = columns.iter().map(|column| column.css_class.as_deref()).collect();

@@ -362,6 +362,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   login now moves a kept session's record to its new id even when nothing is left in it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
+- **Texts in a template's attributes** (#242): `bails:message-placeholder="search-hint"` writes the attribute
+  `placeholder` with the text `search-hint`, in the page's language, escaped: on a plain element or an enclosure's, a
+  text of the component whose markup holds it, as a `<bails:message>`'s; on a component's element, one of that
+  component. An Ajax update writes it again in the request's language, and `Texts::check` finds the texts these
+  attributes use. Only attributes people read or hear take one: `title`, `alt`, `placeholder`, `label`, `abbr`, the
+  `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`; the macro refuses
+  the others (a text is never code nor a URL), a key that is not one, and an attribute the element writes itself. The
+  code that writes the attribute wins, as over a value the template wrote.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,

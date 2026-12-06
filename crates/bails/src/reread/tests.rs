@@ -115,10 +115,16 @@ fn write_body(body: &[Node], out: &mut String) {
             Node::Text(text) => out.push_str(text),
             Node::Child(child) => {
                 out.push_str(&format!("[{}", child.id()));
+                for attribute in child.element().map(|element| element.messages()).unwrap_or_default() {
+                    out.push_str(&format!(" {}={{{}}}", attribute.name(), attribute.message().key()));
+                }
                 write_body(child.body(), out);
                 out.push(']');
             }
             Node::Message(message) => out.push_str(&format!("{{{}}}", message.key())),
+            Node::MessageAttribute(attribute) => {
+                out.push_str(&format!(" {}={{{}}}", attribute.name(), attribute.message().key()));
+            }
             Node::Enclosure(enclosure) => {
                 out.push('(');
                 write_body(enclosure.body(), out);
@@ -150,6 +156,38 @@ fn a_changed_text_is_read_on_the_next_render() {
     assert_eq!(
         checked(source, 0, Duration::ZERO).unwrap(),
         "<p class=\"greeting\">Good morning [namey]!</p>"
+    );
+}
+
+#[test]
+fn the_texts_of_attributes_are_read_again() {
+    let dir = Crate::new();
+    dir.write("home.html", "<p>Hello <b bails:id=\"name\">x</b></p>");
+    let (source, _) = dir.template("home.html", &["home.html"], &[]);
+    assert_eq!(checked(source, 0, Duration::ZERO).unwrap(), "<p>Hello [namex]</p>");
+
+    dir.write(
+        "home.html",
+        "<p bails:message-title=\"greeting\">Hello <b bails:id=\"name\" bails:message-aria-label=\"who\">x</b></p>",
+    );
+    assert_eq!(
+        checked(source, 0, Duration::ZERO).unwrap(),
+        "<p title={greeting}>Hello [name aria-label={who}x]</p>"
+    );
+    let markup = current_root(source, 0).find("name").unwrap();
+    assert_eq!(
+        markup.element().unwrap().messages()[0].message().location(),
+        "home.html:1:60"
+    );
+
+    dir.write(
+        "home.html",
+        "<p bails:message-onclick=\"go\">Hello <b bails:id=\"name\">x</b></p>",
+    );
+    let error = checked(source, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("a text is never code, and `onclick` holds a script"),
+        "{error}"
     );
 }
 
