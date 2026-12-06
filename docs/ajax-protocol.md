@@ -131,6 +131,9 @@ the browser download without leaving the page (#179). The names are constants in
   `nonce="<nonce>"`, when it has one (see [Content Security Policy](#content-security-policy)).
 - The page of an application that takes WebSockets (#14) holds after them `<meta name="bails-socket"
   content="/_bails/socket">`, the path of its socket (see [WebSocket](#websocket)).
+- The page of an application served under a base path (#199) holds after them `<meta name="bails-base"
+  content="/shop">`, the base path, which the paths of the client's own requests are below (see
+  [Under a base path](#under-a-base-path)). A page at the site's root has no such element.
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
   them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
   `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
@@ -482,6 +485,9 @@ The page's own scripts reach the client as `window.Bails`:
   `/websocket/message`. It returns a function that stops listening.
 - `Bails.nonce`: the nonce of the page's Content Security Policy, or `''` without one (see
   [Content Security Policy](#content-security-policy)). It cannot be changed.
+- `Bails.base`: the base path the application is served under, `/shop`, or `''` at the site's root (see
+  [Under a base path](#under-a-base-path)), for a script that writes a URL of the application's:
+  `` `${Bails.base}/orders.json` ``. It cannot be changed.
 - `Bails.configure(options)`: `veilDelay`, the milliseconds before the veil shows (300); `timeout`, the milliseconds
   after which a request with no answer is an error (60 000); `errorText`, the message of an error; `websocket`, whether
   a page of an application that takes WebSockets connects by socket (`true`), or by server-sent events, with its events
@@ -489,6 +495,25 @@ The page's own scripts reach the client as `window.Bails`:
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+### Under a base path
+
+An application may be served under a path of the site rather than at its root, as `https://example.com/shop/` (#199,
+`AppBuilder::base_path`), next to other applications or behind a reverse proxy. Every path this document names is then
+below it: the pages' URLs (`/shop/orders?e=…`), the client (`/shop/_bails/client-<hash>.js`), the assets, and the
+paths of the client's own requests, the [connection](#the-connection) (`/shop/_bails/push`), the
+[socket](#websocket) (`/shop/_bails/socket`), its [cookies](#cookies) (`/shop/_bails/cookie`) and the
+[downloads](#the-url) (`/shop/_bails/download?t=…`). A language in the path (#184) comes after the base:
+`/shop/es/orders`. Bails' own paths never take one.
+
+The page tells the client its base path in `<meta name="bails-base" content="/shop">` (`bails::ajax::BASE_META`),
+which the server writes only under a base path, so one client serves every application. The client builds the paths
+of the connection, the cookies and the downloads from it. The socket's path is the content of its own meta element,
+which the server writes with the base in front. The client takes the meta element only as the server writes it: `/`
+and segments of ASCII letters, digits, `-` and `_`, one `/` apart, with no `/` at its end, at most 256 bytes, and not
+`/_bails` or below it. A page whose element holds anything else opens no connection, sets no cookies and fetches no
+download: the client says so once in the console, rather than send the page's tokens to another application's path.
+A download's URL must be below the base path, `/shop/_bails/download?`, or the client does not fetch it.
 
 ### Development aids
 
@@ -758,6 +783,8 @@ GET /_bails/push?t=<token>&t=<token>[&mark=<mark>][&last=<id>]
 Accept: text/event-stream
 ```
 
+Under a base path, the path is below it: `/shop/_bails/push` (see [Under a base path](#under-a-base-path)).
+
 - `t`: the tokens of the page's elements, each once, in the order of the page. They name the topics the page
   subscribes to, and the page and its mount, which they must all name; the server checks their signatures against the
   session the request brings (its cookie), so a token another browser copied subscribes nothing.
@@ -895,7 +922,8 @@ the topic `people`:
 ## WebSocket
 
 An application may take WebSockets (#14, `AppBuilder::websockets`), for pages that talk with the server often and want
-their answers soon, such as a chat. Its pages hold `<meta name="bails-socket" content="/_bails/socket">`, and a page
+their answers soon, such as a chat. Its pages hold `<meta name="bails-socket" content="/_bails/socket">`, under a
+base path with the base in front (`/shop/_bails/socket`, see [Under a base path](#under-a-base-path)), and a page
 that would open a connection for its pushes opens a socket there instead: over it, it gets the same
 [pushes](#push), and sends its events, which the server answers with the same [answers](#answer). Without the meta
 element, and wherever the socket cannot open, the page gets its pushes over server-sent events and sends its events by
@@ -987,6 +1015,8 @@ Content-Type: application/x-www-form-urlencoded
 
 c=w7bS…&bails-token=yED4Hs0n
 ```
+
+Under a base path, the path is below it: `/shop/_bails/cookie`.
 
 The answer is `204` with `Cache-Control: no-store` and the answer's `Set-Cookie` headers as they were, with their
 attributes. The cookies are encrypted, so the page's scripts cannot read the session's id, which `HttpOnly` keeps
@@ -1170,7 +1200,8 @@ A push orders no download: the client takes none from one.
 
 ### The URL
 
-`/_bails/download?t=<ticket>` (`bails::ajax::DOWNLOAD_PATH`), and `&k=<key>` for the modes `frame`, `new-window` and
+`/_bails/download?t=<ticket>` (`bails::ajax::DOWNLOAD_PATH`), below the base path under one (`/shop/_bails/download?…`,
+see [Under a base path](#under-a-base-path)), and `&k=<key>` for the modes `frame`, `new-window` and
 `same-window`, so the server can answer with the cookie of the outcome even when it cannot open the ticket, as when
 the session ended meanwhile. The ticket is sealed with ChaCha20-Poly1305, under a key
 made from the application's secret for this purpose alone, with the purpose and the session's key (a keyed hash of the

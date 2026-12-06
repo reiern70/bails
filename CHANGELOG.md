@@ -232,6 +232,11 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   chooses with `EventContext::set_language`; Bails' own paths never do. The path's language is kept as the user's
   choice, in the session and the language cookie, only for a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`,
   never for another site's link. A page mounted under a language's segment panics at `build`. Off by default.
+- **The client below a base path** (#199): a page's `<meta name="bails-base" content="/shop">`
+  (`bails::ajax::BASE_META`) gives the client the base path its application is served under, and the client sends
+  its pushes' connection, its socket's cookies and its downloads below it, `/shop/_bails/…`, so one client serves
+  every application. It takes the meta element only as the server writes it; any other content turns those requests
+  off rather than send them elsewhere. The page's scripts read it as `Bails.base`.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline

@@ -3,7 +3,7 @@
  * one of four ways, and finds out how it went, which it tells the component whose handler ordered it.
  */
 
-import { DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_PATH, FAILURE_TEXT_LIMIT, type Download } from './protocol.ts';
+import { BASE_META, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_PATH, FAILURE_TEXT_LIMIT, basePathOf, type Download } from './protocol.ts';
 
 /** How often the client looks for the cookie that tells how a download in a frame or a window went, in milliseconds. */
 export const COOKIE_POLL = 100;
@@ -44,9 +44,13 @@ export interface DownloadEnvironment {
 	open?(url: string): Window | null;
 }
 
-/** Whether `url` is a download's one-time URL, of the page's own site: `/_bails/download?…`. */
-export function isDownloadUrl(url: unknown): url is string {
-	return typeof url === 'string' && url.startsWith(`${DOWNLOAD_PATH}?`);
+/**
+ * Whether `url` is a download's one-time URL, of the page's own site and below the application's `base` path (#199):
+ * `/_bails/download?…`, or `/shop/_bails/download?…` under `/shop`. Never with a base the page's meta did not give
+ * right, `null`.
+ */
+export function isDownloadUrl(url: unknown, base: string | null = ''): url is string {
+	return typeof url === 'string' && base !== null && url.startsWith(`${base}${DOWNLOAD_PATH}?`);
 }
 
 /**
@@ -56,8 +60,12 @@ export function isDownloadUrl(url: unknown): url is string {
  */
 export async function fetchDownload(environment: DownloadEnvironment, download: Download, signal: AbortSignal): Promise<Outcome> {
 	const url = download.url;
-	if (!isDownloadUrl(url)) {
-		throw new Error(`the download's URL, ${JSON.stringify(url)}, is not under ${DOWNLOAD_PATH}`);
+	const base = basePathOf(environment.window.document);
+	if (base === null) {
+		throw new Error(`the page's ${BASE_META} is not a base path, so no download is fetched`);
+	}
+	if (!isDownloadUrl(url, base)) {
+		throw new Error(`the download's URL, ${JSON.stringify(url)}, is not under ${base}${DOWNLOAD_PATH}`);
 	}
 	const mode = download.mode ?? 'blob';
 	if (mode === 'blob') {
