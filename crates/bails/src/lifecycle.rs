@@ -171,7 +171,9 @@
 //! analytics, or a debug attribute in [`Mode::Development`]. Bails keeps what it wrote on the tag to wire the element:
 //! the event URLs, as a form's `action` and a link's `href`, a form's `method` and `enctype`, a form control's `name`;
 //! it keeps `id`, `nonce`, `style`, `srcdoc`, the event handlers `on…` and its own names, `data-bails-…` and
-//! `bails:…`; and a URL written into an attribute that holds one is of the web, `mailto:` or `tel:`, or an image's
+//! `bails:…`; it keeps what drives another attribute, sends the page elsewhere or opens a frame, as an SVG animation's
+//! `to` or `attributeName`, a `<meta>`'s `http-equiv` and `content`, a `<base>`'s `href` and an `<iframe>`'s `sandbox`
+//! and `allow` ([`ComponentTag`]); and a URL written into an attribute that holds one is of the web, `mailto:` or `tel:`, or an image's
 //! `data:`, so a listener never turns an attribute into code. A change it may not make fails the render in
 //! [`Mode::Development`], with an error that names the listener and the attribute, and is left out in
 //! [`Mode::Production`], with a warning that names them; neither has the value.
@@ -1110,7 +1112,10 @@ impl<'a> ComponentInfo<'a> {
 ///   link's `href`, a form's `method` and `enctype`, a form control's `name`, a button's `formaction`, and the Ajax
 ///   attributes (#186);
 /// - `id`, `nonce`, `style`, `srcdoc`, the event handlers `on…`, and the names of Bails, `data-bails-…` and
-///   `bails:…`.
+///   `bails:…`;
+/// - what drives another attribute, sends the page elsewhere or opens a frame: `to`, `from`, `values`, `by` and
+///   `attributeName` of an SVG `<animate>`, `<set>`, `<animateMotion>` or `<animateTransform>`, a `<meta>`'s `content`
+///   and `http-equiv`, a `<base>`'s `href`, and an `<iframe>`'s `sandbox` and `allow`.
 ///
 /// A URL it writes into `href`, `src`, `action`, `formaction`, `poster`, `xlink:href`, `cite`, `data`, `background`,
 /// `srcset`, `imagesrcset` or `ping` has a scheme of `http` or `https`, with a host and no user name, of `mailto` or
@@ -1238,6 +1243,9 @@ impl<'a> ComponentTag<'a> {
         if self.owned.iter().any(|owned| is(owned)) || (is("enctype") && self.element.eq_ignore_ascii_case("form")) {
             return Err("Bails wrote it on this tag");
         }
+        if let Some(reason) = element_kept(self.element, name) {
+            return Err(reason);
+        }
         let Some((list, image)) = url_attribute(self.element, name) else {
             return Ok(());
         };
@@ -1276,6 +1284,26 @@ enum UrlList {
     Spaces,
     /// A `srcset`'s candidates.
     Srcset,
+}
+
+/// Why the attribute `name` of an `element` is kept whatever its value: what drives another attribute, sends the page
+/// elsewhere or opens a frame, as a URL that is not in an attribute of URLs could.
+fn element_kept(element: &str, name: &str) -> Option<&'static str> {
+    let is = |other: &str| name.eq_ignore_ascii_case(other);
+    let element_is = |names: &[&str]| names.iter().any(|other| element.eq_ignore_ascii_case(other));
+    if element_is(&["animate", "set", "animatemotion", "animatetransform"])
+        && (is("to") || is("from") || is("values") || is("by") || is("attributename"))
+    {
+        Some("on an SVG animation it can turn a link into code")
+    } else if element_is(&["meta"]) && (is("content") || is("http-equiv")) {
+        Some("on a `<meta>` it can send the page elsewhere")
+    } else if element_is(&["base"]) && is("href") {
+        Some("on a `<base>` it moves every relative URL of the page")
+    } else if element_is(&["iframe"]) && (is("sandbox") || is("allow")) {
+        Some("on an `<iframe>` it changes what the frame may do")
+    } else {
+        None
+    }
 }
 
 /// Whether the attribute `name` of an `element` holds URLs, how, and whether they are an image's.

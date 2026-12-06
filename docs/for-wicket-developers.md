@@ -553,7 +553,9 @@ impl ComponentListener for Tracked {
 
 Unlike `onComponentTag`, which may write anything, a `ComponentTag` keeps what Bails wired on the tag: a form's
 `action`, `method` and `enctype`, a link's `href` to its event, a control's `name`, the Ajax attributes; and `id`,
-`nonce`, `style`, `srcdoc` and the `on…` handlers. A URL it writes is checked as the head items' are, so no
+`nonce`, `style`, `srcdoc` and the `on…` handlers; and an SVG animation's `to`, `from`, `values`, `by` and
+`attributeName`, a `<meta>`'s `content` and `http-equiv`, a `<base>`'s `href` and an `<iframe>`'s `sandbox` and
+`allow`. A URL it writes is checked as the head items' are, so no
 `javascript:` URL comes in. A refused change fails the render while developing, and is left out with a warning in
 production.
 

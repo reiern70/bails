@@ -146,7 +146,10 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `tag` changes the start tag of each component's element through a `ComponentTag` (`set`, `set_flag`, `append`,
   `remove`, and `attribute` to read), after the component's and its behaviors' changes and the Ajax attributes. It
   may not change what Bails wrote on the tag (event URLs, a form's `action`, `method` and `enctype`, a control's
-  `name`), nor `id`, `nonce`, `style`, `srcdoc`, `on…`, `data-bails-…` and `bails:…`; a URL it writes is of the web,
+  `name`), nor `id`, `nonce`, `style`, `srcdoc`, `on…`, `data-bails-…` and `bails:…`, nor what drives another
+  attribute, sends the page elsewhere or opens a frame: `to`, `from`, `values`, `by` and `attributeName` of an SVG
+  animation, a `<meta>`'s `content` and `http-equiv`, a `<base>`'s `href`, an `<iframe>`'s `sandbox` and `allow`;
+  a URL it writes is of the web,
   `mailto:`, `tel:` or none, or an image's `data:image/…`. A refused change fails the render in `Mode::Development` and
   is left out with a warning in `Mode::Production`, without its value. A panic is logged and its changes left out.
 - **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the
