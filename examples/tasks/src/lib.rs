@@ -22,8 +22,9 @@
 //!
 //! The page speaks English, Spanish, French and German (#224), each page in its own visitor's language: a push carries
 //! what happened, not a sentence, and each page's handler says it in its own. A text can't hold a component yet
-//! (#263), so the link to open the page as someone else ends its paragraph, and a template's attribute can't be a text
-//! (#242), so the field's placeholder is set from the code.
+//! (#263), so the link to open the page as someone else ends its paragraph. The field's placeholder is a text of the
+//! template (#242); the labels with arguments read from the page, as the summary's plural, and the toggle's `title` are
+//! texts the code names, [`Label::text`] and [`Text`] (#243), formatted in the language of each render.
 //!
 //! `main.rs` serves the application on Axum, and `tests/tasks.rs` drives two visitors with the tester.
 
@@ -37,7 +38,7 @@ use bails::push::{Audience, Push, Topic};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext,
     FeedbackPanel, Form, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext,
-    Result, TextField, Texts, WithChildren, current, lens, template,
+    Result, Text, TextField, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -247,18 +248,16 @@ impl DataPage for TasksPage {
             page: Body(page_view::Page {
                 site_bar: SiteBar::new(),
                 notifications: Notifications::new(),
-                you: Label::new(|page: &View| text("you-are", &Args::new().with("name", page.name.clone()))),
-                other: Label::new(|page: &View| text("open-as", &Args::new().with("name", other(&page.name))))
+                // Texts with arguments read from the page, in the language of each render (#243).
+                you: Label::text("you-are", |page: &View| Args::new().with("name", page.name.clone())),
+                other: Label::text("open-as", |page: &View| Args::new().with("name", other(&page.name)))
                     .set_attribute("href", |page: &View| format!("/?name={}", other(&page.name))),
                 transport: Label::new(|page: &View| {
-                    text(
-                        if page.websocket {
-                            "over-websocket"
-                        } else {
-                            "over-events"
-                        },
-                        &Args::new(),
-                    )
+                    Text::new(if page.websocket {
+                        "over-websocket"
+                    } else {
+                        "over-events"
+                    })
                 }),
                 form: Form::new(page_view::page::Form {
                     text: TextField::new(InState(lens!(Desk => draft)))
@@ -277,7 +276,12 @@ impl DataPage for TasksPage {
                 })
                 .on_error(|_: &mut View, cx| cx.add("page:form")),
                 tasks: Container::new(page_view::page::Tasks {
-                    summary: Label::new(|page: &View| summary(&page.data().tasks)),
+                    summary: Label::text("tasks-summary", |page: &View| {
+                        let tasks = &page.data().tasks;
+                        let done = tasks.iter().filter(|task| task.done).count();
+                        Args::new().with("count", tasks.len()).with("done", done)
+                    })
+                    .visible_when(|page: &View| !page.data().tasks.is_empty()),
                     empty: Container::empty().visible_when(|page: &View| page.data().tasks.is_empty()),
                     rows: ListView::new(
                         |page: &View| page.data().tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
@@ -295,14 +299,17 @@ impl DataPage for TasksPage {
                                 .set_attribute("aria-pressed", move |page: &View| {
                                     task(page, id, |task| task.done.to_string())
                                 })
+                                // A text people read, in the language of each render, of a task that may be gone.
                                 .set_attribute("title", move |page: &View| {
-                                    task(page, id, |task| {
-                                        text(if task.done { "mark-not-done" } else { "mark-done" }, &Args::new())
-                                    })
+                                    page.data()
+                                        .tasks
+                                        .iter()
+                                        .find(|task| task.id == id)
+                                        .map(|task| Text::new(if task.done { "mark-not-done" } else { "mark-done" }))
                                 }),
                                 text: Label::new(move |page: &View| task(page, id, |task| task.text.clone())),
-                                by: Label::new(move |page: &View| {
-                                    task(page, id, |task| text("by", &Args::new().with("name", task.by.clone())))
+                                by: Label::text("by", move |page: &View| {
+                                    Args::new().with("name", task(page, id, |task| task.by.clone()))
                                 }),
                                 remove: Link::new(move |page: &mut View, cx| {
                                     if let Some(board) = cx.extension::<Board>().cloned()
@@ -379,26 +386,9 @@ fn news(cx: &EventContext<'_>, data: &Value) -> Option<String> {
     cx.text_with(key, &args).ok()
 }
 
-/// The text `key` with `args` in the request's language; the key itself when there is no such text. A label's model
-/// has no context to ask (#243), so it asks the request.
-fn text(key: &str, args: &Args) -> String {
-    current::request()
-        .and_then(|request| request.text_with(key, args).ok())
-        .unwrap_or_else(|| key.to_owned())
-}
-
 /// Someone else than `name`, to open the page as.
 fn other(name: &str) -> &'static str {
     if name == "Bea" { "Ana" } else { "Bea" }
-}
-
-/// How many tasks there are, and how many are done; nothing when there are none.
-fn summary(tasks: &[Task]) -> String {
-    let done = tasks.iter().filter(|task| task.done).count();
-    match tasks.len() {
-        0 => String::new(),
-        count => text("tasks-summary", &Args::new().with("count", count).with("done", done)),
-    }
 }
 
 /// What `read` reads of the task `id`, or nothing when it is gone.

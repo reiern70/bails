@@ -370,6 +370,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`; the macro refuses
   the others (a text is never code nor a URL), a key that is not one, and an attribute the element writes itself. The
   code that writes the attribute wins, as over a value the template wrote.
+- **A text as a model** (#243): `Text::new("count").with("count", n)`, a text of the bundles with its arguments, in no
+  language yet, is what a model gives a `Label` or an attribute to show in the language of each render:
+  `Label::text("count", |book: &Book| Args::new().with("count", book.len()))`, a closure that gives a `Text`, and
+  `set_attribute("title", |row: &Row| Text::new("remove.title").with("name", …))`. It is looked up as a text of the
+  component that shows it, so an Ajax update, or a change of the language, shows it in the request's language; it is
+  escaped once, with its arguments; a missing text, or a key that is not one, fails the render in every mode. A text
+  goes only into the attributes a template's text goes into (#242): another name, as `onclick` or `href`, panics as
+  the component is built, and `value` takes one only on an `<input>` whose template's `type` is `submit`, `button` or
+  `reset`. A plain string goes into any attribute, as before. A `Text`, and `Args`, can be kept in a page's state.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
@@ -688,6 +697,12 @@ Changes to interfaces that were on `main` before this release, for applications 
   again for new ones. `bails_test::without_answer_bytes` takes out of a page what each answer draws anew, for tests
   that compare two answers of one version; a test that read the request token or a link's key as the same over a
   session's answers reads each answer's own.
+
+- `AttributeValue::into_attribute`, which an attribute behavior's value implements, takes the render context and
+  gives a `Result` (#243): `fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>>`, so a `Text`
+  is formatted in the page's language. A value of the application's own returns `Ok(…)` of what it returned.
+  `Label` shows a value with `LabelValue`, which every `Display` has, so a label of a value it showed before shows it
+  as it did.
 
 ### Known limitations
 

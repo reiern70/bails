@@ -871,18 +871,7 @@ impl Reader<'_> {
             if let Some(why) = takes_no_text(&name) {
                 return Err(Error {
                     offset,
-                    message: format!(
-                        "`{}` is refused: {why}. A text goes only into an attribute people read or hear: {}, and \
-                         `value` on an <input> of type {}",
-                        attribute.name,
-                        TEXT_ATTRIBUTES
-                            .iter()
-                            .filter(|admitted| **admitted != "value")
-                            .map(|admitted| format!("`{admitted}`"))
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                        caption_types()
-                    ),
+                    message: format!("`{}` is refused: {why}. {}", attribute.name, where_texts_go()),
                 });
             }
             if name == "value" && !is_caption_input(element) {
@@ -1502,8 +1491,9 @@ fn is_message_attribute(name: &str) -> bool {
         && matches!(name.as_bytes().get(MESSAGE.len()), None | Some(b'-'))
 }
 
-/// Why the attribute `name`, in lowercase, takes no text with `bails:message-…`, if it does not (#242).
-fn takes_no_text(name: &str) -> Option<String> {
+/// Why the attribute `name`, in lowercase, takes no text, with `bails:message-…` (#242) or from the code (#243), if it
+/// does not: `None` for one of [`TEXT_ATTRIBUTES`].
+pub fn takes_no_text(name: &str) -> Option<String> {
     if TEXT_ATTRIBUTES.contains(&name) {
         return None;
     }
@@ -1522,6 +1512,30 @@ fn takes_no_text(name: &str) -> Option<String> {
     })
 }
 
+/// Where a text goes, as the refusal of another attribute says it (#242, #243): `A text goes only into an attribute
+/// people read or hear: `title`, …, and `value` on an <input> of type submit, button or reset`.
+pub fn where_texts_go() -> String {
+    format!(
+        "A text goes only into an attribute people read or hear: {}, and `value` on an <input> of type {}",
+        TEXT_ATTRIBUTES
+            .iter()
+            .filter(|admitted| **admitted != "value")
+            .map(|admitted| format!("`{admitted}`"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        caption_types()
+    )
+}
+
+/// The types of [`CAPTION_TYPES`], as a sentence says them: `submit, button or reset`.
+pub fn caption_types() -> String {
+    match CAPTION_TYPES.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// Whether `element` is an `<input>` whose `type`, written in the template, makes its `value` its caption (#242).
 fn is_caption_input(element: &Element) -> bool {
     element.is("input")
@@ -1532,15 +1546,6 @@ fn is_caption_input(element: &Element) -> bool {
                     .as_deref()
                     .is_some_and(|kind| CAPTION_TYPES.iter().any(|caption| kind.eq_ignore_ascii_case(caption)))
         })
-}
-
-/// The types of [`CAPTION_TYPES`], as a sentence says them: `submit, button or reset`.
-fn caption_types() -> String {
-    match CAPTION_TYPES.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
-        None => String::new(),
-    }
 }
 
 /// The refusal of `value`, at `offset`, as the key of a text.
