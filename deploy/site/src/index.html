@@ -1,38 +1,65 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="{{html-class}}"{{html-scheme}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Bails: examples</title>
-<meta name="description" content="Bails is a server-side component framework for Rust. Its examples, live.">
+<meta name="color-scheme" content="{{color-scheme}}">
+<title>{{t:title}}</title>
+<meta name="description" content="{{t:description}}">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="{{themes-css}}">
+<link rel="stylesheet" href="{{site-css}}">
+<script src="{{site-js}}" defer></script>
 </head>
 <body>
-<header>
-<h1>
-<picture>
-<source media="(prefers-color-scheme: dark)" srcset="/logo-dark.svg">
-<img alt="Bails" src="/logo.svg" width="216" height="72">
-</picture>
-</h1>
-<p>Bails is a server-side component framework for Rust: pages of components in plain HTML templates, checked at
-compile time, that keep their state on the server, with forms, Ajax and a headless tester.</p>
-<p>The examples below are the ones in its repository, live. Each visitor gets their own copy of the data, which starts
-afresh now and then. <a href="https://github.com/reiern70/bails">Bails on GitHub</a></p>
+<header class="topbar">
+<div class="container topbar-inner">
+<a class="brand" href="/"><img class="brand-mark" src="{{logo}}" alt="" width="32" height="32"><span>{{t:brand}}</span></a>
+<form class="topbar-tools" method="post" action="/choose">
+<label class="topbar-setting"><span>{{t:theme}}</span> <select name="theme">{{theme-options}}</select></label>
+<label class="topbar-setting"><span>{{t:look}}</span> <select name="look">{{look-options}}</select></label>
+<span class="topbar-language"></span>
+<button type="submit" class="topbar-apply">{{t:apply}}</button>
+</form>
+<a class="topbar-github" href="https://github.com/reiern70/bails" title="{{t:github}}"><svg viewBox="0 0 16 16" width="22" height="22" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg><span class="visually-hidden">{{t:github}}</span></a>
+</div>
 </header>
 <main>
-<h2>Examples</h2>
-<ul class="examples">
-{examples}</ul>
+<section class="hero">
+<div class="container hero-inner">
+<div class="hero-text">
+<h1>{{t:brand}}</h1>
+<p class="hero-lead">{{t:lead}}</p>
+<p class="hero-actions">
+<a class="hero-primary" href="#examples">{{t:browse}} &darr;</a>
+<a class="hero-secondary" href="https://github.com/reiern70/bails">{{t:on-github}}</a>
+</p>
+</div>
+<ul class="hero-facts">
+<li><strong>{{count-examples}}</strong> {{t:fact-examples}}</li>
+<li><strong>{{count-themes}}</strong> {{t:fact-themes}}</li>
+<li><strong>{{count-looks}}</strong> {{t:fact-looks}}</li>
+<li><strong>{{count-stores}}</strong> {{t:fact-stores}}</li>
+</ul>
+</div>
+</section>
+<section class="container index" id="examples">
+<p class="index-privacy">{{t:privacy}}</p>
+<h2 class="index-title">{{t:examples-title}}</h2>
+<p class="index-lead">{{t:examples-lead}}</p>
+<div class="index-body">
+<div class="index-groups">
+{{categories}}</div>
+<aside class="index-preview" aria-label="{{t:preview}}">
+{{preview}}</aside>
+</div>
+</section>
 </main>
-<footer>
-<p>No account, no tracking: nothing about you is kept but a random number in a cookie, forgotten within half an
-hour.</p>
+<footer class="footer">
+<div class="container">{{t:footer}}</div>
 </footer>
 </body>
 </html>

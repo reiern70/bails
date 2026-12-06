@@ -272,9 +272,11 @@ where
     }
 }
 
-/// Bootstrap's color mode for the element under `theme` and in `look`: a Bootstrap theme's own, else, in a look made
-/// of Bootstrap's, the theme's darkness; one of the two fixed values, never one read from elsewhere.
-fn bootstrap_mode(theme: Option<&Theme>, look: Option<&Look>) -> Option<&'static str> {
+/// Bootstrap's color mode, [`BOOTSTRAP_MODE_ATTRIBUTE`], of an element under `theme` and in `look`, as a [`Styled`]
+/// element writes it: a Bootstrap theme's own, else, in a look made of Bootstrap's, the theme's darkness; none under
+/// [`Theme::BROWSER`] or without a theme. One of the two fixed values, `light` and `dark`, never one read from
+/// elsewhere. For what writes the theme and the look on an element of its own, as a bar on the page's `<html>` (#222).
+pub fn bootstrap_mode(theme: Option<&Theme>, look: Option<&Look>) -> Option<&'static str> {
     let theme = theme?;
     theme.bootstrap_mode().or_else(|| {
         let dark = look.filter(|look| look.uses(Look::BOOTSTRAP)).and(theme.is_dark())?;

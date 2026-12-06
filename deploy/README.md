@@ -16,7 +16,7 @@ share one until #199. Tasks, album and claims are left out until they keep visit
 | `Dockerfile.dockerignore` | Only the workspace's crates, examples, the site and the docs go to the build, never `.env` or a target |
 | `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port |
 | `bails.caddy` | The site block Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, compression, no access log |
-| `.env.example` | The site's settings, all optional, none a secret; copied to `.env` (mode 600) on the server, never committed |
+| `.env.example` | The site's settings, none a secret, all optional but its domain, `BAILS_SITE_DOMAIN`; copied to `.env` (mode 600) on the server, never committed |
 | `deploy.sh` | Builds the image here, sends it and this folder to the instance, and runs `start.sh` there: `deploy/deploy.sh ubuntu@<ip>` |
 | `start.sh` | On the instance: starts the new image, keeping the one before, and gives Caddy its site file once Caddy validated it |
 
@@ -51,12 +51,22 @@ Deploying is the owner's: nothing here was created or deployed. On the instance 
    deploy/deploy.sh ubuntu@<static-ip>
    ```
 
-   The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`; there is nothing to fill in.
+   The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`, and stops: fill in
+   `BAILS_SITE_DOMAIN` in `/opt/bails/.env` with the index's host, `bails.<domain>` as in `bails.caddy`, and run it
+   again. `start.sh` refuses to start while it is empty. An `.env` made before #222 lacks the line: add it.
 5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the ten hosts from Let's Encrypt within a minute
    of their first request, by itself.
 
 Each later deployment is step 4 again. Logs, which hold only the site's warnings and errors, never a request:
 `ssh ubuntu@<ip> 'cd /opt/bails && docker compose logs -f site'`.
+
+**The previews.** The index shows a picture of each example in a light and a dark theme, `site/previews/*.webp`. After
+a change to how an example looks, take them again from the site running here, with Playwright, and commit them:
+
+```sh
+BAILS_ADDR=127.0.0.1:3123 BAILS_SITE_DOMAIN=localhost:3123 cargo run -p bails-site &
+node deploy/site/scripts/previews.mjs http://localhost:3123
+```
 
 **Going back.** `start.sh` keeps the image that ran before as `bails-site:previous`:
 
@@ -91,7 +101,8 @@ ten, renewed by Caddy every 60 days or so.
 `includeSubDomains`, `nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`, its
 `Permissions-Policy`, and no `Server` or `Via`. Bails adds its own (#188) to the examples' answers: the same
 `nosniff`, `Referrer-Policy` and `X-Frame-Options`, and `Cross-Origin-Opener-Policy: same-origin`. The index sends a
-Content-Security-Policy of its own, `default-src 'none'` with its style sheet and images.
+Content-Security-Policy of its own, `default-src 'none'` with its style sheet, script and images, `form-action 'self'`,
+`frame-ancestors 'none'` and `base-uri 'none'`.
 
 **The client's address.** Caddy sets `X-Forwarded-For` to the address it saw, ignoring what a client sends, as it
 trusts no proxy before it; the site takes the last entry. The other headers of the kind (`Forwarded`,
@@ -105,7 +116,8 @@ small init (`init: true`) that passes on `docker stop`'s signal. It publishes no
 rotated, 3 files of 10 MB.
 
 **No secret.** The pages' states and the sessions are in memory and gone at every start, and each example makes its
-secret anew at every start, so the site has no key to keep, and `.env` holds only optional numbers.
+secret anew at every start, so the site has no key to keep, and `.env` holds only the site's domain and optional
+numbers.
 
 ## Robots, visitors and what is kept
 
@@ -120,6 +132,10 @@ Everything below is in memory only, bounded, and gone when the container restart
   `bails-visitor`: host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, and gone when the browser closes. Each of the two
   examples keeps 48 visitors' copies, the one idle longest going first, and one idle for 30 minutes; a visitor whose
   copy went starts again from a fresh one. An address starts 20 new visitors in 10 minutes at most, then `429`.
+- **The theme and the look** a visitor chose in the bar on top of the examples or on the index, in the cookie
+  `bails-look` (#222): `<theme>.<look>`, each from a fixed list, anything else read as the default; on the domain of
+  `BAILS_SITE_DOMAIN`, never one a request names, so that it holds on the index and every example; `HttpOnly`,
+  `Secure`, `SameSite=Lax`, for 180 days. Only a choice writes it.
 - **Pages and sessions.** Each example keeps 256 page instances (10 a session, 5 versions each) and 1000 sessions;
   the ones used least recently go first, and a page whose state went shows Bails' "page expired" page.
 - **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions; the index

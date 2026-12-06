@@ -247,7 +247,7 @@ async fn the_account_speaks_english_spanish_french_and_german() {
             .await;
 
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<span class=\"antilia-tab-title\">{invoices}</span>"))
             .assert_text("tabs:team:invite:form:title", who);

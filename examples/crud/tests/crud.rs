@@ -450,7 +450,7 @@ async fn the_page_speaks_french_and_german_once_chosen() {
         tester.reload().await;
 
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!(">{added}<"))
             .assert_text("products:toolbar:new", new);
@@ -467,7 +467,7 @@ async fn the_page_speaks_spanish_once_chosen() {
     tester.reload().await;
 
     tester
-        .assert_contains("<html lang=\"es\">")
+        .assert_contains("<html lang=\"es\" ")
         .assert_contains("<title>Productos</title>")
         .assert_contains(">Fecha de alta<")
         .assert_text("products:toolbar:new", "Nuevo")

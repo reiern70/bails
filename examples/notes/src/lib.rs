@@ -19,9 +19,10 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Markup,
-    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, template,
+    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt, SiteLook};
 
 #[template("page.html")]
 struct PageView;
@@ -62,10 +63,11 @@ impl Page for NotesPage {
     type Params = ();
     type State = Notes;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notes> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Notes> {
         let (notebook, title, text) = NOTEBOOKS[0];
         Ok(Notes {
-            theme: Theme::BROWSER,
+            // The theme the visitor chose on the examples' site, else the browser's.
+            theme: SiteLook::of(cx).theme,
             notebook: notebook.into(),
             title: title.into(),
             text: text.into(),
@@ -81,6 +83,8 @@ impl Page for NotesPage {
     fn build(_notes: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                // The page keeps its own theme, which the bar shows and changes too.
+                site_bar: SiteBar::new().keeps_theme(lens!(Notes => theme)),
                 menu: bar(),
                 notebooks: notebooks(),
                 title: Label::new(|notes: &Notes| notes.title.clone()),
@@ -369,6 +373,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<NotesPage>("/")
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .texts(texts())
         .mode(mode)

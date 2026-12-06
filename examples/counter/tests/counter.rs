@@ -190,7 +190,7 @@ async fn the_counter_speaks_english_spanish_french_and_german() {
         tester.start::<CounterPage>(()).await;
 
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<h1>{title}</h1>"))
             .assert_contains(&format!("<p>{clicks} <strong "))

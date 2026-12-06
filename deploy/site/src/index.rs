@@ -1,0 +1,368 @@
+//! The index of the examples (#222), at `bails.<domain>`: a top bar with the theme and the look a visitor chooses for
+//! the index and every example, a hero, and the examples by category, each with a preview.
+//!
+//! It is a plain page, not an application of Bails: it makes no session, and keeps nothing about its visitors but
+//! the theme and the look they chose, in the cookie [`site_bar::COOKIE`]. Its texts are in `texts/en.ftl`, read
+//! with Fluent, with the labels of the themes and the looks of Antilia Widgets.
+//!
+//! - Its links lead to the examples under the domain the site was configured with, never one a request brings.
+//! - Its Content Security Policy allows nothing but its own style sheets, images and one script, which only makes
+//!   choices apply as they are made and shows the preview of the example pointed at. Without it the page works:
+//!   the form's button applies the choices, and the preview shows the first example.
+//! - A choice is a `POST` to `/choose`, so a link or a prefetch cannot make it, answered with a redirect to `/`,
+//!   never to an address the request names.
+
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use antilia_widgets::Theme;
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Request, State};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use bails::asset::Asset;
+use fluent_bundle::FluentResource;
+use fluent_bundle::concurrent::FluentBundle;
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE, X_CONTENT_TYPE_OPTIONS};
+use http::{HeaderValue, StatusCode};
+use site_bar::{COOKIE, SiteIndex, SiteLook};
+
+use crate::{Category, EXAMPLES, text};
+
+/// The index's style sheet.
+static SITE_CSS: Asset = Asset::new("site/site.css", "text/css; charset=utf-8", include_bytes!("site.css"));
+
+/// The index's one script.
+static SITE_JS: Asset = Asset::new(
+    "site/site.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("site.js"),
+);
+
+/// Bails' mark, for the top bar.
+static LOGO: Asset = Asset::new(
+    "site/bails-icon.svg",
+    "image/svg+xml",
+    include_bytes!("../../../docs/logo/bails-icon.svg"),
+);
+
+/// The page's Content Security Policy: its own style sheets, images and script, and nothing else; its forms post to
+/// itself alone, it is in no other page's frame, and it has no `<base>`. The themes' style sheet draws some of its
+/// images in `data:` URLs.
+pub const POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self' data:; script-src 'self'; \
+                          form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+/// A preview of each example: its page in a light theme and in a dark one, as WebP images.
+macro_rules! previews {
+    ($($name:literal),* $(,)?) => {
+        [$((
+            $name,
+            Asset::new(
+                concat!("site/previews/", $name, "-light.webp"),
+                "image/webp",
+                include_bytes!(concat!("../previews/", $name, "-light.webp")),
+            ),
+            Asset::new(
+                concat!("site/previews/", $name, "-dark.webp"),
+                "image/webp",
+                include_bytes!(concat!("../previews/", $name, "-dark.webp")),
+            ),
+        )),*]
+    };
+}
+
+/// The previews of the examples, by name: light, then dark.
+static PREVIEWS: [(&str, Asset, Asset); EXAMPLES.len()] = previews!(
+    "crud",
+    "people",
+    "guestbook",
+    "booking",
+    "coupons",
+    "contacts",
+    "account",
+    "notes",
+    "counter",
+);
+
+/// The index's router: its page, the choice of a theme and a look, its own assets, the logo, the favicon's files and
+/// the robots' file.
+pub fn router(site: SiteIndex) -> Router {
+    let mut assets: Vec<&'static Asset> = vec![&SITE_CSS, &SITE_JS, &LOGO];
+    assets.extend(Theme::styles());
+    assets.extend(PREVIEWS.iter().flat_map(|(_, light, dark)| [light, dark]));
+    let own = Router::new()
+        .route("/", get(page))
+        .route("/choose", post(choose))
+        .with_state(site);
+    let mut router = favicon::routes()
+        .merge(own)
+        .route("/robots.txt", get(|| async { text("User-agent: *\nDisallow:\n") }));
+    for asset in assets {
+        router = router.route(asset.url(), get(move || async move { hashed(asset) }));
+    }
+    router.fallback(|| async { (StatusCode::NOT_FOUND, text("Not found.\n")) })
+}
+
+/// An asset whose URL holds the hash of its content: kept by browsers for a year, as Bails keeps its own.
+fn hashed(asset: &'static Asset) -> Response {
+    (
+        [
+            (CONTENT_TYPE, HeaderValue::from_static(asset.content_type())),
+            (
+                CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=31536000, immutable"),
+            ),
+            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+        ],
+        asset.bytes(),
+    )
+        .into_response()
+}
+
+/// The page, in the theme and the look the request's cookie names, or the default ones.
+async fn page(State(site): State<SiteIndex>, request: Request) -> Response {
+    let chosen = SiteLook::read(bails::cookie::value(request.headers(), COOKIE));
+    let mut response = (
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        written(&site, &chosen),
+    )
+        .into_response();
+    let headers = response.headers_mut();
+    headers.insert("content-security-policy", HeaderValue::from_static(POLICY));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    response
+}
+
+/// Keeps the theme and the look the form posted in the cookie, when both are among those offered, and sends the
+/// browser back to the index: a fixed `/`, never an address the request names. Anything else changes nothing.
+async fn choose(State(site): State<SiteIndex>, body: Bytes) -> Response {
+    let mut theme = None;
+    let mut look = None;
+    for (name, value) in form_urlencoded::parse(&body) {
+        match &*name {
+            "theme" if theme.is_none() => theme = Some(value.into_owned()),
+            "look" if look.is_none() => look = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    let chosen = theme
+        .zip(look)
+        .and_then(|(theme, look)| SiteLook::parse(&format!("{theme}.{look}")));
+    let mut response = (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/"))]).into_response();
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    if let Some(chosen) = chosen
+        && let Ok(cookie) = HeaderValue::from_str(&site.set_cookie(&chosen))
+    {
+        headers.insert(SET_COOKIE, cookie);
+    }
+    response
+}
+
+/// The page written for `site`, in `chosen`.
+pub fn written(site: &SiteIndex, chosen: &SiteLook) -> String {
+    let texts = texts();
+    let fill = |key: &str| -> String {
+        if let Some(key) = key.strip_prefix("t:") {
+            return escaped(&texts.text(key));
+        }
+        match key {
+            "html-class" => escaped(&chosen.theme.classes()),
+            "html-scheme" => match chosen.theme.is_dark() {
+                Some(true) => " data-scheme=\"dark\"".into(),
+                Some(false) => " data-scheme=\"light\"".into(),
+                None => String::new(),
+            },
+            "color-scheme" => match chosen.theme.is_dark() {
+                Some(true) => "dark".into(),
+                Some(false) => "light".into(),
+                None => "light dark".into(),
+            },
+            "themes-css" => Theme::styles()[0].url().into(),
+            "site-css" => SITE_CSS.url().into(),
+            "site-js" => SITE_JS.url().into(),
+            "logo" => LOGO.url().into(),
+            "theme-options" => options(SiteLook::themes().iter().map(|theme| {
+                (
+                    theme.name().to_owned(),
+                    texts.text(&theme.label_key()),
+                    *theme == chosen.theme,
+                )
+            })),
+            "look-options" => options(
+                SiteLook::looks()
+                    .iter()
+                    .map(|look| (look.name(), texts.text(&look.label_key()), *look == chosen.look)),
+            ),
+            "count-examples" => EXAMPLES.len().to_string(),
+            "count-themes" => SiteLook::themes().len().to_string(),
+            "count-looks" => SiteLook::looks().len().to_string(),
+            "count-stores" => "5".into(),
+            "categories" => categories(site, texts),
+            "preview" => preview(texts),
+            _ => unreachable!("the index's template has no `{key}`"),
+        }
+    };
+    let template = include_str!("index.html");
+    let mut page = String::with_capacity(template.len() * 2);
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let end = rest[start..].find("}}").expect("each {{ of the template ends") + start;
+        page.push_str(&rest[..start]);
+        page.push_str(&fill(&rest[start + 2..end]));
+        rest = &rest[end + 2..];
+    }
+    page.push_str(rest);
+    page
+}
+
+/// The `<option>`s of a choice: each value, its label, and whether it is the one chosen.
+fn options(choices: impl Iterator<Item = (String, String, bool)>) -> String {
+    let mut written = String::new();
+    for (value, label, selected) in choices {
+        let selected = if selected { " selected" } else { "" };
+        let _ = write!(
+            written,
+            "<option value=\"{}\"{selected}>{}</option>",
+            escaped(&value),
+            escaped(&label)
+        );
+    }
+    written
+}
+
+/// The examples by category, each a link to its host under the site's domain, with what it shows and its preview's
+/// shots for the script.
+fn categories(site: &SiteIndex, texts: &Texts) -> String {
+    let mut written = String::new();
+    for category in Category::ALL {
+        let key = category.key();
+        let _ = write!(
+            written,
+            "<section class=\"index-group index-group-{key}\">\n<h3 class=\"index-category\">{}</h3>\n\
+             <ul class=\"index-list\">\n",
+            escaped(&texts.text(&format!("category-{key}")))
+        );
+        for (name, _) in EXAMPLES.iter().filter(|(_, of)| *of == category) {
+            let (light, dark) = shots(name);
+            let previewed = if *name == EXAMPLES[0].0 { " index-previewed" } else { "" };
+            let _ = writeln!(
+                written,
+                "<li><a class=\"index-link{previewed}\" href=\"{}\" data-light=\"{light}\" data-dark=\"{dark}\">\
+                 <span class=\"index-name\">{name}</span> <span class=\"index-what\">{}</span></a></li>",
+                escaped(&site.example_url(name)),
+                escaped(&texts.text(&format!("example-{name}")))
+            );
+        }
+        written.push_str("</ul>\n</section>\n");
+    }
+    written
+}
+
+/// The preview, of the first example until the script shows another: its shots, light and dark, of which the theme
+/// shows one, its name and what it shows.
+fn preview(texts: &Texts) -> String {
+    let name = EXAMPLES[0].0;
+    let (light, dark) = shots(name);
+    format!(
+        "<img class=\"shot-light\" src=\"{light}\" alt=\"\" width=\"800\" height=\"500\">\n\
+         <img class=\"shot-dark\" src=\"{dark}\" alt=\"\" width=\"800\" height=\"500\">\n\
+         <p class=\"index-preview-name\">{name}</p>\n<p class=\"index-preview-what\">{}</p>\n",
+        escaped(&texts.text(&format!("example-{name}")))
+    )
+}
+
+/// The URLs of the shots of the example `name`, light and dark.
+fn shots(name: &str) -> (&'static str, &'static str) {
+    let (_, light, dark) = PREVIEWS
+        .iter()
+        .find(|(of, _, _)| *of == name)
+        .expect("each example has its previews");
+    (light.url(), dark.url())
+}
+
+/// `text`, escaped for HTML's text and attribute values.
+fn escaped(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+/// The index's texts, in English: its own, and the labels of Antilia Widgets' themes and looks.
+pub struct Texts(FluentBundle<FluentResource>);
+
+impl Texts {
+    /// The text `key`; a missing one is a mistake of the code, which the tests find.
+    pub fn text(&self, key: &str) -> String {
+        let message = self
+            .0
+            .get_message(key)
+            .and_then(|message| message.value())
+            .unwrap_or_else(|| panic!("the index has no text `{key}`"));
+        let mut errors = Vec::new();
+        let text = self.0.format_pattern(message, None, &mut errors);
+        assert!(errors.is_empty(), "the text `{key}` is malformed: {errors:?}");
+        text.into_owned()
+    }
+}
+
+/// The index's texts, read once.
+pub fn texts() -> &'static Texts {
+    static TEXTS: OnceLock<Texts> = OnceLock::new();
+    TEXTS.get_or_init(|| {
+        let english = "en".parse().expect("`en` is a language");
+        let mut bundle = FluentBundle::new_concurrent(vec![english]);
+        bundle.set_use_isolating(false);
+        for ftl in [
+            include_str!("../texts/en.ftl"),
+            include_str!("../../../crates/antilia-widgets/texts/en.ftl"),
+        ] {
+            let resource = FluentResource::try_new(ftl.to_owned()).expect("the index's texts read");
+            bundle.add_resource(resource).expect("no text is given twice");
+        }
+        Texts(bundle)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_of_the_index_is_there() {
+        let site = SiteIndex::new("bails.example.com").unwrap();
+        for theme in SiteLook::themes() {
+            for look in SiteLook::looks() {
+                let page = written(
+                    &site,
+                    &SiteLook {
+                        theme: theme.clone(),
+                        look,
+                    },
+                );
+                assert!(!page.contains("{{"), "{page}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_is_escaped() {
+        assert_eq!(
+            escaped("<a href=\"x\">'&'</a>"),
+            "&lt;a href=&quot;x&quot;&gt;&#39;&amp;&#39;&lt;/a&gt;"
+        );
+    }
+}

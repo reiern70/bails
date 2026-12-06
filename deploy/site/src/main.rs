@@ -6,7 +6,8 @@
 //!
 //! Then open <http://localhost:3000/>, whose links lead to <http://crud.localhost:3000/> and the others. `BAILS_ADDR`
 //! changes the address, such as `BAILS_ADDR=0.0.0.0:3000` in the container; `BAILS_SITE_*` change what the site keeps
-//! (see [`Settings::from_env`]).
+//! (see [`Settings::from_env`]), and `BAILS_SITE_DOMAIN` the index's host, `localhost:3000` by default, from which the
+//! links between the index and the examples and the domain of the cookie of the theme and the look are written.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;

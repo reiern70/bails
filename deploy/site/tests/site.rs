@@ -6,10 +6,11 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use bails_site::limits::Allowance;
-use bails_site::{EXAMPLES, Settings, crud_database, site};
-use http::header::{CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
+use bails_site::{EXAMPLES, Settings, crud_database, index, site};
+use http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
+use site_bar::SiteIndex;
 use tower::ServiceExt;
 
 /// An answer, its body read whole.
@@ -63,41 +64,238 @@ fn settings() -> Settings {
     Settings::default()
 }
 
-#[tokio::test]
-async fn the_index_links_every_example_at_its_host() {
-    let site = site(settings()).await;
-    let index = get(&site, "bails.example.com", "/", "203.0.113.1", &[]).await;
-    assert_eq!(index.status, StatusCode::OK);
-    assert_eq!(index.headers[CONTENT_TYPE], "text/html; charset=utf-8");
-    for (name, _) in EXAMPLES {
-        assert!(
-            index.body.contains(&format!("href=\"//{name}.bails.example.com/\"")),
-            "{name}: {}",
-            index.body
-        );
+/// The site with its index at `bails.example.com`.
+fn at_example_com() -> Settings {
+    Settings {
+        index: SiteIndex::new("bails.example.com").unwrap(),
+        ..settings()
     }
-    assert!(index.body.contains("https://github.com/reiern70/bails"));
-    let policy = index.headers["content-security-policy"].to_str().unwrap();
-    assert!(policy.starts_with("default-src 'none'"), "{policy}");
-    assert!(
-        index.cookies().is_empty(),
-        "the index makes no session: {:?}",
-        index.cookies()
-    );
+}
 
-    let local = get(&site, "localhost:3000", "/", "203.0.113.1", &[]).await;
-    assert!(local.body.contains("href=\"//crud.localhost:3000/\""), "{}", local.body);
-    let style = get(&site, "bails.example.com", "/site.css", "203.0.113.1", &[]).await;
-    assert_eq!(style.headers[CONTENT_TYPE], "text/css; charset=utf-8");
-    let robots = get(&site, "bails.example.com", "/robots.txt", "203.0.113.1", &[]).await;
-    assert_eq!(robots.body, "User-agent: *\nDisallow:\n");
+/// The `href` of the element whose own text starts with `start`, in `body`: `<link rel="stylesheet" href="`.
+fn href_after(body: &str, start: &str) -> String {
+    let at = body.find(start).unwrap() + start.len();
+    let at = at + body[at..].find("href=\"").unwrap() + 6;
+    body[at..at + body[at..].find('"').unwrap()].to_owned()
+}
+
+/// A `POST` of the form `form` to `/choose` at `host`.
+async fn choose(site: &Router, host: &str, form: &str) -> Answer {
+    let request = Request::post("/choose")
+        .header("host", host)
+        .header("x-forwarded-for", "203.0.113.9")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(form.to_owned()))
+        .unwrap();
+    send(site, request).await
 }
 
 #[tokio::test]
-async fn a_host_that_needs_escaping_gets_no_page() {
-    let site = site(settings()).await;
-    let index = get(&site, "bails.example.com\"><script>", "/", "203.0.113.1", &[]).await;
-    assert_eq!(index.status, StatusCode::BAD_REQUEST);
+async fn the_index_links_every_example_under_the_domain_it_was_given() {
+    let site = site(at_example_com()).await;
+    // The index answers at any host that is not an example's, and its links never come from the request's.
+    for host in ["bails.example.com", "elsewhere.test", "bails.example.com\"><script>"] {
+        let index = get(&site, host, "/", "203.0.113.1", &[]).await;
+        assert_eq!(index.status, StatusCode::OK, "{host}");
+        assert_eq!(index.headers[CONTENT_TYPE], "text/html; charset=utf-8");
+        for (name, _) in EXAMPLES {
+            assert!(
+                index.body.contains(&format!("href=\"//{name}.bails.example.com/\"")),
+                "{name}: {}",
+                index.body
+            );
+        }
+        assert!(!index.body.contains("elsewhere"), "{host}");
+        assert!(!index.body.contains("\"><script>"), "{host}");
+        assert_eq!(index.headers["content-security-policy"], index::POLICY);
+        assert_eq!(index.headers["x-content-type-options"], "nosniff");
+        assert!(
+            index.cookies().is_empty(),
+            "the index makes no session and sets no cookie: {:?}",
+            index.cookies()
+        );
+    }
+    assert_eq!(
+        index::POLICY,
+        "default-src 'none'; style-src 'self'; img-src 'self' data:; script-src 'self'; form-action 'self'; \
+         frame-ancestors 'none'; base-uri 'none'"
+    );
+
+    let index = get(&site, "bails.example.com", "/", "203.0.113.1", &[]).await;
+    assert!(index.body.contains("https://github.com/reiern70/bails"));
+    assert!(
+        index
+            .body
+            .contains("<form class=\"topbar-tools\" method=\"post\" action=\"/choose\">"),
+        "{}",
+        index.body
+    );
+    let style = get(
+        &site,
+        "bails.example.com",
+        &href_after(&index.body, "<link rel=\"stylesheet\" "),
+        "203.0.113.1",
+        &[],
+    )
+    .await;
+    assert_eq!(style.status, StatusCode::OK);
+    assert_eq!(style.headers[CONTENT_TYPE], "text/css; charset=utf-8");
+    assert_eq!(style.headers[CACHE_CONTROL], "public, max-age=31536000, immutable");
+    let robots = get(&site, "bails.example.com", "/robots.txt", "203.0.113.1", &[]).await;
+    assert_eq!(robots.body, "User-agent: *\nDisallow:\n");
+    let missing = get(&site, "bails.example.com", "/elsewhere", "203.0.113.1", &[]).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    let local = site_at_default().await;
+    let index = get(&local, "localhost:3000", "/", "203.0.113.1", &[]).await;
+    assert!(index.body.contains("href=\"//crud.localhost:3000/\""), "{}", index.body);
+}
+
+/// The site at its default settings, its index at `localhost:3000`.
+async fn site_at_default() -> Router {
+    site(settings()).await
+}
+
+#[tokio::test]
+async fn the_index_is_in_the_theme_the_cookie_names_or_the_browsers() {
+    let site = site(at_example_com()).await;
+    let plain = get(&site, "bails.example.com", "/", "203.0.113.1", &[]).await;
+    assert!(
+        plain
+            .body
+            .contains("<html lang=\"en\" class=\"antilia-theme antilia-theme-browser\">"),
+        "{}",
+        plain.body
+    );
+    assert!(
+        plain
+            .body
+            .contains("<meta name=\"color-scheme\" content=\"light dark\">")
+    );
+    assert!(plain.body.contains("<option value=\"browser\" selected>"));
+    assert!(plain.body.contains("<option value=\"antilia\" selected>"));
+
+    let chosen = get(
+        &site,
+        "bails.example.com",
+        "/",
+        "203.0.113.1",
+        &["bails-look=dark.daisyui".to_owned()],
+    )
+    .await;
+    assert!(
+        chosen
+            .body
+            .contains("<html lang=\"en\" class=\"antilia-theme antilia-theme-dark\" data-scheme=\"dark\">"),
+        "{}",
+        chosen.body
+    );
+    assert!(chosen.body.contains("<meta name=\"color-scheme\" content=\"dark\">"));
+    assert!(chosen.body.contains("<option value=\"dark\" selected>"));
+    assert!(chosen.body.contains("<option value=\"daisyui\" selected>"));
+    assert!(!chosen.body.contains("<option value=\"browser\" selected>"));
+    let light = get(
+        &site,
+        "bails.example.com",
+        "/",
+        "203.0.113.1",
+        &["bails-look=navy.bootstrap".to_owned()],
+    )
+    .await;
+    assert!(
+        light
+            .body
+            .contains("<html lang=\"en\" class=\"antilia-theme antilia-theme-navy\" data-scheme=\"light\">"),
+        "{}",
+        light.body
+    );
+    assert!(light.body.contains("<meta name=\"color-scheme\" content=\"light\">"));
+
+    for value in [
+        "navy",
+        "navy.x",
+        "x.daisyui",
+        "\"navy.daisyui\"",
+        "navy.daisyui.antilia",
+    ] {
+        let unknown = get(
+            &site,
+            "bails.example.com",
+            "/",
+            "203.0.113.1",
+            &[format!("bails-look={value}")],
+        )
+        .await;
+        assert!(
+            unknown.body.contains("antilia-theme-browser\">"),
+            "{value}: {}",
+            unknown.body
+        );
+        assert!(!unknown.body.contains("antilia-theme-navy"), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn a_choice_is_kept_in_the_sites_cookie_and_leads_back_to_the_index() {
+    let site = site(at_example_com()).await;
+    let chosen = choose(&site, "bails.example.com", "theme=navy&look=daisyui").await;
+    assert_eq!(chosen.status, StatusCode::SEE_OTHER);
+    assert_eq!(chosen.headers[LOCATION], "/");
+    assert_eq!(chosen.headers[CACHE_CONTROL], "no-store");
+    assert_eq!(
+        chosen.headers[SET_COOKIE],
+        "bails-look=navy.daisyui; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax"
+    );
+    // The domain of the cookie is the one the site was given, whatever host the request names.
+    let elsewhere = choose(&site, "elsewhere.test", "theme=dark&look=bootstrap&theme=navy").await;
+    assert_eq!(
+        elsewhere.headers[SET_COOKIE],
+        "bails-look=dark.bootstrap; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; \
+         SameSite=Lax"
+    );
+    assert_eq!(elsewhere.headers[LOCATION], "/");
+
+    let local = site_at_default().await;
+    let host_only = choose(&local, "localhost:3000", "theme=default&look=antilia").await;
+    assert_eq!(
+        host_only.headers[SET_COOKIE],
+        "bails-look=default.antilia; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax"
+    );
+}
+
+#[tokio::test]
+async fn a_choice_that_is_not_offered_changes_nothing() {
+    let site = site(at_example_com()).await;
+    for form in [
+        "",
+        "theme=navy",
+        "look=daisyui",
+        "theme=Navy&look=daisyui",
+        "theme=navy&look=tailwind",
+        "theme=navy.daisyui&look=antilia",
+        "theme=navy%3B+Domain%3Dexample.com&look=antilia",
+        "theme=navy&look=daisyui%0D%0ASet-Cookie%3A+x%3Dy",
+    ] {
+        let answer = choose(
+            &site,
+            "bails.example.com",
+            &format!("{form}&next=https%3A%2F%2Felsewhere.test%2F"),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{form}");
+        assert_eq!(answer.headers[LOCATION], "/", "{form}");
+        assert!(answer.headers.get(SET_COOKIE).is_none(), "{form}: {:?}", answer.headers);
+    }
+    let fetched = get(
+        &site,
+        "bails.example.com",
+        "/choose?theme=navy&look=daisyui",
+        "203.0.113.1",
+        &[],
+    )
+    .await;
+    assert_eq!(fetched.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(fetched.headers.get(SET_COOKIE).is_none());
 }
 
 #[tokio::test]

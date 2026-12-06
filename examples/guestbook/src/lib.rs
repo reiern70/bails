@@ -27,6 +27,7 @@
 mod store;
 mod text;
 
+use antilia_widgets::WidgetTextsExt;
 use bails::form::Length;
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
@@ -34,6 +35,7 @@ use bails::{
     ResourceContext, Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 pub use store::{Entry, Guestbook, Listing};
 pub use text::Text;
@@ -119,6 +121,7 @@ impl DataPage for GuestbookPage {
         use guestbook_view::book;
 
         Box::new(GuestbookView {
+            site_bar: SiteBar::new(),
             // The language the user chooses is kept in the session, for the next requests too: it wins over the
             // browser's `Accept-Language`.
             languages: Container::new(guestbook_view::Languages {
@@ -249,6 +252,9 @@ pub fn texts() -> Texts {
         .add_template("guestbook", "es", include_str!("../texts/es/guestbook.ftl"))
         .add_template("guestbook", "fr", include_str!("../texts/fr/guestbook.ftl"))
         .add_template("guestbook", "de", include_str!("../texts/de/guestbook.ftl"))
+        // The widgets' texts: the labels of the themes and the looks of the bar on top of the page (#222), and those
+        // of the widgets, whose templates every application that links them checks.
+        .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()
         .expect("the guestbook's texts read")
@@ -266,6 +272,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<GuestbookPage>("/")
         .mount_resource::<EntriesJson>("/entries.json")
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .session::<Visitor>()
         .texts(texts())
         .mode(mode)

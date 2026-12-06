@@ -9,12 +9,20 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The themes and looks of the index and of every example (#222).
+antilia-widgets.workspace = true
 axum.workspace = true
 bails.workspace = true
 bails-axum.workspace = true
 favicon.workspace = true
+# The index's texts (#222), read with Fluent.
+fluent-bundle.workspace = true
+# The form of the index's choices (#222).
+form_urlencoded.workspace = true
 getrandom.workspace = true
 http.workspace = true
+# The bar on top of every example, and the look a visitor chose for all of them (#222).
+site-bar.workspace = true
 # The per-visitor databases of the CRUD example, bounded with a pragma.
 sqlx = { workspace = true, features = ["sqlite"] }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

@@ -1,0 +1,26 @@
+[package]
+name = "site-bar"
+description = "Not an example: the bar the examples' site puts on top of every example, and the look a visitor chose for all of them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The themes and the looks, and their style sheets.
+antilia-widgets.workspace = true
+bails.workspace = true
+# Bootstrap's and daisyUI's own style sheets, which some themes and looks need.
+frameworks.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+bails-test.workspace = true
+http.workspace = true
+postcard.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

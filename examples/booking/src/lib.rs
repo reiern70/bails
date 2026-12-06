@@ -42,6 +42,7 @@ use bails::{
 use chrono::{NaiveDate, NaiveDateTime};
 use frameworks::{Frameworks, FrameworksExt};
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt, SiteLook};
 
 #[template("page.html")]
 struct PageView;
@@ -318,11 +319,13 @@ impl Page for BookingPage {
     type Params = ();
     type State = Booking;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Booking> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Booking> {
+        // In the theme and the look the visitor chose on the examples' site, else the browser's and Antilia's.
+        let chosen = SiteLook::of(cx);
         Ok(Booking {
-            theme: Theme::BROWSER,
-            look: Look::ANTILIA,
-            shown: Frameworks::of(Some(&Theme::BROWSER), Some(&Look::ANTILIA)),
+            shown: Frameworks::of(Some(&chosen.theme), Some(&chosen.look)),
+            theme: chosen.theme,
+            look: chosen.look,
             rooms: ROOMS.iter().map(|room| (*room).to_owned()).collect(),
             extras: vec!["breakfast".into()],
             ..Booking::default()
@@ -332,6 +335,8 @@ impl Page for BookingPage {
     fn build(_booking: &Booking) -> Box<dyn Component<Booking>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                // The page keeps its own theme and look, which the bar shows and changes too.
+                site_bar: SiteBar::new().keeps(lens!(Booking => theme), lens!(Booking => look)),
                 theme: ThemeChoice::updating(lens!(Booking => theme), Theme::all(), chosen),
                 look: LookChoice::updating(lens!(Booking => look), Look::all(), chosen),
                 messages: FeedbackPanel::new(),
@@ -487,6 +492,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .texts(texts())
         .widgets()
         .frameworks()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .mode(mode)
 }

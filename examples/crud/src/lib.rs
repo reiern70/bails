@@ -39,6 +39,7 @@ use bails::{
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 pub use product::{Category, Product, Products};
 
@@ -147,6 +148,7 @@ impl DataPage for ShopPage {
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(PageView {
+            site_bar: SiteBar::new(),
             // The language the user chooses is kept in the session: it wins over the browser's `Accept-Language`.
             languages: Container::new(page_view::Languages {
                 en: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("en"))),
@@ -248,6 +250,8 @@ pub fn builder(mode: Mode, products: Products) -> AppBuilder {
         .extension(products)
         .texts(texts())
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .mode(mode)
 }

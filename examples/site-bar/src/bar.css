@@ -1,0 +1,63 @@
+/* The bar the examples' site puts on top of every example (#222): back to the index, and the theme and the look of
+   every example. Its colours are those of the theme on the page's <html>; the fallbacks are for a page without one. */
+
+/* Its background and its bottom line reach the window's edges, and up to the page's top, whatever the margins and
+   the width of the page's body: painted by a border image set out from its box, which takes no room and scrolls
+   nothing. */
+.site-bar {
+	margin: 0 0 1rem;
+	border-image: linear-gradient(to top, var(--antilia-theme-border, #d0d7de) 1px, var(--antilia-theme-nav, #f6f8fa) 1px)
+		fill 0 / 0 / 100vmax 100vmax 0;
+	color: var(--antilia-theme-text, #1f2328);
+	font: 0.875rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.site-bar-inner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 1rem;
+	max-width: 72rem;
+	margin: 0 auto;
+	padding: 0.45rem 1rem;
+}
+
+.site-bar-index {
+	margin-right: auto;
+	color: var(--antilia-theme-text, #1f2328);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.site-bar-index:hover,
+.site-bar-index:focus-visible {
+	color: var(--antilia-theme-accent, #c2410c);
+	text-decoration: underline;
+}
+
+.site-bar-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 1rem;
+}
+
+.site-bar-setting {
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	color: var(--antilia-theme-muted, #59636e);
+}
+
+.site-bar-setting select {
+	padding: 0.2rem 0.4rem;
+	border: 1px solid var(--antilia-theme-border, #d0d7de);
+	border-radius: 6px;
+	background: var(--antilia-theme-surface, #ffffff);
+	color: var(--antilia-theme-text, #1f2328);
+	font: inherit;
+}
+
+.site-bar-language:empty {
+	display: none;
+}

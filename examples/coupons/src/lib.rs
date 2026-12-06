@@ -18,9 +18,10 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode,
-    Page, PageContext, RenderContext, Result, Texts, WithChildren, template,
+    Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt, SiteLook};
 
 #[template("page.html")]
 struct PageView;
@@ -58,9 +59,10 @@ impl Page for CouponsPage {
     type Params = ();
     type State = Coupons;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Coupons> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Coupons> {
         Ok(Coupons {
-            theme: Theme::BROWSER,
+            // The theme the visitor chose on the examples' site, else the browser's.
+            theme: SiteLook::of(cx).theme,
             codes: vec![1],
             next: 2,
         })
@@ -69,6 +71,8 @@ impl Page for CouponsPage {
     fn build(_coupons: &Coupons) -> Box<dyn Component<Coupons>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                // The page keeps its own theme, which the bar shows and changes too.
+                site_bar: SiteBar::new().keeps_theme(lens!(Coupons => theme)),
                 light: theme(Theme::DEFAULT),
                 dark: theme(Theme::DARK),
                 browser: theme(Theme::BROWSER),
@@ -171,6 +175,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<CouponsPage>("/")
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .mode(mode)
         .texts(texts())

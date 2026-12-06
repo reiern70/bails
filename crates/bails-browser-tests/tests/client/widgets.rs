@@ -109,8 +109,8 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     )
     .await;
 
-    // The page loaded the widget's module and the style sheets once, the themes', the looks', the button's and the
-    // page's own, and the buttons it had copy.
+    // The page loaded the widget's module and the style sheets once, the themes', the looks', the button's, the
+    // bar's on top of the examples (#222) and the page's own, and the buttons it had copy.
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('script[data-bails-head]').length")
             .await,
@@ -119,7 +119,7 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('link[data-bails-head]').length")
             .await,
-        4
+        5
     );
     copy(&tab, "bails-page:copy", 0, "A-1001").await;
     copy(&tab, "bails-page:codes:rows:1:copy", 1, "SAVE-1").await;
