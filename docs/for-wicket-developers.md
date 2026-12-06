@@ -1156,7 +1156,9 @@ From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/e
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
 Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
-keys one language has and another lacks. A tool that converts `.properties` into `.ftl` is part of
+keys one language has and another lacks. Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
+writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
+(#252). A tool that converts `.properties` into `.ftl` is part of
 [#35](https://github.com/reiern70/bails/issues/35).
 
 ## `WicketTester`

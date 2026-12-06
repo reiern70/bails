@@ -32,8 +32,8 @@ use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event,
-    EventContext, EventUrls, Head, HtmlWriter, InstanceId, Loaded, Markup, PageContext, Params, RenderContext,
-    RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
+    EventContext, EventUrls, Head, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
+    RenderContext, RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
 };
 
 /// The render an event's state token names (#176), and whether the request spent it already.
@@ -839,8 +839,12 @@ fn render<P: DataPage>(
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
     let mark = signed_mark(app, exchange, &urls, mark);
+    let mut html = cx.finish();
+    if app.texts.default_language().is_some() {
+        html = with_language(html, &exchange.language);
+    }
     let html = with_meta(
-        cx.finish(),
+        html,
         &urls.events,
         &urls.request,
         socket,
@@ -915,6 +919,86 @@ fn with_meta(
     });
     html.insert_str(at, meta.as_str());
     html
+}
+
+/// Gives the page's `<html>` the `lang` of `language`, the one the request is answered in (#252), and `dir="rtl"` too
+/// when it is written right to left, unless the start tag has a `lang` of its own: a page that speaks one language
+/// only says which. `language` is one of the application's, never what the request asked for, and is written escaped
+/// as any attribute. A page without `<html>`, or whose `<html>` comes after other elements, is left as it is.
+fn with_language(mut html: String, language: &Language) -> String {
+    let Some(tag) = html_tag(&html) else {
+        return html;
+    };
+    if tag.lang {
+        return html;
+    }
+    let mut attributes = HtmlWriter::new();
+    attributes.attribute("lang", &language.to_string());
+    if language.is_right_to_left() && !tag.dir {
+        attributes.attribute("dir", "rtl");
+    }
+    html.insert_str(tag.name_end, attributes.as_str());
+    html
+}
+
+/// The `<html>` start tag that opens a page: where its name ends, and whether it has a `lang` and a `dir`.
+struct HtmlTag {
+    name_end: usize,
+    lang: bool,
+    dir: bool,
+}
+
+/// The `<html>` start tag of `html`, when nothing but white space, the doctype and comments comes before it (#252); its
+/// attributes read as a browser reads them, so a `>` in a quoted value does not end it.
+fn html_tag(html: &str) -> Option<HtmlTag> {
+    let mut at = 0;
+    loop {
+        let rest = html[at..].trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{feff}');
+        at = html.len() - rest.len();
+        if rest.starts_with("<!--") {
+            at += rest.find("-->")? + "-->".len();
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            at += rest.find('>')? + 1;
+        } else {
+            break;
+        }
+    }
+    if !starts_with_ignoring_case(&html[at..], "<html") {
+        return None;
+    }
+    let name_end = at + "<html".len();
+    let after = &html[name_end..];
+    if !after.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/') {
+        return None;
+    }
+    let (mut lang, mut dir) = (false, false);
+    let mut rest = after;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        let first = rest.chars().next()?;
+        if first == '>' {
+            return Some(HtmlTag { name_end, lang, dir });
+        }
+        // A name is at least its first character, `=` too, as a browser reads it.
+        let length = rest[first.len_utf8()..]
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/'))
+            .map_or(rest.len(), |end| end + first.len_utf8());
+        let name = &rest[..length];
+        lang |= name.eq_ignore_ascii_case("lang");
+        dir |= name.eq_ignore_ascii_case("dir");
+        rest = rest[length..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        if let Some(value) = rest.strip_prefix('=') {
+            let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
+            rest = match value.chars().next() {
+                Some(quote @ ('"' | '\'')) => &value[1 + value[1..].find(quote)? + 1..],
+                _ => {
+                    &value[value
+                        .find(|c: char| c.is_ascii_whitespace() || c == '>')
+                        .unwrap_or(value.len())..]
+                }
+            };
+        }
+    }
 }
 
 /// Where `html` first holds `tag`, which starts with `<`, in ASCII letters of either case; without lowercasing a copy
@@ -1169,6 +1253,67 @@ mod tests {
                 script()
             )
         );
+    }
+
+    #[test]
+    fn the_html_tag_gets_the_language_unless_it_has_its_own() {
+        let es = Language::parse("es").unwrap();
+        let lang = |page: &str, language: &Language| with_language(page.to_owned(), language);
+        assert_eq!(
+            lang("<!DOCTYPE html>\n<html>\n<head></head></html>", &es),
+            "<!DOCTYPE html>\n<html lang=\"es\">\n<head></head></html>"
+        );
+        assert_eq!(
+            lang(
+                "\u{feff}  <!-- a <html> --><!doctype html><HTML class=\"x\"><body></body></HTML>",
+                &es
+            ),
+            "\u{feff}  <!-- a <html> --><!doctype html><HTML lang=\"es\" class=\"x\"><body></body></HTML>"
+        );
+        assert_eq!(lang("<html/>", &es), "<html lang=\"es\"/>");
+        assert_eq!(
+            lang("<html lang=\"en\"><body></body></html>", &es),
+            "<html lang=\"en\"><body></body></html>"
+        );
+        assert_eq!(
+            lang("<html data-x=\"a>b\" LANG=en>", &es),
+            "<html data-x=\"a>b\" LANG=en>",
+            "a > in a quoted value does not end the tag"
+        );
+        assert_eq!(
+            lang("<html data-lang='lang'>", &es),
+            "<html lang=\"es\" data-lang='lang'>"
+        );
+        assert_eq!(
+            lang("<html xml:lang=\"en\">", &es),
+            "<html lang=\"es\" xml:lang=\"en\">"
+        );
+        // Right to left, unless the tag says otherwise.
+        let ar = Language::parse("ar-EG").unwrap();
+        assert_eq!(lang("<html>", &ar), "<html lang=\"ar-EG\" dir=\"rtl\">");
+        assert_eq!(lang("<html dir=\"ltr\">", &ar), "<html lang=\"ar-EG\" dir=\"ltr\">");
+        // No `<html>` to write it on, or one that comes too late or never ends.
+        for page in [
+            "<p>x</p>",
+            "<htmlx>",
+            "<p></p><html>",
+            "<html class=\"x",
+            "<html",
+            "<!-- <html>",
+            "",
+        ] {
+            assert_eq!(lang(page, &es), page);
+        }
+    }
+
+    #[test]
+    fn a_language_is_written_right_to_left_by_its_script() {
+        for rtl in ["ar", "he", "fa-IR", "ur", "ckb", "az-Arab", "pa-PK"] {
+            assert!(Language::parse(rtl).unwrap().is_right_to_left(), "{rtl}");
+        }
+        for ltr in ["en", "es-PA", "de", "az", "ms", "pa", "uz-Latn", "zh-Hant", "und"] {
+            assert!(!Language::parse(ltr).unwrap().is_right_to_left(), "{ltr}");
+        }
     }
 
     #[test]

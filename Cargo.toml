@@ -75,7 +75,7 @@ tracing = "0.1"
 # The current span of the tests' own subscriber, which `tracing` does not re-export (#176).
 tracing-core = { version = "0.1", default-features = false }
 trybuild = "1"
-unic-langid = "0.9"
+unic-langid = { version = "0.9", features = ["likelysubtags"] }
 
 [workspace.lints.rust]
 missing_docs = "warn"

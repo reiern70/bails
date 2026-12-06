@@ -70,7 +70,8 @@ Each is a crate of the workspace, in a folder of its own: the application in `sr
 extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
 title. The guestbook's page and the CRUD example's have an `<html>` of their own, without `lang`, since they speak English
-and Spanish. Run one from the workspace's root:
+and Spanish: Bails writes the `lang` of the language each request is answered in (#252). Run one from the workspace's
+root:
 
 ```sh
 cargo run --example counter
