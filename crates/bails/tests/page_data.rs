@@ -1,12 +1,12 @@
 //! Per-request data (#29): a page that keeps only an id in its state and shows the customer it loads from a database
 //! for each request; changes in the database shown on reload; a stored state that does not grow with the data; an
 //! event handler that reads the data; an Ajax answer that shows the data loaded again for the changed state (#10); and
-//! "not found" when the data is gone. Driven with the tester (#8).
+//! "not found" when the data is gone; a version of a newer format, which has expired (#233). Driven with the tester (#8).
 
 mod common;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -174,10 +174,11 @@ fn view(mark: impl Component<View> + 'static) -> Box<dyn Component<View>> {
     })
 }
 
-// A store that keeps what it is given, as a `MemoryStore` does, and the size of each state.
+// A store that keeps what it is given, as a `MemoryStore` does, and the size of each state; and gives the states back
+// as of a newer format when asked to.
 
 #[derive(Clone, Default)]
-struct Sizes(Arc<Mutex<Vec<Bytes>>>);
+struct Sizes(Arc<Mutex<Vec<Bytes>>>, Arc<AtomicBool>);
 
 impl Sizes {
     fn saved(&self) -> Vec<Bytes> {
@@ -197,7 +198,17 @@ impl StateStore for Recording {
     }
 
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
-        self.store.load(session, token)
+        let newer = self.states.1.load(Ordering::Relaxed);
+        Box::pin(async move {
+            let mut stored = self.store.load(session, token).await?;
+            if let Some(stored) = stored.as_mut().filter(|_| newer) {
+                // As a server of a newer version writes it (#233).
+                let mut state = stored.state.to_vec();
+                state[0] = bails::state::PAGE_STATE_FORMAT + 1;
+                stored.state = Bytes::from(state);
+            }
+            Ok(stored)
+        })
     }
 
     fn spends_renders(&self) -> bool {
@@ -382,7 +393,8 @@ async fn the_stored_state_does_not_grow_with_the_data() {
     let db = Db::default();
     db.put(42, "Ana", 1);
     db.put(43, "Luis", 5000);
-    let (mut tester, states) = tester(&db, 32);
+    // 32 bytes, and the format's (#233).
+    let (mut tester, states) = tester(&db, 33);
 
     tester.start::<CustomerPage>(customer(42)).await;
     tester.assert_status(StatusCode::OK);
@@ -396,11 +408,11 @@ async fn the_stored_state_does_not_grow_with_the_data() {
     );
     let sizes: Vec<usize> = states.saved().iter().map(Bytes::len).collect();
     assert_eq!(sizes[0], sizes[1], "{sizes:?}");
-    assert!(sizes[1] <= 32, "{sizes:?}");
+    assert!(sizes[1] <= 33, "{sizes:?}");
 
     tester.click("mark").await;
     tester.assert_text("seen", "5000");
-    assert!(states.saved().iter().all(|state| state.len() <= 32));
+    assert!(states.saved().iter().all(|state| state.len() <= 33));
 }
 
 #[tokio::test]
@@ -466,4 +478,26 @@ fn components_over_the_state_alone_are_found_and_walked_inside_a_tree_over_the_d
         })
         .unwrap();
     assert_eq!(ids, ["note", "clear"]);
+}
+
+#[tokio::test]
+async fn a_version_of_a_newer_format_has_expired_and_nothing_is_written_over_it() {
+    let db = Db::default();
+    db.put(42, "Ana Gómez", 2);
+    let (mut tester, states) = tester(&db, 64 * 1024);
+    tester
+        .start::<CustomerPage>(customer(42))
+        .await
+        .assert_status(StatusCode::OK);
+    let saved = states.saved().len();
+
+    // Its handler does not run: the page has expired, and the browser starts it again.
+    states.1.store(true, Ordering::Relaxed);
+    tester.click("mark").await;
+    tester.assert_text("seen", "0").assert_text("unseen", "2");
+    assert_eq!(
+        states.saved().len(),
+        saved + 1,
+        "the event made no version, the page started again made one"
+    );
 }
