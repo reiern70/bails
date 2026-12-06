@@ -12,7 +12,8 @@
 //!   the sheets after it in.
 //!
 //! The scanner knows CSS' comments, strings, escapes, blocks and functions, and nothing of its properties: it copies the
-//! rest as it is.
+//! rest as it is. A name of a function or of an at-rule spelled with an escape, as `\75 rl(…)` for `url(…)` or
+//! `@\69 mport`, is refused, so none hides from these rules.
 
 use crate::ajax::RESOURCES_PATH;
 
@@ -68,7 +69,6 @@ impl<'a> Sheet<'a> {
                         self.out.extend_from_slice(&self.bytes[start..self.at]);
                     }
                 }
-                b'\\' => self.escape(),
                 b'{' => {
                     blocks += 1;
                     self.push(byte);
@@ -88,8 +88,11 @@ impl<'a> Sheet<'a> {
                 b'@' => {
                     let start = self.at;
                     self.at += 1;
-                    let name = self.name().to_ascii_lowercase();
-                    match name.as_str() {
+                    let (name, escaped) = self.name();
+                    if escaped {
+                        return Err(format!("has an escaped at-rule name, `@{}`", name.escape_debug()));
+                    }
+                    match name.to_ascii_lowercase().as_str() {
                         "import" => {
                             return Err("has an `@import`: make the sheet it imports a part of the bundle".into());
                         }
@@ -101,12 +104,20 @@ impl<'a> Sheet<'a> {
                     }
                     self.out.extend_from_slice(&self.bytes[start..self.at]);
                 }
-                byte if starts_name(byte) => {
+                byte if starts_name(byte) || byte == b'\\' => {
                     let start = self.at;
-                    let name = self.name();
+                    let (name, escaped) = self.name();
+                    if self.at == start {
+                        // A backslash before a newline, or at the end: no escape.
+                        self.push(byte);
+                        continue;
+                    }
                     if self.bytes.get(self.at) != Some(&b'(') {
                         self.out.extend_from_slice(&self.bytes[start..self.at]);
                         continue;
+                    }
+                    if escaped {
+                        return Err(format!("has an escaped function name, `{}(`", name.escape_debug()));
                     }
                     let lower = name.to_ascii_lowercase();
                     if lower == "url" {
@@ -193,6 +204,8 @@ impl<'a> Sheet<'a> {
         loop {
             match self.bytes.get(at) {
                 None => return Err("ends inside a string".into()),
+                // An escape, a newline after it the string's continuation on the next line.
+                Some(b'\\') if bytes.get(at + 1) == Some(&b'\r') && bytes.get(at + 2) == Some(&b'\n') => at += 3,
                 Some(b'\\') => at += 2,
                 Some(b'\n' | b'\r' | b'\x0c') => return Err("has a string that runs past its line".into()),
                 Some(&byte) if byte == quote => break,
@@ -204,26 +217,27 @@ impl<'a> Sheet<'a> {
         Ok(std::str::from_utf8(&bytes[start..at]).expect("cut at ASCII bytes"))
     }
 
-    /// Copies an escape outside a string: the backslash and the byte after it.
-    fn escape(&mut self) {
-        let end = (self.at + 2).min(self.bytes.len());
-        self.out.extend_from_slice(&self.bytes[self.at..end]);
-        self.at = end;
-    }
-
-    /// Moves past a name, its letters, digits, `-`, `_` and other than ASCII; the name.
-    fn name(&mut self) -> &'a str {
+    /// Moves past a name: its letters, digits, `-`, `_`, characters other than ASCII, and escapes. The name as written,
+    /// and whether it holds an escape.
+    fn name(&mut self) -> (&'a str, bool) {
         let bytes = self.bytes;
         let start = self.at;
-        while self
-            .bytes
-            .get(self.at)
-            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80)
-        {
-            self.at += 1;
+        let mut escaped = false;
+        loop {
+            match bytes.get(self.at) {
+                Some(&byte) if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80 => {
+                    self.at += 1;
+                }
+                Some(b'\\') if !matches!(bytes.get(self.at + 1), None | Some(b'\n' | b'\r' | b'\x0c')) => {
+                    escaped = true;
+                    self.at = escape_end(bytes, self.at);
+                }
+                _ => break,
+            }
         }
-        // The bytes are a `str`'s, cut before ASCII bytes.
-        std::str::from_utf8(&bytes[start..self.at]).expect("cut at ASCII bytes")
+        // The bytes are a `str`'s, cut before ASCII bytes or after whole characters.
+        let name = std::str::from_utf8(&bytes[start..self.at]).expect("cut at character boundaries");
+        (name, escaped)
     }
 
     /// Writes the `url()` whose `(` was just passed, its URL resolved.
@@ -267,6 +281,28 @@ impl<'a> Sheet<'a> {
             self.at += 1;
         }
     }
+}
+
+/// The end of the escape whose backslash is at `at` in `bytes`: up to six hexadecimal digits and the one space after
+/// them, or else the whole character after the backslash, however many bytes it takes in UTF-8.
+fn escape_end(bytes: &[u8], at: usize) -> usize {
+    let mut end = at + 1;
+    if bytes.get(end).is_some_and(u8::is_ascii_hexdigit) {
+        while end < at + 7 && bytes.get(end).is_some_and(u8::is_ascii_hexdigit) {
+            end += 1;
+        }
+        match bytes.get(end) {
+            Some(b'\r') if bytes.get(end + 1) == Some(&b'\n') => end += 2,
+            Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') => end += 1,
+            _ => {}
+        }
+    } else {
+        end += 1;
+        while bytes.get(end).is_some_and(|byte| (0x80..0xc0).contains(byte)) {
+            end += 1;
+        }
+    }
+    end.min(bytes.len())
 }
 
 /// Whether a name may start with `byte`.
@@ -490,8 +526,37 @@ mod tests {
 
     #[test]
     fn escapes_hide_what_they_escape() {
-        let text = ".a\\{ { content: \"\\\"}\" } .b\\(c {}";
-        assert_eq!(one("a.css", text).unwrap(), text);
+        for text in [
+            ".a\\{ { content: \"\\\"}\" } .b\\(c {}",
+            ".a\\é{}",
+            ".a\\\u{1F600}b, .c\\31 23 {}",
+            ".md\\:flex:is(.x) {} .w-\\[calc\\(100\\%-2rem\\)\\] {}",
+            "a { content: \"b\\\r\nc\" }",
+            "a {}\\",
+            "a {}\\\n",
+        ] {
+            assert_eq!(one("a.css", text).unwrap(), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_function_or_an_at_rule_named_with_an_escape_is_refused() {
+        for text in [
+            "a { b: \\75 rl(img.png) }",
+            "a { b: u\\rl(img.png) }",
+            "a { b: image-s\\65 t('x.png' 1x) }",
+        ] {
+            let problem = one("widgets/a.css", text).unwrap_err();
+            assert!(problem.contains("has an escaped function name"), "{text:?}: {problem}");
+        }
+        for text in [
+            "@\\69mport url(b.css);",
+            "@\\69 mport 'b.css';",
+            "@n\\amespace x url(y);",
+        ] {
+            let problem = one("a.css", text).unwrap_err();
+            assert!(problem.contains("has an escaped at-rule name"), "{text:?}: {problem}");
+        }
     }
 
     #[test]

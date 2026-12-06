@@ -838,8 +838,8 @@ impl AppBuilder {
     /// When the bundle has no parts, a part is the bundle itself, another bundle or a part of another, a part is not of
     /// the bundle's content type, or a name is malformed; and for a style sheet with an `@import`, an `@namespace`
     /// past the first sheet, another `@charset` than UTF-8, a URL that climbs above `/_bails/` or holds a backslash or
-    /// a control character, or a comment, string, block or parenthesis it does not close: mistakes of the code, found
-    /// at startup.
+    /// a control character, a function or at-rule named with an escape, or a comment, string, block or parenthesis it
+    /// does not close: mistakes of the code, found at startup.
     pub fn bundle(mut self, bundle: Bundle) -> Self {
         self.head.bundles.add(bundle, &mut self.assets);
         self
