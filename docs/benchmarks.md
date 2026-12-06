@@ -414,6 +414,42 @@ under a load of 5 to 19, gave the same times within 0.15 ms. Every number is in 
 [before](../bench/results/2026-12-05-176/before/summary.md) and
 [after](../bench/results/2026-12-05-176/after/summary.md).
 
+## A row found without a string per row (#237)
+
+A list finds the row of an event's path by its key, and so does a table. Each made the text of every key before the one
+it looked for, one `String` each, and compared it with the path's segment. Since
+[#237](https://github.com/reiern70/bails/issues/237), the key's `Display` writes into a writer that compares each piece
+with what is left of the segment, and stops at the first that differs. A click on a row searches three times: to check
+its target before the render is spent (#176), to run its handler, and to find the cell its Ajax answer updates. So it
+made about 3,000 strings.
+
+Before is `main` at `4eae6f0`, after is #237 on it (`5508928`): Bails with the memory store, one after the other on the
+same machine, with the settings above.
+
+| One user, per request | CPU, before | CPU, after | Allocations, before | Allocations, after | Bytes, before | Bytes, after |
+|---|---:|---:|---:|---:|---:|---:|
+| First GET | 3.93 ms | 3.46 ms | 52,119 | 52,119 | 4.5 MB | 4.5 MB |
+| Ajax: one row | 0.30 ms | 0.28 ms | 3,522 | 509 | 138 KB | 129 KB |
+| Ajax: whole list | 4.13 ms | 3.96 ms | 52,186 | 52,186 | 5.5 MB | 5.5 MB |
+| GET after an action | 3.46 ms | 3.44 ms | 52,115 | 52,115 | 4.3 MB | 4.3 MB |
+
+The allocations are exact. A click on a row makes 3,013 fewer: 86% of them, and fewer than the 2,479 it made before #176
+searched twice. The strings were small, so the bytes went down by only 9 KB. The pages render their rows without
+searching, and allocate what they did.
+
+The times are indicative: the benchmarks of other work ran on the machine at the same time, and the rest of it kept
+1.9 to 8.7 CPUs busy during the runs, under a 1-minute load of 6 to 11. The server time p50 of a click on a row went
+from 0.24 to 0.22 ms with one user, and stayed at 0.23 ms with four. Its CPU per request was lower after in each of the
+six pairs of runs: 0.28 to 0.30 ms before, 0.27 to 0.29 ms after. In a profile of 30 seconds with four users, it took
+0.277 ms of CPU a request before and 0.272 ms after.
+
+A search still formats every key before the row. After #237, the three searches take 20.5% of a click's samples, about
+7% each. Comparing integer and string keys without formatting would take them under 1%:
+[#294](https://github.com/reiern70/bails/issues/294). Every number is in the results,
+[before](../bench/results/2026-12-05-237/before/summary.md) and [after](../bench/results/2026-12-05-237/after/summary.md),
+taken with `SERVERS=bails-memory WARMUP=8 SECS=15 bench/run.sh build latency alloc`; the profiles' runs are in their
+`profile/`.
+
 ## The page's HTML
 
 The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs.

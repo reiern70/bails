@@ -138,6 +138,7 @@ pub(crate) mod security;
 pub(crate) mod socket;
 pub(crate) mod updates;
 
+use std::any::TypeId;
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
@@ -161,6 +162,7 @@ use panics::Panic;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
+use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle};
@@ -328,7 +330,12 @@ pub struct AppBuilder {
     head: PageHead,
     bundling: Option<bool>,
     asset_integrity: bool,
+    access_rule: Option<Box<dyn access::Rule>>,
+    sign_in_page: Option<SignInUrl>,
 }
+
+/// The sign-in page's type, and what writes its URL once every page is mounted (#160).
+type SignInUrl = (TypeId, Box<dyn FnOnce(&Routes) -> Result<String> + Send + Sync>);
 
 /// How the application pushes to pages (#13).
 pub(crate) struct PushOptions {
@@ -406,6 +413,8 @@ impl Default for AppBuilder {
             head: PageHead::default(),
             bundling: None,
             asset_integrity: false,
+            access_rule: None,
+            sign_in_page: None,
         }
     }
 }
@@ -850,6 +859,33 @@ impl AppBuilder {
         self
     }
 
+    /// The application's access rule (#160): asked for every page, after the page's own
+    /// [access](DataPage::access), for every mounted resource, after the resource's own, and for every component that
+    /// [needs](crate::ComponentExt::needs) something. See [`access`]. The last one given stands.
+    pub fn access_rule<R: AccessRule>(mut self, rule: R) -> Self {
+        self.access_rule = Some(Box::new(rule));
+        self
+    }
+
+    /// The page an anonymous visitor goes to, at its URL with `params`, when a page or a resource answers
+    /// [`SignIn`](crate::access::Access::SignIn) (#160): the session remembers where the browser was going, and the
+    /// sign-in page's handler sends it on there after the login, with
+    /// [`EventContext::continue_to_destination`]. Without one, a `SignIn` is refused with `403`, as on the sign-in
+    /// page itself. See [`access`].
+    ///
+    /// # Panics
+    ///
+    /// When `params` cannot be written into a URL, and at [`build`](Self::build), when `P` is not mounted, or its URL
+    /// cannot be written with them: mistakes of the code, found at startup.
+    pub fn sign_in_page<P: DataPage>(mut self, params: P::Params) -> Self {
+        let pairs: Vec<(String, String)> = serde_urlencoded::to_string(&params)
+            .map(|encoded| form_urlencoded::parse(encoded.as_bytes()).into_owned().collect())
+            .unwrap_or_else(|error| panic!("the sign-in page's parameters cannot be written: {error}"));
+        let url = move |routes: &Routes| routes.url_of_pairs::<P>(&pairs);
+        self.sign_in_page = Some((TypeId::of::<P>(), Box::new(url)));
+        self
+    }
+
     /// Adds `listener` to the listeners of the rendering of the application's components (#181), after those added
     /// before: it hears each visible component start and finish rendering, and may change the start tag of its
     /// element, but what Bails keeps ([Rendering](crate::lifecycle#rendering)).
@@ -1053,6 +1089,10 @@ impl AppBuilder {
             );
             renders::MemoryRenders::new()
         });
+        let sign_in = self.sign_in_page.map(|(type_id, url)| SignInPage {
+            type_id,
+            url: url(&self.routes).unwrap_or_else(|error| panic!("the sign-in page has no URL: {error}")),
+        });
         let delivered = Arc::downgrade(&hub);
         bus.listen(Arc::new(move |pushed| {
             if let Some(hub) = delivered.upgrade() {
@@ -1106,6 +1146,7 @@ impl AppBuilder {
                 security_headers: self.security_headers,
                 head: self.head,
                 csp_reports: CspReports::default(),
+                access: access::Guard::new(self.access_rule, sign_in),
                 sessions: Sessions {
                     store: self
                         .session_store
@@ -1236,6 +1277,8 @@ pub(crate) struct Inner {
     pub(crate) head: PageHead,
     /// The reports of violations of the Content Security Policy taken, when the policy asks for them (#183).
     csp_reports: CspReports,
+    /// The access rule and the sign-in page (#160).
+    pub(crate) access: access::Guard,
 }
 
 /// A request being answered.
@@ -1247,7 +1290,7 @@ pub(crate) struct Exchange {
     /// The page's URL without Bails' own parameters.
     pub(crate) base: String,
     /// Whether the request is for a resource (#26), which makes no session and answers errors by what it accepts.
-    resource: bool,
+    pub(crate) resource: bool,
     /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
     /// (#11, #28).
     pub(crate) language: Language,
@@ -1373,14 +1416,28 @@ impl Failure {
 /// current request (#187), never its session, its state, its cookies or the values of its query and form, only the
 /// names of what it reached.
 fn answering(route: &Route, parts: &Parts) -> Answering {
+    let resource = route.is_resource();
     let mut answering = Answering {
-        page: (!route.is_resource()).then(|| route.name()),
+        page: (!resource).then(|| route.name()),
+        target: Some(access::Target {
+            name: route.name(),
+            type_id: route.type_id(),
+            resource,
+        }),
+        requested: Some(if resource {
+            Requested::Resource
+        } else {
+            Requested::Visit
+        }),
         route: Arc::clone(route.shared_pattern()),
         component: None,
         event: None,
-        resource: route.is_resource().then(|| route.name().to_owned()),
+        resource: resource.then(|| route.name().to_owned()),
     };
     for (name, value) in form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes()) {
+        if name == STATE_PARAM && !resource && answering.requested == Some(Requested::Visit) {
+            answering.requested = Some(Requested::Version);
+        }
         if name == EVENT_PARAM {
             // A link's key stands for the request token: it stays out of the log.
             let target = value
@@ -1389,12 +1446,14 @@ fn answering(route: &Route, parts: &Parts) -> Answering {
             if let Ok((path, event)) = parse_target(target, "event") {
                 answering.component = Some(path);
                 answering.event = Some(event.to_owned());
+                answering.requested = Some(Requested::Event);
             }
         } else if name == RESOURCE_PARAM
             && let Ok((path, resource)) = parse_target(&value, "resource")
         {
             answering.component = Some(path);
             answering.resource = Some(resource.to_owned());
+            answering.requested = Some(Requested::ComponentResource);
         }
     }
     answering

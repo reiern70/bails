@@ -11,6 +11,7 @@ use http::{Method, Response};
 use super::pages::PageHandler;
 use super::routes::{Route, STATE_PARAM};
 use super::{Exchange, Failure, Inner, is_form, parse_target, security};
+use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::resource::TOKEN_HEADER;
 use crate::{
@@ -24,6 +25,15 @@ pub(crate) trait ResourceHandler: Send + Sync {
 
     /// [`Resource::CALLERS`].
     fn callers(&self) -> Callers;
+
+    /// [`Resource::access`] for a request with the path's parameters and the query.
+    fn access(
+        &self,
+        route: &Route,
+        path: &[(String, String)],
+        query: &[(String, String)],
+        cx: &AccessContext<'_>,
+    ) -> Result<Access>;
 
     /// The resource's answer to a request with the path's parameters and the query.
     fn respond<'a>(
@@ -51,6 +61,17 @@ impl<R: Resource> ResourceHandler for ResourceType<R> {
 
     fn callers(&self) -> Callers {
         R::CALLERS
+    }
+
+    fn access(
+        &self,
+        route: &Route,
+        path: &[(String, String)],
+        query: &[(String, String)],
+        cx: &AccessContext<'_>,
+    ) -> Result<Access> {
+        let params = route.params::<R::Params>(path.to_vec(), query)?;
+        Ok(R::access(&params, cx))
     }
 
     fn respond<'a>(
@@ -86,6 +107,17 @@ impl Inner {
         let methods = resource.methods();
         if !takes(methods, &parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
+        }
+        // The resource and the application's rule may refuse it before its body is read (#160).
+        let target = Target {
+            name: route.name(),
+            type_id: route.type_id(),
+            resource: true,
+        };
+        let cx = AccessContext::new(exchange, Some(target), route.pattern(), Requested::Resource, false);
+        let access = self.access.resource(resource.access(route, &path, query, &cx)?, &cx);
+        if let Some(answer) = self.access.answer_resource(self, exchange, access, &cx)? {
+            return Ok(answer);
         }
         let guarded = !reads(&parts.method) && resource.callers() == Callers::Pages;
         if guarded && !security::is_same_origin(parts, &self.origins) {
