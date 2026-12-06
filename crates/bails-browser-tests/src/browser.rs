@@ -7,9 +7,11 @@ use std::time::Duration;
 
 use chromiumoxide::BrowserConfig;
 use chromiumoxide::cdp::browser_protocol::browser::{SetDownloadBehaviorBehavior, SetDownloadBehaviorParams};
+use chromiumoxide::cdp::browser_protocol::emulation::SetScriptExecutionDisabledParams;
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
 };
+use chromiumoxide::cdp::browser_protocol::page::NavigateParams;
 use chromiumoxide::cdp::js_protocol::runtime::{AddBindingParams, EvaluateParams, EventBindingCalled};
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
 use chromiumoxide::layout::Point;
@@ -126,6 +128,34 @@ impl Browser {
         let tab = Tab { page };
         let url = serde_json::to_string(url).expect("a string is JSON");
         tab.run(&format!("location.replace({url})")).await;
+        tab.wait_for("location.href !== 'about:blank' && document.readyState === 'complete'")
+            .await;
+        tab
+    }
+
+    /// Opens `url` in a new tab whose pages run no script of their own, as a browser whose JavaScript is turned off:
+    /// they match `@media (scripting: none)`. The test's own scripts and the keys still work in them, but the tab has
+    /// no `byPath`, [`by_path`] names the elements, and [`Tab::click`] waits for ever: the test focuses an element and
+    /// presses a key instead.
+    ///
+    /// # Panics
+    ///
+    /// When the tab cannot be opened, or the browser does not turn its scripts off.
+    pub async fn open_without_scripts(&self, url: &str) -> Tab {
+        let page = self
+            .browser
+            .new_page("about:blank")
+            .await
+            .unwrap_or_else(|error| panic!("cannot open a tab: {error}"));
+        page.execute(SetScriptExecutionDisabledParams::new(true))
+            .await
+            .unwrap_or_else(|error| panic!("cannot turn the tab's scripts off: {error}"));
+        self.watch(&page).await;
+        // Navigated by the protocol, which waits for no script of the page.
+        page.execute(NavigateParams::new(url))
+            .await
+            .unwrap_or_else(|error| panic!("cannot open {url}: {error}"));
+        let tab = Tab { page };
         tab.wait_for("location.href !== 'about:blank' && document.readyState === 'complete'")
             .await;
         tab

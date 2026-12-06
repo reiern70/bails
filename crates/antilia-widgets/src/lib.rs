@@ -92,11 +92,13 @@
 //!   each at the version it was read at; Bails' own table shows them without JavaScript (#155).
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
-//! post with or without the client; `@antilia/core` draws them over the form control the server writes and the form
-//! sends:
+//! post with or without the client; each is drawn over the form control the server writes and the form sends, by
+//! `@antilia/core`, or by the server itself for the drop-down:
 //!
 //! - [`dropdown`]: [`Dropdown`] and [`MultiDropdown`], a drop-down of one or several choices over a `<select>`, its
-//!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many.
+//!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many;
+//!   rendered on the server, its button and its listbox driven by Bails' own module, and a plain `<select>` without
+//!   scripts (#229).
 //! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
 //!   `type="datetime-local"`, with a calendar in the page's language.
 //! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]

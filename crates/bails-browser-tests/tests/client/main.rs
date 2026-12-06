@@ -33,6 +33,7 @@ mod data_table;
 mod debug;
 mod dialog;
 mod downloads;
+mod dropdown;
 mod duplicate_tabs;
 mod examples;
 mod expired;

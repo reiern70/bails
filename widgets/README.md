@@ -13,8 +13,8 @@ writes each widget's element and brings its script and style sheets into the pag
 The widgets become plain Bails components one by one (#229): the server renders each, in the markup Advanced Widgets'
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
-[The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs, the menu and
-the dialog so far.
+[The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs, the menu, the
+dialog and the drop-downs so far.
 
 For the others, this folder holds no code of the widgets:
 
@@ -49,8 +49,10 @@ interface, `window.Bails` (`fire`, `register`, `onNodeAdded`, `onNodeRemoving` a
 `src/bails.d.ts`). It writes no markup from text, only moves the server's elements, sets their attributes and classes,
 clones its `<template>`s and sets texts with `textContent`, so it runs under the pages' strict Content Security Policy
 (#183), and a page without JavaScript still shows what the server rendered: the tabs' links, and their menu's, and
-the menu's links are followed then, and a dialog open shows over the page. A dialog's width and the position of a
-dragged dialog are set through the CSSOM too, never in a `style` attribute.
+the menu's links are followed then, a dialog open shows over the page, and a drop-down is the `<select>` the form
+sends, which the crate's `styles/no-script.css` shows in place of its button and its list under
+`@media (scripting: none)`. A dialog's width, the position of a dragged dialog and that of a drop-down's list are set
+through the CSSOM too, never in a `style` attribute.
 
 - `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`) and minified by
   the client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so

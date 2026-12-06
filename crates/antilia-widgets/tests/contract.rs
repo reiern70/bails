@@ -10,9 +10,7 @@ use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
-use antilia_widgets::{
-    AutocompleteOptions, ChipsOptions, ChoiceItem, ClipboardOptions, CopyOn, DatePickerOptions, DropdownOptions,
-};
+use antilia_widgets::{AutocompleteOptions, ChipsOptions, ChoiceItem, ClipboardOptions, CopyOn, DatePickerOptions};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -24,7 +22,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
     ("date-picker", include_str!("fixtures/date-picker.json")),
-    ("dropdown", include_str!("fixtures/dropdown.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
@@ -301,27 +298,6 @@ fn date_picker() {
                     close: text("Cerrar"),
                     hour: text("Hora"),
                     minute: text("Minuto"),
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn dropdown() {
-    agrees(
-        "dropdown",
-        &[
-            ("plain", DropdownOptions::default()),
-            (
-                "texts",
-                DropdownOptions {
-                    placeholder: text("Choose"),
-                    filter: text("Filter"),
-                    no_match: text("No match"),
-                    more: text("+{0}"),
-                    remove: text("Remove {0}"),
-                    filter_threshold: Some(5),
                 },
             ),
         ],

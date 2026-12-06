@@ -34,8 +34,12 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     let server = bails_browser_tests::Server::start(Router::new().bails(booking::app(Mode::Development))).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/")).await;
-    tab.wait_for("document.querySelectorAll('[data-antilia] [role=\"combobox\"]').length === 3")
-        .await;
+    tab.wait_for(&format!(
+        "document.querySelector('{} input[role=\"combobox\"]') !== null && \
+         document.getElementById('bails-page:form:country-control')?.getAttribute('aria-hidden') === 'true'",
+        input("guest").replace('\\', "\\\\").replace('\'', "\\'")
+    ))
+    .await;
 
     // A refused form keeps the guest chosen, with its name.
     tab.type_into(&format!("{} input[role=\"combobox\"]", input("guest")), "mari")

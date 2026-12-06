@@ -475,7 +475,22 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   update, which morphs it as any component, where it was moved, whether it is folded and the focus. `DialogOptions`
   is gone, the dialog's element is no longer a widget's, and the page no longer loads Advanced Widgets' `dialog.js`.
   Its cross without JavaScript, a close the application refuses and Advanced Widgets' own scrollbar in it wait for
-  #327, #328 and #329.
+  #327, #328 and #329. The drop-downs are the fifth: `Dropdown` and `MultiDropdown` write, after the `<select>` the
+  form sends, a button that shows the choice, or a chip for each of three choices and one for the rest, each with an x
+  named by `Remove {0}`, and a listbox of the options, in their groups, `aria-selected`, with a filter from eight
+  choices (`DropdownOptions::filter_threshold`) and the text that says nothing matches; and a `<template>` of the parts
+  the module draws the button with. Their module hides the `<select>`, sends the focus a label gives it to the button,
+  which takes the label's name, and opens the list by a click and by the keys: the arrows, Page Up and Down, Home and
+  End, a letter to the next option it starts with or into the filter, which matches without case or accents; Enter
+  and Space choose, Escape closes the list before a dialog around it, Tab closes it and goes on, and Backspace or
+  Delete on the button of several leaves the last choice out. It places the list below its button, or above it
+  without room, inside the window as the page scrolls; sends the `<select>`'s `change` as the browser does, so
+  `on_update` and the form take it; shows again the choices the server took when it refuses a change; and keeps
+  across an update, which morphs the drop-down as any component, the open list, its filter and its active option.
+  Without JavaScript the `<select>` is the field (`styles/no-script.css`). The drop-downs' element is no longer a
+  widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced
+  Widgets' `dropdown.js`. Options a choice disables and Advanced Widgets' own scrollbar in the list wait for #335 and
+  #329.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

@@ -1,0 +1,30 @@
+/*
+ * Bails' own style sheet of the widgets of antilia-widgets that the server renders, in a browser that runs no script
+ * (#229). Apache-2.0.
+ *
+ * A drop-down is its <select> there, a plain one or one of several, which the form sends; the button and the list,
+ * which only the module opens, are hidden.
+ */
+@media (scripting: none) {
+	.antilia-dropdown > select.antilia-dropdown-native {
+		position: static;
+		width: 100%;
+		height: auto;
+		margin: 0;
+		padding: 0.25em 0.4em;
+		border: 1px solid var(--antilia-theme-border, #c9cfdb);
+		border-radius: var(--antilia-look-radius, 0.4em);
+		opacity: 1;
+		overflow: visible;
+		clip-path: none;
+		pointer-events: auto;
+		background: var(--antilia-theme-surface, #ffffff);
+		color: inherit;
+		font: inherit;
+	}
+
+	.antilia-dropdown > .antilia-dropdown-toggle,
+	.antilia-dropdown > .antilia-dropdown-menu {
+		display: none;
+	}
+}

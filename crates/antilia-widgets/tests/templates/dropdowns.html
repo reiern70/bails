@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><title>Order</title></head>
+<body>
+<p>Size: <span bails:id="size-shown"></span> (<span bails:id="changes"></span> changes)</p>
+<ul bails:id="messages"></ul>
+<a bails:id="lock">Lock the size</a>
+<form bails:id="form">
+  <label for="bails-form:size-control">Size</label>
+  <select bails:id="size"></select>
+  <label>Sauce <select bails:id="sauce"></select></label>
+  <label>Toppings <select bails:id="toppings" multiple></select></label>
+  <label>Bootstrap <select bails:id="bootstrap"></select></label>
+  <label>daisyUI <select bails:id="daisy" multiple></select></label>
+  <button bails:id="order">Order</button>
+</form>
+</body>
+</html>

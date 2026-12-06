@@ -17,6 +17,10 @@
 //!
 //! The version of the wrapper's `data-bails-widget` holds what the server writes inside it, its value, choices and
 //! marks: an Ajax update leaves the widget alone while they stay, and replaces it whole when the server changed them.
+//!
+//! The [drop-down](crate::dropdown) is drawn by the server itself (#229): its wrapper holds the `<select>`, with the same
+//! `id`, `name` and marks ([`open_control`]), and after it the button and the listbox the server writes, which Bails'
+//! own module drives; it has no widget's attributes and no version.
 
 use bails::ajax::{STATE_FIELD, TOKEN_FIELD};
 use bails::form::{INVALID_CLASS, ValidationError};
@@ -129,7 +133,22 @@ pub(crate) fn open<W: Widget>(
     mark_versioned::<W>(cx, options, &version)?;
     cx.set_attribute("id", &id);
     cx.open_tag(wrapper);
+    open_control(cx, markup, &id, control, None);
+    Ok(())
+}
 
+/// Writes the start tag of an input's control, the template's element of `markup`, inside the wrapper of the
+/// component whose markup id is `id`: the template's attributes, `id="<id>-control"`, `control`'s, the marks of a
+/// field, and `class`, if any, added to the template's. The caller writes what the control holds, if anything.
+pub(crate) fn open_control(
+    cx: &mut RenderContext<'_>,
+    markup: &Markup,
+    id: &str,
+    control: &Control<'_>,
+    class: Option<&str>,
+) {
+    let enabled = cx.is_enabled();
+    let invalid = cx.is_invalid();
     cx.set_attribute("id", &format!("{id}-control"));
     if let Some(kind) = control.kind {
         cx.set_attribute("type", kind);
@@ -147,12 +166,14 @@ pub(crate) fn open<W: Widget>(
     if control.required {
         cx.set_attribute("aria-required", "true");
     }
+    if let Some(class) = class {
+        cx.append_attribute("class", class, " ");
+    }
     if invalid {
         cx.set_attribute("aria-invalid", "true");
         cx.append_attribute("class", INVALID_CLASS, " ");
     }
     cx.open_tag(markup);
-    Ok(())
 }
 
 /// Writes `html`, which the input built with an [`HtmlWriter`](bails::HtmlWriter) and so escaped, as it is.
