@@ -36,6 +36,11 @@ people = { path = "../../examples/people" }
 
 [dev-dependencies]
 http-body-util.workspace = true
+# The examples the site does not serve, whose pages the tests of the texts ask for.
+album = { path = "../../examples/album" }
+claims = { path = "../../examples/claims" }
+tasks = { path = "../../examples/tasks" }
+workshop = { path = "../../examples/workshop" }
 
 [lints]
 workspace = true

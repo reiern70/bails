@@ -42,14 +42,17 @@ rest of the workspace's.
   tus: each file shows its progress, pauses, resumes where the server says it got, and is refused, with the field's
   text, when it is too large, of a type the field does not take, told by its content, or one too many; the form saves
   the files finished, which the handler moves into the album, and sends them whole when the uploader does not start.
+  In English, Spanish, French and German, the uploader's texts too.
 - [`claims`](claims/): a repair claim with a photo and attachments in Bails' own file fields, without Advanced
   Widgets: each field's limits and kinds are checked as the bytes come, a file refused says why beside its field, the
   handler moves the files it takes into the claims' folder under names of its own, and while an Ajax submit sends
-  them, a bar shows how much went. It posts with or without the client.
+  them, a bar shows how much went. It posts with or without the client. In English, Spanish, French and German, with
+  the file fields' messages of Bails.
 - [`tasks`](tasks/): a list of tasks shared by everyone who opens it: what one visitor adds, finishes or removes, the
   server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
   its own session, and says who did what with a notification of Advanced Widgets; or, with `BAILS_WEBSOCKETS=1`, over
-  one WebSocket each, which brings the pushes and takes the page's events.
+  one WebSocket each, which brings the pushes and takes the page's events. In English, Spanish, French and German,
+  each page in its own visitor's language: a push carries what happened, and each page says it in its own.
 - [`notes`](notes/): a notebook with the menu of Advanced Widgets: a bar along the top whose drop-downs and submenus
   hold the note's commands, each with its icon, and a menu down the side whose notebooks open in place. The items are
   links to pages or events whose handlers update the page by Ajax, the menu too when its items change: «Save» is
@@ -80,9 +83,8 @@ extend one layout, [`layout.html`](layout.html), which writes the `<html>` and t
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
 title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own: Bails writes the `lang` of
 the language each request is answered in (#252), in an application with texts. Each example's texts are in its
-`texts/` folder, the same files and keys for each language, which the site's tests check. Those not translated yet
-(#224), album and claims, speak English alone, and Bails writes `lang="en"` for them; only `tasks`, which has no texts,
-goes without a `lang` until it has them. Run one from the workspace's root:
+`texts/` folder, the same files and keys for each language, which the site's tests check, with the `lang` of each
+example's page in each language. Run one from the workspace's root:
 
 ```sh
 cargo run --example counter
