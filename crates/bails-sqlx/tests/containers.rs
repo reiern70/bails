@@ -18,7 +18,7 @@ use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_sqlx::{DatabaseStore, DatabaseStoreLimits, Dialect, MySqlStore, PostgresStore};
-use bails_test::stores::{SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
@@ -90,6 +90,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         .run()
         .await;
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionIdSuite::new(store.sessions()).run().await;
 
     let tight = other_server.table("tight_states").limits(DatabaseStoreLimits {
         pages_per_session: 2,
@@ -124,12 +125,11 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         deleted >= 5 + 3,
         "the expired states of the suite, these five, and three sessions: {deleted}"
     );
+    // The session id suite's last session expired too.
     let told = store.sessions().take_expired(10).await.unwrap();
-    assert_eq!(told.len(), 3, "the sessions the cleanup deleted are told (#181)");
-    assert!(
-        told.iter()
-            .all(|(id, why)| expired.contains(id) && *why == Forgotten::Expired)
-    );
+    let ours = told.iter().filter(|(id, _)| expired.contains(id)).count();
+    assert_eq!(ours, 3, "the sessions the cleanup deleted are told (#181)");
+    assert!(told.iter().all(|(_, why)| *why == Forgotten::Expired));
     assert_eq!(store.clean_up().await.unwrap(), Some(0), "the lease went back");
 
     let other_server = DatabaseStore::<D>::new(store.pool().clone());

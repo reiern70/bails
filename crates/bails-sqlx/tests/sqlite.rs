@@ -9,7 +9,7 @@ use bails::session::{Forgotten, SessionStore};
 use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, StateKey, StateStore, StateToken};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
-use bails_test::stores::{SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
 use bytes::Bytes;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -140,6 +140,7 @@ async fn the_sqlite_store_passes_the_session_store_suite() {
     let store = database.store().await;
 
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionIdSuite::new(store.sessions()).run().await;
 }
 
 #[tokio::test]

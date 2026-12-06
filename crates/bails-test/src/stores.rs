@@ -10,7 +10,8 @@
 //! The suite is told what the store promises beyond the [`StateStore`] trait: how many versions of a page and how
 //! many pages of a session it keeps, if it bounds them, and whether it keeps the states on the server at all.
 //!
-//! A [`SessionStore`] that keeps the sessions on the server is checked the same way by [`SessionStoreSuite`].
+//! A [`SessionStore`] that keeps the sessions on the server is checked the same way by [`SessionStoreSuite`], and
+//! with an application on it by [`SessionIdSuite`], which checks the ids its requests take (#236).
 //!
 //! ```
 //! use bails::state::{MemoryStore, MemoryStoreLimits};
@@ -34,9 +35,13 @@ use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use bails::session::{Forgotten, SessionStore};
+use bails::state::SESSION_COOKIE;
 use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
-use bails::{BoxFuture, ErrorKind};
+use bails::{App, BoxFuture, Component, DataPage, ErrorKind, Label, Link, Loaded, Mode, PageContext};
 use bytes::Bytes;
+use serde::{Deserialize, Serialize};
+
+use crate::Tester;
 
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -972,6 +977,182 @@ async fn join_all<'a, T>(futures: Vec<BoxFuture<'a, T>>) -> Vec<T> {
         .into_iter()
         .map(|output| output.expect("every future finished"))
         .collect()
+}
+
+/// Checks how an application takes the session ids its requests bring (#236), with a [`SessionStore`] that keeps the
+/// sessions on the server: a visitor who keeps nothing keeps the id the application gave, and the cookie says once the
+/// store keeps a record of it; an id the application did not sign is never taken; a session whose time ran out, or that
+/// the store forgot otherwise, starts anew under a new id, and the store tells of the old one once and never uses its id
+/// again; a login gives a new id. It runs an application of its own on the store, in [`Mode::Development`], with an
+/// idle timeout of one second, and waits for it once.
+pub struct SessionIdSuite<S> {
+    store: S,
+}
+
+impl<S: SessionStore + Clone + 'static> SessionIdSuite<S> {
+    /// The suite for `store`, which the application under test shares with the suite.
+    pub fn new(store: S) -> Self {
+        Self { store }
+    }
+
+    /// Runs every check.
+    pub async fn run(&self) {
+        const CHECK: &str = "session ids";
+        let app = App::builder()
+            .mount::<IdsPage>("/session-ids")
+            .session::<Visits>()
+            .session_store(self.store.clone())
+            .session_idle_timeout(Duration::from_secs(1))
+            .mode(Mode::Development)
+            .build();
+        let mut ana = Tester::new(app.clone());
+        ana.start::<IdsPage>(()).await;
+        let first = ana.session_id().expect("a page gives a session id");
+        ana.click("count").await.assert_text("shown", "1");
+        assert_eq!(
+            ana.session_id().as_ref(),
+            Some(&first),
+            "{CHECK}: a visitor who keeps nothing got a new id"
+        );
+        assert_eq!(
+            self.load(CHECK, &first).await,
+            None,
+            "{CHECK}: a session with nothing to keep was kept"
+        );
+        let unkept = ana.cookie(SESSION_COOKIE).map(str::to_owned);
+        ana.click("visit").await;
+        assert_eq!(
+            ana.session_id().as_ref(),
+            Some(&first),
+            "{CHECK}: a session kept for the first time got a new id"
+        );
+        assert_ne!(
+            ana.cookie(SESSION_COOKIE).map(str::to_owned),
+            unkept,
+            "{CHECK}: the cookie did not change once the store kept the session"
+        );
+        assert!(
+            self.load(CHECK, &first).await.is_some(),
+            "{CHECK}: a session with something to keep was not kept"
+        );
+
+        let mut eve = Tester::new(app.clone());
+        eve.set_cookie(SESSION_COOKIE, first.as_str());
+        eve.start::<IdsPage>(()).await.assert_text("visits", "0");
+        assert_ne!(
+            eve.session_id().as_ref(),
+            Some(&first),
+            "{CHECK}: an id the application did not sign was taken"
+        );
+        ana.start::<IdsPage>(()).await.assert_text("visits", "1");
+
+        // The session's time runs out.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        ana.start::<IdsPage>(()).await.assert_text("visits", "0");
+        let second = ana.session_id().expect("a session id");
+        assert_ne!(second, first, "{CHECK}: a session whose time ran out kept its id");
+        ana.click("visit").await;
+        ana.start::<IdsPage>(()).await.assert_text("visits", "1");
+        assert_eq!(
+            ana.session_id().as_ref(),
+            Some(&second),
+            "{CHECK}: a new session changed id"
+        );
+        assert_eq!(
+            self.load(CHECK, &first).await,
+            None,
+            "{CHECK}: the id of a session whose time ran out was used again"
+        );
+        let mut told = 0;
+        for _ in 0..100 {
+            let taken = self
+                .store
+                .take_expired(1000)
+                .await
+                .unwrap_or_else(|error| panic!("{CHECK}: taking the expired sessions failed: {error}"));
+            if taken.is_empty() {
+                break;
+            }
+            told += taken.iter().filter(|(id, _)| *id == first).count();
+        }
+        assert_eq!(
+            told, 1,
+            "{CHECK}: the session whose time ran out was told of {told} times"
+        );
+
+        // Another server takes the session.
+        assert!(
+            self.store
+                .take(&second)
+                .await
+                .unwrap_or_else(|error| panic!("{CHECK}: taking a session failed: {error}")),
+            "{CHECK}: a session that lives was not taken"
+        );
+        ana.start::<IdsPage>(()).await.assert_text("visits", "0");
+        let third = ana.session_id().expect("a session id");
+        assert_ne!(third, second, "{CHECK}: a session the store forgot kept its id");
+
+        ana.click("visit").await;
+        ana.click("login").await;
+        let fourth = ana.session_id().expect("a session id");
+        assert_ne!(fourth, third, "{CHECK}: a login kept the id");
+        ana.start::<IdsPage>(()).await.assert_text("visits", "1");
+        assert_eq!(
+            self.load(CHECK, &third).await,
+            None,
+            "{CHECK}: the session's id before a login is kept"
+        );
+    }
+
+    async fn load(&self, check: &str, id: &SessionId) -> Option<Bytes> {
+        self.store
+            .load(id, None)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: loading a session failed: {error}"))
+    }
+}
+
+#[bails::template("templates/session_ids.html")]
+struct IdsView;
+
+/// What the application of [`SessionIdSuite`] keeps in a session.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Visits {
+    visits: u32,
+}
+
+/// The page of [`SessionIdSuite`]: its state counts its clicks, and its data is the session's visits.
+struct IdsPage;
+
+type IdsLoaded = Loaded<u32, u32>;
+
+impl DataPage for IdsPage {
+    type Params = ();
+    type State = u32;
+    type Data = u32;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<u32> {
+        Ok(0)
+    }
+
+    async fn load(_state: &u32, cx: &PageContext<'_>) -> bails::Result<u32> {
+        Ok(cx.session::<Visits>()?.visits)
+    }
+
+    fn build(_page: &IdsLoaded) -> Box<dyn Component<IdsLoaded>> {
+        Box::new(IdsView {
+            visits: Label::new(|page: &IdsLoaded| *page.data()),
+            shown: Label::new(|page: &IdsLoaded| **page),
+            count: Link::new(|page: &mut IdsLoaded, cx| {
+                **page += 1;
+                cx.add("shown");
+            }),
+            visit: Link::new(|_page: &mut IdsLoaded, cx| {
+                cx.session::<Visits>().expect("the session").visits += 1;
+            }),
+            login: Link::new(|_page: &mut IdsLoaded, cx| cx.renew_session()),
+        })
+    }
 }
 
 #[cfg(test)]

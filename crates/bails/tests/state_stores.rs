@@ -1,8 +1,10 @@
 //! The stores that come with Bails pass the store suites (#15).
 
+use std::sync::Arc;
+
 use bails::MemorySessionStore;
 use bails::state::{CachedStore, MemoryStore, MemoryStoreLimits, SealedStore, SealingKey};
-use bails_test::stores::{SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
 
 #[tokio::test]
 async fn the_memory_store_passes_the_store_suite() {
@@ -63,4 +65,9 @@ async fn a_cache_in_front_of_a_sealed_store_passes_the_store_suite() {
 #[tokio::test]
 async fn the_memory_session_store_passes_the_session_store_suite() {
     SessionStoreSuite::new(&MemorySessionStore::new()).run().await;
+}
+
+#[tokio::test]
+async fn the_memory_session_store_passes_the_session_id_suite() {
+    SessionIdSuite::new(Arc::new(MemorySessionStore::new())).run().await;
 }

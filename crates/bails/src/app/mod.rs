@@ -254,6 +254,7 @@ pub struct AppBuilder {
     store: Option<Box<dyn StateStore>>,
     mode: Mode,
     secret: Option<[u8; 32]>,
+    previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
     state_limit: usize,
     stale_wait: Duration,
@@ -317,6 +318,7 @@ impl Default for AppBuilder {
             store: None,
             mode: Mode::default(),
             secret: None,
+            previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
             state_limit: 64 * 1024,
             stale_wait: Duration::from_secs(10),
@@ -437,10 +439,20 @@ impl AppBuilder {
         self
     }
 
-    /// The secret the session's request tokens are made with: 32 bytes kept out of the code and the repository. By
-    /// default a random one, which suits one server; servers behind a load balancer need the same secret.
+    /// The secret the session's id cookie is signed with (#236), and its request tokens and the keys of its pages made
+    /// with: 32 bytes kept out of the code and the repository. By default a random one, which suits one server;
+    /// servers behind a load balancer need the same secret.
     pub fn secret(mut self, secret: [u8; 32]) -> Self {
         self.secret = Some(secret);
+        self
+    }
+
+    /// Secrets the application used before the current [`secret`](Self::secret), the most recent first (#236): a
+    /// session id's cookie signed with one of them is still taken, and signed again with the current secret, so a new
+    /// secret ends no session. The pages open when the secret changed expire all the same, as their keys and tokens
+    /// are made with the current secret alone. Drop an old secret once the sessions it signed have timed out.
+    pub fn previous_secrets(mut self, secrets: impl IntoIterator<Item = [u8; 32]>) -> Self {
+        self.previous_secrets = secrets.into_iter().collect();
         self
     }
 
@@ -814,6 +826,8 @@ impl AppBuilder {
                     ty: self.session_type,
                     idle: self.session_idle,
                     absolute: self.session_absolute,
+                    secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
+                    host_cookies: self.mode == Mode::Production,
                 },
             }),
         }

@@ -38,10 +38,16 @@ pub use sealed::{SealedStore, SealingKey};
 
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
-/// The name of the session cookie.
+/// The name of the session id's cookie in [`Mode::Development`](crate::Mode::Development).
 pub const SESSION_COOKIE: &str = "bails-session";
 
-/// The session a page belongs to: a random id, kept in the session cookie (`Secure`, `HttpOnly`, `SameSite=Lax`).
+/// The name of the session id's cookie in [`Mode::Production`](crate::Mode::Production) (#236): with the `__Host-`
+/// prefix, which a browser takes only from the host itself, `Secure`, with `Path=/` and without a `Domain`, so another
+/// site under the same domain cannot set it. A cookie of the bare name is ignored there.
+pub const HOST_SESSION_COOKIE: &str = "__Host-bails-session";
+
+/// The session a page belongs to: a random id, kept in the session id's cookie (`Secure`, `HttpOnly`,
+/// `SameSite=Lax`), signed with the application's secret (#236): see [the sessions](crate::session).
 ///
 /// Its `Debug` output hides the id, so it does not end up in logs.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -53,27 +59,14 @@ impl SessionId {
         Self(hex(&random_bytes::<16>()))
     }
 
-    /// A session id read from the session cookie.
+    /// A session id, as a store keeps it.
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
     }
 
-    /// The id, as the cookie holds it.
+    /// The id, as a store keeps it.
     pub fn as_str(&self) -> &str {
         &self.0
-    }
-
-    /// The session id in the request's session cookie; `None` when there is none, or it is not one Bails made.
-    pub fn from_cookies(headers: &HeaderMap) -> Option<Self> {
-        cookie(headers, SESSION_COOKIE)
-            .filter(|value| value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit()))
-            .map(Self::new)
-    }
-
-    /// The value of the `Set-Cookie` header that keeps this session in the browser until it closes: `Secure`,
-    /// `HttpOnly`, `SameSite=Lax`, for the whole site.
-    pub fn set_cookie(&self) -> String {
-        format!("{SESSION_COOKIE}={}; Path=/; Secure; HttpOnly; SameSite=Lax", self.0)
     }
 }
 
@@ -275,7 +268,6 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use http::HeaderValue;
     use serde::Deserialize;
 
     use super::*;
@@ -295,27 +287,6 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.as_str().len(), 32);
         assert_ne!(InstanceId::generate(), InstanceId::generate());
-    }
-
-    #[test]
-    fn the_session_cookie_goes_out_and_comes_back() {
-        let session = SessionId::generate();
-        let cookie = session.set_cookie();
-        assert!(cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax"), "{cookie}");
-
-        let mut headers = HeaderMap::new();
-        let sent = format!("theme=dark; {}; lang=es", cookie.split(';').next().unwrap());
-        headers.insert(COOKIE, HeaderValue::from_str(&sent).unwrap());
-        assert_eq!(SessionId::from_cookies(&headers), Some(session));
-    }
-
-    #[test]
-    fn a_session_cookie_bails_did_not_make_is_ignored() {
-        let mut headers = HeaderMap::new();
-        assert_eq!(SessionId::from_cookies(&headers), None);
-
-        headers.insert(COOKIE, HeaderValue::from_static("bails-session=../../etc/passwd"));
-        assert_eq!(SessionId::from_cookies(&headers), None);
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]
