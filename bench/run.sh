@@ -2,9 +2,11 @@
 # Runs the benchmarks of #38: the big page in Bails and in Wicket, on this machine, and writes what it measured into
 # bench/results/<date>/, one JSON file per run, and its summary, summary.md, which docs/benchmarks.md quotes.
 #
-#   bench/run.sh [build] [pages] [startup] [latency] [scaling] [memory] [alloc] [profile] [charts]
+#   bench/run.sh [build] [check] [pages] [startup] [latency] [scaling] [memory] [alloc] [profile] [charts]
 #
-# (all of them by default)
+# (all of them by default). `check` has the driver follow each scenario once on both servers, and stops the script, with
+# why, when a page no longer answers as the driver expects; it runs before the first step that drives the pages
+# (latency, scaling, memory, alloc, profile) even when it is not named (#348).
 #
 # Before each measured run the script samples for 3 seconds how busy each CPU is, while the servers are idle, and waits
 # until the rest of the machine keeps fewer than MAX_LOAD CPUs busy. It then pins the server to the 4 least busy
@@ -46,7 +48,7 @@ WICKET_PORT=${BENCH_WICKET_PORT:-$((BAILS_PORT + 1))}
 driver() { BENCH_CPUS="$SERVER_CPUS $DRIVER_CPUS" BENCH_OTHER_BUSY=$OTHER_BUSY \
     BENCH_BAILS_URL=http://127.0.0.1:$BAILS_PORT BENCH_WICKET_URL=http://127.0.0.1:$WICKET_PORT \
     taskset -c "$DRIVER_CPUS" "$CARGO_TARGET_DIR/release/bench-driver" "$@"; }
-STEPS=${*:-build pages startup latency scaling memory alloc profile charts}
+STEPS=${*:-build check pages startup latency scaling memory alloc profile charts}
 SERVER_PID=
 WORK=$(mktemp -d)
 
@@ -150,6 +152,25 @@ build() {
         cp "$CARGO_TARGET_DIR/release/bench-bails" "$CARGO_TARGET_DIR/release/bench-bails-alloc" &&
         cp "$CARGO_TARGET_DIR/release/bench-bails-plain" "$CARGO_TARGET_DIR/release/bench-bails")
     (cd "$BENCH/wicket" && mvn -q -B package)
+}
+
+# Has the driver follow each scenario once on both servers: a page it can no longer follow stops the script here, with
+# why, before anything is measured (#348).
+check() {
+    local server
+    for target in bails wicket; do
+        server=$target
+        [[ $target == bails ]] && server=bails-memory
+        start "$server" >/dev/null
+        if ! driver check "$target" >"$WORK/check.json"; then
+            stop
+            log "the driver cannot follow the $target page, so nothing is measured: bench/driver/src/main.rs no longer" \
+                "matches what the page writes or how its events go"
+            exit 1
+        fi
+        stop
+        log "checked $target: $(cat "$WORK/check.json")"
+    done
 }
 
 # The page's HTML from both, without the session id in its URLs: the second GET of a session.
@@ -313,7 +334,12 @@ profile() {
     echo "bails: $(git -C "$BENCH" rev-parse --short HEAD)"
 } >"$OUT/machine.txt"
 
+checked=
 for step in $STEPS; do
+    case $step in
+        check) checked=1 ;;
+        latency | scaling | memory | alloc | profile) [[ -n $checked ]] || { checked=1 && check; } ;;
+    esac
     $step
 done
 python3 "$BENCH/report.py" "$OUT" >"$OUT/summary.md"
