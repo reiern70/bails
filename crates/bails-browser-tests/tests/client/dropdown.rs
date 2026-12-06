@@ -13,7 +13,7 @@ use bails::{
     lens, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -189,20 +189,30 @@ fn element(id: &str) -> String {
     format!("document.getElementById({id:?})")
 }
 
+/// The JavaScript expression of the menu of the drop-down at `path`: the one around the listbox its button controls.
+fn menu(path: &str) -> String {
+    format!(
+        "document.getElementById({}.getAttribute('aria-controls')).closest('.antilia-dropdown-menu')",
+        element(&toggle(path))
+    )
+}
+
 /// The JavaScript expression of whether the list of the drop-down at `path` is open: its button says so and its menu
 /// is shown in the top layer.
 fn open(path: &str) -> String {
     format!(
-        "({0}.getAttribute('aria-expanded') === 'true' && {0}.nextElementSibling.matches(':popover-open'))",
-        element(&toggle(path))
+        "({}.getAttribute('aria-expanded') === 'true' && {}.matches(':popover-open'))",
+        element(&toggle(path)),
+        menu(path)
     )
 }
 
 /// The JavaScript expression of whether the list of the drop-down at `path` is closed, and its menu hidden.
 fn closed(path: &str) -> String {
     format!(
-        "({0}.getAttribute('aria-expanded') === 'false' && {0}.nextElementSibling.hidden && \
-         !{0}.nextElementSibling.matches(':popover-open'))",
+        "(() => {{ const menu = {}; return {}.getAttribute('aria-expanded') === 'false' && menu.hidden && \
+         !menu.matches(':popover-open'); }})()",
+        menu(path),
         element(&toggle(path))
     )
 }
@@ -211,11 +221,46 @@ fn closed(path: &str) -> String {
 /// says it.
 fn active(path: &str) -> String {
     format!(
-        "(() => {{ const menu = {}.nextElementSibling; \
+        "(() => {{ const menu = {}; \
          return (menu.querySelector('.antilia-dropdown-filter') ?? menu.querySelector('[role=\"listbox\"]'))\
          .getAttribute('aria-activedescendant'); }})()",
-        element(&toggle(path))
+        menu(path)
     )
+}
+
+/// Waits until `condition` holds; when it does not in time, the failure says where the focus was, what the drop-down
+/// at `path` showed and what the page said.
+async fn until(tab: &Tab, path: &str, condition: &str) {
+    let state = format!(
+        "JSON.stringify({{ focused: document.activeElement?.id || document.activeElement?.className || \
+         document.activeElement?.localName, expanded: {0}.getAttribute('aria-expanded'), \
+         popover: {1}.matches(':popover-open'), hidden: {1}.hidden, \
+         said: typeof byPath === 'function' ? byPath('said')?.textContent : null, \
+         busy: document.documentElement.className }})",
+        element(&toggle(path)),
+        menu(path)
+    );
+    let last = std::sync::Mutex::new(String::new());
+    eventually(
+        condition,
+        || async {
+            let (holds, seen): (bool, String) = tab.eval(&format!("[!!({condition}), {state}]")).await;
+            *last.lock().expect("no test panicked holding it") = seen;
+            holds.then_some(())
+        },
+        || format!("the page showed {}", last.lock().expect("no test panicked holding it")),
+    )
+    .await;
+}
+
+/// Waits until the list of the drop-down at `path` is open.
+async fn opened(tab: &Tab, path: &str) {
+    until(tab, path, &open(path)).await;
+}
+
+/// Waits until the list of the drop-down at `path` is closed.
+async fn shut(tab: &Tab, path: &str) {
+    until(tab, path, &closed(path)).await;
 }
 
 /// The JavaScript expression of the id of the element that has the focus.
@@ -261,10 +306,22 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
         "Toppings",
         "a label around the drop-down names it by its own text"
     );
+    // The click a label passes on to its <select> is refused: the browser opens no list of its own, which would take
+    // the keys.
+    assert!(
+        tab.eval::<bool>(&format!(
+            "(() => {{ const select = {}; \
+             const click = new MouseEvent('click', {{ bubbles: true, cancelable: true }}); \
+             return !select.dispatchEvent(click) && !select.matches(':open'); }})()",
+            element(&select("form:country"))
+        ))
+        .await,
+        "the <select> opens nothing"
+    );
 
     // ArrowDown opens the list on the chosen option, none, with the focus in the filter; Enter chooses.
     tab.press("ArrowDown").await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     assert!(
         tab.eval::<bool>("document.activeElement.classList.contains('antilia-dropdown-filter')")
             .await
@@ -280,7 +337,7 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
         option("form:country", 2)
     );
     tab.press("Enter").await;
-    tab.wait_for(&closed("form:country")).await;
+    shut(&tab, "form:country").await;
     assert_eq!(tab.eval::<String>(FOCUSED).await, toggle("form:country"));
     assert_eq!(tab.value(&by_id(&select("form:country"))).await, "Bolivia");
     said(&tab, "country Bolivia").await;
@@ -288,19 +345,19 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
 
     // ArrowUp opens it on the chosen option; Escape closes it and leaves the choice.
     tab.press("ArrowUp").await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     assert_eq!(
         tab.eval::<String>(&active("form:country")).await,
         option("form:country", 2)
     );
     tab.press("Escape").await;
-    tab.wait_for(&closed("form:country")).await;
+    shut(&tab, "form:country").await;
     assert_eq!(tab.eval::<String>(FOCUSED).await, toggle("form:country"));
     assert_eq!(tab.value(&by_id(&select("form:country"))).await, "Bolivia");
 
     // A letter opens the list and goes into its filter, with what follows it.
     tab.type_text("pana").await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     assert_eq!(tab.eval::<String>("document.activeElement.value").await, "pana");
     assert_eq!(
         tab.eval::<String>(&active("form:country")).await,
@@ -311,15 +368,15 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
 
     // Tab closes the list and goes on to the next field, past the hidden <select>.
     tab.press("ArrowDown").await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     tab.press("Tab").await;
-    tab.wait_for(&closed("form:country")).await;
+    shut(&tab, "form:country").await;
     tab.wait_for(&format!("{FOCUSED} === {:?}", toggle("form:toppings")))
         .await;
 
     // In the listbox of several, Home and End go to the ends, and Space takes or leaves the active option out.
     tab.press("ArrowDown").await;
-    tab.wait_for(&open("form:toppings")).await;
+    opened(&tab, "form:toppings").await;
     assert_eq!(tab.eval::<String>(FOCUSED).await, "bails-form:toppings-control-list");
     assert_eq!(
         tab.eval::<String>(&active("form:toppings")).await,
@@ -346,7 +403,7 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
         "false"
     );
     tab.press("Escape").await;
-    tab.wait_for(&closed("form:toppings")).await;
+    shut(&tab, "form:toppings").await;
 
     // Each change sent the drop-down's value; the filter's own events, as the change of what was typed in it as the
     // focus left it, were never the drop-down's.
@@ -377,22 +434,22 @@ async fn the_keys_open_the_list_move_in_it_choose_and_close_it_and_tab_goes_on()
 async fn the_filter_matches_without_case_or_accents_and_says_when_nothing_does() {
     let (_server, browser, tab) = page(&Forgetful::default()).await;
     let shown = format!(
-        "[...{}.nextElementSibling.querySelectorAll('[role=\"option\"]')].filter((option) => option.checkVisibility())\
+        "[...{}.querySelectorAll('[role=\"option\"]')].filter((option) => option.checkVisibility())\
          .map((option) => option.textContent)",
-        element(&toggle("form:country"))
+        menu("form:country")
     );
     let groups = format!(
-        "[...{}.nextElementSibling.querySelectorAll('[role=\"group\"]')].filter((group) => !group.hidden)\
+        "[...{}.querySelectorAll('[role=\"group\"]')].filter((group) => !group.hidden)\
          .map((group) => group.firstElementChild.textContent)",
-        element(&toggle("form:country"))
+        menu("form:country")
     );
     let empty = format!(
-        "{}.nextElementSibling.querySelector('.antilia-dropdown-empty').hidden",
-        element(&toggle("form:country"))
+        "{}.querySelector('.antilia-dropdown-empty').hidden",
+        menu("form:country")
     );
 
     tab.click(&by_id(&toggle("form:country"))).await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     tab.type_text("MEXI").await;
     assert_eq!(tab.eval::<Vec<String>>(&shown).await, ["México"]);
     assert_eq!(tab.eval::<Vec<String>>(&groups).await, ["North America"]);
@@ -414,11 +471,11 @@ async fn the_filter_matches_without_case_or_accents_and_says_when_nothing_does()
     }
     assert_eq!(tab.eval::<Vec<String>>(&shown).await.len(), 10);
     tab.press("Escape").await;
-    tab.wait_for(&closed("form:country")).await;
+    shut(&tab, "form:country").await;
 
     // It opens again empty.
     tab.press("ArrowDown").await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     assert_eq!(tab.eval::<String>("document.activeElement.value").await, "");
     assert_eq!(tab.eval::<Vec<String>>(&shown).await.len(), 10);
     browser.close().await;
@@ -430,13 +487,14 @@ async fn the_pointer_opens_the_list_under_its_button_chooses_and_a_press_outside
     let (server, browser, tab) = page(&Forgetful::default()).await;
 
     tab.click(&by_id(&toggle("form:sauce"))).await;
-    tab.wait_for(&open("form:sauce")).await;
+    opened(&tab, "form:sauce").await;
     let [button_left, button_bottom, menu_left, menu_top]: [f64; 4] = tab
         .eval(&format!(
             "(() => {{ const button = {0}.getBoundingClientRect(); \
-             const menu = {0}.nextElementSibling.getBoundingClientRect(); \
+             const menu = {1}.getBoundingClientRect(); \
              return [button.left, button.bottom, menu.left, menu.top]; }})()",
-            element(&toggle("form:sauce"))
+            element(&toggle("form:sauce")),
+            menu("form:sauce")
         ))
         .await;
     assert!((menu_left - button_left).abs() < 1.0, "{menu_left} under {button_left}");
@@ -452,7 +510,7 @@ async fn the_pointer_opens_the_list_under_its_button_chooses_and_a_press_outside
     ))
     .await;
     tab.click(&by_id(&option("form:sauce", 2))).await;
-    tab.wait_for(&closed("form:sauce")).await;
+    shut(&tab, "form:sauce").await;
     assert_eq!(tab.value(&by_id(&select("form:sauce"))).await, "Cream");
     assert_eq!(tab.text(&by_id(&toggle("form:sauce"))).await, "Cream");
     assert_eq!(
@@ -463,9 +521,9 @@ async fn the_pointer_opens_the_list_under_its_button_chooses_and_a_press_outside
     assert!(server.ajax().is_empty(), "a drop-down without Ajax sends nothing");
 
     tab.click(&by_id(&toggle("form:sauce"))).await;
-    tab.wait_for(&open("form:sauce")).await;
+    opened(&tab, "form:sauce").await;
     tab.click("#outside").await;
-    tab.wait_for(&closed("form:sauce")).await;
+    shut(&tab, "form:sauce").await;
     assert_eq!(tab.eval::<String>(FOCUSED).await, "outside");
 
     // The form sends what the drop-downs hold.
@@ -484,7 +542,7 @@ async fn the_chips_x_and_backspace_leave_choices_out_and_the_list_of_several_tak
     assert_eq!(chips(&tab, "form:toppings").await, ["Ham", "Olives"]);
 
     tab.click(&by_id(&toggle("form:toppings"))).await;
-    tab.wait_for(&open("form:toppings")).await;
+    opened(&tab, "form:toppings").await;
     tab.click(&by_id(&option("form:toppings", 2))).await;
     said(&tab, "toppings Ham, Olives, Pineapple").await;
     tab.click(&by_id(&option("form:toppings", 3))).await;
@@ -503,7 +561,7 @@ async fn the_chips_x_and_backspace_leave_choices_out_and_the_list_of_several_tak
         "Ham, Olives, Pineapple, Onion"
     );
     tab.press("Escape").await;
-    tab.wait_for(&closed("form:toppings")).await;
+    shut(&tab, "form:toppings").await;
 
     // A chip's x leaves its choice out, and does not open the list.
     tab.click(&format!(
@@ -614,8 +672,8 @@ async fn a_value_edited_into_the_select_is_never_taken() {
     // The list has only the server's choices, and one of them is taken.
     assert_eq!(
         tab.eval::<usize>(&format!(
-            "{}.nextElementSibling.querySelectorAll('[role=\"option\"]').length",
-            element(&toggle("form:country"))
+            "{}.querySelectorAll('[role=\"option\"]').length",
+            menu("form:country")
         ))
         .await,
         10
@@ -632,7 +690,7 @@ async fn an_update_while_the_list_is_open_keeps_it_open_with_its_filter_and_its_
     let (server, browser, tab) = page(&Forgetful::default()).await;
 
     tab.click(&by_id(&toggle("form:country"))).await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     tab.type_text("a").await;
     tab.press("ArrowDown").await;
     let was = tab.eval::<String>(&active("form:country")).await;
@@ -641,7 +699,7 @@ async fn an_update_while_the_list_is_open_keeps_it_open_with_its_filter_and_its_
     // The update comes by a link the page clicks, so the press does not close the list.
     tab.run("byPath('again').click()").await;
     server.wait_for_answers(before + 1).await;
-    tab.wait_for(&open("form:country")).await;
+    opened(&tab, "form:country").await;
     assert_eq!(tab.eval::<String>(&active("form:country")).await, was);
     assert_eq!(tab.eval::<String>("document.activeElement.value").await, "a");
     assert!(
@@ -649,7 +707,7 @@ async fn an_update_while_the_list_is_open_keeps_it_open_with_its_filter_and_its_
             .await
     );
     tab.press("Enter").await;
-    tab.wait_for(&closed("form:country")).await;
+    shut(&tab, "form:country").await;
     browser.close().await;
 }
 
@@ -663,9 +721,9 @@ async fn escape_in_a_dialog_closes_the_list_alone() {
     tab.wait_for(shown).await;
     started(&tab).await;
     tab.click(&by_id(&toggle("dialog:inner:pick"))).await;
-    tab.wait_for(&open("dialog:inner:pick")).await;
+    opened(&tab, "dialog:inner:pick").await;
     tab.press("Escape").await;
-    tab.wait_for(&closed("dialog:inner:pick")).await;
+    shut(&tab, "dialog:inner:pick").await;
     assert!(tab.eval::<bool>(shown).await, "the dialog stays");
     assert_eq!(tab.eval::<String>(FOCUSED).await, toggle("dialog:inner:pick"));
     tab.press("Escape").await;
@@ -692,12 +750,13 @@ async fn the_list_opens_above_its_button_when_there_is_no_room_below() {
     ))
     .await;
     tab.click(&by_id(&toggle("form:bottom"))).await;
-    tab.wait_for(&open("form:bottom")).await;
+    opened(&tab, "form:bottom").await;
     let [button_top, menu_bottom]: [f64; 2] = tab
         .eval(&format!(
             "(() => {{ const button = {0}.getBoundingClientRect(); \
-             const menu = {0}.nextElementSibling.getBoundingClientRect(); return [button.top, menu.bottom]; }})()",
-            element(&toggle("form:bottom"))
+             const menu = {1}.getBoundingClientRect(); return [button.top, menu.bottom]; }})()",
+            element(&toggle("form:bottom")),
+            menu("form:bottom")
         ))
         .await;
     assert!(
@@ -709,9 +768,10 @@ async fn the_list_opens_above_its_button_when_there_is_no_room_below() {
     tab.run("window.scrollBy(0, -40)").await;
     tab.wait_for(&format!(
         "(() => {{ const button = {0}.getBoundingClientRect(); \
-         const menu = {0}.nextElementSibling.getBoundingClientRect(); \
+         const menu = {1}.getBoundingClientRect(); \
          return Math.abs(button.top - menu.bottom - 4) < 1 || Math.abs(menu.top - button.bottom - 4) < 1; }})()",
-        element(&toggle("form:bottom"))
+        element(&toggle("form:bottom")),
+        menu("form:bottom")
     ))
     .await;
     browser.close().await;

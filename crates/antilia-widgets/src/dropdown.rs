@@ -28,12 +28,13 @@
 //!
 //! # In the browser
 //!
-//! Bails' own module, `modules/dropdown.js`, opens the list by the button, its keys and the pointer, places it under the
-//! button or above it, filters it, and moves its active option with the keys; a choice is written into the `<select>`,
-//! which sends its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update) take it as
-//! from any `<select>`. The `<select>` is then out of sight and out of the keyboard's way, and a `<label>` that names it
-//! gives the button its name and the focus. The filter's own `input` and `change` events go no further than the module:
-//! they are never the drop-down's. A change the server refuses leaves the drop-down as it was before.
+//! Bails' own module, `modules/dropdown.js`, opens the list by the button, its keys and the pointer, places it under
+//! the button or above it, filters it, and moves its active option with the keys; a choice is written into the
+//! `<select>`, which sends its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update)
+//! take it as from any `<select>`. The `<select>` is then out of sight and out of the keyboard's way, and a `<label>`
+//! that names it gives the button its name and the focus, never the browser's own list of the `<select>`. The filter's
+//! own `input` and `change` events go no further than the module: they are never the drop-down's. A change the server
+//! refuses leaves the drop-down as it was before.
 //!
 //! # Without the client
 //!

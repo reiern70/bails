@@ -913,6 +913,19 @@ document.addEventListener(
 	true
 );
 
+// A <label> pressed passes a click on to its <select>, on which browsers open their own list of it, over the drop-down
+// and taking the keys: the <select> opens nothing, and the focus the <label> gave it goes to the drop-down's button.
+document.addEventListener(
+	'click',
+	(event) => {
+		const target = event.target;
+		if (target instanceof HTMLSelectElement && target.classList.contains(NATIVE) && hostOf(target)) {
+			event.preventDefault();
+		}
+	},
+	true
+);
+
 // The focus that leaves a drop-down closes its list; the focus a <label> gives its <select> goes to its button.
 document.addEventListener('focusin', (event) => {
 	const target = event.target;
