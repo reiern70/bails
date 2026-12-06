@@ -8,7 +8,7 @@
 //! [`TextsBuilder::build`](super::TextsBuilder::build) reports, or [`Texts::check`] finds a problem in them that the
 //! texts on the shelf did not have: then they stay as they were, and, in development, the problem is logged.
 
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use super::{Files, Texts};
@@ -42,7 +42,7 @@ impl Shelf {
     /// while another request does so, this one takes the texts as they are.
     pub(crate) fn current(&self, poll: Option<Duration>) -> Arc<Texts> {
         if let Some(poll) = poll {
-            self.look(poll);
+            self.look(poll, Instant::now());
         }
         self.texts()
     }
@@ -76,11 +76,12 @@ impl Shelf {
 
     /// Looks at the files of the texts' directories, unless another request is, or it looked less than `poll` ago, and
     /// reads the texts again when they changed since it looked last.
-    fn look(&self, poll: Duration) {
-        let Ok(mut watch) = self.watch.try_lock() else {
-            return;
+    fn look(&self, poll: Duration, now: Instant) {
+        let mut watch = match self.watch.try_lock() {
+            Ok(watch) => watch,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
         };
-        let now = Instant::now();
         if watch
             .looked
             .is_some_and(|looked| now.saturating_duration_since(looked) < poll)

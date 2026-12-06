@@ -67,7 +67,7 @@ impl LiveReload {
     /// [`LEAST`], passed since, and another connection is not looking; a file it sees for the first time is taken as it
     /// was when development read it.
     pub(crate) fn changed(&self, texts: &Shelf, poll: Duration) -> bool {
-        self.looked_at(poll, || {
+        self.looked_at(poll, Instant::now(), || {
             let files = reread::watched().into_iter().chain(crate::asset::watched()).collect();
             (files, texts.watched())
         })
@@ -75,14 +75,19 @@ impl LiveReload {
 
     /// Whether the files `watched` gives changed since the live reload looked last: those of templates and assets,
     /// each with its time and size when development read it, and those of the texts' directories as they are now and
-    /// as development looked at them last. Called only when the live reload looks.
-    fn looked_at(&self, poll: Duration, watched: impl FnOnce() -> (Watched, Option<(Files, Files)>)) -> bool {
+    /// as development looked at them last. Called only when the live reload looks, `now`: when `poll`, and [`LEAST`],
+    /// passed since it looked last.
+    fn looked_at(
+        &self,
+        poll: Duration,
+        now: Instant,
+        watched: impl FnOnce() -> (Watched, Option<(Files, Files)>),
+    ) -> bool {
         let mut watch = match self.watch.try_lock() {
             Ok(watch) => watch,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return false,
         };
-        let now = Instant::now();
         if watch
             .looked
             .is_some_and(|looked| now.saturating_duration_since(looked) < poll.max(LEAST))
