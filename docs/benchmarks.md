@@ -450,6 +450,37 @@ A search still formats every key before the row. After #237, the three searches 
 taken with `SERVERS=bails-memory WARMUP=8 SECS=15 bench/run.sh build latency alloc`; the profiles' runs are in their
 `profile/`.
 
+## A link's URL once (#140)
+
+Each link of the big page wrote its URL twice: its `href`, the link URL of
+[#131](https://github.com/reiern70/bails/issues/131), with the page's state, its render and the event with its key, and
+its `data-bails-on-click`, the event's URL, which the `href` holds. Since the first part of
+[#140](https://github.com/reiern70/bails/issues/140), a link of a page writes `data-bails-on-click` without a value, and
+the client takes the event's URL from the `href`: without its `s`, and with its `e` cut at the key.
+
+```html
+<!-- Before -->
+<a href="/big?s=8883585373681630013.0~doS2xm2xjD-G_Y1wau-JOjltCUEjcCEo&amp;e=table:rows:0:click.click~hqFOsGVGN3L2a3_n3FLfag" data-bails-on-click="/big?e=table:rows:0:click.click" id="bails-table:rows:0:click">+1</a>
+<!-- After -->
+<a href="/big?s=8883585373681630013.0~doS2xm2xjD-G_Y1wau-JOjltCUEjcCEo&amp;e=table:rows:0:click.click~hqFOsGVGN3L2a3_n3FLfag" data-bails-on-click id="bails-table:rows:0:click">+1</a>
+```
+
+Before is `main` at `8785030`, after is the first part of #140 on it (`488d842`), each the page of the second `GET` of
+a session (`bench/run.sh pages`).
+
+| The big page's HTML | Before | After | Less |
+|---|---:|---:|---:|
+| Bytes | 826,761 | 753,848 | 72,913 (8.8%) |
+| Gzipped (level 6) | 90,668 | 82,022 | 8,646 (9.5%) |
+| `data-bails-on-click` | 112,933 | 40,020 | 72,913 |
+
+Each of the page's 2,001 links is 36 bytes shorter. The page's state is a random number, written in decimal, so its
+length changes by a byte from one page to the next, 2 KB over the page's links: both pages here have the same. The
+gzipped bytes move by about 50 from one page to the next with the links' random keys, which are what most of them are:
+without the keys the after page is 39,493 bytes gzipped, so they cost 42.5 KB of its 82 KB. Every number is in the
+results, [before](../bench/results/2026-12-06-140-links/before/pages/pages.md) and
+[after](../bench/results/2026-12-06-140-links/after/pages/pages.md).
+
 ## The page's HTML
 
 The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs.
@@ -477,8 +508,8 @@ Wicket.Ajax.ajax({"u":"./big?1-1.0-table-rows-0-click","c":"idfa4","e":"click","
 ```
 
 Bails writes an `id` with the component's full path on every component's element, so Ajax can update any of them:
-47% of the page. Wicket writes one only where `setOutputMarkupId` asks for it. And Bails' links carry their event's URL
-twice, in `href` and in `data-bails-on-click`. Wicket instead writes a script per link, 47% of its page, which a strict
+47% of the page. Wicket writes one only where `setOutputMarkupId` asks for it. And Bails' links carried their event's
+URL twice, in `href` and in `data-bails-on-click`, until [A link's URL once](#a-links-url-once-140). Wicket instead writes a script per link, 47% of its page, which a strict
 Content Security Policy allows only with its nonce. Writing the ids only where they are needed, and each URL once, is
 [#140](https://github.com/reiern70/bails/issues/140).
 
