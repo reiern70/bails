@@ -1,0 +1,33 @@
+# The texts of page.html in French.
+
+title = Cycle de vie
+about = Les écouteurs de l’application entendent chacune de ses requêtes, pages, composants et sessions, et son démarrage et son arrêt. Cette page montre ce qu’ils ont entendu ; le journal du serveur imprime une ligne pour chaque requête.
+this-request = Cette requête
+this-request-about = Ce que les écouteurs ont entendu de la requête qui a affiché ceci, jusqu’ici et dans l’ordre. Un clic reçoit par Ajax ce qui a été entendu de lui ; sans JavaScript, la version suivante de la page montre ce qui a été entendu de la redirection vers elle.
+click = Cliquer
+clicks = Clics :
+refused = Un clic que les écouteurs refusent
+sessions = Sessions
+sessions-about = Une session est gardée dès qu’elle contient quelque chose : un utilisateur connecté, ou une langue choisie dans la barre du haut.
+created = Créées
+renewed = Avec un nouvel id
+languages = Langue changée
+logouts = Terminées par une déconnexion
+otherwise = Terminées autrement
+sign-in = Se connecter en tant qu’Ana
+sign-out = Se déconnecter
+pages = Pages
+made = Créées par de nouvelles visites
+shown-again = Affichées de nouveau
+events = Événements traités
+changed = Événements qui ont changé leur page
+refused-events = Événements refusés
+saved = Versions enregistrées
+expired = Versions disparues
+requests = Les dernières requêtes
+method = Méthode
+what = Pour
+status = Statut
+outcome = Issue
+time = Durée
+components = Composants

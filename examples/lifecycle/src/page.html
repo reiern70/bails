@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="title">Lifecycle</bails:message></title></bails:head>
+</head>
+<bails:extend layout="../../layout.html">
+<body bails:id="page">
+<div bails:id="site_bar"></div>
+<h1><bails:message key="title">Lifecycle</bails:message></h1>
+<p><bails:message key="about">The application's listeners hear each of its requests, pages, components and sessions,
+and its start and stop. This page shows what they heard; the server's log prints a line for each
+request.</bails:message></p>
+<section bails:id="this_request">
+<h2><bails:message key="this-request">This request</bails:message></h2>
+<p><bails:message key="this-request-about">What the listeners heard of the request that rendered this, so far, in
+order. A click is answered by Ajax with what was heard of it; without JavaScript, the page's next version shows what
+was heard of the redirect to it.</bails:message></p>
+<ol class="heard"><li bails:id="heard"><span bails:id="said">The request began.</span></li></ol>
+<p class="actions"><a href="#" class="button" bails:id="click"><bails:message key="click">Click</bails:message></a>
+<span><bails:message key="clicks">Clicks:</bails:message> <strong bails:id="clicks">0</strong></span>
+<a href="#" class="button quiet" bails:id="refused"><bails:message key="refused">A click the listeners
+refuse</bails:message></a></p>
+</section>
+<section bails:id="sessions">
+<h2><bails:message key="sessions">Sessions</bails:message></h2>
+<p><bails:message key="sessions-about">A session is kept once it holds something: a user signed in, or a language
+chosen in the bar above.</bails:message></p>
+<p class="big" bails:id="live">No session is kept now.</p>
+<ul class="counts">
+<li><bails:message key="created">Created</bails:message> <strong bails:id="created">0</strong></li>
+<li><bails:message key="renewed">Given a new id</bails:message> <strong bails:id="renewed">0</strong></li>
+<li><bails:message key="languages">Language changed</bails:message> <strong bails:id="languages">0</strong></li>
+<li><bails:message key="logouts">Ended by a sign-out</bails:message> <strong bails:id="logouts">0</strong></li>
+<li><bails:message key="otherwise">Ended otherwise</bails:message> <strong bails:id="otherwise">0</strong></li>
+</ul>
+<p class="actions"><span bails:id="you">You are not signed in.</span>
+<a href="#" class="button" bails:id="sign_in"><bails:message key="sign-in">Sign in as Ana</bails:message></a>
+<a href="#" class="button" bails:id="sign_out"><bails:message key="sign-out">Sign out</bails:message></a></p>
+</section>
+<section bails:id="pages">
+<h2><bails:message key="pages">Pages</bails:message></h2>
+<ul class="counts">
+<li><bails:message key="made">Made by fresh visits</bails:message> <strong bails:id="made">0</strong></li>
+<li><bails:message key="shown-again">Shown again</bails:message> <strong bails:id="shown_again">0</strong></li>
+<li><bails:message key="events">Events handled</bails:message> <strong bails:id="events">0</strong></li>
+<li><bails:message key="changed">Events that changed their page</bails:message>
+<strong bails:id="changed">0</strong></li>
+<li><bails:message key="refused-events">Events refused</bails:message> <strong bails:id="refused_events">0</strong></li>
+<li><bails:message key="saved">Versions saved</bails:message> <strong bails:id="saved">0</strong></li>
+<li><bails:message key="expired">Versions gone</bails:message> <strong bails:id="expired">0</strong></li>
+</ul>
+</section>
+<section bails:id="requests">
+<h2><bails:message key="requests">The last requests</bails:message></h2>
+<p bails:id="answered">No request answered yet.</p>
+<table>
+<thead><tr><th><bails:message key="method">Method</bails:message></th>
+<th><bails:message key="what">For</bails:message></th>
+<th><bails:message key="status">Status</bails:message></th>
+<th><bails:message key="outcome">Outcome</bails:message></th>
+<th class="number"><bails:message key="time">Time</bails:message></th>
+<th class="number"><bails:message key="components">Components</bails:message></th></tr></thead>
+<tbody><tr bails:id="rows"><td bails:id="method">GET</td><td bails:id="what">the page LifecyclePage at /</td>
+<td bails:id="status">200</td><td bails:id="outcome">kept</td><td class="number" bails:id="time">840 µs</td>
+<td class="number" bails:id="components">41</td></tr></tbody>
+</table>
+</section>
+</body>
+</bails:extend>
+</html>

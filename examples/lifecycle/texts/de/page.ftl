@@ -1,0 +1,33 @@
+# The texts of page.html in German.
+
+title = Lebenszyklus
+about = Die Listener der Anwendung hören jede ihrer Anfragen, Seiten, Komponenten und Sitzungen, und ihren Start und ihr Ende. Diese Seite zeigt, was sie gehört haben; das Protokoll des Servers schreibt eine Zeile für jede Anfrage.
+this-request = Diese Anfrage
+this-request-about = Was die Listener von der Anfrage gehört haben, die dies angezeigt hat, bis jetzt und der Reihe nach. Ein Klick wird per Ajax mit dem beantwortet, was von ihm gehört wurde; ohne JavaScript zeigt die nächste Version der Seite, was von der Weiterleitung zu ihr gehört wurde.
+click = Klicken
+clicks = Klicks:
+refused = Ein Klick, den die Listener ablehnen
+sessions = Sitzungen
+sessions-about = Eine Sitzung wird aufbewahrt, sobald sie etwas enthält: einen angemeldeten Benutzer oder eine in der Leiste oben gewählte Sprache.
+created = Erstellt
+renewed = Mit neuer Id
+languages = Sprache geändert
+logouts = Durch Abmelden beendet
+otherwise = Anders beendet
+sign-in = Als Ana anmelden
+sign-out = Abmelden
+pages = Seiten
+made = Durch neue Besuche erstellt
+shown-again = Wieder angezeigt
+events = Bearbeitete Ereignisse
+changed = Ereignisse, die ihre Seite geändert haben
+refused-events = Abgelehnte Ereignisse
+saved = Gespeicherte Versionen
+expired = Verschwundene Versionen
+requests = Die letzten Anfragen
+method = Methode
+what = Für
+status = Status
+outcome = Ergebnis
+time = Dauer
+components = Komponenten

@@ -1,0 +1,33 @@
+# The texts of page.html in Spanish.
+
+title = Ciclo de vida
+about = Los oyentes de la aplicación oyen cada una de sus peticiones, páginas, componentes y sesiones, y su arranque y su parada. Esta página muestra lo que oyeron; el registro del servidor imprime una línea por cada petición.
+this-request = Esta petición
+this-request-about = Lo que los oyentes oyeron de la petición que mostró esto, hasta ahora y en orden. A un clic se responde por Ajax con lo que se oyó de él; sin JavaScript, la versión siguiente de la página muestra lo que se oyó de la redirección a ella.
+click = Clic
+clicks = Clics:
+refused = Un clic que los oyentes rechazan
+sessions = Sesiones
+sessions-about = Una sesión se guarda en cuanto contiene algo: un usuario que entró, o un idioma elegido en la barra de arriba.
+created = Creadas
+renewed = Con un id nuevo
+languages = Idioma cambiado
+logouts = Terminadas al salir
+otherwise = Terminadas de otro modo
+sign-in = Entrar como Ana
+sign-out = Salir
+pages = Páginas
+made = Creadas por visitas nuevas
+shown-again = Mostradas de nuevo
+events = Eventos atendidos
+changed = Eventos que cambiaron su página
+refused-events = Eventos rechazados
+saved = Versiones guardadas
+expired = Versiones ya idas
+requests = Las últimas peticiones
+method = Método
+what = Para
+status = Estado
+outcome = Resultado
+time = Tiempo
+components = Componentes
