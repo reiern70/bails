@@ -109,6 +109,8 @@
 //! - [`headers`]: the [`SecurityHeaders`] every answer carries, `X-Content-Type-Options`, `Referrer-Policy`, framing
 //!   and the opener's policy by default, and HSTS when asked (#188); and the strict `Content-Security-Policy` of the
 //!   pages, with a nonce per answer, and the reports of what it refused (#183).
+//! - [`https`]: the pages served over HTTPS only, and the proxies trusted to say a request came over it, as Wicket's
+//!   `HttpsMapper` (#184).
 //!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
@@ -135,6 +137,7 @@ pub mod head;
 pub mod headers;
 pub mod html;
 mod html_attributes;
+pub mod https;
 pub mod lifecycle;
 pub mod listener;
 pub mod markup;

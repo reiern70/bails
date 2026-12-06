@@ -68,6 +68,9 @@ pub enum RequestKind {
     SocketCookies,
     /// A report of the Content Security Policy.
     CspReport,
+    /// A path nothing is mounted at, which the application's fallback was asked to answer (#184); its path is not
+    /// kept.
+    Fallback,
     /// Nothing is mounted at the request's path.
     NotFound,
 }
@@ -86,6 +89,7 @@ impl RequestKind {
             Resolved::Socket => (Self::Socket, None),
             Resolved::SocketCookies => (Self::SocketCookies, None),
             Resolved::CspReport => (Self::CspReport, None),
+            Resolved::Fallback => (Self::Fallback, None),
             Resolved::NotFound => (Self::NotFound, None),
         }
     }

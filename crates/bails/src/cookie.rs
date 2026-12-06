@@ -455,7 +455,7 @@ impl AnswerCookies {
         Self {
             domains,
             host,
-            https: crate::headers::is_https(&parts.uri, &parts.headers),
+            https: crate::headers::is_https(parts),
             set: Mutex::new(Vec::new()),
             language: None,
             chosen: Mutex::new(None),

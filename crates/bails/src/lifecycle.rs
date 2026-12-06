@@ -428,6 +428,9 @@ pub enum Resolved {
     SocketCookies,
     /// A report of the Content Security Policy (#183).
     CspReport,
+    /// Nothing is mounted at the request's path, and the application's [fallback](crate::AppBuilder::fallback) is
+    /// asked for its answer (#184): what it answers with, or a page not found when it gives none.
+    Fallback,
     /// Nothing is mounted at the request's path.
     NotFound,
 }
@@ -548,6 +551,92 @@ impl fmt::Debug for RequestInfo<'_> {
             .field("resolved", self.resolved)
             .field("ajax", &self.is_ajax())
             .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A request for a path no page or resource is mounted at, which the application's
+/// [fallback](crate::AppBuilder::fallback) may answer (#184): its method, its path and query, its headers but those
+/// that carry credentials, and its extensions.
+pub struct Unmatched {
+    parts: Parts,
+    app: App,
+}
+
+impl Unmatched {
+    /// The request of `parts`, without the headers that carry credentials, to `app`.
+    pub(crate) fn new(parts: &Parts, app: App) -> Self {
+        let mut parts = parts.clone();
+        let mut headers = http::HeaderMap::with_capacity(parts.headers.len());
+        for (name, value) in &parts.headers {
+            if !is_credential(name) {
+                headers.append(name.clone(), value.clone());
+            }
+        }
+        parts.headers = headers;
+        Self { parts, app }
+    }
+
+    /// The request's method.
+    pub fn method(&self) -> &Method {
+        &self.parts.method
+    }
+
+    /// The request's path, as the browser sent it, percent-encoded: `/old/news.php`.
+    pub fn path(&self) -> &str {
+        self.parts.uri.path()
+    }
+
+    /// The request's query, as the browser sent it, without its `?`: `id=7`.
+    pub fn query(&self) -> Option<&str> {
+        self.parts.uri.query()
+    }
+
+    /// Whether the request is an Ajax one, from the client.
+    pub fn is_ajax(&self) -> bool {
+        is_ajax(&self.parts)
+    }
+
+    /// The request's header `name`, but never those that carry credentials: `Cookie`, `Authorization`,
+    /// `Proxy-Authorization`, `Bails-Token` and `Bails-State`.
+    pub fn header(&self, name: &str) -> Option<&HeaderValue> {
+        header(&self.parts, name)
+    }
+
+    /// The request's headers, but those that carry credentials.
+    pub fn headers(&self) -> impl Iterator<Item = (&HeaderName, &HeaderValue)> {
+        self.parts.headers.iter()
+    }
+
+    /// The value of type `T` in the request's extensions: what a layer,
+    /// [`AppBuilder::extension`](crate::AppBuilder::extension) or a listener's [`begun`](RequestListener::begun) put
+    /// there.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.parts.extensions.get::<T>()
+    }
+
+    /// The bookmarkable URL of page `P` with `params`, for a [`Mapped::Redirect`].
+    pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
+        self.app.url_of::<P>(params)
+    }
+
+    /// The URL of resource `R` with `params`.
+    pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
+        self.app.url_of_resource::<R>(params)
+    }
+
+    /// The URL of the application's [home page](crate::AppBuilder::home), as the URL listeners map it: `None` when the
+    /// application has none. An error when a URL listener fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.app.home_url()
+    }
+}
+
+impl fmt::Debug for Unmatched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unmatched")
+            .field("method", self.method())
+            .field("path", &self.path())
             .finish_non_exhaustive()
     }
 }

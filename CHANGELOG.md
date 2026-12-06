@@ -187,6 +187,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
   its render panics in a debug build). The pushes' connection is not asked yet (#297).
+- **HTTPS only** (#184), as Wicket's `HttpsConfig`, `HttpsMapper` and `@RequireHttps`:
+  `AppBuilder::https(Https::host("example.com"))` with `.require_https::<P>()`, or `Https::everywhere()`, answers a
+  `GET` or `HEAD` over plain HTTP with a `308` to the configured host and port, never the request's `Host`, and any
+  other method with a `403` (`bails::https`). A request came over HTTPS by its URI's scheme, by the mark `Tls` a server
+  that ends TLS puts into its extensions, or by `Forwarded: proto=` or `X-Forwarded-Proto` from a proxy the application
+  trusts, `Https::behind_proxy`, none by default; `Strict-Transport-Security` (#188) and the `Secure` Bails adds to
+  the cookies of an answer over HTTPS follow that judgment then.
+- **A fallback for the paths nothing is mounted at** (#184): `AppBuilder::fallback(…)`, an `async` closure that gets
+  the request as an `Unmatched`, its credentials left out, and answers with a `Mapped` redirect or answer, or `None`
+  for the page not found. It runs after the mounted pages and resources and never for `/_bails/`; the request
+  listeners see its requests as `Resolved::Fallback`, and the statistics as `RequestKind::Fallback`.
 - **Request statistics** (#184), as Wicket's request logger: `AppBuilder::request_stats(RequestStats::new())` counts,
   on this server and in any mode, the sessions it started that have not ended, the requests of each second of the last
   minute, how long each route's requests of each kind took on average and at most, with those that failed on the
