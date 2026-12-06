@@ -28,7 +28,6 @@ use crate::ajax::{
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::head::WrittenHead;
-use crate::html::escape;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::push::{MARK_META, Topic};
@@ -1146,7 +1145,7 @@ fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String
                 // The template's value is written already: only a double quote of one in single quotes, or unquoted,
                 // is escaped to go between double quotes; the words appended are escaped as any value.
                 let template = own.value.clone().map_or("", |at| &html[at]).replace('"', "&quot;");
-                let appended = html_attributes::joined(&template, &escape(value), separator);
+                let appended = html_attributes::appended(&template, value, separator);
                 written.push_raw(" ");
                 written.push_raw(name);
                 written.push_raw("=\"");
@@ -1679,6 +1678,14 @@ mod tests {
                 html.append("data-y", "<there>", " ");
             }),
             "<HTML class=\"page x\" data-y=\"say &quot;hi&quot; &lt;there&gt;\">"
+        );
+        // Words after a `;`, each escaped alone, so the separator cuts no entity, neither the template's nor theirs.
+        assert_eq!(
+            write("<html data-z=\"a&amp;b; c\">", &|html| {
+                html.append("data-z", "c;d\"e&f", "; ");
+                html.append("data-w", "g&h; i\"", "; ");
+            }),
+            "<html data-w=\"g&amp;h; i&quot;\" data-z=\"a&amp;b; c; d&quot;e&amp;f\">"
         );
         // A `>` in a quoted value does not end the tag.
         assert_eq!(

@@ -1518,10 +1518,12 @@ impl<'r> RenderContext<'r> {
     /// Appends `value` to the attribute `name` of the page's `<html>`, after `separator`, as
     /// [`append_attribute`](Self::append_attribute) does to a component's element (#262): the template's value, then
     /// the words of each call, but those it holds already. For classes: `append_html_attribute("class", "dark", " ")`.
-    /// It sets the attribute when the page's `<html>` has none. See [`html_attribute`](Self::html_attribute) for when
-    /// it applies and the names it refuses.
+    /// It sets the attribute when the page's `<html>` has none. The separator is ASCII spaces, commas and semicolons,
+    /// `" "`, `", "` or `"; "`; each word is escaped alone. Another separator is refused as a refused name is. See
+    /// [`html_attribute`](Self::html_attribute) for when it applies and the names it refuses.
     pub fn append_html_attribute(&mut self, name: &str, value: &str, separator: &'static str) -> Result<()> {
         if html_attributes::admitted(name, self.mode)?
+            && html_attributes::separator_admitted(separator, self.mode)?
             && let Some(html) = &mut self.html
         {
             html.append(name, value, separator);

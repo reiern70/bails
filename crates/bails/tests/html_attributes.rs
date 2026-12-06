@@ -101,6 +101,32 @@ impl Page for RefusedPage {
     }
 }
 
+/// Appends words after a separator that would end the attribute's value.
+struct BadSeparator;
+
+impl Component<Home> for BadSeparator {
+    fn render(&self, _markup: &Markup, _home: &Home, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.append_html_attribute("class", "x", "\" onload=\"")?;
+        cx.append_html_attribute("data-list", "a", "&")?;
+        cx.html_attribute("data-after", "2")
+    }
+}
+
+struct SeparatorPage;
+
+impl Page for SeparatorPage {
+    type Params = ();
+    type State = Home;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Home> {
+        Ok(Home::default())
+    }
+
+    fn build(_home: &Home) -> Box<dyn Component<Home>> {
+        Box::new(PlainView { styler: BadSeparator })
+    }
+}
+
 /// A page whose components give its `<html>` nothing.
 struct PlainPage;
 
@@ -123,6 +149,7 @@ fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
         .mount::<RefusedPage>("/refused")
+        .mount::<SeparatorPage>("/separator")
         .mount::<PlainPage>("/plain")
         .mode(mode)
 }
@@ -180,7 +207,7 @@ async fn one_page_s_attributes_never_reach_another() {
 }
 
 #[tokio::test]
-async fn a_refused_name_is_an_error_in_development_and_left_out_in_production() {
+async fn a_refused_name_or_separator_is_an_error_in_development_and_left_out_in_production() {
     let mut development = Tester::new(builder(Mode::Development).build());
     development.start::<RefusedPage>(()).await;
     development.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
@@ -192,6 +219,15 @@ async fn a_refused_name_is_an_error_in_development_and_left_out_in_production() 
     for name in ["onclick", "lang", "dir", "xmlns", "Class=\"x", "data theme"] {
         production.assert_not_contains(name);
     }
+
+    // A separator of other than spaces, commas and semicolons, refused alike.
+    development.start::<SeparatorPage>(()).await;
+    development.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    production.start::<SeparatorPage>(()).await;
+    production.assert_status(StatusCode::OK);
+    production.assert_contains("<html data-after=\"2\" class=\"page\">");
+    production.assert_not_contains("onload");
+    production.assert_not_contains("data-list");
 }
 
 #[tokio::test]

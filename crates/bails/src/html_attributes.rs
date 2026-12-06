@@ -7,11 +7,13 @@
 //! its `lang` is (#252). An Ajax answer never replaces `<html>`, so in one the calls do nothing.
 //!
 //! A name is a lowercase ASCII attribute name: no event handler (`on…`), since a page runs no inline code; neither
-//! `lang` nor `dir`, which Bails writes from the request's language (#252, #256); no `xmlns`. A refused name is an
-//! error in [`Mode::Development`]; in production it is logged once and left out.
+//! `lang` nor `dir`, which Bails writes from the request's language (#252, #256); no `xmlns`. The separator of words
+//! appended is ASCII spaces, commas and semicolons, which need no escaping. A refused name or separator is an error in
+//! [`Mode::Development`]; in production it is logged once and the call left out.
 
 use std::sync::Mutex;
 
+use crate::html::escape;
 use crate::{Error, ErrorKind, Mode, Result};
 
 /// The longest name taken, in bytes.
@@ -75,25 +77,99 @@ impl HtmlAttributes {
     }
 }
 
-/// `old`'s words, then those of `new` that `old` does not hold, each once, joined by `separator`. The words are those
-/// between the separators, without white space around them; between white space, for a separator of white space only.
+/// `old`'s words, then those of `new` that `old` does not hold, each once, joined by `separator`: both values as
+/// given, not escaped.
 pub(crate) fn joined(old: &str, new: &str, separator: &str) -> String {
-    let words = |value: &'_ str| -> Vec<String> {
-        let trimmed = separator.trim();
-        let split: Box<dyn Iterator<Item = &str>> = if trimmed.is_empty() {
-            Box::new(value.split_ascii_whitespace())
-        } else {
-            Box::new(value.split(trimmed).map(str::trim))
-        };
-        split.filter(|word| !word.is_empty()).map(str::to_owned).collect()
-    };
-    let mut joined: Vec<String> = Vec::new();
-    for word in words(old).into_iter().chain(words(new)) {
-        if !joined.contains(&word) {
-            joined.push(word);
+    once(
+        words(old, separator).into_iter().chain(words(new, separator)),
+        separator,
+    )
+}
+
+/// The value written for words appended to an attribute of the template: the words of `template`, the value as the
+/// page holds it, escaped already, then those of `value`, as given, each escaped, but those `template` holds, joined by
+/// `separator`, an [admitted](separator_admitted) one. Each word is escaped alone, after the value was split, so the
+/// separator never cuts an entity: with `;`, `a"b` is `a&quot;b`.
+pub(crate) fn appended(template: &str, value: &str, separator: &str) -> String {
+    let template = escaped_words(template, separator).into_iter().map(str::to_owned);
+    let value = words(value, separator).into_iter().map(escape);
+    once(template.chain(value), separator)
+}
+
+/// The words `words` gives, each once, in their order, joined by `separator`.
+fn once(words: impl Iterator<Item = impl Into<String>>, separator: &str) -> String {
+    let mut once: Vec<String> = Vec::new();
+    for word in words.map(Into::into) {
+        if !once.contains(&word) {
+            once.push(word);
         }
     }
-    joined.join(separator)
+    once.join(separator)
+}
+
+/// The words of `value`, as given: those between the separators, without white space around them; between white
+/// space, for a separator of white space only.
+fn words<'v>(value: &'v str, separator: &str) -> Vec<&'v str> {
+    let cut = separator.trim();
+    let split: Box<dyn Iterator<Item = &str>> = if cut.is_empty() {
+        Box::new(value.split_ascii_whitespace())
+    } else {
+        Box::new(value.split(cut).map(str::trim))
+    };
+    split.filter(|word| !word.is_empty()).collect()
+}
+
+/// The words of `value`, escaped as the page holds it, as [`words`] splits them, but where the separator's `;` ends a
+/// character reference, `&amp;` or `&#39;`, which stays in its word.
+fn escaped_words<'v>(value: &'v str, separator: &str) -> Vec<&'v str> {
+    let cut = separator.trim();
+    if !cut.starts_with(';') {
+        return words(value, separator);
+    }
+    let mut words = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while at < value.len() {
+        if value[at..].starts_with(cut) && !ends_in_reference(&value[start..at]) {
+            words.push(value[start..at].trim());
+            at += cut.len();
+            start = at;
+        } else {
+            at += value[at..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    words.push(value[start..].trim());
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// Whether `text` ends in a character reference that a `;` after it closes: `&amp`, `&#39`.
+fn ends_in_reference(text: &str) -> bool {
+    text.rfind('&').is_some_and(|amp| {
+        let name = &text[amp + 1..];
+        let name = name.strip_prefix('#').unwrap_or(name);
+        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    })
+}
+
+/// Whether words may be appended to an attribute of the page's `<html>` after `separator`: ASCII spaces, commas and
+/// semicolons, at least one, which need no escaping in an attribute's value. `Ok(false)` for another in production,
+/// logged the first time; an error of kind [`Internal`](ErrorKind::Internal) for one in [`Mode::Development`].
+pub(crate) fn separator_admitted(separator: &str, mode: Mode) -> Result<bool> {
+    if !separator.is_empty() && separator.bytes().all(|byte| matches!(byte, b' ' | b',' | b';')) {
+        return Ok(true);
+    }
+    let shown: String = separator.chars().take(MAX_NAME).collect();
+    let problem = format!(
+        "the page's <html> takes no separator {shown:?}: a separator is ASCII spaces, commas and semicolons, one at \
+         least"
+    );
+    if mode == Mode::Development {
+        return Err(Error::new(ErrorKind::Internal, problem));
+    }
+    if first_warning(&REFUSED, &format!("separator {shown:?}")) {
+        tracing::warn!("{problem}; the words are left out");
+    }
+    Ok(false)
 }
 
 /// Whether the page's `<html>` may take the attribute `name`: `Ok(false)` for a refused one in production, logged the
@@ -133,7 +209,7 @@ fn refusal(name: &str) -> Option<&'static str> {
     }
 }
 
-/// The names refused, logged once each.
+/// The names and separators refused, logged once each.
 static REFUSED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The names set twice in a render, warned about once each.
@@ -196,6 +272,42 @@ mod tests {
         assert_eq!(joined("x", "", " "), "x");
         assert_eq!(joined("a; b", "b;c", "; "), "a; b; c");
         assert_eq!(joined("", "", " "), "");
+    }
+
+    #[test]
+    fn words_are_escaped_one_by_one_after_the_split() {
+        // The template's words, escaped already, and an entity's `;` kept in its word.
+        assert_eq!(
+            appended("x&amp;y;a&quot;b", "a\"b;c&d", ";"),
+            "x&amp;y;a&quot;b;c&amp;d"
+        );
+        assert_eq!(appended("", "a\"b; c&d", "; "), "a&quot;b; c&amp;d");
+        assert_eq!(appended("p&#39;q; r", "r;s<t>", "; "), "p&#39;q; r; s&lt;t&gt;");
+        assert_eq!(appended("a&amp;amp; b", "b", "; "), "a&amp;amp; b");
+        assert_eq!(appended("page dark", "dark \"x\"", " "), "page dark &quot;x&quot;");
+        assert_eq!(appended("a, b", "b,c&", ", "), "a, b, c&amp;");
+        assert_eq!(appended("", "", " "), "");
+    }
+
+    #[test]
+    fn a_separator_is_spaces_commas_and_semicolons() {
+        for separator in [" ", ";", "; ", ", ", ",", "  "] {
+            assert!(
+                separator_admitted(separator, Mode::Development).unwrap(),
+                "{separator:?}"
+            );
+        }
+        for separator in [
+            "", "\"", "<", ">", "&", "'", "|", "\t", "\n", "\0", " \" ", "x", ";&amp;",
+        ] {
+            let error = separator_admitted(separator, Mode::Development).expect_err(separator);
+            assert_eq!(error.kind(), ErrorKind::Internal);
+            assert!(error.to_string().contains("separator"), "{error}");
+            assert!(
+                !separator_admitted(separator, Mode::Production).unwrap(),
+                "{separator:?}"
+            );
+        }
     }
 
     #[test]
