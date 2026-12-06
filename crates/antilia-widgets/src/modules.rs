@@ -4,6 +4,14 @@
 
 use bails::asset::Asset;
 
+/// `modules/dialog.js`: the dialogs' focus, kept in the one on top and given back as it closes, their closing by
+/// Escape, their cross and their backdrop, moved by their header and folded.
+pub(crate) static DIALOG_JS: Asset = Asset::new(
+    "widgets/modules/dialog.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/dialog.js"),
+);
+
 /// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys.
 pub(crate) static MENU_JS: Asset = Asset::new(
     "widgets/modules/menu.js",
@@ -26,4 +34,4 @@ pub(crate) static TABS_JS: Asset = Asset::new(
 );
 
 /// All of them.
-pub(crate) static ALL: &[&Asset] = &[&MENU_JS, &NOTIFICATIONS_JS, &TABS_JS];
+pub(crate) static ALL: &[&Asset] = &[&DIALOG_JS, &MENU_JS, &NOTIFICATIONS_JS, &TABS_JS];

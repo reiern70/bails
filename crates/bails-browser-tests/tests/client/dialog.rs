@@ -1,12 +1,24 @@
-//! The dialog and the notifications of Advanced Widgets (#63) in a browser, on the contacts example: a dialog opened
-//! by Ajax, its form refused in it without loading the page and saved, a notification on the page; Escape closes it at
-//! once and the server follows; a second dialog over the first, each closed by itself; and a dialog open when the page
-//! loads again.
+//! The dialog and the notifications of Advanced Widgets (#63), the dialog rendered on the server with Bails' own module
+//! (#229), in a browser. On the contacts example: a dialog opened by Ajax, its form refused in it without loading the
+//! page and saved, a notification on the page; Escape closes it at once and the server follows; a second dialog over
+//! the first, each closed by itself; and a dialog open when the page loads again. On a page of its own: the focus a
+//! dialog takes, keeps and gives back as it closes, by the user or by the server; Escape after a menu's in it, on the
+//! dialog on top; the backdrop; a close the server refuses, which shows the dialog again; one of a page whose state
+//! expired, which loads it again; and the header that moves the dialog inside the window and folds it, which an update
+//! keeps, its width and one the module refuses.
 
+use antilia_widgets::{Dialog, DialogState, Menu, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::Mode;
+use bails::{
+    App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
+use chromiumoxide::layout::Point;
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use crate::board::Forgetful;
 
 /// The JavaScript expression of the number of dialogs shown: their overlays in the page, not hidden.
 const SHOWN: &str =
@@ -186,6 +198,402 @@ async fn a_contact_s_email_and_its_caption_come_and_go_together_by_ajax() {
         tab.eval::<String>("window.marker").await,
         "kept",
         "the page was not loaded again"
+    );
+    browser.close().await;
+}
+
+#[template("dialog_page.html")]
+struct DialogsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Dialogs {
+    first: DialogState,
+    second: DialogState,
+    hostile: DialogState,
+    /// Whether the first dialog is disabled: the server refuses its close, though the page still sends it.
+    locked: bool,
+    /// What happened last.
+    said: String,
+}
+
+struct DialogsPage;
+
+impl Page for DialogsPage {
+    type Params = ();
+    type State = Dialogs;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Dialogs> {
+        Ok(Dialogs::default())
+    }
+
+    fn build(_dialogs: &Dialogs) -> Box<dyn Component<Dialogs>> {
+        Box::new(DialogsView {
+            open: Link::new(|dialogs: &mut Dialogs, cx| dialogs.first.open(cx, "first")),
+            wide: Link::new(|dialogs: &mut Dialogs, cx| dialogs.hostile.open(cx, "hostile")),
+            said: Label::new(|dialogs: &Dialogs| dialogs.said.clone()),
+            first: Dialog::new(bails::lens!(Dialogs => first))
+                .close_on_click(true)
+                .width("30em")
+                .on_close(|dialogs: &mut Dialogs, cx| {
+                    dialogs.said = "closed".to_owned();
+                    cx.add("said");
+                })
+                .with_children(dialogs_view::First {
+                    menu: Menu::new().item(MenuItem::submenu(
+                        "file",
+                        [MenuItem::event("new", |dialogs: &mut Dialogs, cx| {
+                            dialogs.said = "new".to_owned();
+                            cx.add("said");
+                        })],
+                    )),
+                    again: Link::new(|_: &mut Dialogs, cx| cx.add("first")),
+                    lock: Link::new(|dialogs: &mut Dialogs, cx| {
+                        dialogs.locked = true;
+                        cx.keep_page();
+                    }),
+                    deeper: Link::new(|dialogs: &mut Dialogs, cx| dialogs.second.open(cx, "first:second")),
+                    second: Dialog::new(bails::lens!(Dialogs => second)),
+                    shut: Link::new(|dialogs: &mut Dialogs, cx| {
+                        dialogs.said = "shut".to_owned();
+                        dialogs.first.close(cx, "first");
+                        cx.add("said");
+                    }),
+                })
+                .enabled_when(|dialogs: &Dialogs| !dialogs.locked),
+            hostile: Dialog::new(bails::lens!(Dialogs => hostile))
+                .close_on_escape(false)
+                .width("1px;background:red"),
+        })
+    }
+}
+
+/// Serves the page of the dialogs, with a store that forgets when told.
+async fn dialogs(store: &Forgetful) -> (Server, Browser, Tab) {
+    let texts = Texts::builder()
+        .add("en", "file = File\nnew = New\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<DialogsPage>("/dialog")
+        .widgets()
+        .texts(texts)
+        .store(store.clone())
+        // A page whose state expired starts again, at its address with the state the dialog's opening gave it.
+        .expired_pages(ExpiredPages::Recreate { notice: false })
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/dialog")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    (server, browser, tab)
+}
+
+/// The JavaScript expression of whether the dialog whose element has the `id` is shown.
+fn shown(id: &str) -> String {
+    format!("document.querySelector('#{id} > .modal-dialog-overlay')?.hidden === false")
+}
+
+/// The JavaScript expression of the dialog, `.modal-dialog`, of the element with the `id`.
+fn dialog(id: &str) -> String {
+    format!("document.querySelector('#{id} > .modal-dialog-overlay > .modal-dialog')")
+}
+
+/// Opens the first dialog by its link, and waits until it has the focus on its field.
+async fn open_first(tab: &Tab) {
+    tab.click(&by_id("bails-open")).await;
+    tab.wait_for(&shown("first")).await;
+    tab.wait_for("document.activeElement?.id === 'name'").await;
+}
+
+/// The `id` of the element with the focus, or its text when it has none.
+async fn focused(tab: &Tab) -> String {
+    tab.eval("document.activeElement?.id || document.activeElement?.textContent || ''")
+        .await
+}
+
+/// The box of the first dialog, as the window places it: left, top, right and bottom.
+async fn placed(tab: &Tab) -> [f64; 4] {
+    tab.eval(&format!(
+        "(() => {{ const box = {}.getBoundingClientRect(); return [box.left, box.top, box.right, box.bottom]; }})()",
+        dialog("first")
+    ))
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_dialog_takes_the_focus_keeps_it_and_gives_it_back_as_it_closes() {
+    let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
+    open_first(&tab).await;
+
+    // Named by its title, its cross titled, the one on top keeping the focus.
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "document.getElementById({}.getAttribute('aria-labelledby')).textContent",
+            dialog("first")
+        ))
+        .await,
+        "First"
+    );
+    assert_eq!(
+        tab.eval::<[String; 2]>(
+            "(() => { const cross = document.querySelector('#first .modal-dialog-close'); \
+             return [cross.title, cross.getAttribute('aria-label')]; })()"
+        )
+        .await,
+        ["Close", "Close"]
+    );
+    assert!(
+        tab.eval::<bool>(&format!("{}.classList.contains('modal-dialog-trap')", dialog("first")))
+            .await
+    );
+
+    // Tab and Shift+Tab go round its elements: from the last to the cross, and back.
+    tab.run("document.getElementById('bails-first:shut').focus()").await;
+    tab.press("Tab").await;
+    tab.wait_for("document.activeElement?.classList.contains('modal-dialog-close') === true")
+        .await;
+    tab.press_shifted("Tab").await;
+    tab.wait_for("document.activeElement?.id === 'bails-first:shut'").await;
+
+    // The focus that leaves it comes back, where it was.
+    tab.run("document.getElementById('outside').focus()").await;
+    tab.wait_for("document.activeElement?.id === 'bails-first:shut'").await;
+
+    // Closed by its cross, the focus goes back to the link that opened it, and its handler runs.
+    tab.click("#first .modal-dialog-close").await;
+    tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
+        .await;
+    tab.wait_for("document.getElementById('bails-said').textContent === 'closed'")
+        .await;
+    assert_eq!(focused(&tab).await, "bails-open");
+
+    // Closed by the server, too.
+    open_first(&tab).await;
+    tab.click(&by_id("bails-first:shut")).await;
+    tab.wait_for("document.getElementById('bails-said').textContent === 'shut'")
+        .await;
+    tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
+        .await;
+    tab.wait_for("document.activeElement?.id === 'bails-open'").await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn escape_closes_the_dialog_on_top_after_a_menu_in_it_and_the_backdrop_when_it_says_so() {
+    let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
+    open_first(&tab).await;
+
+    // Escape in a menu of the dialog closes the menu's submenu first, then the dialog.
+    tab.run("document.getElementById('menu-item-file').focus()").await;
+    tab.press("ArrowDown").await;
+    tab.wait_for("document.activeElement?.id === 'menu-item-new'").await;
+    tab.press("Escape").await;
+    tab.wait_for("document.activeElement?.id === 'menu-item-file'").await;
+    assert!(
+        tab.eval::<bool>("document.getElementById('menu-submenu-file').hidden")
+            .await
+    );
+    assert!(tab.eval::<bool>(&shown("first")).await, "the dialog stays open");
+
+    // A dialog over it: the one on top keeps the focus, and Escape closes it alone.
+    tab.click(&by_id("bails-first:deeper")).await;
+    tab.wait_for(&shown("second")).await;
+    tab.wait_for("document.activeElement?.id === 'inner'").await;
+    assert!(
+        tab.eval::<bool>(&format!(
+            "{}.classList.contains('modal-dialog-trap') && !{}.classList.contains('modal-dialog-trap')",
+            dialog("second"),
+            dialog("first")
+        ))
+        .await
+    );
+    // Its backdrop does not close it, as it does not say so.
+    tab.page().click(Point { x: 5.0, y: 5.0 }).await.unwrap();
+    assert!(tab.eval::<bool>(&shown("second")).await);
+    tab.press("Escape").await;
+    tab.wait_for("document.querySelector('#second > .modal-dialog-overlay') === null")
+        .await;
+    tab.wait_for("document.activeElement?.id === 'bails-first:deeper'")
+        .await;
+    assert!(tab.eval::<bool>(&shown("first")).await);
+
+    // The first's backdrop closes it, as it says so.
+    tab.page().click(Point { x: 5.0, y: 5.0 }).await.unwrap();
+    tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
+        .await;
+    tab.wait_for("document.activeElement?.id === 'bails-open'").await;
+
+    // A dialog that does not say so leaves Escape alone.
+    tab.click(&by_id("bails-wide")).await;
+    tab.wait_for(&shown("hostile")).await;
+    tab.wait_for("document.activeElement?.id === 'plain'").await;
+    tab.press("Escape").await;
+    assert!(tab.eval::<bool>(&shown("hostile")).await);
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_close_the_server_refuses_shows_the_dialog_again_with_the_focus_in_it() {
+    let (server, browser, tab) = dialogs(&Forgetful::default()).await;
+    open_first(&tab).await;
+
+    // The server disables the dialog, which the page still shows: its close is refused, as the event of any disabled
+    // component is, and it shows again as the server rendered it, with the focus where it was.
+    tab.click(&by_id("bails-first:lock")).await;
+    server.wait_for_answers(2).await;
+    tab.run(
+        "window.hid = false; new MutationObserver(() => { window.hid ||= \
+         document.querySelector('#first > .modal-dialog-overlay').hidden; }).observe(\
+         document.querySelector('#first > .modal-dialog-overlay'), { attributes: true })",
+    )
+    .await;
+    tab.run("document.getElementById('bails-first:lock').focus()").await;
+    tab.press("Escape").await;
+    let ajax = server.wait_for_answers(3).await;
+    assert_eq!(ajax[2].status, Some(StatusCode::FORBIDDEN));
+    tab.wait_for(&shown("first")).await;
+    tab.wait_for("document.activeElement?.id === 'bails-first:lock'").await;
+    assert!(
+        tab.eval::<bool>("window.hid").await,
+        "it hid at once, before the answer"
+    );
+    assert_eq!(tab.text(&by_id("bails-said")).await, "");
+
+    // It still keeps the focus.
+    tab.run("document.getElementById('outside').focus()").await;
+    tab.wait_for("document.activeElement?.id === 'bails-first:lock'").await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_close_of_a_page_whose_state_expired_loads_it_again() {
+    let store = Forgetful::default();
+    let (server, browser, tab) = dialogs(&store).await;
+    open_first(&tab).await;
+    tab.run("window.marker = 'kept'").await;
+
+    store.forget();
+    tab.press("Escape").await;
+    // The answer loads the page's address again, which starts it again: a fresh page, its dialog closed.
+    tab.wait_for("window.marker === undefined && window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    let ajax = server.ajax();
+    assert_eq!(
+        ajax.last().and_then(|last| last.answer.clone()),
+        Some(serde_json::json!({ "v": 1, "reload": true }))
+    );
+    assert!(
+        tab.eval::<bool>("document.querySelector('.modal-dialog-overlay') === null")
+            .await,
+        "a fresh page, its dialog closed"
+    );
+    open_first(&tab).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_header_moves_the_dialog_inside_the_window_and_folds_it_which_an_update_keeps() {
+    let (server, browser, tab) = dialogs(&Forgetful::default()).await;
+    open_first(&tab).await;
+    let [width, height] = tab.eval::<[f64; 2]>("[window.innerWidth, window.innerHeight]").await;
+    let centred = placed(&tab).await;
+
+    // Its width, set through the CSSOM.
+    assert_eq!(
+        tab.eval::<String>(&format!("{}.style.width", dialog("first"))).await,
+        "30em"
+    );
+
+    // Dragged far up and left, it stops at the window's corner; far down and right, its header stays in.
+    tab.drag("#first .modal-dialog-title", -3000.0, -3000.0).await;
+    let corner = placed(&tab).await;
+    assert!(corner[0].abs() < 1.0 && corner[1].abs() < 1.0, "{corner:?}");
+    tab.drag("#first .modal-dialog-title", 5000.0, 5000.0).await;
+    let [_, top, right, _] = placed(&tab).await;
+    assert!((right - width).abs() < 1.0, "{right} against {width}");
+    assert!(top < height && top > 0.0, "{top} against {height}");
+
+    // Moved to a place, and folded to its header.
+    tab.drag("#first .modal-dialog-title", -300.0, -300.0).await;
+    let moved = placed(&tab).await;
+    tab.double_click("#first .modal-dialog-title").await;
+    tab.wait_for(&format!(
+        "{}.classList.contains('modal-dialog-folded')",
+        dialog("first")
+    ))
+    .await;
+    assert!(
+        tab.eval::<bool>("document.getElementById('name').getClientRects().length === 0")
+            .await,
+        "folded, its body is hidden"
+    );
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('#first .modal-dialog-header').getAttribute('aria-expanded')")
+            .await,
+        "false"
+    );
+
+    // An update of the dialog keeps it where it is, folded.
+    tab.run("document.getElementById('bails-first:again').click()").await;
+    server.wait_for_answers(2).await;
+    tab.wait_for(&format!(
+        "{}.classList.contains('modal-dialog-folded') && {}.style.left !== ''",
+        dialog("first"),
+        dialog("first")
+    ))
+    .await;
+    assert_eq!(placed(&tab).await[..2], moved[..2]);
+
+    // Opened anew, it starts anew: in the middle, unfolded.
+    tab.double_click("#first .modal-dialog-title").await;
+    tab.wait_for(&format!(
+        "!{}.classList.contains('modal-dialog-folded')",
+        dialog("first")
+    ))
+    .await;
+    tab.click("#first .modal-dialog-close").await;
+    tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
+        .await;
+    open_first(&tab).await;
+    assert_eq!(placed(&tab).await, centred);
+    assert!(
+        !tab.eval::<bool>(&format!(
+            "{}.classList.contains('modal-dialog-folded')",
+            dialog("first")
+        ))
+        .await
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_width_that_is_not_a_length_is_left_out() {
+    let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
+    tab.click(&by_id("bails-wide")).await;
+    tab.wait_for(&shown("hostile")).await;
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('hostile').dataset.width")
+            .await,
+        "1px;background:red"
+    );
+    assert_eq!(
+        tab.eval::<Option<String>>(&format!("{}.getAttribute('style')", dialog("hostile")))
+            .await,
+        None
+    );
+    assert_ne!(
+        tab.eval::<String>(&format!("getComputedStyle({}).backgroundColor", dialog("hostile")))
+            .await,
+        "rgb(255, 0, 0)"
     );
     browser.close().await;
 }

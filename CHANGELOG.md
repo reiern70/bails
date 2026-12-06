@@ -447,7 +447,20 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   as it rendered it. It takes its look as the other parts the server writes (`Menu::look`). `MenuOptions` is gone,
   the menu's element is no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the
   page no longer loads Advanced Widgets' `menu.js`. A tooltip per item and items read from the state wait for #314
-  and #315.
+  and #315. The dialog is the fourth: `Dialog` writes, while it is open, its backdrop and a `dialog` that is
+  `aria-modal`, named by its title when `Dialog::labelled_by` gives its `id`, with the classes of its look, its size
+  and what its header does; its element says the rest (`data-antilia-dialog`, which counts its openings,
+  `data-close-on-escape`, `data-close-on-click`, `data-trap-focus`, `data-width`, `data-close-label`). Its module
+  gives a dialog that opens the focus, on its first field; keeps it in the dialog on top, Tab and Shift+Tab going
+  round, and gives it back as the dialog closes, by the user or by the server, to the element that had it; closes the
+  dialog on top at once by Escape, unless an element in it took that Escape, as a menu closing its submenu, by its
+  cross and by its backdrop, and shows it again with the focus in it when the server refuses the close; moves it by
+  its header, inside the window, and folds it by a double click; sets its width, a length checked against a strict
+  pattern, through the CSSOM; titles its cross and names it by its title when the server did not; and keeps across an
+  update, which morphs it as any component, where it was moved, whether it is folded and the focus. `DialogOptions`
+  is gone, the dialog's element is no longer a widget's, and the page no longer loads Advanced Widgets' `dialog.js`.
+  Its cross without JavaScript, a close the application refuses and Advanced Widgets' own scrollbar in it wait for
+  #327, #328 and #329.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

@@ -285,9 +285,10 @@ fn options(tester: &Tester, path: &str) -> Value {
     .expect("the options are JSON")
 }
 
-/// Whether the dialog at `path` is open.
+/// Whether the dialog at `path` is open: its element says what the browser does only then.
 fn is_open(tester: &Tester, path: &str) -> bool {
-    options(tester, path)["open"] == true
+    let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
+    element.attribute("data-close-label").is_some()
 }
 
 /// The token of the page's state, as the page has it now.

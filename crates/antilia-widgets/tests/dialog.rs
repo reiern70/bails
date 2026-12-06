@@ -1,9 +1,10 @@
-//! The dialog of Advanced Widgets (#63): a dialog opened and closed by the server, its state in the page's, closed by
-//! the browser with the event `close`, a form in it refused by Ajax without closing it, two dialogs one over the other;
+//! The dialog of Advanced Widgets (#63), rendered on the server (#229): a dialog opened and closed by the server, its
+//! state in the page's, written whole with its roles and what the browser does, closed by the browser with the event
+//! `close`, a form in it refused by Ajax without closing it, two dialogs one over the other, its options and its looks;
 //! and the notifications its handlers send, which follow the browser to the next page it shows. The notifications
 //! themselves are tested in `notifications.rs`.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::form::{FeedbackPanel, Level};
 use bails::{App, Button, Component, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template};
 use bails_test::Tester;
@@ -79,10 +80,52 @@ impl Page for ContactsPage {
     }
 }
 
+#[template("templates/dialogs_options.html")]
+struct OptionsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Shown {
+    plain: DialogState,
+    styled: DialogState,
+}
+
+/// Two dialogs, one with each option changed, the other of a size and a look.
+struct OptionsPage;
+
+impl Page for OptionsPage {
+    type Params = ();
+    type State = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
+        Box::new(OptionsView {
+            open: Link::new(|shown: &mut Shown, cx| {
+                shown.plain.open(cx, "plain");
+                shown.styled.open(cx, "styled");
+            }),
+            plain: Dialog::new(lens!(Shown => plain))
+                .close_on_escape(false)
+                .close_on_click(true)
+                .trap_focus(false)
+                .draggable(false)
+                .foldable(false)
+                .width("40em")
+                .labelled_by("plain-title"),
+            styled: Dialog::new(lens!(Shown => styled))
+                .size(DialogSize::Large)
+                .look(|_: &Shown| Look::BOOTSTRAP),
+        })
+    }
+}
+
 fn app() -> App {
     App::builder()
         .mode(Mode::Development)
         .mount::<ContactsPage>("/contacts")
+        .mount::<OptionsPage>("/options")
         .widgets()
         .build()
 }
@@ -93,16 +136,25 @@ async fn contacts() -> Tester {
     tester
 }
 
-/// The options of the widget at `path`.
-fn options(tester: &Tester, path: &str) -> Value {
+/// The attribute `name` of the element at `path`.
+fn attribute(tester: &Tester, path: &str, name: &str) -> Option<String> {
     let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
-    serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap()
+    element.attribute(name).map(str::to_owned)
 }
 
-/// The version of the widget at `path`.
-fn version(tester: &Tester, path: &str) -> String {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
-    element.attribute("data-bails-widget").unwrap().to_owned()
+/// Whether the dialog at `path` is open: its element says what the browser does only then.
+fn is_open(tester: &Tester, path: &str) -> bool {
+    attribute(tester, path, "data-close-label").is_some()
+}
+
+/// The start tag of the element at `path`, with its attributes in their order.
+fn start_tag(tester: &Tester, path: &str) -> String {
+    let html = tester
+        .element(path)
+        .unwrap_or_else(|| panic!("no element at {path}"))
+        .html()
+        .to_owned();
+    html[..=html.find('>').expect("a start tag")].to_owned()
 }
 
 /// The notifications the calls of the answer or of the page show.
@@ -124,9 +176,17 @@ fn shown(tester: &Tester) -> Vec<Value> {
 async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
     let mut tester = contacts().await;
     tester
-        .assert_attribute("edit", "data-antilia", "dialog")
+        .assert_attribute("edit", "data-antilia-dialog", "0")
         .assert_attribute("edit", "class", "dialog-theme-default");
-    assert_eq!(options(&tester, "edit")["open"], false);
+    for name in [
+        "data-antilia",
+        "data-antilia-options",
+        "data-bails-widget",
+        "data-close-label",
+    ] {
+        assert_eq!(attribute(&tester, "edit", name), None, "{name}");
+    }
+    assert!(!is_open(&tester, "edit"));
     assert!(
         tester.element("edit:form").is_none(),
         "nothing of a closed dialog is written"
@@ -139,28 +199,23 @@ async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
         .unwrap()
         .to_owned();
     assert!(url.contains("edit"), "{url}");
-    let closed = version(&tester, "edit");
 
     tester.click("add").await;
     tester.assert_updated("edit").assert_value("edit:form:name", "");
+    // Open, its element says what the browser does, and counts one opening more.
     assert_eq!(
-        options(&tester, "edit"),
-        json!({
-            "open": true,
-            "closeOnEscape": true,
-            "closeOnClick": false,
-            "trapFocus": true,
-            "draggable": true,
-            "foldable": true,
-            "size": "medium",
-            "closeLabel": "Close",
-        })
+        start_tag(&tester, "edit"),
+        format!(
+            "<div bails:id=\"edit\" class=\"dialog-theme-default\" data-antilia-dialog=\"1\" \
+             data-bails-on-close=\"{url}\" data-close-on-escape=\"\" data-trap-focus=\"\" data-close-label=\"Close\" \
+             id=\"bails-edit\" bails:path=\"edit\">"
+        )
     );
-    assert_ne!(version(&tester, "edit"), closed, "open, the client replaces it whole");
     let dialog = tester.element("edit").unwrap();
     assert!(
         dialog.html().contains(
-            "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog\" role=\"dialog\" aria-modal=\"true\">\
+            "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-medium modal-dialog-draggable \
+             modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"0\">\
              <div class=\"modal-dialog-content\">"
         ),
         "{}",
@@ -171,22 +226,22 @@ async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
             .html()
             .contains("<h2 class=\"modal-dialog-title\">New contact</h2>")
     );
-    assert_eq!(
-        options(&tester, "edit:confirm")["open"],
-        false,
-        "the dialog over it stays closed"
-    );
+    assert!(!is_open(&tester, "edit:confirm"), "the dialog over it stays closed");
 
     tester.reload().await;
-    assert_eq!(options(&tester, "edit")["open"], true, "the page's state has it open");
+    assert!(is_open(&tester, "edit"), "the page's state has it open");
     tester.assert_value("edit:form:name", "");
+
+    // Opened anew, it counts one more, which the browser starts anew.
+    tester.fire("edit", "close").await;
+    tester.click("add").await;
+    tester.assert_attribute("edit", "data-antilia-dialog", "2");
 }
 
 #[tokio::test]
 async fn a_refused_submit_in_the_dialog_updates_its_form_by_ajax_and_leaves_it_open() {
     let mut tester = contacts().await;
     tester.click("add").await;
-    let open = version(&tester, "edit");
 
     tester.form("edit:form").fill("name", "").submit_with("save").await;
     let answer = tester.ajax_answer().unwrap();
@@ -198,7 +253,7 @@ async fn a_refused_submit_in_the_dialog_updates_its_form_by_ajax_and_leaves_it_o
         .assert_not_updated("count")
         .assert_feedback("edit:form:messages", &["name is required."])
         .assert_attribute("edit:form:name", "aria-invalid", "true");
-    assert_eq!(version(&tester, "edit"), open, "the client leaves the dialog as it is");
+    tester.assert_attribute("edit", "data-antilia-dialog", "1");
     assert_eq!(shown(&tester), Vec::<Value>::new());
 
     tester.form("edit:form").fill("name", "Ada").submit_with("save").await;
@@ -206,7 +261,7 @@ async fn a_refused_submit_in_the_dialog_updates_its_form_by_ajax_and_leaves_it_o
         .assert_updated("edit")
         .assert_updated("count")
         .assert_text("count", "1");
-    assert_eq!(options(&tester, "edit")["open"], false, "saved, it closes");
+    assert!(!is_open(&tester, "edit"), "saved, it closes");
     assert!(tester.element("edit:form").is_none());
     assert_eq!(shown(&tester), [json!({"type": "success", "body": "Ada was added."})]);
 }
@@ -218,15 +273,15 @@ async fn without_javascript_the_page_loads_with_the_dialog_open_and_the_notifica
 
     tester.click("add").await;
     assert!(tester.ajax_answer().is_none());
-    assert_eq!(options(&tester, "edit")["open"], true);
+    assert!(is_open(&tester, "edit"));
 
     tester.form("edit:form").fill("name", "").submit_with("save").await;
-    assert_eq!(options(&tester, "edit")["open"], true, "refused, it stays open");
+    assert!(is_open(&tester, "edit"), "refused, it stays open");
     tester.assert_feedback("edit:form:messages", &["name is required."]);
     assert_eq!(shown(&tester), Vec::<Value>::new());
 
     tester.form("edit:form").fill("name", "Ada").submit_with("save").await;
-    assert_eq!(options(&tester, "edit")["open"], false);
+    assert!(!is_open(&tester, "edit"));
     tester.assert_text("count", "1");
     assert_eq!(
         shown(&tester),
@@ -246,7 +301,7 @@ async fn the_browser_closes_the_dialog_with_the_event_close_and_its_handler_runs
 
     tester.fire("edit", "close").await;
     tester.assert_updated("edit");
-    assert_eq!(options(&tester, "edit")["open"], false);
+    assert!(!is_open(&tester, "edit"));
     assert!(tester.element("edit:form").is_none());
     assert_eq!(shown(&tester), [json!({"type": "info", "body": "Nobody was added."})]);
 
@@ -260,7 +315,7 @@ async fn the_browser_closes_the_dialog_with_the_event_close_and_its_handler_runs
     );
 
     tester.reload().await;
-    assert_eq!(options(&tester, "edit")["open"], false, "the page's state follows");
+    assert!(!is_open(&tester, "edit"), "the page's state follows");
     tester.click("add").await;
     tester.assert_value("edit:form:name", "");
 }
@@ -274,9 +329,13 @@ async fn a_dialog_opens_over_another_and_each_closes_by_itself() {
         .assert_updated("edit:confirm")
         .assert_not_updated("edit")
         .assert_text("edit:confirm:who", "Grace");
-    assert_eq!(options(&tester, "edit")["open"], true);
-    assert_eq!(options(&tester, "edit:confirm")["open"], true);
-    assert_eq!(options(&tester, "edit:confirm")["closeOnClick"], true);
+    assert!(is_open(&tester, "edit"));
+    assert!(is_open(&tester, "edit:confirm"));
+    assert_eq!(
+        attribute(&tester, "edit:confirm", "data-close-on-click").as_deref(),
+        Some("")
+    );
+    assert_eq!(attribute(&tester, "edit", "data-close-on-click"), None);
     let overlays = tester
         .element("edit")
         .unwrap()
@@ -286,16 +345,12 @@ async fn a_dialog_opens_over_another_and_each_closes_by_itself() {
     assert_eq!(overlays, 2, "the one over it is in the first's content");
 
     tester.reload().await;
-    assert_eq!(
-        options(&tester, "edit:confirm")["open"],
-        true,
-        "both open after a reload"
-    );
+    assert!(is_open(&tester, "edit:confirm"), "both open after a reload");
 
     tester.fire("edit:confirm", "close").await;
     tester.assert_updated("edit:confirm").assert_not_updated("edit");
-    assert_eq!(options(&tester, "edit:confirm")["open"], false);
-    assert_eq!(options(&tester, "edit")["open"], true, "the one below stays open");
+    assert!(!is_open(&tester, "edit:confirm"));
+    assert!(is_open(&tester, "edit"), "the one below stays open");
     assert_eq!(
         shown(&tester),
         Vec::<Value>::new(),
@@ -305,7 +360,7 @@ async fn a_dialog_opens_over_another_and_each_closes_by_itself() {
     tester.form("edit:form").submit_with("ask").await;
     tester.click("edit:confirm:yes").await;
     tester.assert_updated("edit").assert_text("count", "1");
-    assert_eq!(options(&tester, "edit")["open"], false);
+    assert!(!is_open(&tester, "edit"));
     assert_eq!(shown(&tester), [json!({"type": "success", "body": "Grace was added."})]);
 }
 
@@ -317,7 +372,11 @@ async fn the_dialog_asks_for_its_script_and_style_sheets() {
         head.iter()
             .any(|item| item.url.starts_with(start) && item.url.ends_with(end))
     };
-    assert!(asks("/_bails/widgets/dialog-", ".js"), "{head:?}");
+    assert!(asks("/_bails/widgets/modules/dialog-", ".js"), "{head:?}");
+    assert!(
+        !asks("/_bails/widgets/dialog-", ".js"),
+        "not Advanced Widgets' script: {head:?}"
+    );
     assert!(asks("/_bails/widgets/dialog-", ".css"), "{head:?}");
     assert!(asks("/_bails/widgets/look-", ".css"), "{head:?}");
 }
@@ -335,5 +394,44 @@ async fn the_dialog_reads_its_texts_in_the_page_language() {
     tester.start::<ContactsPage>(()).await;
 
     tester.click("add").await;
-    assert_eq!(options(&tester, "edit")["closeLabel"], "Cerrar", "the close button's");
+    assert_eq!(
+        attribute(&tester, "edit", "data-close-label").as_deref(),
+        Some("Cerrar"),
+        "the close button's"
+    );
+}
+
+#[tokio::test]
+async fn the_dialog_writes_its_options_its_size_and_its_look() {
+    let mut tester = Tester::new(app());
+    tester.start::<OptionsPage>(()).await;
+    tester.click("open").await;
+
+    // Each option changed: Escape and the focus left alone, the backdrop closing it, the header doing nothing, its
+    // width, and its name by the template's title.
+    let url = attribute(&tester, "plain", "data-bails-on-close").unwrap();
+    assert_eq!(
+        start_tag(&tester, "plain"),
+        format!(
+            "<div bails:id=\"plain\" class=\"dialog-theme-default\" data-antilia-dialog=\"1\" \
+             data-bails-on-close=\"{url}\" data-close-on-click=\"\" data-width=\"40em\" data-close-label=\"Close\" \
+             id=\"bails-plain\" bails:path=\"plain\">"
+        )
+    );
+    tester.assert_contains(
+        "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-sized\" role=\"dialog\" \
+         aria-modal=\"true\" aria-labelledby=\"plain-title\"><div class=\"modal-dialog-content\">\
+         <h2 id=\"plain-title\" class=\"modal-dialog-title\">Plain</h2>",
+    );
+
+    // Large, in Bootstrap's look: the look's classes on the dialog and its size, and on its content.
+    let styled = tester.element("styled").unwrap().html().to_owned();
+    assert!(
+        styled.contains(
+            "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-large modal-lg \
+             modal-dialog-draggable modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" \
+             tabindex=\"0\"><div class=\"modal-dialog-content modal-content\">"
+        ),
+        "{styled}"
+    );
 }

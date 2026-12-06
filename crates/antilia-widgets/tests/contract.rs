@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-use antilia_widgets::dialog::{DialogOptions, DialogSize};
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
 use antilia_widgets::{
@@ -25,7 +24,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
     ("date-picker", include_str!("fixtures/date-picker.json")),
-    ("dialog", include_str!("fixtures/dialog.json")),
     ("dropdown", include_str!("fixtures/dropdown.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
@@ -303,30 +301,6 @@ fn date_picker() {
                     close: text("Cerrar"),
                     hour: text("Hora"),
                     minute: text("Minuto"),
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn dialog() {
-    agrees(
-        "dialog",
-        &[
-            ("closed", DialogOptions::default()),
-            (
-                "open",
-                DialogOptions {
-                    open: true,
-                    close_on_escape: false,
-                    close_on_click: true,
-                    trap_focus: false,
-                    draggable: false,
-                    foldable: false,
-                    size: Some(DialogSize::Medium),
-                    width: text("40em"),
-                    close_label: text("Close"),
                 },
             ),
         ],

@@ -1,28 +1,26 @@
-//! The dialog (#63): a panel of the page shown over it, which a handler opens and closes, as Wicket's `ModalDialog`:
-//! `@antilia/core`'s `ModalDialog`.
+//! The dialog (#63, #229): a panel of the page shown over it, which a handler opens and closes, as Wicket's
+//! `ModalDialog`. The server writes it in the markup of Advanced Widgets' dialog, whose style sheets, themes and looks
+//! draw it as they are; the widgets' own module `dialog.js`, Bails' own, keeps the focus in it, closes it by Escape,
+//! its cross and its backdrop, and moves and folds it by its header.
 //!
 //! A [`Dialog`] is a component whose element holds the dialog's content, the components of its template's body: a
 //! panel of the page, rendered and updated as any other. Whether it is open is kept in the page state, in a
 //! [`DialogState`] the dialog reads through a lens, so a page loaded again shows it as it was. A handler opens it with
 //! [`DialogState::open`], which changes the state and adds the dialog to the Ajax answer, and closes it with
-//! [`DialogState::close`]; without the client the page loads whole, with the dialog open or closed.
-//!
-//! In the browser, the cross of its header, Escape and, when told so, a click on the backdrop ask to close it: they
-//! send the dialog's event `close`, whose answer closes it, so the state follows. Its handler, if it has one
-//! ([`Dialog::on_close`]), runs then.
+//! [`DialogState::close`].
 //!
 //! The dialog writes, inside its element, the markup of Wicket's `ModalDialog` with its default theme, which the style
-//! sheet of `@antilia/core` draws: the backdrop, `modal-dialog-overlay`; the dialog, `modal-dialog`; and its content,
+//! sheet of Advanced Widgets draws: the backdrop, `modal-dialog-overlay`; the dialog, `modal-dialog`; and its content,
 //! `modal-dialog-content`, which holds the template's body. That body may have a header, `modal-dialog-header`, with a
 //! title, `modal-dialog-title`, which names the dialog for screen readers, and a close button, `modal-dialog-close`,
-//! which the dialog titles with the widget text `antilia-dialog-close` ([`WidgetTextsExt`](crate::WidgetTextsExt)),
+//! which the module titles with the widget text `antilia-dialog-close` ([`WidgetTextsExt`](crate::WidgetTextsExt)),
 //! «Close» in English, unless the template does; a body, `modal-dialog-body`; and a footer of buttons,
 //! `modal-dialog-footer`. Any element of it with `data-modal-close` closes it as the cross does.
 //!
 //! ```html
 //! <div bails:id="edit">
 //!   <div class="modal-dialog-header">
-//!     <h2 class="modal-dialog-title">Edit the person</h2>
+//!     <h2 id="edit-title" class="modal-dialog-title">Edit the person</h2>
 //!     <button type="button" class="modal-dialog-close">×</button>
 //!   </div>
 //!   <form class="modal-dialog-body" bails:id="form">...</form>
@@ -30,8 +28,9 @@
 //! ```
 //!
 //! In a look of a framework of CSS ([`Dialog::look`]), the backdrop, the dialog and its content take the look's
-//! classes too, `modal-content` in Bootstrap's: [`Part::DIALOG_CONTENT`](crate::Part::DIALOG_CONTENT). The template
-//! gives its own elements the look's classes it wants, `modal-dialog-header modal-header`.
+//! classes too, `modal-content` in Bootstrap's: [`Part::DIALOG_CONTENT`](crate::Part::DIALOG_CONTENT), and the dialog
+//! those of its [size](Dialog::size). The template gives its own elements the look's classes it wants,
+//! `modal-dialog-header modal-header`.
 //!
 //! ```
 //! use bails::{Link, lens};
@@ -44,28 +43,62 @@
 //! }
 //!
 //! let open = Link::new(|people: &mut People, cx| people.edit.open(cx, "edit"));
-//! let edit = Dialog::new(lens!(People => edit));
+//! let edit = Dialog::new(lens!(People => edit)).labelled_by("edit-title");
 //! # let _ = (open, edit);
 //! ```
 //!
-//! # Updating an open dialog
+//! # In the browser
 //!
-//! The dialog's element is the widget's: an update of the dialog itself leaves it as the browser shows it while it
-//! stays open, as it was opened, and replaces it whole when it opens or closes. A handler that changes what an open
-//! dialog shows adds the components inside it, `cx.add("edit:form")`, which are updated as anywhere else. A form in a
-//! dialog shows the input it refused there so: its [`on_error`](bails::Form::on_error) handler adds the form, and the
-//! dialog stays open. Its handler that saves closes the dialog and reports on the page, as with a notification
-//! ([`NotifyExt::notify`](crate::NotifyExt::notify)), not in the dialog, which is gone.
+//! While it is open, the server writes the dialog a `dialog` that is `aria-modal="true"`, named by its title when
+//! [`labelled_by`](Dialog::labelled_by) gives its `id`, which takes the focus itself when it
+//! [keeps it](Dialog::trap_focus), with the classes of its size and of what its header does; its element says what the
+//! browser does, and the URL of its event `close`. The module `dialog.js`:
+//!
+//! - gives a dialog that opens the focus, on its first field, when it keeps it; the dialog on top keeps it: Tab and
+//!   Shift+Tab go round its elements, and the focus that leaves it comes back. As it closes, by the user or by the
+//!   server, the focus goes back to the element that had it when the dialog opened;
+//! - closes the dialog on top by Escape, [when it says so](Dialog::close_on_escape), by its cross and by a click on its
+//!   backdrop, [when it says so](Dialog::close_on_click), at once, and sends its event `close`, whose answer writes it
+//!   closed; its handler, if it has one ([`Dialog::on_close`]), runs then. Escape that an element in the dialog took,
+//!   as a menu's to close its submenu, leaves it open;
+//! - moves it by dragging its header, inside the window, and folds it to its header by a double click on it
+//!   ([`draggable`](Dialog::draggable), [`foldable`](Dialog::foldable));
+//! - sets its [width](Dialog::width), checked, titles its cross, and names it by its title, `modal-dialog-title`, when
+//!   [`labelled_by`](Dialog::labelled_by) does not.
+//!
+//! It writes no markup of its own: it sets attributes and classes of the server's elements, and the dialog's position
+//! and width, and runs under the page's Content Security Policy (#183). It does not keep the page from scrolling under
+//! the dialog, as Advanced Widgets' does not.
+//!
+//! # Updates
+//!
+//! The dialog is updated as any component: an update of the dialog, or of a component around it, writes it as the
+//! state says, and the module keeps where the user moved it, whether it is folded, and the focus; a dialog opened anew
+//! starts anew. A handler that changes what an open dialog shows adds the components inside it, `cx.add("edit:form")`,
+//! or the dialog. A form in a dialog shows the input it refused there so: its [`on_error`](bails::Form::on_error)
+//! handler adds the form, and the dialog stays open. Its handler that saves closes the dialog and reports on the page,
+//! as with a notification ([`NotifyExt::notify`](crate::NotifyExt::notify)), not in the dialog, which is gone. A close
+//! the server refuses, as that of a dialog disabled since it was rendered, leaves the dialog as the server rendered it:
+//! it shows again, with the focus in it.
 //!
 //! # Stacking
 //!
 //! Dialogs stack: one opened while another is open shows over it, each with its own panel and state. The one on top
 //! has the focus, and Escape closes it alone. A dialog over another sits in the other's panel, or after it in the page.
 //! Closing a dialog takes the dialogs in its panel away with it, but leaves their state as it is.
+//!
+//! # Without the client
+//!
+//! The page loads whole, with the dialog open or closed as its state says, drawn over the page; its forms post and its
+//! links are followed as anywhere without the client (#131, #142), so a [`Link`](bails::Link) of its template that
+//! closes it closes it. Its cross, Escape and its backdrop need the module (#327), as do its width, moving and
+//! folding.
+//!
+//! Advanced Widgets' `canClose`, which refuses a close, is #328, and its own scrollbar on a body inside
+//! `.antilia-scrollbar` is #329.
 
 use std::fmt;
 
-use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
@@ -74,13 +107,17 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::look::{Look, Part, WidgetLook};
-use crate::{Widget, assets};
+use crate::{assets, modules};
 
 /// The event the browser sends when the user asks to close the dialog.
 pub const CLOSE_EVENT: &str = "close";
 
 /// The class of the dialog's element, as Wicket's default theme of `ModalDialog` has it.
 pub const THEME_CLASS: &str = "dialog-theme-default";
+
+/// The attribute of the dialog's element, which the module finds it by: how many times it was opened, so the browser
+/// starts it anew each time.
+const HOST: &str = "data-antilia-dialog";
 
 /// What the page state keeps of a [`Dialog`]: whether it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,37 +160,33 @@ pub enum DialogSize {
     Large,
 }
 
-/// The options of a [`Dialog`], as the browser side reads them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DialogOptions {
-    /// Whether the dialog is open.
-    pub open: bool,
-    /// Whether Escape asks to close it.
-    pub close_on_escape: bool,
-    /// Whether a click on the backdrop asks to close it.
-    pub close_on_click: bool,
-    /// Whether it keeps the focus while open.
-    pub trap_focus: bool,
-    /// Whether dragging its header moves it.
-    pub draggable: bool,
-    /// Whether a double click on its header folds it to the header.
-    pub foldable: bool,
-    /// Its size; it fits its content when there is none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<DialogSize>,
-    /// Its width, a CSS length such as `40em`, never wider than the window.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub width: Option<String>,
-    /// The title of its close button, unless the template gives one; written while it is open.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub close_label: Option<String>,
+impl DialogSize {
+    /// The part of the look the dialog of this size takes.
+    fn part(self) -> Part {
+        match self {
+            Self::Small => Part::DIALOG_SMALL,
+            Self::Medium => Part::DIALOG_MEDIUM,
+            Self::Large => Part::DIALOG_LARGE,
+        }
+    }
 }
 
-impl Default for DialogOptions {
+/// How a [`Dialog`] behaves in the browser.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Options {
+    close_on_escape: bool,
+    close_on_click: bool,
+    trap_focus: bool,
+    draggable: bool,
+    foldable: bool,
+    size: Option<DialogSize>,
+    width: Option<String>,
+    labelled_by: Option<String>,
+}
+
+impl Default for Options {
     fn default() -> Self {
         Self {
-            open: false,
             close_on_escape: true,
             close_on_click: false,
             trap_focus: true,
@@ -161,24 +194,8 @@ impl Default for DialogOptions {
             foldable: true,
             size: None,
             width: None,
-            close_label: None,
+            labelled_by: None,
         }
-    }
-}
-
-/// The widget of [`Dialog`]s.
-struct Modal;
-
-impl Widget for Modal {
-    const NAME: &'static str = "dialog";
-    type Options = DialogOptions;
-
-    fn script() -> &'static Asset {
-        &assets::DIALOG_JS
-    }
-
-    fn styles() -> Vec<&'static Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DIALOG_CSS]
     }
 }
 
@@ -190,7 +207,7 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 pub struct Dialog<S, L, C = ()> {
     state: L,
     children: C,
-    options: DialogOptions,
+    options: Options,
     on_close: Option<Handler<S>>,
     look: WidgetLook<S>,
 }
@@ -206,7 +223,7 @@ where
         Self {
             state,
             children: (),
-            options: DialogOptions::default(),
+            options: Options::default(),
             on_close: None,
             look: WidgetLook::default(),
         }
@@ -262,9 +279,19 @@ impl<S, L, C> Dialog<S, L, C> {
     }
 
     /// The same dialog, `width` wide, a CSS length such as `40em` or `600px`, never wider than the window; it wins
-    /// over the width of its size.
+    /// over the width of its size. It is a number and one of the units `px`, `%`, `rem`, `em`, `vw` and `ch`; the
+    /// browser takes no other. Its module sets it, so without JavaScript the dialog has the width of its size, or fits
+    /// its content.
     pub fn width(mut self, width: impl Into<String>) -> Self {
         self.options.width = Some(width.into());
+        self
+    }
+
+    /// The same dialog, named for screen readers by the element of its template whose `id` is `id`, its title:
+    /// `<h2 id="edit-title" class="modal-dialog-title">`. Without it, the module names it by its title,
+    /// `.modal-dialog-title`, in the browser.
+    pub fn labelled_by(mut self, id: impl Into<String>) -> Self {
+        self.options.labelled_by = Some(id.into());
         self
     }
 
@@ -315,28 +342,59 @@ where
             ));
         }
         let dialog = self.state.get(state).cloned().unwrap_or_default();
-        let options = DialogOptions {
-            open: dialog.open,
-            close_label: dialog
-                .open
-                .then(|| cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned())),
-            ..self.options.clone()
-        };
+        let options = &self.options;
         cx.append_attribute("class", THEME_CLASS, " ");
+        cx.set_attribute(HOST, &dialog.opened.to_string());
         if cx.is_enabled() {
             let url = cx.event_url(CLOSE_EVENT);
             cx.set_attribute(format!("{}{CLOSE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
         }
-        crate::mark_versioned::<Modal>(cx, &options, &dialog.opened.to_string())?;
+        if dialog.open {
+            for (flag, on) in [
+                ("data-close-on-escape", options.close_on_escape),
+                ("data-close-on-click", options.close_on_click),
+                ("data-trap-focus", options.trap_focus),
+            ] {
+                if on {
+                    cx.set_flag(flag);
+                }
+            }
+            if let Some(width) = &options.width {
+                cx.set_attribute("data-width", width);
+            }
+            let label = cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned());
+            cx.set_attribute("data-close-label", &label);
+        }
         cx.open_tag(markup);
         if dialog.open {
             let look = self.look.get(state, cx);
+            let mut class = match options.size {
+                Some(size) => look.classes(&[Part::DIALOG, size.part()]),
+                None => look.classes(&[Part::DIALOG]),
+            };
+            for (name, on) in [
+                ("modal-dialog-draggable", options.draggable),
+                ("modal-dialog-foldable", options.foldable),
+                ("modal-dialog-sized", options.size.is_some() || options.width.is_some()),
+            ] {
+                if on {
+                    class.push(' ');
+                    class.push_str(name);
+                }
+            }
             let out = cx.out();
             out.markup("<div");
             out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
             out.markup("><div");
-            out.attribute("class", &look.classes(&[Part::DIALOG]));
-            out.markup(" role=\"dialog\" aria-modal=\"true\"><div");
+            out.attribute("class", &class);
+            out.markup(" role=\"dialog\" aria-modal=\"true\"");
+            if options.trap_focus {
+                out.markup(" tabindex=\"0\"");
+            }
+            if let Some(id) = &options.labelled_by {
+                out.attribute("aria-labelledby", id);
+            }
+            out.markup("><div");
             out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
             out.markup(">");
             cx.render_body(markup, &self.children, state)?;
@@ -401,7 +459,10 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<Modal>(head);
+        head.script(modules::DIALOG_JS.url());
+        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DIALOG_CSS] {
+            head.style(style.url());
+        }
         Ok(())
     }
 }
@@ -411,29 +472,5 @@ impl<S, L, C> fmt::Debug for Dialog<S, L, C> {
         f.debug_struct("Dialog")
             .field("options", &self.options)
             .finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_options_are_written_as_the_browser_side_reads_them() {
-        assert_eq!(
-            serde_json::to_string(&DialogOptions::default()).unwrap(),
-            r#"{"open":false,"closeOnEscape":true,"closeOnClick":false,"trapFocus":true,"draggable":true,"foldable":true}"#
-        );
-        let options = DialogOptions {
-            open: true,
-            size: Some(DialogSize::Large),
-            width: Some("40em".into()),
-            ..DialogOptions::default()
-        };
-        assert!(
-            serde_json::to_string(&options)
-                .unwrap()
-                .ends_with(r#""size":"large","width":"40em"}"#)
-        );
     }
 }
