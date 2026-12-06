@@ -527,6 +527,37 @@ describe('answers', () => {
 		expect(document.querySelector('.bails-veil')).not.toBeNull();
 	});
 
+	test('an answer that would send the browser to another host without a scheme leaves the page where it is', async () => {
+		page(COUNTER);
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const urls = ['//evil.example/', '/\\evil.example/', '\\\\evil.example/', '/\t/evil.example/', ' \n//evil.example/'];
+
+		for (const [i, url] of urls.entries()) {
+			click('#bails-increment');
+			expect(server.requests, url).toHaveLength(i + 1);
+			server.requests[i].answer(
+				json({ v: 1, redirect: url, updates: [{ id: 'bails-count', html: '<span id="bails-count">9</span>' }] }),
+			);
+			await settle();
+		}
+
+		expect(environment.assign).not.toHaveBeenCalled();
+		expect(document.getElementById('bails-count')!.textContent).not.toBe('9');
+		expect(error.mock.calls.map((call) => call[0])).toEqual(
+			urls.map(
+				(url) => `Bails: the answer sends the browser to "${url}", another host's URL without a scheme, so the page stays`,
+			),
+		);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+
+		// Another site's URL, written whole, is followed.
+		click('#bails-increment');
+		expect(server.requests).toHaveLength(urls.length + 1);
+		server.requests[urls.length].answer(json({ v: 1, redirect: 'https://other.example/' }));
+		await settle();
+		expect(environment.assign).toHaveBeenCalledWith('https://other.example/');
+	});
+
 	test('the fixture reload.json loads the page again', async () => {
 		page(COUNTER);
 

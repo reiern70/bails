@@ -273,7 +273,9 @@ the browser download without leaving the page (#179). The names are constants in
 `200` with `Content-Type: application/json`, an object with these keys; all but `v` may be missing:
 
 - `v` (number): the protocol version, `1`. A client that does not know the version reloads the page.
-- `redirect` (string): go to this URL, and apply nothing else.
+- `redirect` (string): go to this URL, and apply nothing else. The server sends a path of the application's, or
+  another site's URL written whole, `https://…`, never one a browser takes for another host's without a scheme,
+  `//…` or `/\…`; the client goes nowhere for such a URL, applies nothing else of the answer and logs an error (#339).
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
   expired. The page's URL then answers with the "page expired" page, or with the page started again when the
   application recreates expired pages (`ExpiredPages::Recreate`, #184).

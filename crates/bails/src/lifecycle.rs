@@ -763,7 +763,9 @@ impl FailureInfo<'_> {
 #[non_exhaustive]
 pub enum Mapped {
     /// Sends the browser to this URL: with a `303`, or, to an Ajax request, with its answer. A page's URL is
-    /// [`RequestInfo::url_of`].
+    /// [`RequestInfo::url_of`]; another site's is written whole, `https://other.example/`. A URL a browser takes for
+    /// another host's without naming a scheme, `//other.example/` or `/\other.example/`, is refused, as an error of
+    /// kind [`Internal`](crate::ErrorKind::Internal) that is logged, and the failure's own answer goes (#339).
     Redirect(String),
     /// Sends the browser to this URL, a page of the application's, as [`Redirect`](Self::Redirect) does, and
     /// remembers in the session where it was going, so the page sends it on there once it is done with it, as a login
