@@ -761,7 +761,8 @@ impl AppBuilder {
     }
 
     /// Adds `listener` to the listeners of the application's pages (#181), after those added before: its guards may
-    /// refuse a page before it is made, or an event before its handler runs, and it hears a page made, loaded, its
+    /// refuse a page before it is made, a stored version before it shows again (#266), or an event before its handler
+    /// runs, and it hears a page made, loaded, its
     /// event handled, its version saved, its render, and its state gone ([Pages](crate::lifecycle#pages)).
     pub fn page_listener<L: PageListener>(mut self, listener: L) -> Self {
         self.page_listeners.push(Named::new::<L>(Box::new(listener)));

@@ -152,14 +152,16 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   a URL it writes is of the web,
   `mailto:`, `tel:` or none, or an image's `data:image/…`. A refused change fails the render in `Mode::Development` and
   is left out with a warning in `Mode::Production`, without its value. A panic is logged and its changes left out.
-- **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the
-  work: `making`, before a fresh visit's `init`, with the URL's parameters (`PageStart::params::<P>()`), and
-  `handling`, before an event's handler or a component's resource, by Ajax, a link without the client, the socket, a
-  timer's tick, and a resource's `GET` and `POST`. An error refuses the request with its own kind, `Error::forbidden`
-  (new) as a rule: nothing runs, nothing is kept, and no render is spent; a panic in a guard is a `500`. The rest hear:
-  `made`, `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and `render_finished`
-  (`Rendered::Page` or `Rendered::Ajax`), and `expired`. A `PageInfo` gives the page's type, route, instance, version
-  and the request's extensions, and its state only to a listener that names its type (`PageInfo::state::<P>()`).
+- **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the work:
+  `making`, before a fresh visit's `init`, with the URL's parameters (`PageStart::params::<P>()`); `reopening`, before a
+  stored version is shown again by a reload, the back button or the redirect after an event, before its data load
+  (#266); and `handling`, before an event's handler or a component's resource, by Ajax, a link without the client, the
+  socket, a timer's tick, and a resource's `GET` and `POST`. An error refuses the request with its own kind,
+  `Error::forbidden` (new) as a rule: nothing runs, nothing is kept, and no render is spent; a panic in a guard is a
+  `500`. The rest hear: `made`, `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and
+  `render_finished` (`Rendered::Page` or `Rendered::Ajax`), and `expired`. A `PageInfo` gives the page's type, route,
+  instance, version and the request's extensions, and its state only to a listener that names its type
+  (`PageInfo::state::<P>()`).
 - **Session and application listeners** (#181): `SessionListener`s, added with `AppBuilder::session_listener`, hear a
   session `created` once the store keeps it, `renewed` by a login, its `language_changed`, and `ended`, with a
   `SessionEnd`: a logout, in the request that takes the session's record; a record a request finds expired by the

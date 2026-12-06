@@ -14,7 +14,7 @@ use bails::{
 };
 use bails_test::Tester;
 use bytes::Bytes;
-use http::header::{COOKIE, HOST, ORIGIN};
+use http::header::{CACHE_CONTROL, COOKIE, HOST, ORIGIN};
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
@@ -122,17 +122,23 @@ impl Page for OtherPage {
     }
 }
 
-/// A page listener that writes what it hears, and refuses the pages of the owner `eve` (`ghost`'s as not found), and
-/// the events of the component `refused` names.
+/// A page listener that writes what it hears, and refuses the pages of the owner `eve` (`ghost`'s as not found), the
+/// events of the component `refused` names, and every stored version shown again while `demoted`.
 #[derive(Clone, Default)]
 struct Watch {
     heard: Heard,
     refused: Arc<Mutex<Option<&'static str>>>,
+    demoted: Arc<Mutex<Option<ErrorKind>>>,
 }
 
 impl Watch {
     fn refuse(&self, component: Option<&'static str>) {
         *self.refused.lock().unwrap() = component;
+    }
+
+    /// Refuses every stored version shown again with an error of `kind`, or none.
+    fn demote(&self, kind: Option<ErrorKind>) {
+        *self.demoted.lock().unwrap() = kind;
     }
 
     fn line(&self, what: &str, page: &PageInfo<'_>) -> String {
@@ -158,6 +164,14 @@ impl PageListener for Watch {
 
     fn made(&self, page: &PageInfo<'_>) {
         self.heard.push(self.line("made", page));
+    }
+
+    fn reopening(&self, page: &PageInfo<'_>) -> Result<()> {
+        self.heard.push(self.line("reopening", page));
+        match *self.demoted.lock().unwrap() {
+            Some(kind) => Err(Error::new(kind, "no longer allowed")),
+            None => Ok(()),
+        }
     }
 
     fn loaded(&self, page: &PageInfo<'_>) {
@@ -281,6 +295,7 @@ async fn an_ajax_event_is_loaded_guarded_handled_saved_and_answered() {
     assert_eq!(
         watch.heard.take(),
         [
+            "reopening GuardedPage /owners/{owner} v2 1",
             "loaded GuardedPage /owners/{owner} v2 1",
             "rendering GuardedPage /owners/{owner} v2 1 Page",
             "rendered GuardedPage /owners/{owner} v2 1 Page",
@@ -342,6 +357,112 @@ async fn a_page_refused_before_it_is_made_runs_nothing_and_keeps_nothing() {
 
     tester.start::<GuardedPage>(ana()).await.assert_text("count", "0");
     assert_eq!(made.0.load(Ordering::Relaxed), 1);
+}
+
+/// Checks that the page shown is the error page of `status`, titled `title`, which the browser does not keep, and no
+/// render of the page.
+fn assert_error_page(tester: &Tester, status: StatusCode, title: &str) {
+    tester.assert_status(status);
+    let html = tester.html();
+    assert!(
+        html.contains(&format!("<h1>{title}</h1>")),
+        "the error page of the kind: {html}"
+    );
+    assert!(tester.element("count").is_none(), "never a stale render: {html}");
+    assert_eq!(
+        tester
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+}
+
+#[tokio::test]
+async fn a_stored_version_refused_as_it_is_shown_again_answers_its_error_page_and_keeps_nothing() {
+    for javascript in [true, false] {
+        let (watch, made) = (Watch::default(), Made::default());
+        let mut tester = Tester::new(builder(&watch, &made).build());
+        tester.start::<GuardedPage>(ana()).await;
+        // Without the client each click goes on to the URL of the version it made, which the back button comes back
+        // to.
+        tester.set_javascript(false);
+        tester.click("add").await.assert_text("count", "1");
+        let second = tester.url().to_owned();
+        tester.click("add").await.assert_text("count", "2");
+        let third = tester.url().to_owned();
+        assert!(
+            second.contains("s=") && third.contains("s=") && second != third,
+            "{second} {third}"
+        );
+        tester.set_javascript(javascript);
+        watch.heard.take();
+
+        watch.demote(Some(ErrorKind::Forbidden));
+        tester.reload().await;
+        assert_error_page(&tester, StatusCode::FORBIDDEN, "Not allowed");
+        assert_eq!(
+            watch.heard.take(),
+            ["reopening GuardedPage /owners/{owner} v2 2"],
+            "a reload loads, renders and keeps nothing"
+        );
+        tester.get(&second).await;
+        assert_error_page(&tester, StatusCode::FORBIDDEN, "Not allowed");
+        assert_eq!(
+            watch.heard.take(),
+            ["reopening GuardedPage /owners/{owner} v1 1"],
+            "the back button loads, renders and keeps nothing"
+        );
+        watch.demote(Some(ErrorKind::NotFound));
+        tester.get(&third).await;
+        assert_error_page(&tester, StatusCode::NOT_FOUND, "Page not found");
+        assert_eq!(watch.heard.take(), ["reopening GuardedPage /owners/{owner} v2 2"]);
+
+        // Allowed again, the versions are as they were, and the next click makes version 3: no refusal saved one.
+        watch.demote(None);
+        tester.get(&second).await.assert_text("count", "1");
+        tester.get(&third).await.assert_text("count", "2");
+        tester.click("add").await.assert_text("count", "3");
+        let heard = watch.heard.take();
+        assert_eq!(
+            heard
+                .iter()
+                .filter(|line| line.starts_with("saved"))
+                .collect::<Vec<_>>(),
+            ["saved GuardedPage /owners/{owner} v3 3"],
+            "with the client {javascript}: {heard:#?}"
+        );
+        assert_eq!(made.0.load(Ordering::Relaxed), 1, "no page was made again");
+    }
+}
+
+#[tokio::test]
+async fn the_redirect_after_an_event_to_a_version_refused_as_it_is_shown_again_renders_nothing() {
+    let (watch, made) = (Watch::default(), Made::default());
+    let mut tester = Tester::new(builder(&watch, &made).build());
+    tester.start::<GuardedPage>(ana()).await;
+    tester.set_javascript(false);
+    tester.click("add").await.assert_text("count", "1");
+    watch.heard.take();
+
+    // The click is allowed, and the version it made is saved; the redirect to it shows nothing.
+    watch.demote(Some(ErrorKind::Forbidden));
+    let link = add_link(&tester);
+    tester.get(&link).await;
+    assert_error_page(&tester, StatusCode::FORBIDDEN, "Not allowed");
+    let heard = watch.heard.take();
+    assert!(
+        heard.contains(&"saved GuardedPage /owners/{owner} v2 2".to_owned()),
+        "{heard:#?}"
+    );
+    assert_eq!(
+        heard.last().map(String::as_str),
+        Some("reopening GuardedPage /owners/{owner} v2 2"),
+        "the redirect after the event is refused: {heard:#?}"
+    );
+
+    watch.demote(None);
+    tester.reload().await.assert_text("count", "2");
 }
 
 /// Checks that the event `send` sends to `component`, whichever way, is refused, runs no handler and keeps nothing:
@@ -497,9 +618,15 @@ async fn a_refused_component_resource_answers_nothing_and_keeps_nothing() {
 /// A page listener that panics where `panics` says.
 struct Panicking {
     guard: bool,
+    reopening: bool,
 }
 
 impl PageListener for Panicking {
+    fn reopening(&self, _page: &PageInfo<'_>) -> Result<()> {
+        assert!(!self.reopening, "a guard's bug");
+        Ok(())
+    }
+
     fn handling(&self, _page: &PageInfo<'_>, _event: &EventInfo<'_>) -> Result<()> {
         assert!(!self.guard, "a guard's bug");
         Ok(())
@@ -517,7 +644,10 @@ async fn an_observer_that_panics_is_logged_and_a_guard_that_panics_fails_closed(
         App::builder()
             .mount::<GuardedPage>("/owners/{owner}")
             .extension(made.clone())
-            .page_listener(Panicking { guard: false })
+            .page_listener(Panicking {
+                guard: false,
+                reopening: false,
+            })
             .page_listener(watch.clone())
             .mode(Mode::Development)
             .build(),
@@ -533,7 +663,10 @@ async fn an_observer_that_panics_is_logged_and_a_guard_that_panics_fails_closed(
     let mut tester = Tester::new(
         App::builder()
             .mount::<GuardedPage>("/owners/{owner}")
-            .page_listener(Panicking { guard: true })
+            .page_listener(Panicking {
+                guard: true,
+                reopening: false,
+            })
             .mode(Mode::Development)
             .build(),
     );
@@ -542,4 +675,24 @@ async fn an_observer_that_panics_is_logged_and_a_guard_that_panics_fails_closed(
     tester.click("add").await;
     assert_eq!(tester.status(), StatusCode::INTERNAL_SERVER_ERROR);
     tester.get(&page).await.assert_text("count", "0");
+
+    let mut tester = Tester::new(
+        App::builder()
+            .mount::<GuardedPage>("/owners/{owner}")
+            .page_listener(Panicking {
+                guard: false,
+                reopening: true,
+            })
+            .mode(Mode::Development)
+            .build(),
+    );
+    tester.start::<GuardedPage>(ana()).await;
+    tester.set_javascript(false);
+    tester.click("add").await;
+    assert_eq!(
+        tester.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the version shown again after the click is not rendered"
+    );
+    assert!(tester.element("count").is_none());
 }
