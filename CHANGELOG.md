@@ -284,12 +284,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   page state what comes from the request, such as a text in the page's language. A copy button tells screen readers
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a
   template words it its own way as any text; without texts, the browser side says `Copied`.
-- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
+- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes, crud and
+  lifecycle, whose journal is each of the application's listeners (#181): its page shows what they heard of the
+  request that rendered it, in order, the sessions kept, what the pages counted and the last requests, and its server
+  logs a line for each request.
   Every example speaks English, Spanish, French and German (#224), and the examples' layout leaves `<html lang>` to
   Bails (#252); the site's tests check that each has the same texts in each language, and that its page carries the
   language it was asked in.
-  `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
-  visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site, behind its Caddy.
+  `deploy/site` serves them, but tasks, album and claims (#200) and lifecycle, which logs every request, in one process,
+  each at a host of its own, each visitor with a copy of its own of their data (#175). `deploy/` puts it online beside
+  Advanced Widgets' demo site, behind its Caddy.
   The site looks like Advanced Widgets' own (#222): the index shows every example by category, with a preview of each
   in a light and a dark theme, and on top of every example a bar, `examples/site-bar`, leads back to the index and
   chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,

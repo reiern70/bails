@@ -1,0 +1,75 @@
+/* The page of the lifecycle, its colors those of the theme the bar chose (antilia_widgets::Theme). */
+body {
+	max-width: 52em;
+	margin: 2em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+section {
+	margin: 1.2em 0;
+	padding: 0.2em 1.2em 0.8em;
+	border: 1px solid var(--antilia-theme-border, #d0d7de);
+	border-radius: 0.6em;
+}
+
+h2 {
+	font-size: 1.15em;
+}
+
+.heard li {
+	margin: 0.15em 0;
+}
+
+.actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.8em;
+}
+
+.button {
+	padding: 0.35em 0.9em;
+	border: 1px solid var(--antilia-theme-border, #d0d7de);
+	border-radius: 0.4em;
+	text-decoration: none;
+}
+
+.button.quiet {
+	opacity: 0.8;
+}
+
+.big {
+	font-size: 1.2em;
+	font-weight: 600;
+}
+
+.counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em 1.6em;
+	padding: 0;
+	list-style: none;
+}
+
+table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.92em;
+}
+
+th,
+td {
+	padding: 0.3em 0.5em;
+	border-bottom: 1px solid var(--antilia-theme-border, #d0d7de);
+	text-align: left;
+}
+
+.number {
+	text-align: right;
+	white-space: nowrap;
+}

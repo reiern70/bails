@@ -13,7 +13,8 @@
 //! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener) and an [`ApplicationListener`] with
 //! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
 //! method, which does nothing; several may be added, and they run in the order they were added. An application that
-//! adds none pays nothing for them.
+//! adds none pays nothing for them. The example `examples/lifecycle` is each of them at once, and its page shows what
+//! it heard.
 //!
 //! ```
 //! use std::time::Duration;

@@ -1,0 +1,33 @@
+# The texts of page.html in English.
+
+title = Lifecycle
+about = The application's listeners hear each of its requests, pages, components and sessions, and its start and stop. This page shows what they heard; the server's log prints a line for each request.
+this-request = This request
+this-request-about = What the listeners heard of the request that rendered this, so far, in order. A click is answered by Ajax with what was heard of it; without JavaScript, the page's next version shows what was heard of the redirect to it.
+click = Click
+clicks = Clicks:
+refused = A click the listeners refuse
+sessions = Sessions
+sessions-about = A session is kept once it holds something: a user signed in, or a language chosen in the bar above.
+created = Created
+renewed = Given a new id
+languages = Language changed
+logouts = Ended by a sign-out
+otherwise = Ended otherwise
+sign-in = Sign in as Ana
+sign-out = Sign out
+pages = Pages
+made = Made by fresh visits
+shown-again = Shown again
+events = Events handled
+changed = Events that changed their page
+refused-events = Events refused
+saved = Versions saved
+expired = Versions gone
+requests = The last requests
+method = Method
+what = For
+status = Status
+outcome = Outcome
+time = Time
+components = Components

@@ -77,6 +77,16 @@ rest of the workspace's.
   production (`BAILS_MODE=production`) its two style sheets come as one bundle. Without JavaScript the links reserve as
   links, and the form checks its input when it is sent. In English, Spanish, French and German, with the plurals each
   asks for, and the page's description in the request's language.
+- [`lifecycle`](lifecycle/): the application's listeners (#181), one journal that is its request, page, component,
+  session and application listener at once. The page shows what they heard of the request that rendered it, in order,
+  from its start to its render; a click is answered by Ajax with what was heard of it, and without JavaScript the
+  page's next version shows what was heard of the redirect to it. The journal's page listener refuses a link's events
+  before their handler, as an application's rule for every page would, in one place. The page shows the sessions kept
+  now, which a language chosen in the bar, a sign-in and a sign-out change, what the pages counted, and the last
+  requests, with their status, their outcome, the time they took and the components they rendered; in development the
+  journal gives every component's element a `data-testid`. The server's log prints a line for each request, and the
+  application stops on Ctrl-C, which the journal hears. Its `builder` takes the journal too. It is not on the
+  examples' site, which logs no request. In English, Spanish, French and German.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
@@ -100,12 +110,14 @@ cargo run --example claims
 cargo run --example notes
 cargo run --example crud
 cargo run --example workshop
+cargo run --example lifecycle
 ```
 
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p crud
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p crud \
+  -p lifecycle
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or

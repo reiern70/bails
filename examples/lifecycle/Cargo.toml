@@ -1,0 +1,36 @@
+[package]
+name = "lifecycle"
+description = "A Bails example: the application's listeners, which hear its requests, pages, components and sessions, and its start and stop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `lifecycle`, run with `cargo run --example lifecycle`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "lifecycle"
+path = "src/main.rs"
+
+[dependencies]
+# The widgets' texts, the labels of the bar's themes and looks among them (#222).
+antilia-widgets.workspace = true
+bails.workspace = true
+# The bar on top of the example, with the theme and the look a visitor chose (#222).
+site-bar.workspace = true
+serde.workspace = true
+
+# What serving the example on Axum needs, and its tests.
+[dev-dependencies]
+axum.workspace = true
+bails-axum.workspace = true
+favicon.workspace = true
+bails-test.workspace = true
+http.workspace = true
+# `signal`, for the application to stop on Ctrl-C, which its application listener hears.
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal"] }
+
+[lints]
+workspace = true

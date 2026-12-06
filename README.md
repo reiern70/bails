@@ -264,7 +264,8 @@ tasks whose changes the server pushes to every browser open on it, over server-s
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
 SQLite in the CRUD panel, and a workshop whose seats are reserved by Ajax calls with
 attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
-told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests. Every
+told of itself, and a sign-up form that checks itself as the visitor types, and a journal of what the application's
+listeners heard of its requests, pages, components and sessions (#181), show more, each with its tests. Every
 one speaks English, Spanish, French and German (#224):
 
 ```sh
@@ -281,6 +282,7 @@ cargo run --example tasks
 cargo run --example notes
 cargo run --example crud
 cargo run --example workshop
+cargo run --example lifecycle
 ```
 
 [`deploy/site`](deploy/site/) serves most of them in one process, each at a host of its own, with an index of them, as

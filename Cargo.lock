@@ -437,6 +437,7 @@ dependencies = [
  "guestbook",
  "http",
  "http-body-util",
+ "lifecycle",
  "notes",
  "people",
  "site-bar",
@@ -2285,6 +2286,22 @@ dependencies = [
  "cc",
  "pkg-config",
  "vcpkg",
+]
+
+[[package]]
+name = "lifecycle"
+version = "0.1.0"
+dependencies = [
+ "antilia-widgets",
+ "axum",
+ "bails",
+ "bails-axum",
+ "bails-test",
+ "favicon",
+ "http",
+ "serde",
+ "site-bar",
+ "tokio",
 ]
 
 [[package]]
