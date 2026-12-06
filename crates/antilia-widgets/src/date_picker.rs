@@ -456,13 +456,14 @@ where
     }
 }
 
-/// The error of `text`, which is no date: of a date and a time when it has a time.
+/// The error of `text`, which is no date: of a date and a time when it has a time, with an `$example` of the ISO text
+/// the field takes, as the converters' errors have.
 fn no_date(text: &str) -> ValidationError {
-    ValidationError::new(if text.contains(['T', ':']) {
-        "not-a-date-time"
+    if text.contains(['T', ':']) {
+        ValidationError::new("not-a-date-time").with("example", "2026-12-31T14:30")
     } else {
-        "not-a-date"
-    })
+        ValidationError::new("not-a-date").with("example", "2026-12-31")
+    }
 }
 
 impl<L, T> DatePicker<L, T> {

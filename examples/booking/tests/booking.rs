@@ -147,6 +147,25 @@ async fn a_refused_booking_shows_the_errors_on_the_inputs() {
 }
 
 #[tokio::test]
+async fn an_arrival_that_is_no_iso_date_is_refused_with_an_example() {
+    let mut tester = booking().await;
+
+    // Refused by the converter, by the date picker's strict reading, and as longer than any date.
+    let long = format!("2027-01-05{}", "é".repeat(40));
+    for sent in ["01/05/2027", "0000-01-01", long.as_str()] {
+        tester.form("page:form").fill("arrival", sent).submit_with("book").await;
+        tester.assert_feedback(
+            "page:messages",
+            &[
+                "Guest is required.",
+                "Country is required.",
+                "Arrival must be a date, such as 2026-12-31.",
+            ],
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_pickup_tells_the_summary_at_once() {
     let mut tester = booking().await;
 
