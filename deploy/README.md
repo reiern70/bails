@@ -136,6 +136,12 @@ Everything below is in memory only, bounded, and gone when the container restart
   `bails-look` (#222): `<theme>.<look>`, each from a fixed list, anything else read as the default; on the domain of
   `BAILS_SITE_DOMAIN`, never one a request names, so that it holds on the index and every example; `HttpOnly`,
   `Secure`, `SameSite=Lax`, for 180 days. Only a choice writes it.
+- **The language** a visitor chose in the bar or on the index, in the cookie `bails-lang` (#224): one of `en`, `es`,
+  `fr` and `de` exactly, anything else read as no choice, so the browser's `Accept-Language` chooses; with the same
+  domain and rules as `bails-look`. Only a choice writes it.
+- **Choices from another site are refused.** The index's `POST /choose` answers `403` unless the browser's
+  `Sec-Fetch-Site` is `same-origin` or `same-site`, or its `Origin` is the index's or one of its examples', at
+  `BAILS_SITE_DOMAIN`; a request with neither header, as from an older browser, is taken.
 - **Pages and sessions.** Each example keeps 256 page instances (10 a session, 5 versions each) and 1000 sessions;
   the ones used least recently go first, and a page whose state went shows Bails' "page expired" page.
 - **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions; the index

@@ -1,14 +1,17 @@
 //! The bar on top of every example (#222): the theme and the look the cookie names, on the page's `<html>`, with their
 //! style sheets; a choice keeps the cookie and loads the page anew; a page that keeps its own theme and look keeps
-//! them.
+//! them. And the choice of a language (#224), kept in a cookie of its own on the site's domain.
 
 use antilia_widgets::{Look, Theme};
-use bails::{App, AppBuilder, Component, Label, Mode, Page, PageContext, Result, Template, lens, template};
+use bails::{App, AppBuilder, Component, Label, Mode, Page, PageContext, Result, Template, Texts, lens, template};
 use bails_test::{HOST_NAME, Tester};
 use frameworks::{BOOTSTRAP, DAISYUI};
 use http::StatusCode;
+use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
-use site_bar::{BAR_CSS, COOKIE, SiteBar, SiteBarExt, SiteIndex, SiteLook};
+use site_bar::{
+    BAR_CSS, COOKIE, LANGUAGE_COOKIE, LANGUAGES, SiteBar, SiteBarExt, SiteBarTextsExt, SiteIndex, SiteLook,
+};
 
 #[template("templates/plain.html")]
 struct PlainView;
@@ -223,4 +226,81 @@ async fn a_page_that_keeps_its_own_theme_and_look_starts_in_the_cookies_and_writ
 fn the_bars_template_has_its_parts() {
     // The bar's own markup is read once, at its first render; a mistake in it shows here.
     let _ = PlainView::<SiteBar<Plain>>::markup();
+}
+
+/// The site's application of an example that speaks the four languages and has the bar's texts, keeping the language
+/// chosen in the site's cookie, with the index at the tester's host.
+fn speaking_on_the_site() -> Tester {
+    let index = SiteIndex::new(HOST_NAME).unwrap();
+    let languages = LANGUAGES.map(|(code, _)| code);
+    let texts = Texts::builder()
+        .site_bar_texts(&languages)
+        .default_language("en")
+        .build()
+        .unwrap();
+    let app = builder(Mode::Development)
+        .texts(texts)
+        .language_cookie(index.language_cookie())
+        .build();
+    Tester::new(app).with_extension(index)
+}
+
+#[tokio::test]
+async fn the_language_chosen_in_the_bar_is_kept_in_the_sites_cookie_and_the_page_loads_in_it() {
+    let mut tester = speaking_on_the_site();
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<PlainPage>(()).await;
+    tester
+        .assert_contains("<html lang=\"es\"")
+        .assert_text("site_bar:bar:theme_label", "Tema")
+        .assert_contains("<option value=\"es\" lang=\"es\" selected>Español</option>")
+        .assert_contains("<option value=\"de\" lang=\"de\">Deutsch</option>")
+        .assert_contains("<span>Idioma</span> <select name=\"lang\">");
+
+    tester.take_set_cookies();
+    tester
+        .fire_with("site_bar:bar:language", "change", &[("lang", "fr")])
+        .await;
+    let set = tester.take_set_cookies();
+    assert!(
+        set.contains(
+            &"bails-lang=fr; Path=/; Domain=bails.test; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax".to_owned()
+        ),
+        "{set:?}"
+    );
+    tester.reload().await;
+    tester
+        .assert_contains("<html lang=\"fr\"")
+        .assert_text("site_bar:bar:look_label", "Apparence")
+        .assert_contains("<option value=\"fr\" lang=\"fr\" selected>Français</option>");
+
+    // A value that is not one of the languages changes nothing.
+    for value in ["pt", "FR", "de-DE", "", "\"><script>"] {
+        tester.take_set_cookies();
+        tester
+            .fire_with("site_bar:bar:language", "change", &[("lang", value)])
+            .await;
+        assert!(tester.take_set_cookies().is_empty(), "{value}");
+        assert_eq!(tester.cookie(LANGUAGE_COOKIE), Some("fr"), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn the_language_another_host_of_the_site_chose_is_the_pages() {
+    let mut tester = speaking_on_the_site();
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.set_cookie(LANGUAGE_COOKIE, "de");
+    tester.start::<PlainPage>(()).await;
+    tester
+        .assert_contains("<html lang=\"de\"")
+        .assert_text("site_bar:bar:theme_label", "Design")
+        .assert_contains("<option value=\"de\" lang=\"de\" selected>Deutsch</option>");
+}
+
+#[tokio::test]
+async fn an_application_without_the_bars_texts_offers_no_language() {
+    let mut tester = Tester::new(builder(Mode::Development).build());
+    tester.start::<PlainPage>(()).await;
+    tester.assert_not_contains("name=\"lang\"");
+    tester.assert_text("site_bar:bar:language", "");
 }

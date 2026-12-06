@@ -42,7 +42,7 @@ use bails::{
 use chrono::{NaiveDate, NaiveDateTime};
 use frameworks::{Frameworks, FrameworksExt};
 use serde::{Deserialize, Serialize};
-use site_bar::{SiteBar, SiteBarExt, SiteLook};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
 
 #[template("page.html")]
 struct PageView;
@@ -470,6 +470,7 @@ pub fn app(mode: Mode) -> App {
 /// When they do not read: a mistake of the example, which its tests find.
 pub fn texts() -> Texts {
     Texts::builder()
+        .site_bar_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))

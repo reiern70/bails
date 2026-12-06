@@ -2,9 +2,7 @@
 //! re-exports them.
 
 mod expand;
-mod html;
 mod lens;
-mod template;
 
 use proc_macro::TokenStream;
 

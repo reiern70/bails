@@ -35,7 +35,7 @@ use bails::{
     ResourceContext, Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
-use site_bar::{SiteBar, SiteBarExt};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 pub use store::{Entry, Guestbook, Listing};
 pub use text::Text;
@@ -244,6 +244,7 @@ fn no_guestbook() -> Error {
 /// When they do not read: a mistake of the example, which its tests find.
 pub fn texts() -> Texts {
     Texts::builder()
+        .site_bar_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))

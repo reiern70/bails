@@ -135,5 +135,8 @@ their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails
 `<div bails:id="site_bar">` in a template and one field in `build()`, with `.site_bar()` on the builder. It chooses the
 theme and the look of the whole page, which it writes on `<html>` and keeps in the cookie `bails-look`, and asks for
 the framework's style sheet they need. An example that chooses its own, as booking does, keeps them in its state with
-`.keeps(theme, look)`, and the bar shows and changes those. On the examples' site it also leads back to the index; it
-has a place, `.language(component)`, for a choice of the language.
+`.keeps(theme, look)`, and the bar shows and changes those. On the examples' site it also leads back to the index. Its
+last choice is the language, `LanguageChoice` (#224), one of English, Spanish, French and German, which the
+application keeps with `set_language`, and the site in the cookie `bails-lang`; it shows in an application that adds
+the bar's texts to its own with `site_bar_texts`, as every example does, and `.language(component)` puts another
+component in its place.

@@ -1,7 +1,7 @@
 # Changelog
 
-What changes in each version of Bails' crates: `bails`, `bails-macros`, `bails-axum`, `bails-test`, `bails-sqlx`,
-`bails-redis` and `antilia-widgets`, which are released together, with one version.
+What changes in each version of Bails' crates: `bails`, `bails-template`, `bails-macros`, `bails-axum`, `bails-test`,
+`bails-sqlx`, `bails-redis` and `antilia-widgets`, which are released together, with one version.
 
 Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
@@ -17,6 +17,8 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
 ### Crates
 
 - `bails`: components, pages, state, forms, texts, sessions, resources, push, the data table.
+- `bails-template`: the reader of templates and of the layouts they extend, which `bails-macros` uses at compile
+  time and `bails` in development (#255).
 - `bails-macros`: `#[template]` and `lens!`.
 - `bails-axum`: mounts an application in Axum.
 - `bails-test`: the headless tester, and the test suite every state store passes.
@@ -27,8 +29,8 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates
   above never depend on it nor name it, which CI checks (`scripts/check-layers.sh`).
 
-They are published in the order of their dependencies: `bails-macros`, `bails`, `bails-test`, `bails-axum`,
-`bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
+They are published in the order of their dependencies: `bails-template`, `bails-macros`, `bails`, `bails-test`,
+`bails-axum`, `bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
 
 ### What is in it
 
@@ -152,14 +154,16 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   a URL it writes is of the web,
   `mailto:`, `tel:` or none, or an image's `data:image/…`. A refused change fails the render in `Mode::Development` and
   is left out with a warning in `Mode::Production`, without its value. A panic is logged and its changes left out.
-- **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the
-  work: `making`, before a fresh visit's `init`, with the URL's parameters (`PageStart::params::<P>()`), and
-  `handling`, before an event's handler or a component's resource, by Ajax, a link without the client, the socket, a
-  timer's tick, and a resource's `GET` and `POST`. An error refuses the request with its own kind, `Error::forbidden`
-  (new) as a rule: nothing runs, nothing is kept, and no render is spent; a panic in a guard is a `500`. The rest hear:
-  `made`, `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and `render_finished`
-  (`Rendered::Page` or `Rendered::Ajax`), and `expired`. A `PageInfo` gives the page's type, route, instance, version
-  and the request's extensions, and its state only to a listener that names its type (`PageInfo::state::<P>()`).
+- **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the work:
+  `making`, before a fresh visit's `init`, with the URL's parameters (`PageStart::params::<P>()`); `reopening`, before a
+  stored version is shown again by a reload, the back button or the redirect after an event, before its data load
+  (#266); and `handling`, before an event's handler or a component's resource, by Ajax, a link without the client, the
+  socket, a timer's tick, and a resource's `GET` and `POST`. An error refuses the request with its own kind,
+  `Error::forbidden` (new) as a rule: nothing runs, nothing is kept, and no render is spent; a panic in a guard is a
+  `500`. The rest hear: `made`, `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and
+  `render_finished` (`Rendered::Page` or `Rendered::Ajax`), and `expired`. A `PageInfo` gives the page's type, route,
+  instance, version and the request's extensions, and its state only to a listener that names its type
+  (`PageInfo::state::<P>()`).
 - **Session and application listeners** (#181): `SessionListener`s, added with `AppBuilder::session_listener`, hear a
   session `created` once the store keeps it, `renewed` by a login, its `language_changed`, and `ended`, with a
   `SessionEnd`: a logout, in the request that takes the session's record; a record a request finds expired by the
@@ -202,6 +206,13 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **Templates read again in development** (#255): in `Mode::Development` a template whose file, or a layout's,
+  changed is read again on its next render, looked at once per `AppBuilder::poll_interval` (250 ms by default), and
+  renders its new markup without a rebuild. A change to its components (its `bails:id`s, their kinds, enclosures,
+  fragments or layouts) is an error page that asks for a rebuild. Only builds with debug assertions record the files,
+  and only files under the crate's directory are read, up to 1 MiB each; `Mode::Production` never reads them. The
+  template parser and the layouts' merge moved from `bails-macros` into the new crate `bails-template`, which both
+  use.
 - **Content Security Policy** (#183): a strict `Content-Security-Policy` on HTML answers by default, enforced in
   development too, with a nonce of 128 bits per answer on the client, the head items and the plain `<script>` and
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
@@ -276,7 +287,11 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,
   `<theme>.<look>` from fixed lists, `HttpOnly`, `Secure`, `SameSite=Lax`, on the domain of the deployment's
   `BAILS_SITE_DOMAIN`, never the request's host; examples that choose their own, booking, coupons and the notebook,
-  start from it and keep theirs. The bar has a place for the language a later change puts there.
+  start from it and keep theirs. The bar and the index choose the language too (#224), one of English, Spanish,
+  French and German, kept in the cookie `bails-lang` with the same rules and domain as `bails-look`, so a language
+  chosen anywhere on the site holds on every example; the index and the bar speak the four languages, and the bar's
+  texts are added to an application's with `site_bar_texts`. The index's `POST /choose` refuses a request from another
+  site, by its `Sec-Fetch-Site` or its `Origin`, with `403`.
 
 ### Known limitations
 
