@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::data::{DataProvider, Query, Sort};
+use crate::path::shows_as;
 use crate::{Keyed, PageContext, Result};
 
 /// What a [`DataTable`](super::DataTable) keeps in its page's state between requests: the page it shows, the order of
@@ -199,7 +200,7 @@ impl<R: Keyed> TableRows<R> {
     /// The row of the page whose key shows as `key`: how an event finds the row it was sent for, among those the
     /// page loaded for the state, never from the key alone.
     pub fn find(&self, key: &str) -> Option<&R> {
-        self.rows.iter().find(|row| row.key().to_string() == key)
+        self.rows.iter().find(|row| shows_as(&row.key(), key))
     }
 }
 
