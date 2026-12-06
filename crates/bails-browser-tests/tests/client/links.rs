@@ -70,11 +70,12 @@ async fn a_links_click_goes_by_ajax_to_the_event_its_href_holds() {
     );
 
     tab.click("li:nth-child(2) a").await;
-    let first = server.wait_for_ajax(1).await;
     tab.wait_for(&format!("{CLICKS} === '2'")).await;
+    // The answers as the server recorded them, which may be a moment after the browser read them.
+    let first = server.wait_for_answers(1).await;
     tab.click("li:nth-child(3) a").await;
-    let both = server.wait_for_ajax(2).await;
     tab.wait_for(&format!("{CLICKS} === '5'")).await;
+    let both = server.wait_for_answers(2).await;
 
     for (exchange, row) in both.iter().zip([2, 3]) {
         assert_eq!(exchange.method, Method::POST);
