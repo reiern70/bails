@@ -117,9 +117,9 @@
 //!   allowed (but a submit with files, which spends it as its files come, #177);
 //! - a component's resource, and a download, which is one, as an event.
 //!
-//! A mounted resource is asked once its method is taken, before its body is read. Not asked: Bails' assets, which are
-//! public, the pushes' connection (see [Pushes](#pushes)), the reports of the Content Security Policy, and the error
-//! pages, which are not pages.
+//! A mounted resource is asked once its method is taken, before its body is read. A page's connection for pushes is
+//! asked as it opens and at each of its checks (see [Pushes](#pushes)). Not asked: Bails' assets, which are public, the
+//! reports of the Content Security Policy, and the error pages, which are not pages.
 //!
 //! # The answers
 //!
@@ -174,12 +174,50 @@
 //! # Pushes
 //!
 //! A [`Push`](crate::push::Push) carries what its sender made, markup and data, to the pages open at the time,
-//! without a request of theirs, and its connection is not asked: a page opened while the user had a right keeps
-//! getting what is pushed to its topics after the right was taken away, for as long as it stays open in its session,
-//! up to the session's end, since a page's subscriptions are signed for the session and have no lifetime of their own
-//! (#297). A login or a logout, which renews the session, ends them. A push that [fires](crate::push::Push::fire) a
-//! topic is safe: the page sends an event for it, which is asked as any. So what depends on the user's rights goes by
-//! `fire`, or to the user's own topic.
+//! without a request of theirs: it goes through the page's connection, which is asked instead (#297), with
+//! [`Requested::Push`]:
+//!
+//! - as it opens, and as it opens again after a break, from the last push the page got: a refusal, `SignIn` or
+//!   `Deny`, answers it with the same `403` as a subscription token that is not the session's, and the page reloads,
+//!   which is asked as any request;
+//! - at each of its checks, at the [heartbeat's](crate::AppBuilder::push_heartbeat) interval, 30 seconds by default,
+//!   whatever was pushed meanwhile, the first at a random moment within the first interval: a refusal ends the
+//!   connection with a push that reloads the page, and what waited for it is dropped. So a right taken away stops the
+//!   pushes within an interval, whatever the session's lifetime. [`Pusher::end_session`](crate::push::Pusher::end_session)
+//!   asks at once: the session's connections close, on every server, and each page opens its own again, asked as it
+//!   opens; one still allowed gets first what was pushed to it meanwhile.
+//!
+//! The page's own [access](crate::DataPage::access) is asked first, then the rule, about the page the subscription
+//! tokens were made for: [`AccessContext::page`] and [`route`](AccessContext::route) name it. As for an event, the
+//! page's access is given the parameters [`params`](crate::DataPage::params) gave for the state the page rendered,
+//! which the tokens carry, signed, and `None` when it gave none; never the request's. A page whose parameters changed
+//! since it opened has tokens of more than one version: each set of parameters is asked, and the connection is allowed
+//! when each is. A page whose parameters take more than 2 KiB in a token gets no token, and so no pushes; a debug
+//! build logs an error when it renders. The page listeners' guards (#181), and [`load`](crate::DataPage::load), are
+//! not asked, as they are given a version of the page's state: a page that checks its object there, and gives no
+//! parameters, guards it by what goes to it: by [`fire`](crate::push::Push::fire), whose event is asked with the
+//! page's state, or by the object's own topic, which the application stops pushing to when it takes the right away,
+//! with `end_session` for the connections open.
+//!
+//! What a check reads:
+//!
+//! - The session as the store keeps it at that moment, read anew at each check: a session the store keeps
+//!   ([`MemorySessionStore`](crate::MemorySessionStore), a database, Redis) shows each check what later
+//!   requests changed. A session the browser carries in its cookie
+//!   ([`SealedSessionStore`](crate::SealedSessionStore)) is the cookie the connection opened with: a
+//!   connection's request keeps its headers, so a right a later request took away in a new cookie is not seen until
+//!   the page connects again. With such sessions, keep the rights on the server, in the application's own data the
+//!   rule reads, or end the connections with `end_session` when they change.
+//! - The headers and the extensions of the request that opened the connection, but the credentials, as for any
+//!   request: what a `tower` layer put there, such as the user an API's token names, stays as it was when the
+//!   connection opened. The rights a check asks about come from the session or the application's own data, never
+//!   from the extensions.
+//!
+//! It fails closed: a session the store cannot read, and a rule that panics, close the connection, and the page opens
+//! it again, which asks anew; a token whose page is no longer mounted, as after a deploy that moved it, or whose
+//! parameters no longer fit the page's, is refused. A
+//! login or a logout, which renews the session, ends the old session's connections, as before. A push that
+//! [fires](crate::push::Push::fire) a topic sends an event of the page, which is asked as any.
 //!
 //! # Checks of the page's object
 //!
@@ -274,6 +312,9 @@ pub enum Requested {
     ComponentResource,
     /// A mounted resource.
     Resource,
+    /// A page's connection for pushes (#297), as it opens, or opens again, and at each of its checks: what is pushed
+    /// to the page goes through it.
+    Push,
 }
 
 /// The application's rule (#160), set with [`AppBuilder::access_rule`](crate::AppBuilder::access_rule): asked for

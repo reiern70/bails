@@ -247,7 +247,9 @@ export class PushConnection {
 			if (this.#source === source) {
 				const first = !opened && this.#failures === 0;
 				this.close();
-				this.#retry();
+				// One that opened did not fail: the server may have closed it for the access rule to be asked anew (#297),
+				// so its next failure to open is asked about, as a page's first.
+				this.#retry(!opened);
 				if (first) {
 					// Refused, perhaps, as a page shown again from the browser's cache after a logout: an event cannot say.
 					this.#failed?.(url);
@@ -327,7 +329,7 @@ export class PushConnection {
 		const greeted = this.#greeted;
 		this.close();
 		if (greeted) {
-			this.#retry();
+			this.#retry(false);
 		} else {
 			this.#fallBack();
 		}
@@ -377,9 +379,12 @@ export class PushConnection {
 		this.#ended = true;
 	}
 
-	#retry(): void {
+	/** Opens the connection again after a wait, which grows with each time it `failed` to open. */
+	#retry(failed = true): void {
 		const wait = Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** this.#failures);
-		this.#failures++;
+		if (failed) {
+			this.#failures++;
+		}
 		// Between half the wait and all of it, so that pages that lost their server together come back apart.
 		const delay = wait / 2 + Math.random() * (wait / 2);
 		this.#timer = setTimeout(() => {

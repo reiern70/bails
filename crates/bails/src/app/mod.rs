@@ -897,10 +897,19 @@ impl AppBuilder {
     }
 
     /// How often a page's connection gets a heartbeat when nothing is pushed (#13), so proxies keep it open and the
-    /// server finds those that broke; at each, the server checks that the page's session lives still. 30 seconds by
-    /// default. The heartbeats need the runtime's [`Timer`](crate::push::Timer), which the server's adapter puts into
-    /// the requests' extensions, as `bails-axum` does.
+    /// server finds those that broke; and how often, whatever was pushed, the server checks that the page's session
+    /// lives still and asks the [access rule](crate::access#pushes) about the connection (#297), each connection's
+    /// first check at a random moment within the first interval. 30 seconds by default: a right taken away stops the
+    /// pushes within it. Each check reads the session from the store once, so 10 000 connections at 30 seconds read
+    /// about 330 sessions a second. The heartbeats and the checks need the runtime's [`Timer`](crate::push::Timer),
+    /// which the server's adapter puts into the requests' extensions, as `bails-axum` does: without it, a connection
+    /// is asked as it opens alone.
+    ///
+    /// # Panics
+    ///
+    /// When `interval` is zero.
     pub fn push_heartbeat(mut self, interval: Duration) -> Self {
+        assert!(!interval.is_zero(), "a heartbeat needs an interval");
         self.push.heartbeat = interval;
         self
     }
@@ -1482,6 +1491,24 @@ impl Exchange {
             ajax: false,
             language: Language::parse("en").expect("a language"),
             texts: Arc::new(Texts::default()),
+            resource: false,
+            instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
+            tracked: None,
+        }
+    }
+
+    /// The request of a page's connection for pushes (#297), whose `session` the store keeps as `parts` bring it, as
+    /// its check gives it to the access rule: never answered, so it holds nothing of an answer.
+    pub(crate) fn for_connection(parts: Parts, session: SessionCell, language: Language, texts: Arc<Texts>) -> Self {
+        Self {
+            base: String::new(),
+            parts,
+            session: Arc::new(session),
+            ajax: false,
+            language,
+            texts,
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),

@@ -25,6 +25,16 @@
 //! calls are the same markup and the same arguments for each page. What depends on the page or on the user goes by
 //! [`fire`](Push::fire), so each page renders it for itself, or to the user's own topic, such as `user:42`.
 //!
+//! # Access
+//!
+//! A push is not a request of the page's, so the page's connection is asked by the [access rule](crate::access)
+//! instead (#297): as it opens, as it opens again, and at a check each
+//! [heartbeat](crate::AppBuilder::push_heartbeat) interval, whatever was pushed meanwhile. Refused, it ends, and the
+//! page reloads, which is asked as any request; so a page stops getting pushes within an interval of the right being
+//! taken away, or at once with [`Pusher::end_session`]. A check reads the session as the store keeps it then, but a
+//! session kept in the browser's cookie is the one the connection opened with, and the request's extensions too: see
+//! [Pushes](crate::access#pushes) for what that means for the rights a rule reads.
+//!
 //! # Several servers
 //!
 //! Each server delivers to the connections open to it. The servers behind one load balancer share a [`PushBus`],
@@ -346,6 +356,15 @@ impl Push {
             ..Self::default()
         }
     }
+
+    /// A push that reloads the page and ends its connection (#297): the access rule refused the connection, and the
+    /// page's reload is asked as any request.
+    pub(crate) fn refused() -> Self {
+        Self {
+            end: true,
+            ..Self::reload()
+        }
+    }
 }
 
 /// A topic a push fires, with its data.
@@ -369,6 +388,11 @@ pub struct Pushed {
     pub to: Audience,
     /// What it is.
     pub push: Push,
+    /// Whether it closes the connections of the pages it goes to, which open them again at once, asked the access rule
+    /// anew (#297): what [`Pusher::end_session`] sends, and nothing else may, as [`Pushed::new`] never says it. A bus
+    /// carries it as the rest; its push is never sent to a page.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) reconnect: bool,
 }
 
 impl Pushed {
@@ -378,7 +402,21 @@ impl Pushed {
             id: crate::state::hex(&crate::state::random_bytes::<8>()),
             to,
             push,
+            reconnect: false,
         }
+    }
+
+    /// What closes the connections of the pages `to` goes to, which open them again at once (#297).
+    pub(crate) fn reconnect(to: Audience) -> Self {
+        Self {
+            reconnect: true,
+            ..Self::new(to, Push::new())
+        }
+    }
+
+    /// Whether it closes the connections of the pages it goes to, which open them again at once (#297).
+    pub(crate) fn reconnects(&self) -> bool {
+        self.reconnect
     }
 }
 
@@ -466,6 +504,39 @@ impl Pusher {
     /// open misses it.
     pub fn send(&self, to: impl Into<Audience>, push: Push) {
         self.bus.publish(Arc::new(Pushed::new(to.into(), push)));
+    }
+
+    /// Ends the connections of the pages of `session` on every server, at once (#297): for when the user's rights
+    /// changed without a login or a logout, which end them by themselves. Each page opens its connection again at
+    /// once, and the [access rule](crate::access) is asked about it as it opens: allowed, it gets first what was
+    /// pushed to it meanwhile (#139); refused, it reloads, and its reload is asked as any request. Without it, the rule
+    /// is asked again at the connection's next check, within the [heartbeat's](crate::AppBuilder::push_heartbeat)
+    /// interval. The connections of other sessions stay as they are.
+    ///
+    /// The session's key is the one [`PageContext::session_key`](crate::PageContext::session_key) and the
+    /// [session listeners](crate::lifecycle#sessions) give.
+    ///
+    /// Only it closes connections so: a [`Push`] of the application's cannot say it,
+    ///
+    /// ```compile_fail
+    /// use bails::push::Push;
+    /// let push = Push {
+    ///     reconnect: true,
+    ///     ..Push::new()
+    /// };
+    /// ```
+    ///
+    /// nor a [`Pushed`] the application makes, whose mark of it is Bails' own:
+    ///
+    /// ```compile_fail
+    /// use bails::push::{Audience, Push, Pushed};
+    /// let pushed = Pushed {
+    ///     reconnect: true,
+    ///     ..Pushed::new(Audience::topic("orders"), Push::new())
+    /// };
+    /// ```
+    pub fn end_session(&self, session: &SessionKey) {
+        self.bus.publish(Arc::new(Pushed::reconnect(session.clone().into())));
     }
 }
 

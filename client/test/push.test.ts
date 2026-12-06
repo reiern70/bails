@@ -391,6 +391,22 @@ describe('a connection that fails before it opens (#139)', () => {
 		expect(server.requests, 'one that opened and broke is no refusal').toHaveLength(1);
 	});
 
+	test('asks again when it fails to open again after it opened, as the server closes it to ask the rule anew (#297)', async () => {
+		await refuse(503);
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		events().open();
+		events().break();
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		expect(opened).toHaveLength(3);
+
+		events().break();
+		expect(server.requests).toHaveLength(2);
+		server.requests[1].answer(new Response(null, { status: 403 }));
+		await settle();
+
+		expect(environment.reload).toHaveBeenCalledTimes(1);
+	});
+
 	test('asks nothing more once the client stopped', async () => {
 		page(BOARD);
 		await settle();

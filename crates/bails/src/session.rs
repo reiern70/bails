@@ -1145,12 +1145,18 @@ impl SessionCell {
     }
 
     /// The token of the page `instance`'s subscription to `topic` (#13), signed for the session as it is now: kept in
-    /// the store or not.
-    pub(crate) fn push_token(&self, instance: InstanceId, topic: &crate::push::Topic) -> String {
+    /// the store or not; and for the page's `mount` and the parameters' part `params` of its tokens (#297).
+    pub(crate) fn push_token(
+        &self,
+        instance: InstanceId,
+        mount: crate::app::routes::MountId,
+        params: &str,
+        topic: &crate::push::Topic,
+    ) -> String {
         let session = self.lock();
         let kept = session.stored.is_some() && !session.moved;
         let key = SessionKey(crate::app::security::session_key(&self.secret, session.id()));
-        crate::app::security::push_token(&self.secret, &key, instance, kept, topic)
+        crate::app::security::push_token(&self.secret, &key, instance, kept, mount, params, topic)
     }
 
     /// The session's request token, which a form writes for a post without the client (#131).
