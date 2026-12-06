@@ -90,7 +90,8 @@ keeps a `serde` state, and the tree is built from it for each request.
 [Benchmarks](benchmarks.md) measures one page written in both: 2,000 rows of 10,000 components, on one machine. With
 one user, the server's time at the median, Bails' times taken after
 [#141](https://github.com/reiern70/bails/issues/141) and [#168](https://github.com/reiern70/bails/issues/168) on the
-same machine ([The links' keys](benchmarks.md#the-links-keys-168)):
+same machine ([The links' keys](benchmarks.md#the-links-keys-168)), its page's HTML after
+[#140](https://github.com/reiern70/bails/issues/140) ([Ids only where needed](benchmarks.md#ids-only-where-needed-140)):
 
 | | Bails | Wicket |
 |---|---:|---:|
@@ -100,19 +101,19 @@ same machine ([The links' keys](benchmarks.md#the-links-keys-168)):
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
 | Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
-| The page's HTML, gzipped | 43.4 KB | 31.0 KB |
+| The page's HTML, gzipped | 57.9 KB | 31.0 KB |
 
 Wicket 11 ran on Jetty in deployment mode, with its default page manager: the page kept in the session, serialized
 with `JavaSerializer` and written to disk by `DiskPageStore`, the customers behind a `LoadableDetachableModel`. Its
 heap was fixed at 4 GB, so its resident memory follows the collector more than its need; after a full collection
 the heap held about 1 MB per session ([Memory](benchmarks.md#memory), [Fairness](benchmarks.md#fairness)).
 
-The last line is against Bails: its page is larger, as it writes an id on every component's element and each link's
-URL twice ([#140](https://github.com/reiern70/bails/issues/140)), where Wicket writes ids only where asked and a
-script per Ajax link. Escaping HTML and growing the output buffer, a third of Bails' render time, became cheap in
-#141, and the keys of the links that work without the client in #168. The data is in memory on both sides;
-with a database query in each request, the difference a user notices shrinks by the query's time. The benchmarks say
-[what they do not cover yet](benchmarks.md#what-this-part-does-not-cover-yet).
+The last line is against Bails: its page is larger, as each of its links carries the page's state and a random key, so
+it works without the client, where Wicket writes a script per Ajax link. Both write ids only where they are needed,
+Bails since [#140](https://github.com/reiern70/bails/issues/140). Escaping HTML and growing the output buffer, a third
+of Bails' render time, became cheap in #141, and the keys of the links that work without the client in #168. The data is
+in memory on both sides; with a database query in each request, the difference a user notices shrinks by the query's
+time. The benchmarks say [what they do not cover yet](benchmarks.md#what-this-part-does-not-cover-yet).
 
 Wicket has what Bails does not: twenty years of use, a large set of components (and Wicketstuff's), books, a
 community, and the Java ecosystem around it. It reloads templates in development without a rebuild. Some of its
@@ -128,8 +129,9 @@ Across all of the above:
 - **Every interaction is a round trip.** What a client-side framework does at once, Bails does after a request to the
   server. Rich controls come from the widgets' own scripts ([Advanced
   Widgets](https://github.com/reiern70/advanced-widgets), by the same author), not from Bails.
-- **Larger pages than they need to be** ([#140](https://github.com/reiern70/bails/issues/140)), and more allocations
-  per render than needed ([#141](https://github.com/reiern70/bails/issues/141)).
+- **Larger pages.** Its links carry the page's state and a key, so they work without the client: the benchmarks' big
+  page is 58 KB gzipped, against Wicket's 31 KB. And more allocations per render than needed
+  ([#141](https://github.com/reiern70/bails/issues/141)).
 - **Templates are compiled.** A change to a template is a rebuild, with Rust's compile times.
 - **Few components.** Labels, links, lists, panels, forms and their fields, a data table, and the widgets of Advanced
   Widgets in `antilia-widgets`; no large library yet.
