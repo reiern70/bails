@@ -6,7 +6,8 @@
 use antilia_widgets::menu::{Design, MenuOptions, Orientation};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
-use notes::{NotesPage, app};
+use http::header::ACCEPT_LANGUAGE;
+use notes::{NotesPage, app, texts};
 
 async fn notes() -> Tester {
     let mut tester = Tester::new(app(Mode::Development));
@@ -170,4 +171,74 @@ async fn the_commands_work_without_javascript() {
     tester.click("page:notebooks:ideas").await;
 
     tester.assert_text("page:title", "A garden");
+}
+
+#[tokio::test]
+async fn the_notebook_speaks_english_spanish_french_and_german() {
+    for (language, title, export, nothing, untitled, new, no, exported) in [
+        (
+            "en",
+            "Notes",
+            "Export",
+            "Nothing done yet.",
+            "Untitled",
+            "A new note.",
+            "no",
+            "«Untitled» exported as PDF.",
+        ),
+        (
+            "es",
+            "Notas",
+            "Exportar",
+            "Aún no se ha hecho nada.",
+            "Sin título",
+            "Una nota nueva.",
+            "no",
+            "«Sin título» exportada como PDF.",
+        ),
+        (
+            "fr",
+            "Notes",
+            "Exporter",
+            "Rien n’a encore été fait.",
+            "Sans titre",
+            "Une nouvelle note.",
+            "non",
+            // The tester's text collapses white space, the no-break spaces of French too.
+            "« Sans titre » exportée en PDF.",
+        ),
+        (
+            "de",
+            "Notizen",
+            "Exportieren",
+            "Noch nichts getan.",
+            "Ohne Titel",
+            "Eine neue Notiz.",
+            "nein",
+            "„Ohne Titel“ als PDF exportiert.",
+        ),
+    ] {
+        let mut tester = Tester::new(app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<NotesPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!("<span class=\"antilia-menu-label\">{export}</span>"))
+            .assert_text("page:last", nothing);
+        assert_eq!(options(&tester, "page:menu").label, title);
+
+        tester.click("page:menu:new").await;
+        tester
+            .assert_text("page:title", untitled)
+            .assert_text("page:saved", no)
+            .assert_text("page:last", new);
+        tester.click("page:menu:pdf").await;
+        tester.assert_text("page:last", exported);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

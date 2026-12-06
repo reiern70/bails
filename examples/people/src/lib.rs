@@ -10,6 +10,11 @@
 //! The same people are at `/table` too, rendered on the server by Bails' own data table (#32), without a script of
 //! their own: [`server`].
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with those of the widgets and of Bails' table,
+//! in the language the browser's `Accept-Language` chooses (#224): the pages', the columns' headers, the footer, the
+//! greeting and what the export says. The people's names and cities are data, as a database would hold them, and so is
+//! the CSV the export writes. The link to the other table ends its sentence, as a text holds no link yet (#263).
+//!
 //! `main.rs` serves the application on Axum, and `tests/people.rs` and `tests/table.rs` drive it with the tester.
 
 use std::sync::LazyLock;
@@ -19,8 +24,8 @@ use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
-    Answer, App, AppBuilder, Button, Component, ComponentExt, Download, Form, Keyed, Label, Link, Mode, Page,
-    PageContext, Result, TextField, Texts, lens, template,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Download, EventContext, Form, Keyed, Label, Link,
+    Mode, Page, PageContext, Result, TextField, Texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -196,13 +201,37 @@ fn csv_field(value: &str) -> String {
     }
 }
 
-/// How many people the search keeps, for the table's footer.
+/// How many people the search keeps, for the table's footer: their number, and the words that say it, `91 people`,
+/// in the request's language.
 struct Counted;
 
 impl Footer<String> for Counted {
     async fn footer(&self, _search: &String, count: u64, _cx: &PageContext<'_>) -> Result<serde_json::Value> {
-        Ok(serde_json::json!({ "count": count }))
+        let said = text("footer", &Args::new().with("count", count));
+        Ok(serde_json::json!({ "count": count, "said": said }))
     }
+}
+
+/// The application's text `key` with `args`, in the language of the request being answered: what a label or the
+/// footer shows, whose model reads the state alone (#243), and whose context has no texts (#261). The key itself when
+/// there is no such text, which the tests' check of the texts rules out.
+pub(crate) fn text(key: &str, args: &Args) -> String {
+    current::request()
+        .and_then(|request| request.text_with(key, args).ok())
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// What the page says of the last person greeted, `name`, or that nobody is yet.
+pub(crate) fn greeted(name: Option<&str>) -> String {
+    match name {
+        Some(name) => text("hello", &Args::new().with("name", name)),
+        None => text("nobody-greeted", &Args::new()),
+    }
+}
+
+/// The text `key` with `args` in the event's language; the key itself when there is no such text.
+fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
+    cx.text_with(key, args).unwrap_or_else(|_| key.to_owned())
 }
 
 /// What the page keeps between requests.
@@ -254,10 +283,7 @@ impl Page for PeoplePage {
                     directory.greeted = Some(person.name.clone());
                     cx.add("greeted");
                 }),
-            greeted: Label::new(|directory: &Directory| match &directory.greeted {
-                Some(name) => format!("Hello, {name}!"),
-                None => "Nobody greeted yet.".to_owned(),
-            }),
+            greeted: Label::new(|directory: &Directory| greeted(directory.greeted.as_deref())),
             count: Link::new(|_directory: &mut Directory, cx| cx.add("selected")),
             selected: Label::new(|directory: &Directory| directory.people.selected().len()),
             // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
@@ -271,27 +297,19 @@ impl Page for PeoplePage {
             })
             .on_downloaded(|directory: &mut Directory, cx| {
                 let count = found(directory.people.filter()).len();
-                directory.exported = Some(format!("Exported {count} people to people.csv."));
+                let args = Args::new().with("count", count).with("file", "people.csv");
+                directory.exported = Some(told(cx, "exported", &args));
                 cx.add("exported");
             })
             .on_download_failed(|directory: &mut Directory, cx, failure| {
-                directory.exported = Some(format!("The export failed: {}", failure.text()));
+                let args = Args::new().with("reason", failure.text().to_owned());
+                directory.exported = Some(told(cx, "export-failed", &args));
                 cx.add("exported");
             }),
             exported: Label::new(|directory: &Directory| directory.exported.clone().unwrap_or_default()),
         })
     }
 }
-
-/// The texts of the pages, those of their headers, buttons and filter, in English.
-const TEXTS: &str = "
-name = Name
-city = City
-number = Number
-actions = Actions
-greet = Greet
-search = Name or city
-";
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the people at `/`, in the browser's table, and at `/table`, rendered on the server;
@@ -300,19 +318,40 @@ pub fn app(mode: Mode) -> App {
     builder(mode).build()
 }
 
+/// The application's texts, in English, Spanish, French and German, English being the default: the tables' headers,
+/// buttons and filter, what the pages say, the pages' own, and those of the widgets and of Bails' table.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .add_template("table", "en", include_str!("../texts/en/table.ftl"))
+        .add_template("table", "es", include_str!("../texts/es/table.ftl"))
+        .add_template("table", "fr", include_str!("../texts/fr/table.ftl"))
+        .add_template("table", "de", include_str!("../texts/de/table.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .table_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the people's texts read")
+}
+
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    let texts = Texts::builder()
-        .add("en", TEXTS)
-        .widget_texts(&["en"])
-        .table_texts(&["en"])
-        .build()
-        .expect("the texts read");
     App::builder()
         .mount::<PeoplePage>("/")
         .mount::<server::TablePage>("/table")
         .widgets()
-        .texts(texts)
+        .texts(texts())
         .mode(mode)
 }

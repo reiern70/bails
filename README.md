@@ -261,7 +261,8 @@ tasks whose changes the server pushes to every browser open on it, over server-s
 SQLite in the CRUD panel, and a workshop whose seats are reserved by Ajax calls with
 attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
 told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests. The
-counter, the guestbook, the coupons, the contacts and the shop speak English, Spanish, French and German (#224):
+counter, the guestbook, the coupons, the contacts, the shop, the account, the notebook, the workshop, the booking and
+the people speak English, Spanish, French and German (#224):
 
 ```sh
 cargo run --example counter

@@ -2,9 +2,10 @@
 //! chosen by Ajax brings its panel, takes the one left out of the page and goes into the URL; the plan upgraded in its
 //! tab shows in the invoices' tab when it is chosen; and the tabs' links work without the client.
 
-use account::{AccountPage, Tab};
+use account::{AccountPage, Tab, texts};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
+use http::header::ACCEPT_LANGUAGE;
 
 async fn account(tab: Option<&str>) -> Tester {
     let mut tester = Tester::new(account::app(Mode::Development));
@@ -87,7 +88,7 @@ async fn the_plan_upgraded_shows_in_the_invoices_tab() {
     tester
         .assert_updated("tabs:invoices")
         .assert_invisible("tabs:invoices:none")
-        .assert_text("tabs:invoices:rows:0:what", "Pro plan")
+        .assert_text("tabs:invoices:rows:0:what", "Pro")
         .assert_text("tabs:invoices:rows:0:amount", "12.00");
 }
 
@@ -167,10 +168,13 @@ async fn the_wizard_invites_someone_step_by_step() {
     tester.form(FORM).submit_with("next").await;
 
     assert_eq!(step(&tester), "confirm");
-    tester.assert_text(
-        "tabs:team:invite:form:body:confirm:summary",
-        "Grace Hopper <grace@example.com> as a member",
-    );
+    tester
+        .assert_text(
+            "tabs:team:invite:form:body:confirm:summary",
+            "Grace Hopper <grace@example.com>",
+        )
+        .assert_text("tabs:team:invite:form:body:confirm:as-member", "as a member")
+        .assert_invisible("tabs:team:invite:form:body:confirm:as-admin");
 
     tester.form(FORM).submit_with("finish").await;
 
@@ -178,7 +182,8 @@ async fn the_wizard_invites_someone_step_by_step() {
         .assert_updated("tabs:team")
         .assert_invisible("tabs:team:alone")
         .assert_text("tabs:team:members:0:who", "Grace Hopper")
-        .assert_text("tabs:team:members:0:role", "member");
+        .assert_text("tabs:team:members:0:role", "member")
+        .assert_invisible("tabs:team:members:0:role:admin");
     assert_eq!(step(&tester), "person", "the wizard starts again");
     tester.assert_value("tabs:team:invite:form:body:person:name", "");
 
@@ -190,4 +195,76 @@ async fn the_wizard_invites_someone_step_by_step() {
         .submit_with("next")
         .await;
     tester.assert_feedback(FEEDBACK, &["The name is in the team already."]);
+}
+
+#[tokio::test]
+async fn the_account_speaks_english_spanish_french_and_german() {
+    for (language, title, invoices, who, required, not_email) in [
+        (
+            "en",
+            "Account",
+            "Invoices",
+            "Who to invite",
+            ["The name is required.", "The email is required."],
+            "grace is not an email address.",
+        ),
+        (
+            "es",
+            "Cuenta",
+            "Facturas",
+            "A quién invitar",
+            ["Escriba el nombre.", "Escriba el correo electrónico."],
+            "grace no es una dirección de correo electrónico.",
+        ),
+        (
+            "fr",
+            "Compte",
+            "Factures",
+            "Qui inviter",
+            ["Saisissez le nom.", "Saisissez l’adresse e-mail."],
+            "grace n’est pas une adresse e-mail.",
+        ),
+        (
+            "de",
+            "Konto",
+            "Rechnungen",
+            "Wen einladen",
+            [
+                "Bitte geben Sie den Namen ein.",
+                "Bitte geben Sie die E-Mail-Adresse ein.",
+            ],
+            "grace ist keine E-Mail-Adresse.",
+        ),
+    ] {
+        const FORM: &str = "tabs:team:invite:form";
+        const FEEDBACK: &str = "tabs:team:invite:form:feedback";
+        let mut tester = Tester::new(account::app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester
+            .start::<AccountPage>(Tab {
+                tab: Some("team".into()),
+            })
+            .await;
+
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!("<span class=\"antilia-tab-title\">{invoices}</span>"))
+            .assert_text("tabs:team:invite:form:title", who);
+
+        tester.form(FORM).submit_with("next").await;
+        tester.assert_feedback(FEEDBACK, &required);
+        tester
+            .form(FORM)
+            .fill("body:person:name", "Grace Hopper")
+            .fill("body:person:email", "grace")
+            .submit_with("next")
+            .await;
+        tester.assert_feedback(FEEDBACK, &[not_email]);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }
