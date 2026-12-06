@@ -386,7 +386,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `Notifications` is no longer a `Widget`: `NotificationsOptions` and `Titles` are gone, `Position::name` gives a
   position's name, and the page no longer loads Advanced Widgets' `notifications.js`. `cx.notify` is unchanged and
   needs JavaScript; messages that follow the browser to the next page and render on the server wait for #278. The
-  icons are Material Design's, under the Apache License, Version 2.0 (`NOTICE`).
+  icons are Material Design's, under the Apache License, Version 2.0 (`NOTICE`). The tabs are the second: `Tabs` also
+  writes the menu of all tabs, `hidden`, its entries links to the page at each tab as the tabs are, so a page without
+  JavaScript follows them. Their module shows a tab's panel at once and sends `select`, a lazy panel `aria-busy` until
+  the answer; a select the server refuses, a tab it no longer shows, chooses the tab shown before again, its panel
+  shown and the focus back on it. The arrow keys of the tabs' orientation, Home and End choose the tab the focus goes
+  to; the menu's button shows while the tabs overflow their list, after an update of them too, and the menu opens by
+  the pointer or the keys, Escape, a click outside, a scroll or a resize closing it, its entry choosing its tab, which
+  comes into view. They take their look as the other parts the server writes (`Tabs::look`), and give it to the
+  widgets in their panels. `TabsOptions` is gone, the tabs' element is no longer a widget's (`data-antilia`,
+  `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced Widgets' `tabs.js`.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -396,12 +405,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
   aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
   its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
-  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the CRUD panel's, the wizard's,
-  the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest component
-  around it in one, which gives it to those inside it (`Component::provide`), else the application's, from the request
-  (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the element around
-  them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax update of a widget
-  alone, and a component whose look changed by Ajax renders again with every widget inside it in the new one (#104).
+  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the tabs', the CRUD panel's, the
+  wizard's, the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest
+  component around it in one, which gives it to those inside it (`Component::provide`), else the application's, from
+  the request (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the
+  element around them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax
+  update of a widget alone, and a component whose look changed by Ajax renders again with every widget inside it in
+  the new one (#104).
   The examples' site bar gives the look of its cookie, read only from the fixed list of looks, Antilia's for any other
   value. Without a look anywhere, the parts are written as before. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads

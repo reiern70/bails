@@ -11,7 +11,6 @@ use std::path::Path;
 use antilia_widgets::dialog::{DialogOptions, DialogSize};
 use antilia_widgets::menu::{self, MenuOptions};
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
-use antilia_widgets::tabs::{Design, Orientation, TabsOptions};
 use antilia_widgets::upload::UploaderOptions;
 use antilia_widgets::{
     AutocompleteOptions, ChipsOptions, ChoiceItem, ClipboardOptions, CopyOn, DatePickerOptions, DropdownOptions,
@@ -30,7 +29,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("dialog", include_str!("fixtures/dialog.json")),
     ("dropdown", include_str!("fixtures/dropdown.json")),
     ("menu", include_str!("fixtures/menu.json")),
-    ("tabs", include_str!("fixtures/tabs.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
@@ -391,33 +389,6 @@ fn menu() {
                     inline: true,
                     open_on_hover: false,
                     label: "Sections".into(),
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn tabs() {
-    agrees(
-        "tabs",
-        &[
-            (
-                "top",
-                TabsOptions {
-                    selected: "profile".into(),
-                    orientation: Orientation::Horizontal,
-                    design: Design::Tabs,
-                    all: "All tabs".into(),
-                },
-            ),
-            (
-                "side",
-                TabsOptions {
-                    selected: "billing".into(),
-                    orientation: Orientation::Vertical,
-                    design: Design::Sidebar,
-                    all: "All tabs".into(),
                 },
             ),
         ],

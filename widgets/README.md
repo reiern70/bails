@@ -13,7 +13,7 @@ writes each widget's element and brings its script and style sheets into the pag
 The widgets become plain Bails components one by one (#229): the server renders each, in the markup Advanced Widgets'
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
-[The widgets rendered on the server](#the-widgets-rendered-on-the-server). The notifications are the first.
+[The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications and the tabs so far.
 
 For the others, this folder holds no code of the widgets:
 
@@ -44,9 +44,11 @@ node widgets/scripts/vendor.mjs ../advanced-widgets          # pack a checkout o
 
 Each has its module in `src/<widget>.ts`, plain TypeScript with no import, no export and no dependency: it reads the
 elements the server writes, by their `data-antilia-*` attributes, and talks to the page through the Bails client's
-interface, `window.Bails` (`register`, `onNodeAdded`, `onNodeRemoving`; `src/bails.d.ts`). It writes no markup from
-text, only moves the server's elements, clones its `<template>`s and sets texts with `textContent`, so it runs under the
-pages' strict Content Security Policy (#183), and a page without JavaScript still shows what the server rendered.
+interface, `window.Bails` (`fire`, `register`, `onNodeAdded`, `onNodeRemoving` and the topics of `Event`;
+`src/bails.d.ts`). It writes no markup from text, only moves the server's elements, sets their attributes and classes,
+clones its `<template>`s and sets texts with `textContent`, so it runs under the pages' strict Content Security Policy
+(#183), and a page without JavaScript still shows what the server rendered: the tabs' links, and their menu's, are
+followed then.
 
 - `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`) and minified by
   the client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so
@@ -72,7 +74,7 @@ What the glue knows of Bails is the client's interface (`Bails.fire`, `register`
 `onMessage`, and the meta elements `bails-state` and `bails-token`), whose source is
 [`docs/ajax-protocol.md`](../docs/ajax-protocol.md) and whose types Advanced Widgets keeps in
 `src/bails/bails-client.d.ts`; and the JSON the Rust side writes: each widget's options (`ClipboardOptions`,
-`DataTableConfig`, `TabsOptions`, …) and a table's rows (`DataTableData`, with its `Navigation`). Of those, Advanced
+`DataTableConfig`, `DialogOptions`, …) and a table's rows (`DataTableData`, with its `Navigation`). Of those, Advanced
 Widgets keeps a fixture per widget, `src/bails/fixtures/<widget>.json`, a few cases each, which its tests check against
 the glue's types and start the widgets with; the crate's test `contract` builds each case with its struct and compares
 the JSON, exactly. A field renamed, added or taken away on either side fails a test, not a page.

@@ -1,6 +1,7 @@
-//! The tabs (#65): a list of tabs above their panels, or beside them, and the panel of the tab chosen, as Advanced
-//! Widgets' tabs draw them (`@antilia/core`'s `Tabs`), with the menu of all tabs for more tabs than fit
-//! (`TabsOverflowMenu`).
+//! The tabs (#65, #229): a list of tabs above their panels, or beside them, and the panel of the tab chosen, with a
+//! menu of all tabs for more tabs than fit. The server writes them in the markup of Advanced Widgets' tabs, whose style
+//! sheets, themes and looks draw them as they are; the widgets' own module `tabs.js`, Bails' own, makes them work in
+//! the browser.
 //!
 //! # Panels
 //!
@@ -92,27 +93,56 @@
 //! the tabs gets the fields of that panel, and the events of its components alone reach the server. A panel with much
 //! to read, or rarely seen, is so read only when it is shown, each time it is.
 //!
+//! # In the browser
+//!
+//! Each tab is a link to the page at it, and so is each entry of the menu of all tabs, which the server writes after
+//! the tabs, `hidden`. Without JavaScript, the links are followed, and the page loads at the tab. With it, the module
+//! `tabs.js`:
+//!
+//! - shows the panel of a tab clicked at once, and sends the event `select`; a lazy tab's panel is `aria-busy` until
+//!   the answer brings it. When the server refuses the tab (a tab it no longer shows, answered 404, or a page whose
+//!   state expired, which loads again), the tab shown before is chosen again, its panel shown, and the focus, on the
+//!   tab refused, goes back to it;
+//! - moves between the tabs with the arrow keys of their orientation, and Home and End, choosing the tab the focus
+//!   goes to, as the WAI-ARIA tabs pattern does with automatic activation;
+//! - shows the button of the menu of all tabs while the tabs overflow their list, and opens the menu by it, with the
+//!   arrow keys, Home and End inside it, Escape and a click outside it closing it; the entry chosen chooses its tab,
+//!   which comes into view.
+//!
+//! It writes no markup of its own: it sets the attributes and classes of the server's elements, and the position of
+//! the menu, and runs under the page's Content Security Policy (#183). Tabs that are disabled have no event: their
+//! links are followed, as without JavaScript.
+//!
+//! The button's text, for screen readers and as its title, is the widget text `antilia-tabs-all`
+//! ([`WidgetTextsExt`](crate::WidgetTextsExt)); in English when the application has none.
+//!
 //! # Updates
 //!
-//! The tabs' element is the widget's (`data-bails-widget`): the browser draws the tabs in it. An update of the tabs, or
-//! of a component around them, replaces them whole when what the server writes of them changes, as the tab chosen or
-//! the titles, and leaves them as the browser shows them otherwise. A handler that changes what a panel shows adds the
-//! components inside it, `cx.add("tabs:billing:paid")`, or the panel, `cx.add("tabs:billing")`, which are updated as
-//! anywhere else.
+//! The tabs are updated as any component: an update of the tabs, or of a component around them, writes them as the
+//! state says, the tab chosen with them. A handler that changes what a panel shows adds the components inside it,
+//! `cx.add("tabs:billing:paid")`, or the panel, `cx.add("tabs:billing")`, which are updated as anywhere else.
+//!
+//! # Looks
+//!
+//! The tabs and their menu take the classes of their look, [their own](Tabs::look), else [the one around
+//! them](crate::Look::around): Bootstrap's `nav nav-tabs`, daisyUI's `tabs tabs-lift` on the list of tabs drawn as
+//! tabs (#301).
 
 use std::borrow::Cow;
 use std::future::ready;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
-use bails::asset::Asset;
 use bails::form::FormPart;
+use bails::html::HtmlWriter;
 use bails::{
     Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
-    Head, Lens, Markup, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Widget, assets};
+use crate::assets;
+use crate::look::{Look, Part, WidgetLook};
+use crate::modules;
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
@@ -127,6 +157,22 @@ pub const FROM_FIELD: &str = "from";
 /// The text of the button that opens the menu of all tabs.
 const ALL_TABS_TEXT: &str = "antilia-tabs-all";
 
+/// The attribute of the tabs' element, which the module starts.
+const HOST: &str = "data-antilia-tabs";
+
+/// The attribute of the menu of all tabs, whose value is the classes its current entry has in the tabs' look, which
+/// the module moves to the entry of the tab chosen.
+const CURRENT_CLASSES: &str = "data-current-classes";
+
+/// The class of the menu of all tabs, and of its button, which no look changes.
+const OVERFLOW: &str = "antilia-tabs-overflow";
+const OVERFLOW_BUTTON: &str = "antilia-tabs-overflow-button";
+
+/// The chevron of the button that opens the menu of all tabs, as Advanced Widgets draws it.
+const CHEVRON: &str = "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\">\
+    <path d=\"M6 9l6 6 6-6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" \
+    stroke-linejoin=\"round\"></path></svg>";
+
 /// The tabs of Advanced Widgets: see the [module](self).
 pub struct Tabs<S, C = ()> {
     param: Cow<'static, str>,
@@ -134,6 +180,7 @@ pub struct Tabs<S, C = ()> {
     lazy: bool,
     orientation: Orientation,
     design: Design,
+    look: WidgetLook<S>,
     children: C,
 }
 
@@ -147,6 +194,7 @@ impl<S> Tabs<S> {
             lazy: false,
             orientation: Orientation::Horizontal,
             design: Design::Tabs,
+            look: WidgetLook::default(),
             children: (),
         }
     }
@@ -161,6 +209,7 @@ impl<S, C> Tabs<S, C> {
             lazy: self.lazy,
             orientation: self.orientation,
             design: self.design,
+            look: self.look,
             children,
         }
     }
@@ -181,6 +230,15 @@ impl<S, C> Tabs<S, C> {
     /// The same tabs, drawn in `design`.
     pub fn design(mut self, design: Design) -> Self {
         self.design = design;
+        self
+    }
+
+    /// The same tabs, whose parts take the classes of the look `look` gives from the page's state, which the widgets
+    /// in their panels take too. They take [the look around them](Look::around) without it (#301): a
+    /// [`Styled`](crate::Styled) component's, else the application's
+    /// ([`WidgetsExt::default_look`](crate::WidgetsExt::default_look)), else Antilia's.
+    pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
+        self.look = WidgetLook::of(look);
         self
     }
 }
@@ -235,48 +293,48 @@ impl Orientation {
     }
 }
 
-impl Design {
-    fn name(self) -> &'static str {
+impl Orientation {
+    /// The part of the tabs' element in this orientation.
+    fn part(self) -> Part {
         match self {
-            Design::Tabs => "tabs",
-            Design::Pills => "pills",
-            Design::Underline => "underline",
-            Design::Segmented => "segmented",
-            Design::Folder => "folder",
-            Design::Lifted => "lifted",
-            Design::Sidebar => "sidebar",
-            Design::Steps => "steps",
-            Design::Cards => "cards",
+            Orientation::Horizontal => Part::TABS_HORIZONTAL,
+            Orientation::Vertical => Part::TABS_VERTICAL,
+        }
+    }
+
+    /// The part of the menu of all tabs in this orientation.
+    fn menu_part(self) -> Part {
+        match self {
+            Orientation::Horizontal => Part::MENU_HORIZONTAL,
+            Orientation::Vertical => Part::MENU_VERTICAL,
         }
     }
 }
 
-/// The options of [`Tabs`], as the browser side reads them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TabsOptions {
-    /// The key of the tab chosen.
-    pub selected: String,
-    /// Where the tabs are.
-    pub orientation: Orientation,
-    /// How they are drawn.
-    pub design: Design,
-    /// The accessible name and title of the button that opens the menu of all tabs, in the page's language.
-    pub all: String,
-}
-
-/// The widget the tabs' element is.
-struct TabsWidget;
-
-impl Widget for TabsWidget {
-    const NAME: &'static str = "tabs";
-    type Options = TabsOptions;
-
-    fn script() -> &'static Asset {
-        &assets::TABS_JS
+impl Design {
+    /// The part of the tabs' element in this design.
+    fn part(self) -> Part {
+        match self {
+            Design::Tabs => Part::TABS_TABS,
+            Design::Pills => Part::TABS_PILLS,
+            Design::Underline => Part::TABS_UNDERLINE,
+            Design::Segmented => Part::TABS_SEGMENTED,
+            Design::Folder => Part::TABS_FOLDER,
+            Design::Lifted => Part::TABS_LIFTED,
+            Design::Sidebar => Part::TABS_SIDEBAR,
+            Design::Steps => Part::TABS_STEPS,
+            Design::Cards => Part::TABS_CARDS,
+        }
     }
 
-    fn styles() -> Vec<&'static Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::TABS_CSS]
+    /// The part of the list of tabs in this design, for the designs whose list a look draws.
+    fn list_part(self) -> Option<Part> {
+        match self {
+            Design::Tabs => Some(Part::TABS_LIST_TABS),
+            Design::Pills => Some(Part::TABS_LIST_PILLS),
+            Design::Underline => Some(Part::TABS_LIST_UNDERLINE),
+            _ => None,
+        }
     }
 }
 
@@ -341,69 +399,45 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
                 ),
             ));
         }
+        let look = self.look.get(state, cx);
         let id = tabs_id(markup, cx.path());
         let shown = self.shown(markup, state);
         let chosen = self.chosen(&shown, state);
-        let mut titles = Vec::with_capacity(shown.len());
+        let mut written = Vec::with_capacity(shown.len());
         for tab in &shown {
-            titles.push(cx.text(tab.key)?);
+            written.push(Written {
+                key: tab.key,
+                title: cx.text(tab.key)?,
+                href: with_query(cx.page_url(), &self.param, tab.key),
+                panel: panel_id(tab.markup, cx.path(), tab.key)?,
+                selected: chosen == Some(tab.key),
+            });
         }
-        let options = TabsOptions {
-            selected: chosen.unwrap_or_default().to_owned(),
-            orientation: self.orientation,
-            design: self.design,
-            all: cx.text(ALL_TABS_TEXT)?,
-        };
-        // What the server writes of the tabs besides their options: their keys, titles and lazy panels.
-        let mut written = String::new();
-        for (tab, title) in shown.iter().zip(&titles) {
-            written.push_str(tab.key);
-            written.push('\0');
-            written.push_str(title);
-            written.push('\0');
-        }
-        written.push_str(if self.lazy { "lazy" } else { "eager" });
+        let all = cx.text(ALL_TABS_TEXT)?;
 
-        let page_url = cx.page_url().to_owned();
-        let mut controls = Vec::with_capacity(shown.len());
-        for tab in &shown {
-            controls.push(panel_id(tab.markup, cx.path(), tab.key)?);
-        }
-        let classes = format!(
-            "antilia-tabs antilia-tabs-{} antilia-tabs-{}",
-            self.orientation.name(),
-            self.design.name()
+        cx.append_attribute(
+            "class",
+            &look.classes(&[Part::TABS, self.orientation.part(), self.design.part()]),
+            " ",
         );
-        cx.append_attribute("class", &classes, " ");
+        cx.set_flag(HOST);
         if cx.is_enabled() {
             let url = cx.event_url(SELECT_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{SELECT_EVENT}"), &url);
         }
-        crate::mark_versioned::<TabsWidget>(cx, &options, &written)?;
         cx.open_tag(markup);
-
-        let out = cx.out();
-        out.markup("<div class=\"antilia-tabs-list\" role=\"tablist\"");
-        out.attribute("aria-orientation", self.orientation.name());
-        out.markup(">");
-        for ((tab, title), panel) in shown.iter().zip(&titles).zip(&controls) {
-            let selected = chosen == Some(tab.key);
-            out.markup("<div class=\"antilia-tab\" role=\"presentation\"");
-            out.attribute("data-tab", tab.key);
-            if selected {
-                out.markup(" data-selected");
-            }
-            out.markup("><a class=\"antilia-tab-button\" role=\"tab\"");
-            out.attribute("id", &button_id(&id, tab.key));
-            out.attribute("href", &with_query(&page_url, &self.param, tab.key));
-            out.attribute("aria-selected", if selected { "true" } else { "false" });
-            out.attribute("aria-controls", panel);
-            out.attribute("tabindex", if selected { "0" } else { "-1" });
-            out.markup("><span class=\"antilia-tab-title\">");
-            out.text(title);
-            out.markup("</span></a></div>");
-        }
-        cx.out().markup("</div><div class=\"antilia-tabs-panels\">");
+        let list = Tabbed {
+            id: &id,
+            look: &look,
+            orientation: self.orientation,
+            design: self.design,
+            tabs: &written,
+            all: &all,
+        };
+        list.write(cx.out());
+        cx.out().markup("<div");
+        cx.out().attribute("class", &look.classes(&[Part::TABS_PANELS]));
+        cx.out().markup(">");
         for tab in &shown {
             if let Some(panel) = self.panel(markup, state, tab.key) {
                 cx.render_child(tab.key, panel.component(), tab.markup, state)?;
@@ -442,8 +476,150 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<TabsWidget>(head);
+        head.script(modules::TABS_JS.url());
+        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::TABS_CSS] {
+            head.style(style.url());
+        }
         Ok(())
+    }
+
+    /// Gives the widgets in their panels their own look, if they have one (#301).
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        self.look.provide(state, given);
+    }
+}
+
+/// A tab as the list of tabs writes it.
+struct Written {
+    key: &'static str,
+    title: String,
+    /// The link to the page at the tab.
+    href: String,
+    /// The `id` of its panel.
+    panel: String,
+    selected: bool,
+}
+
+/// The list of tabs, with the menu of all tabs at its end.
+struct Tabbed<'a> {
+    /// The `id` of the tabs' element.
+    id: &'a str,
+    look: &'a Look,
+    orientation: Orientation,
+    design: Design,
+    tabs: &'a [Written],
+    /// The text of the button that opens the menu.
+    all: &'a str,
+}
+
+impl Tabbed<'_> {
+    /// Writes the list of tabs in the markup Advanced Widgets' style sheets draw, its parts with the classes of the
+    /// look: those the look gives the tabs' list, menu and current entry, as Advanced Widgets' tabs give them.
+    fn write(&self, out: &mut HtmlWriter) {
+        let antilia = Look::ANTILIA;
+        let mut list = vec![Part::TABS_LIST];
+        list.extend(self.design.list_part());
+        out.markup("<div");
+        out.attribute("class", &self.look.classes(&list));
+        out.markup(" role=\"tablist\"");
+        out.attribute("aria-orientation", self.orientation.name());
+        out.markup(">");
+        for tab in self.tabs {
+            out.markup("<div");
+            out.attribute("class", &antilia.classes(&[Part::TAB]));
+            out.markup(" role=\"presentation\"");
+            out.attribute("data-tab", tab.key);
+            if tab.selected {
+                out.markup(" data-selected");
+            }
+            out.markup("><a");
+            out.attribute("class", &antilia.classes(&[Part::TAB_BUTTON]));
+            out.markup(" role=\"tab\"");
+            out.attribute("id", &button_id(self.id, tab.key));
+            out.attribute("href", &tab.href);
+            out.attribute("aria-selected", if tab.selected { "true" } else { "false" });
+            out.attribute("aria-controls", &tab.panel);
+            out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
+            out.markup("><span");
+            out.attribute("class", &antilia.classes(&[Part::TAB_TITLE]));
+            out.markup(">");
+            out.text(&tab.title);
+            out.markup("</span></a></div>");
+        }
+        self.write_menu(out);
+        out.markup("</div>");
+    }
+
+    /// Writes the menu of all tabs, hidden until the module shows it: a menu bar of one button, whose menu has an
+    /// entry for each tab, a link to the page at it as the tab's own.
+    fn write_menu(&self, out: &mut HtmlWriter) {
+        let antilia = Look::ANTILIA;
+        let menu = format!("{}-all", self.id);
+        let button = format!("{menu}-button");
+        let entries = format!("{menu}-menu");
+        let current = self.look.classes(&[Part::MENU_CURRENT]);
+        out.markup("<div");
+        out.attribute(
+            "class",
+            &format!(
+                "{OVERFLOW} {}",
+                self.look
+                    .classes(&[Part::MENU, self.orientation.menu_part(), Part::MENU_BAR])
+            ),
+        );
+        out.attribute("id", &menu);
+        out.attribute(CURRENT_CLASSES, &current);
+        out.markup(" hidden><ul");
+        out.attribute("class", &self.look.classes(&[Part::MENU_LIST, Part::MENU_LIST_BAR]));
+        out.markup(" role=\"menubar\"");
+        out.attribute("aria-orientation", self.orientation.name());
+        out.markup("><li");
+        out.attribute("class", &antilia.classes(&[Part::MENU_ITEM]));
+        out.markup(" role=\"none\"><button type=\"button\"");
+        out.attribute(
+            "class",
+            &format!(
+                "{} {OVERFLOW_BUTTON} {}",
+                antilia.classes(&[Part::MENU_LINK]),
+                self.look.classes(&[Part::MENU_CURRENT_PARENT])
+            ),
+        );
+        out.attribute("title", self.all);
+        out.attribute("aria-label", self.all);
+        out.markup(" role=\"menuitem\" tabindex=\"0\"");
+        out.attribute("id", &button);
+        out.markup(" aria-haspopup=\"menu\"");
+        out.attribute("aria-controls", &entries);
+        out.markup(" aria-expanded=\"false\">");
+        out.markup(CHEVRON);
+        out.markup("</button><ul");
+        out.attribute("class", &antilia.classes(&[Part::MENU_SUBMENU]));
+        out.attribute("id", &entries);
+        out.markup(" role=\"menu\"");
+        out.attribute("aria-labelledby", &button);
+        out.markup(" hidden>");
+        for tab in self.tabs {
+            out.markup("<li");
+            out.attribute("class", &antilia.classes(&[Part::MENU_SUBMENU_ITEM]));
+            out.markup(" role=\"none\"><a");
+            let link = antilia.classes(&[Part::MENU_SUBMENU_LINK]);
+            if tab.selected {
+                out.attribute("class", &format!("{link} {current}"));
+            } else {
+                out.attribute("class", &link);
+            }
+            out.attribute("href", &tab.href);
+            out.attribute("data-tab", tab.key);
+            if tab.selected {
+                out.markup(" aria-current=\"true\"");
+            }
+            out.markup(" role=\"menuitem\" tabindex=\"-1\"><span");
+            out.attribute("class", &antilia.classes(&[Part::MENU_LABEL]));
+            out.markup(">");
+            out.text(&tab.title);
+            out.markup("</span></a></li>");
+        }
+        out.markup("</ul></li></ul></div>");
     }
 }
 
@@ -509,7 +685,8 @@ impl<S> Component<S> for Panel<'_, S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let button = button_id(&tabs_id(self.tabs, &tabs), self.key);
-        cx.append_attribute("class", "antilia-tabs-panel", " ");
+        let classes = Look::around(cx).classes(&[Part::TABS_PANEL]);
+        cx.append_attribute("class", &classes, " ");
         cx.set_attribute("data-tab", self.key);
         cx.set_attribute("role", "tabpanel");
         cx.set_attribute("aria-labelledby", &button);
@@ -673,21 +850,6 @@ mod tests {
         assert_eq!(
             with_query("/settings?tabs=1&tab&tab=x", "tab", "history"),
             "/settings?tabs=1&tab=history"
-        );
-    }
-
-    #[test]
-    fn the_options_are_written_as_the_browser_side_reads_them() {
-        let options = TabsOptions {
-            selected: "billing".into(),
-            orientation: Orientation::Vertical,
-            design: Design::Pills,
-            all: "All tabs".into(),
-        };
-
-        assert_eq!(
-            serde_json::to_string(&options).unwrap(),
-            r#"{"selected":"billing","orientation":"vertical","design":"pills","all":"All tabs"}"#
         );
     }
 }

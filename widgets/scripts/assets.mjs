@@ -44,7 +44,7 @@ const BUILD = 'package/dist/bails/';
  * The widgets the server renders as Bails components, one by one (#229), whose scripts, fixtures and the chunks only
  * they import are left out of the tarball's build.
  */
-export const RENDERED = new Set(['notifications']);
+export const RENDERED = new Set(['notifications', 'tabs']);
 
 /**
  * @returns {string} the name of the one tarball in vendor/
