@@ -692,7 +692,7 @@ From [`crates/bails/tests/current.rs`](../crates/bails/tests/current.rs).
 |---|---|
 | `RequestCycle.get()` | `current::request()`: what the request reached, `page()`, `route()`, `component()`, `event()`, `resource()`, `is_ajax()`; its headers, never those that carry credentials (`header(name)`, `headers()`); `url_of::<P>(…)` |
 | `Session.get()` | `request.session::<S>()`, to read; changed through a context |
-| `Session.get().getLocale()`, `getLocale()` | `current::language()`, `request.language()`, `request.text(key)` |
+| `Session.get().getLocale()`, `getLocale()` | `current::language()`, `request.language()`, `request.text(key)`; the locale, with its region, to write numbers and dates, `current::locale()`, `request.locale()` (#244) |
 | `Application.get()` | `current::extension::<T>()`, `request.extension::<T>()`: what `AppBuilder::extension` or a layer put into the request, such as a database pool; `current::mode()` |
 | `ThreadContext` | None: the request's future carries it, `current::scope(future)` carries it into a task on purpose |
 
@@ -1768,6 +1768,34 @@ and in any mode with `App::reload_texts` ([above](#development-mode)). Where a W
 writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
 (#252). A tool that converts `.properties` into `.ftl` is part of
 [#35](https://github.com/reiern70/bails/issues/35).
+
+### Numbers, amounts and dates in the locale
+
+Wicket writes a number or a date in the session's locale through its converters, and a text writes one with
+`MessageFormat`'s `{0,number,currency}` or `{0,date,long}`. A Bails request has a locale besides its language
+(#244): the language of its texts, with the region the user chose or the browser asks for, `es-PA` where the texts
+are `es`, `RenderContext::locale()` and the handlers' `cx.locale()`, as `getLocale()`. A Fluent text writes in it with
+`NUMBER` and `DATETIME`, whose options are the browsers' `Intl`'s:
+
+```ftl
+summary = { NUMBER($count) } items, { NUMBER($total, style: "currency", currency: "EUR") }, due { DATETIME($day, dateStyle: "long") }
+```
+
+A `rust_decimal::Decimal`, a `BigDecimal`'s place, and `chrono`'s `NaiveDate` and `NaiveDateTime` are arguments of
+their own, exact, and written in the locale with no function at all; an integer or a float is written as it was,
+`2026`, unless `NUMBER` writes it, `2,026`, since an integer is as often a year or a number of an order as a count. The
+options are checked when the texts are read, where `MessageFormat`'s fail as the text is written. A `Label` of a
+`BigDecimal` with its converter is a `Label` of a `bails::format::Number`:
+
+```rust
+            total: Label::new(|order: &Order| Number::from(order.total).currency("EUR")),
+            day: Label::new(|order: &Order| bails::format::Date::from(order.day).style(DateStyle::Long)),
+```
+
+From [`crates/bails/tests/formats.rs`](../crates/bails/tests/formats.rs). `Number`, `Date` and `DateTime` go into an
+attribute too, and `format(cx.locale())` writes one in a handler. The data is the Unicode CLDR's, compiled in by ICU4X
+behind the default feature `formats`, as Java has it from the JDK: where Java's `Locale` knows `getFirstDayOfWeek()`
+through `Calendar`, `Language::first_day_of_week()` and `Language::uses_12_hours()` tell it.
 
 ## `WicketTester`
 

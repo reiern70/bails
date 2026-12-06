@@ -139,7 +139,7 @@ impl Inner {
         drop(body);
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let texts = self.texts.current(self.development_poll());
-        let (language, cookies) = self.language_and_cookies(&parts, &session, &texts);
+        let (language, locale, cookies) = self.language_and_cookies(&parts, &session, &texts);
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let (tracked, begun) = begun.tracked(Resolved::Download);
@@ -153,6 +153,7 @@ impl Inner {
             session: Arc::new(SessionCell::new(session).keyed(self.secret, false).answering(cookies)),
             ajax: false,
             language,
+            locale,
             texts,
             resource: true,
             instance: None,
@@ -326,15 +327,22 @@ impl Inner {
         }
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         // The same request, with the same session, for the resource, which is the current request while it answers.
+        let language = url_language
+            .as_ref()
+            .and_then(|language| exchange.texts.speaks(language))
+            .unwrap_or_else(|| exchange.language.clone());
+        let locale = if language == exchange.language {
+            exchange.locale.clone()
+        } else {
+            language.locale(url_language.as_ref(), super::accept_language(&parts))
+        };
         let redispatched = Exchange {
             base: routes::base_url(&parts.uri),
             parts,
             session: Arc::clone(&exchange.session),
             ajax: exchange.ajax,
-            language: url_language
-                .as_ref()
-                .and_then(|language| exchange.texts.speaks(language))
-                .unwrap_or_else(|| exchange.language.clone()),
+            language,
+            locale,
             texts: Arc::clone(&exchange.texts),
             resource: exchange.resource,
             instance: Some(instance),

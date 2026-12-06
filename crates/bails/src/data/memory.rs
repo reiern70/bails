@@ -432,7 +432,7 @@ mod tests {
         parts.extensions.insert(Owner(owner));
         let session = crate::session::for_tests::<()>();
         let language = Language::default();
-        test(&PageContext::of(&parts, &session, &language)).await
+        test(&PageContext::of(&parts, &session, (&language, &language))).await
     }
 
     fn ids(notes: &[Note]) -> Vec<u64> {

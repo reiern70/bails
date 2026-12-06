@@ -1868,6 +1868,9 @@ pub(crate) struct Exchange {
     /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
     /// (#11, #28).
     pub(crate) language: Language,
+    /// The locale its numbers and dates are written in (#244): its language, with the region the user chose or the
+    /// browser asks for.
+    pub(crate) locale: Language,
     /// The application's texts as they were when the request started, which it answers with to its end, should they be
     /// read again meanwhile (#255).
     pub(crate) texts: Arc<Texts>,
@@ -1897,6 +1900,7 @@ impl Exchange {
             session: Arc::new(crate::session::for_tests::<S>()),
             ajax: false,
             language: Language::parse("en").expect("a language"),
+            locale: Language::parse("en").expect("a language"),
             texts: Arc::new(Texts::default()),
             resource: false,
             instance: None,
@@ -1910,13 +1914,19 @@ impl Exchange {
 
     /// The request of a page's connection for pushes (#297), whose `session` the store keeps as `parts` bring it, as
     /// its check gives it to the access rule: never answered, so it holds nothing of an answer.
-    pub(crate) fn for_connection(parts: Parts, session: SessionCell, language: Language, texts: Arc<Texts>) -> Self {
+    pub(crate) fn for_connection(
+        parts: Parts,
+        session: SessionCell,
+        (language, locale): (Language, Language),
+        texts: Arc<Texts>,
+    ) -> Self {
         Self {
             base: String::new(),
             parts,
             session: Arc::new(session),
             ajax: false,
             language,
+            locale,
             texts,
             resource: false,
             instance: None,
@@ -2386,7 +2396,7 @@ impl Inner {
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
         let texts = self.texts.current(self.development_poll());
-        let (language, cookies) = self.language_and_cookies(&parts, &session, &texts);
+        let (language, locale, cookies) = self.language_and_cookies(&parts, &session, &texts);
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         let (tracked, opened) = match begun {
             Some(begun) => {
@@ -2418,6 +2428,7 @@ impl Inner {
             ajax,
             base,
             language,
+            locale,
             texts,
             resource,
             instance: None,
@@ -2530,29 +2541,29 @@ impl Inner {
         self.finish(exchange, response, kept).await
     }
 
-    /// The language the request of `parts`, whose session is `session`, is answered in with `texts`, and the cookies its
-    /// answer will set: the language the application's language cookie holds, when it is one of the application's (#224); else
-    /// the session's choice (#28); else the one its `Accept-Language` asks for (#11).
+    /// The language the request of `parts`, whose session is `session`, is answered in with `texts`, its locale, and the
+    /// cookies its answer will set: the language the application's language cookie holds, when it is one of the
+    /// application's (#224); else the session's choice (#28); else the one its `Accept-Language` asks for (#11). The
+    /// locale is the language with the region of the choice, or of `Accept-Language` (#244).
     pub(crate) fn language_and_cookies(
         &self,
         parts: &Parts,
         session: &RequestSession,
         texts: &Texts,
-    ) -> (Language, AnswerCookies) {
+    ) -> (Language, Language, AnswerCookies) {
         let chosen = self
             .language_cookie
             .as_ref()
             .and_then(|cookie| cookie.read(&parts.headers, texts.languages()));
         // A language the path began with comes first (#184).
         let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| &url.0);
-        let language = texts.choose(
-            url_language.or(chosen.as_ref()).or(session.language()),
-            accept_language(parts),
-        );
+        let choice = url_language.or(chosen.as_ref()).or(session.language());
+        let language = texts.choose(choice, accept_language(parts));
+        let locale = language.locale(choice, accept_language(parts));
         let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
             .with_language(self.language_cookie.clone(), chosen)
             .under(self.base.clone());
-        (language, cookies)
+        (language, locale, cookies)
     }
 
     /// Ends the request of `exchange`, answered with `response`: its session is written or removed, and the answer gets

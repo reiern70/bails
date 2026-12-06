@@ -959,11 +959,11 @@ impl Inner {
             return Asked::Refused;
         };
         let texts = self.texts.current(self.development_poll());
-        let (language, _) = self.language_and_cookies(&parts, &session, &texts);
+        let (language, locale, _) = self.language_and_cookies(&parts, &session, &texts);
         let mut exchange = Exchange::for_connection(
             parts,
             SessionCell::new(session).keyed(self.secret, false),
-            language,
+            (language, locale),
             texts,
         );
         exchange.base_path = self.base.clone();

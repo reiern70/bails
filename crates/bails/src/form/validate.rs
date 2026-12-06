@@ -47,6 +47,7 @@ static DEFAULTS: LazyLock<Texts> = LazyLock::new(|| {
 pub(crate) fn default_message(key: &str, args: &Args) -> Result<Option<String>> {
     DEFAULTS.try_find(
         &Language::default(),
+        &Language::default(),
         &Scope::default(),
         &ComponentPath::root(),
         key,

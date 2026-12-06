@@ -33,6 +33,19 @@ chromiumoxide = { version = "0.9", default-features = false }
 # Dates for form fields (#9), behind the `chrono` feature of `bails`.
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
 flate2 = "1"
+# Numbers, amounts and dates written as the request's language and region write them (#244), behind the `formats`
+# feature of `bails`: ICU4X's formatters, with the CLDR data compiled in.
+fixed_decimal = { version = "0.7", default-features = false }
+icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
+icu_decimal = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# Amounts of a currency and percentages (#244). ICU4X keeps their formatters in its experimental crate, whose API a minor
+# version may change: pinned to 0.7.x, and moved to icu_decimal's when ICU4X makes them stable.
+icu_experimental = { version = "~0.7.0", default-features = false, features = ["compiled_data"] }
+icu_locale_core = { version = "2.4", default-features = false }
+# ICU4X's notes of the data it falls back from, as a currency's symbol a language lacks, go to the `log` crate, as the
+# rest of an application's logs, rather than to the standard error of a debug build.
+icu_provider = { version = "2.4", default-features = false, features = ["logging"] }
 fluent-bundle = "0.16"
 fluent-langneg = "0.13"
 fluent-syntax = "0.12"
@@ -47,6 +60,8 @@ httpdate = "1"
 hyper = "1"
 # The templates that use texts register themselves, so `Texts::check` finds the keys they use (#11).
 inventory = "0.3"
+# The language memoizers of Fluent's bundles, which a value of a type of Bails' own is given to write itself (#244).
+intl-memoizer = "0.5"
 multer = "3"
 hyper-util = "0.1"
 percent-encoding = "2"

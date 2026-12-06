@@ -291,12 +291,12 @@ impl Booking {
         if let Some(room) = &self.room {
             parts.push(part("summary-room", "room", worded("room", room)));
         }
+        // A date is an argument of its own, which the texts write in the request's locale (#244).
         if let Some(arrival) = self.arrival {
-            parts.push(part("summary-arriving", "date", arrival.to_string()));
+            parts.push(text("summary-arriving", &Args::new().with("date", arrival)));
         }
         if let Some(pickup) = self.pickup {
-            let when = pickup.format("%Y-%m-%d %H:%M").to_string();
-            parts.push(part("summary-pickup", "when", when));
+            parts.push(text("summary-pickup", &Args::new().with("when", pickup)));
         }
         if !self.extras.is_empty() {
             let extras: Vec<String> = self.extras.iter().map(|extra| worded("extra", extra)).collect();
