@@ -13,6 +13,13 @@ use crate::state::random_bytes;
 /// [`Csp::log_reports`].
 pub(crate) const REPORT_PATH: &str = "/_bails/csp-report";
 
+/// The name of Bails' own endpoint in the policy's `report-to` and in `Reporting-Endpoints` (#202), when the policy
+/// asks for it with [`Csp::log_reports`]. Not `default`: browsers send that group their reports of other kinds too.
+pub(crate) const REPORT_GROUP: &str = "bails-csp";
+
+/// How long the name of a group of `report-to` may be, at most.
+const GROUP_LIMIT: usize = 64;
+
 /// How many random bytes a nonce holds: 128 bits.
 const NONCE_BYTES: usize = 16;
 
@@ -56,6 +63,8 @@ pub struct Csp {
     report_only: bool,
     report_uris: Vec<String>,
     log_reports: bool,
+    /// The group of the policy's `report-to` and its URL, given by the application (#202).
+    report_to: Option<(String, String)>,
 }
 
 impl Default for Csp {
@@ -86,6 +95,7 @@ impl Csp {
             report_only: false,
             report_uris: Vec::new(),
             log_reports: false,
+            report_to: None,
         }
     }
 
@@ -177,15 +187,69 @@ impl Csp {
     }
 
     /// Sends the reports of violations to Bails' own endpoint, `/_bails/csp-report`, which logs each one with
-    /// `tracing` (target `bails::csp`, at `WARN`); off by default. See [Reports](super#reports).
+    /// `tracing` (target `bails::csp`, at `WARN`); off by default. The policy names it in `report-uri`, and, on answers
+    /// over HTTPS, as the group `bails-csp` of `report-to` and `Reporting-Endpoints`, unless
+    /// [`report_to`](Self::report_to) names a group of the application's. See [Reports](super#reports).
     pub fn log_reports(mut self) -> Self {
         self.log_reports = true;
+        self
+    }
+
+    /// Sends the reports of violations through the Reporting API to `url`, a collector of another service, as the
+    /// policy's group `group`: `report-to <group>`, with `Reporting-Endpoints: <group>="<url>"` next to the policy
+    /// (#202). Bails writes both only on answers to requests that came over HTTPS; see [Reports](super#reports).
+    ///
+    /// A policy has one group: a second call replaces the first, and the application's group takes the place of
+    /// `bails-csp`, Bails' own, which [`log_reports`](Self::log_reports) writes; Chromium browsers then send their
+    /// reports there alone, and Bails logs those of the browsers that only know `report-uri`. `url` is a path of the
+    /// application's own origin, `/csp-reports`, or an `https:` URL; a collector of another origin answers the
+    /// browser's CORS preflight itself.
+    ///
+    /// ```
+    /// use bails::headers::Csp;
+    ///
+    /// let csp = Csp::strict().report_to("csp", "https://collector.example/reports");
+    /// assert!(csp.to_string().ends_with("; base-uri 'self'; report-to csp"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `group` is not a name of lowercase ASCII letters, digits, `-`, `_` and `.` that starts with a letter, of
+    /// at most 64; or when `url` is neither a path that starts with a single `/` nor an `https:` URL with a host, or
+    /// holds white space, `"`, `\`, `,`, `;`, a control or a character beyond ASCII. A mistake of the code, found at
+    /// startup.
+    pub fn report_to(mut self, group: impl Into<String>, url: impl Into<String>) -> Self {
+        let (group, url) = (group.into(), url.into());
+        assert!(
+            is_group(&group),
+            "`{group}` cannot be a group of report-to: lowercase ASCII letters, digits, `-`, `_` and `.`, from a letter, \
+             of at most {GROUP_LIMIT}"
+        );
+        assert!(
+            is_endpoint(&url),
+            "`{url}` cannot be the URL of a group of report-to: a path of the application's own origin, or an https: URL"
+        );
+        self.report_to = Some((group, url));
         self
     }
 
     /// Whether Bails' own endpoint takes the reports of violations.
     pub(crate) fn logs_reports(&self) -> bool {
         self.log_reports
+    }
+
+    /// The URL of Bails' own endpoint, which `report-uri` and `Reporting-Endpoints` name.
+    fn own_report_url(&self) -> &str {
+        REPORT_PATH
+    }
+
+    /// The group of the policy's `report-to` and its URL, which `Reporting-Endpoints` names on answers over HTTPS: the
+    /// application's, else Bails' own when it logs the reports.
+    pub(crate) fn endpoint(&self) -> Option<(&str, &str)> {
+        match &self.report_to {
+            Some((group, url)) => Some((group, url)),
+            None => self.log_reports.then(|| (REPORT_GROUP, self.own_report_url())),
+        }
     }
 
     /// The sources of `directive`; when the policy does not have it, it gets those of the directive it followed.
@@ -206,11 +270,13 @@ impl Csp {
         &mut self.directives[at].1
     }
 
-    /// Writes the policy with `nonce` in `script-src` and `style-src`, and `frame-ancestors` from `ancestors`.
+    /// Writes the policy with `nonce` in `script-src` and `style-src`, and `frame-ancestors` from `ancestors`; with
+    /// `report-to` for an answer `over_https`, as browsers send the reports of the Reporting API only to `https:` URLs,
+    /// and Chromium's, given a group, no longer send to `report-uri`.
     ///
     /// A policy without `script-src` or `style-src`, but with `default-src`, gets them as copies of `default-src` with
     /// the nonce: what `default-src` meant for them, and the nonce too. A directive that is `'none'` gets no nonce.
-    fn write(&self, out: &mut impl fmt::Write, nonce: &str, ancestors: Option<&str>) -> fmt::Result {
+    fn write(&self, out: &mut impl fmt::Write, nonce: &str, ancestors: Option<&str>, over_https: bool) -> fmt::Result {
         let mut first = true;
         let mut directive = |out: &mut dyn fmt::Write, name: &str, sources: &[String], with_nonce: bool| {
             if !first {
@@ -242,29 +308,33 @@ impl Csp {
         }
         let mut uris: Vec<&str> = self.report_uris.iter().map(String::as_str).collect();
         if self.log_reports {
-            uris.insert(0, REPORT_PATH);
+            uris.insert(0, self.own_report_url());
         }
         if !uris.is_empty() {
             let uris: Vec<String> = uris.into_iter().map(str::to_owned).collect();
             directive(out, "report-uri", &uris, false)?;
         }
+        if over_https && let Some((group, _)) = self.endpoint() {
+            directive(out, "report-to", &[group.to_owned()], false)?;
+        }
         Ok(())
     }
 
-    /// The policy's value for an answer whose nonce is `nonce`, with `frame-ancestors` from `ancestors`.
-    pub(crate) fn value(&self, nonce: &str, ancestors: Option<&str>) -> String {
+    /// The policy's value for an answer whose nonce is `nonce`, with `frame-ancestors` from `ancestors`, and
+    /// `report-to` when the answer goes `over_https`.
+    pub(crate) fn value(&self, nonce: &str, ancestors: Option<&str>, over_https: bool) -> String {
         let mut value = String::with_capacity(256);
-        self.write(&mut value, nonce, ancestors)
+        self.write(&mut value, nonce, ancestors, over_https)
             .expect("a String takes what is written");
         value
     }
 }
 
 impl fmt::Display for Csp {
-    /// The policy as an answer gets it, with `…` for its nonce and without `frame-ancestors`, which comes from
-    /// [`Framing`](super::Framing).
+    /// The policy as an answer over HTTPS gets it, with `…` for its nonce and without `frame-ancestors`, which comes
+    /// from [`Framing`](super::Framing).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write(f, "…", None)
+        self.write(f, "…", None, true)
     }
 }
 
@@ -288,10 +358,33 @@ fn is_token(text: &str) -> bool {
             .all(|byte| byte.is_ascii_graphic() && byte != b';' && byte != b',')
 }
 
+/// Whether `group` can name a group of `report-to` and a key of `Reporting-Endpoints`: lowercase ASCII letters, digits,
+/// `-`, `_` and `.`, from a letter, of at most [`GROUP_LIMIT`]; what both a token of the policy and a key of a
+/// structured header take.
+fn is_group(group: &str) -> bool {
+    group.len() <= GROUP_LIMIT
+        && group.bytes().next().is_some_and(|first| first.is_ascii_lowercase())
+        && group
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+/// Whether `url` can be the URL of a group of `report-to`, written in `Reporting-Endpoints` as a string: a token of the
+/// policy without `"` or `\`, which a string would escape and browsers read as `/` in a URL; and a path of the
+/// application's own origin, which starts with one `/`, or an `https:` URL with a host.
+fn is_endpoint(url: &str) -> bool {
+    let https = url
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    let path = url.starts_with('/') && !url.starts_with("//");
+    let host = |url: &str| !url[8..].is_empty() && !url[8..].starts_with(['/', '?', '#', '@', ':']);
+    is_token(url) && !url.contains(['"', '\\']) && (path || (https && host(url)))
+}
+
 /// A directive of a [`Csp`], as the policy names it: `script-src`.
 ///
 /// `frame-ancestors` is not one: it is written from [`Framing`](super::Framing). Nor are `report-uri` and
-/// `report-to`: [`Csp::report_uri`] and [`Csp::log_reports`] write the first.
+/// `report-to`: [`Csp::report_uri`], [`Csp::report_to`] and [`Csp::log_reports`] write them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Directive {
@@ -421,7 +514,7 @@ mod tests {
     #[test]
     fn the_strict_policy_puts_the_nonce_into_script_and_style_src() {
         assert_eq!(
-            Csp::strict().value("abc", Some("'self'")),
+            Csp::strict().value("abc", Some("'self'"), false),
             "default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' 'nonce-abc'; \
              img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         );
@@ -439,7 +532,7 @@ mod tests {
             .remove(Directive::BaseUri);
 
         assert_eq!(
-            csp.value("n", None),
+            csp.value("n", None, false),
             "default-src 'self'; script-src 'self' https://cdn.example 'nonce-n'; style-src 'self' 'nonce-n'; \
              img-src 'self' https:; object-src 'none'; font-src 'self' https://fonts.example; upgrade-insecure-requests"
         );
@@ -469,21 +562,21 @@ mod tests {
             .remove(Directive::StyleSrc)
             .set(Directive::ScriptSrcElem, ["'self'"]);
         assert_eq!(
-            csp.value("n", None),
+            csp.value("n", None, false),
             "default-src 'self'; script-src 'self' 'nonce-n'; style-src 'self' 'nonce-n'; img-src 'self' data:; \
              object-src 'none'; base-uri 'self'; script-src-elem 'self' 'nonce-n'"
         );
 
         let open = Csp::strict().remove(Directive::DefaultSrc).remove(Directive::StyleSrc);
         assert_eq!(
-            open.value("n", None),
+            open.value("n", None, false),
             "script-src 'self' 'nonce-n'; img-src 'self' data:; object-src 'none'; base-uri 'self'",
             "without default-src, styles are free"
         );
 
         let none = Csp::strict().set(Directive::ScriptSrc, ["'none'"]);
         assert!(
-            none.value("n", None).contains("script-src 'none';"),
+            none.value("n", None, false).contains("script-src 'none';"),
             "'none' takes no nonce"
         );
     }
@@ -496,10 +589,107 @@ mod tests {
             .report_only();
         assert!(csp.is_report_only());
         assert!(
-            csp.value("n", None)
+            csp.value("n", None, false)
                 .ends_with("; report-uri /_bails/csp-report https://collector.example/csp")
         );
         assert!(!Csp::strict().to_string().contains("report-uri"));
+    }
+
+    #[test]
+    fn report_to_names_a_group_only_over_https() {
+        let logged = Csp::strict().log_reports();
+        assert!(
+            logged
+                .value("n", None, false)
+                .ends_with("; base-uri 'self'; report-uri /_bails/csp-report"),
+            "plain HTTP keeps report-uri alone"
+        );
+        assert!(
+            logged
+                .value("n", None, true)
+                .ends_with("; report-uri /_bails/csp-report; report-to bails-csp")
+        );
+        assert_eq!(logged.endpoint(), Some(("bails-csp", "/_bails/csp-report")));
+
+        let collected = Csp::strict()
+            .log_reports()
+            .report_to("old", "/old")
+            .report_to("csp-1.a_b", "https://collector.example/reports?app=1");
+        assert!(
+            collected
+                .value("n", None, true)
+                .ends_with("; report-uri /_bails/csp-report; report-to csp-1.a_b"),
+            "the application's group takes the place of Bails' own, report-uri keeps both"
+        );
+        assert_eq!(
+            collected.endpoint(),
+            Some(("csp-1.a_b", "https://collector.example/reports?app=1"))
+        );
+        assert!(!collected.value("n", None, false).contains("report-to"));
+
+        let alone = Csp::strict().report_to("csp", "/csp-reports");
+        assert!(
+            alone
+                .value("n", None, true)
+                .ends_with("; base-uri 'self'; report-to csp")
+        );
+        assert!(alone.value("n", None, false).ends_with("; base-uri 'self'"));
+        assert_eq!(Csp::strict().endpoint(), None);
+    }
+
+    #[test]
+    fn what_cannot_be_a_group_or_its_url_is_refused() {
+        for group in [
+            "",
+            "Csp",
+            "1csp",
+            "-csp",
+            "csp reports",
+            "csp,a",
+            "csp;a",
+            "csp=a",
+            "c\"sp",
+            "*",
+            "ç",
+            &"a".repeat(65),
+        ] {
+            let set = std::panic::catch_unwind(|| Csp::strict().report_to(group, "/r"));
+            assert!(set.is_err(), "{group:?}");
+        }
+        assert!(std::panic::catch_unwind(|| Csp::strict().report_to("a".repeat(64), "/r")).is_ok());
+        for url in [
+            "",
+            "r",
+            "//evil.example/r",
+            "/\\evil.example",
+            "http://collector.example/r",
+            "javascript:alert(1)",
+            "data:,x",
+            "https://",
+            "https:///r",
+            "https://@evil.example",
+            "https://a.example/r\"x",
+            "https://a.example/r\\",
+            "https://a.example/r x",
+            "https://a.example/r,b=\"https://b.example\"",
+            "/r;report-to x",
+            "/r\nInjected: 1",
+            "/ré",
+        ] {
+            let set = std::panic::catch_unwind(|| Csp::strict().report_to("csp", url));
+            assert!(set.is_err(), "{url:?}");
+        }
+        for url in [
+            "/r",
+            "/_reports/csp?app=1",
+            "https://collector.example",
+            "HTTPS://collector.example:8443/r",
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| Csp::strict().report_to("csp", url)).is_ok(),
+                "{url:?}"
+            );
+        }
     }
 
     #[test]
