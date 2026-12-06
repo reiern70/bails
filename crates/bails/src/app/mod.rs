@@ -123,6 +123,7 @@
 
 pub(crate) mod client;
 mod csp_reports;
+mod debug;
 mod detach;
 mod development;
 mod downloads;
@@ -305,6 +306,10 @@ pub struct AppBuilder {
     development_from_anywhere: bool,
     poll_interval: Duration,
     live_reload: bool,
+    /// Whether the client logs the Ajax calls in the browser's console, in development (#184).
+    client_log: bool,
+    /// Whether the pages show the debug bar, in development (#184).
+    debug_bar: bool,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -390,6 +395,8 @@ impl Default for AppBuilder {
             development_from_anywhere: false,
             poll_interval: crate::reread::POLL_INTERVAL,
             live_reload: false,
+            client_log: false,
+            debug_bar: false,
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -579,6 +586,34 @@ impl AppBuilder {
     /// `<html>`. An error page does not reload by itself yet (#291): reload it once the file is mended.
     pub fn live_reload(mut self, live: bool) -> Self {
         self.live_reload = live;
+        self
+    }
+
+    /// Whether the client of an application in [`Mode::Development`] logs its Ajax calls in the browser's console
+    /// (#184), as Wicket's Ajax debug mode: each call's event, element, URL and fields as it goes, then its answer, or
+    /// how it failed, each in a group of its own. Off by default.
+    ///
+    /// The state tokens, the request token, the link keys and the download tickets are cut to their first 4
+    /// characters, the values of password fields hidden, and the markup of the updates told by its size alone. The
+    /// log comes from a script of Bails' own, served only to an application in development mode that asks for an aid,
+    /// and so only to the machines near it (#272). [`Mode::Production`] never writes it, even when asked: the build
+    /// logs a warning.
+    pub fn client_log(mut self, log: bool) -> Self {
+        self.client_log = log;
+        self
+    }
+
+    /// Whether the pages of an application in [`Mode::Development`] show the debug bar (#184), as Wicket's: at the
+    /// bottom of the page, the size of the page's state as the store keeps it, the size of the session's data, and
+    /// the page's version, after every event too. Off by default.
+    ///
+    /// It shows sizes and the version only, never an id, a token or what the session holds. Its script and style
+    /// sheet are Bails' own, served only to an application in development mode that asks for an aid, and so only to
+    /// the machines near it (#272); the bar keeps to the default Content Security Policy (#183). The sizes come in a
+    /// `<meta>` of the page, and in the [`debug`](crate::ajax::AjaxResponse::debug) of each event's answer.
+    /// [`Mode::Production`] never writes them, even when asked: the build logs a warning.
+    pub fn debug_bar(mut self, bar: bool) -> Self {
+        self.debug_bar = bar;
         self
     }
 
@@ -1119,6 +1154,11 @@ impl AppBuilder {
             None => self.routes.root_home(),
         };
         self.routes.set_home(home);
+        // The development aids, never in production (#184).
+        let debug = debug::DebugAids::new(self.mode, self.client_log, self.debug_bar);
+        for asset in debug.iter().flat_map(debug::DebugAids::assets) {
+            self.assets.add(asset);
+        }
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
         self.head.bundles.finish(bundling, integrity);
@@ -1165,6 +1205,7 @@ impl AppBuilder {
                 development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
                 poll_interval: self.poll_interval,
                 live_reload: (self.mode == Mode::Development && self.live_reload).then(LiveReload::new),
+                debug,
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
@@ -1270,6 +1311,8 @@ pub(crate) struct Inner {
     pub(crate) poll_interval: Duration,
     /// The pages' live reload, in development mode when asked for (#255).
     pub(crate) live_reload: Option<LiveReload>,
+    /// The development aids it turned on (#184), never in production.
+    pub(crate) debug: Option<debug::DebugAids>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,

@@ -275,6 +275,10 @@ the browser download without leaving the page (#179). The names are constants in
   never sends JavaScript to run, which a strict Content Security Policy would block.
 - `download` (object `{ "url", "mode", "id", "key" }`): once the calls are made, download the file at `url`, a one-time
   URL, without leaving the page (#179); see [Downloads](#downloads).
+- `debug` (object `{ "state", "session", "version" }`): what the debug bar shows of the page after the event (#184,
+  see [Development aids](#development-aids)): the bytes of the page's version as the store keeps it, the bytes of the
+  session's data, and the version's number. Only an application in development mode that shows the bar sends it; the
+  client applies nothing of it.
 
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
 items to load; then `prepend`, `updates`, `focus` and `calls`, so the components find their scripts and style sheets;
@@ -407,6 +411,40 @@ The page's own scripts reach the client as `window.Bails`:
 
 `onNodeAdded`, `onNodeRemoving` and `onMessage` are what the `Host` of Advanced Widgets' `@antilia/core` needs (#23), so
 its components start and stop with their elements.
+
+### Development aids
+
+An application in development mode may ask for two aids (#184), as Wicket's Ajax debug mode and its debug bar:
+`AppBuilder::client_log(true)`, the log of the Ajax calls in the browser's console, and `AppBuilder::debug_bar(true)`,
+a bar at the bottom of each page with the size of the page's state, the size of the session's data and the page's
+version. Both are off by default. Production never writes nor serves them, even when asked: the build logs a warning.
+
+![The debug bar of the counter example, after three Ajax clicks](images/debug-bar.png)
+
+They come from a script of their own, `/_bails/debug-<hash>.js`, built from `client/src/debug.ts` apart from the
+client, with a style sheet for the bar, `/_bails/debug-<hash>.css`. Only an application that asks for an aid serves
+them, and so only to the machines near it (#272), as any of its requests. The page writes, after the client's
+`<script>`:
+
+```html
+<meta name="bails-debug" content="log bar" data-state="120" data-session="0" data-version="0">
+<link rel="stylesheet" href="/_bails/debug-<hash>.css" nonce="…">
+<script src="/_bails/debug-<hash>.js" nonce="…"></script>
+```
+
+`content` names the aids, `log`, `bar` or both; with the bar, `data-state`, `data-session` and `data-version` hold
+the page's sizes and version, and the style sheet comes. The script listens to the client's topics, as any page's
+script can (see [Listeners](#listeners)):
+
+- The log tells each call as it goes, `/ajax/call/beforeSend`: its event, its element's id, its URL and its fields;
+  then its answer, `/ajax/call/success`, with what it does in a few words, or its failure, `/ajax/call/failure`; each
+  in a collapsed group. No token is logged whole: the values of the URLs' `s`, `t`, `k`, `mark` and `c` and the link
+  keys after an event's `~`, an answer's `state` and `mark`, and the fields named `bails-…` are cut to their first 4
+  characters, `7f3a…`. The values of the form's password fields are hidden, a file is told by its name and size, and
+  the markup of each update by its length alone, as it holds the page's links, with their tokens and keys.
+- The bar shows the sizes of the meta, then those of each answer's [`debug`](#answer). It shows sizes and the version
+  only, never an id, a token or what the session holds; its look is the style sheet's alone, so it keeps to the
+  default Content Security Policy, and its button hides it.
 
 ### Content Security Policy
 

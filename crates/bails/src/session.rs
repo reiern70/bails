@@ -1014,6 +1014,19 @@ impl RequestSession {
         true
     }
 
+    /// The bytes of the application's data of the session as the store would keep it now, 0 for none or the default:
+    /// what the debug bar of an application in development shows (#184). Data the request changed is encoded again.
+    pub(crate) fn data_size(&self) -> usize {
+        match &self.data {
+            Some(data) => data.kept().ok().flatten().map_or(0, |bytes| bytes.len()),
+            None => self
+                .stored
+                .as_ref()
+                .and_then(|record| record.data.as_ref())
+                .map_or(0, Vec::len),
+        }
+    }
+
     /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
     fn data<S: SessionData>(&mut self) -> Result<&mut S> {
         let Some(ty) = self.ty else {

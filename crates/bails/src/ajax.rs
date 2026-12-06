@@ -213,6 +213,24 @@ pub struct AjaxResponse {
     /// Whether to reload the page instead of applying anything, as when its state has expired.
     #[serde(default, skip_serializing_if = "is_false")]
     pub reload: bool,
+
+    /// What the debug bar shows of the page after the event (#184): only from an application in
+    /// [`Mode::Development`](crate::Mode::Development) that asks for the bar with
+    /// [`AppBuilder::debug_bar`](crate::AppBuilder::debug_bar), never in production.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debug: Option<DebugSizes>,
+}
+
+/// What the debug bar of an application in development shows of a page (#184): sizes and its version, never an id, a
+/// token or what the session holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DebugSizes {
+    /// The bytes of the page's version as the store keeps it: its state and its feedback, sealed.
+    pub state: usize,
+    /// The bytes of the application's data of the session, encoded as the store keeps it; 0 without any.
+    pub session: usize,
+    /// The page's version: 0 when it was made, one more after each event.
+    pub version: u32,
 }
 
 impl Default for AjaxResponse {
@@ -230,6 +248,7 @@ impl Default for AjaxResponse {
             download: None,
             redirect: None,
             reload: false,
+            debug: None,
         }
     }
 }

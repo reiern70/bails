@@ -30,6 +30,7 @@ mod client_info;
 mod crud_panel;
 mod csp;
 mod data_table;
+mod debug;
 mod dialog;
 mod downloads;
 mod examples;

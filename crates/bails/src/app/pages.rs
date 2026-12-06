@@ -25,7 +25,8 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{AccessContext, Requested, Target};
 use crate::ajax::{
-    AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT, client_url,
+    AjaxResponse, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT,
+    client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -224,9 +225,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
             );
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
-            let token = app
-                .save(&key, seal::<P>(app, route, &page.state, &Feedback::new(), None)?)
-                .await?;
+            let sealed = seal::<P>(app, route, &page.state, &Feedback::new(), None)?;
+            let size = sealed.len();
+            let token = app.save(&key, sealed).await?;
             tell::<P>(
                 app,
                 route,
@@ -252,7 +253,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     .unwrap_or_else(|| RECREATED.to_owned());
                 feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
             }
-            render::<P>(app, route, exchange, &page, &token, (key.instance, 0), &feedback, &mark)
+            render::<P>(
+                app,
+                route,
+                exchange,
+                &page,
+                &token,
+                ((key.instance, 0), size),
+                &feedback,
+                &mark,
+            )
         })
     }
 
@@ -281,7 +291,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            render::<P>(app, route, exchange, &page, &token, at, &feedback, &mark)
+            render::<P>(
+                app,
+                route,
+                exchange,
+                &page,
+                &token,
+                (at, stored.state.len()),
+                &feedback,
+                &mark,
+            )
         })
     }
 
@@ -450,6 +469,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 version,
             };
             let sealed = seal::<P>(app, route, &page.state, &feedback, None)?;
+            let size = sealed.len();
             let made = (key.instance, version);
             if listening(app) {
                 let changed = changed(
@@ -544,6 +564,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             };
             if let Some(download) = &download {
                 answer.download = Some(app.download_order(exchange, key.instance, download, &base, token.as_str())?);
+            }
+            // What the debug bar shows of the page now, in development alone (#184).
+            if app.debug.is_some_and(|aids| aids.bar) {
+                answer.debug = Some(debug_sizes(exchange, size, made.1));
             }
             if !app.ajax_listeners.is_empty() {
                 for listener in &app.ajax_listeners {
@@ -1123,7 +1147,8 @@ impl EventUrls for PageUrls<'_> {
     }
 }
 
-/// Renders the page, whose push mark is `mark` (#139), taken before it read its data.
+/// Renders the page, whose push mark is `mark` (#139), taken before it read its data: its version `at`, which the store
+/// keeps in `size` bytes.
 #[allow(clippy::too_many_arguments)]
 fn render<P: DataPage>(
     app: &Inner,
@@ -1131,7 +1156,7 @@ fn render<P: DataPage>(
     exchange: &Exchange,
     page: &Loaded<P::State, P::Data>,
     token: &StateToken,
-    at: (InstanceId, u32),
+    (at, size): ((InstanceId, u32), usize),
     feedback: &Feedback,
     mark: &Mark,
 ) -> Result<Response<Body>> {
@@ -1172,6 +1197,10 @@ fn render<P: DataPage>(
     if exchange.texts.default_language().is_some() {
         html = with_language(html, &exchange.language);
     }
+    // The development aids (#184), never in production.
+    let debug = app
+        .debug
+        .map(|aids| aids.markup(debug_sizes(exchange, size, at.1), exchange.nonce()));
     let html = with_meta(
         html,
         &urls.events,
@@ -1179,7 +1208,7 @@ fn render<P: DataPage>(
         socket,
         mark.as_deref(),
         &calls,
-        &head,
+        (&head, debug.as_deref()),
         exchange.nonce(),
     );
     route.rendered(html.len());
@@ -1193,6 +1222,16 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
         let session = SessionKey::new(security::session_key(&app.secret, &exchange.session_id()));
         security::push_mark(&app.secret, &session, urls.instance, &mark.to_string())
     })
+}
+
+/// What the debug bar of an application in development shows of the page (#184): its version `version`, kept in `size`
+/// bytes, and the size of the session's data.
+fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
+    DebugSizes {
+        state: size,
+        session: exchange.session.lock().data_size(),
+        version,
+    }
 }
 
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
@@ -1211,7 +1250,7 @@ fn with_meta(
     socket: Option<&str>,
     mark: Option<&str>,
     calls: &[Call],
-    head: &WrittenHead,
+    (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
 ) -> String {
     let mut meta = HtmlWriter::new();
@@ -1238,6 +1277,9 @@ fn with_meta(
         meta.attribute("nonce", nonce);
     }
     meta.markup("></script>");
+    if let Some(debug) = debug {
+        meta.push_raw(debug);
+    }
     meta.push_raw(&head.head);
     if !head.body.is_empty() {
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
@@ -1609,7 +1651,7 @@ mod tests {
             None,
             None,
             &[],
-            &WrittenHead::default(),
+            (&WrittenHead::default(), None),
             None,
         );
 
@@ -1632,7 +1674,7 @@ mod tests {
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
             &[],
-            &WrittenHead::default(),
+            (&WrittenHead::default(), None),
             None,
         );
 
@@ -1667,7 +1709,7 @@ mod tests {
             None,
             None,
             &calls,
-            &WrittenHead::default(),
+            (&WrittenHead::default(), None),
             None,
         );
 
@@ -1696,7 +1738,7 @@ mod tests {
             None,
             None,
             &[],
-            &head,
+            (&head, None),
             None,
         );
 
@@ -1729,7 +1771,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                &head,
+                (&head, None),
                 None
             ),
             format!(
@@ -1738,7 +1780,7 @@ mod tests {
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], &head, None),
+            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], (&head, None), None),
             format!("{meta}{}{style}<p>x</p>{item}", script()),
             "without a </body>, at the end"
         );
@@ -1776,11 +1818,11 @@ mod tests {
             let mut head = crate::Head::new();
             head.style("/a.css");
             let head = written(head);
-            let meta = with_meta(String::new(), "1", "t", None, None, &[], &head, None);
+            let meta = with_meta(String::new(), "1", "t", None, None, &[], (&head, None), None);
             let at = lowercased(page);
 
             assert_eq!(
-                with_meta(page.to_owned(), "1", "t", None, None, &[], &head, None),
+                with_meta(page.to_owned(), "1", "t", None, None, &[], (&head, None), None),
                 format!("{}{meta}{}", &page[..at], &page[at..]),
                 "{page:?}"
             );
@@ -1797,7 +1839,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                &WrittenHead::default(),
+                (&WrittenHead::default(), None),
                 None
             ),
             format!(
@@ -1813,7 +1855,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                &WrittenHead::default(),
+                (&WrittenHead::default(), None),
                 None
             ),
             format!(
