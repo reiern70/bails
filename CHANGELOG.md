@@ -599,7 +599,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   (`styles/autocomplete.css`). `AutocompleteOptions` is no longer written into the page, the auto-completes' element is
   no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads
   Advanced Widgets' `autocomplete.js`. A pick mode, a search box whose value is the text, rows drawn from a template
-  and buttons on the rows wait for #351, #352, #353 and #354.
+  and buttons on the rows wait for #351, #352, #353 and #354. The chips are the seventh, an auto-complete of several
+  whose choices are in the page: `Chips` writes the auto-complete's markup with `data-written`, and `data-free` unless
+  it takes only its suggestions, and its suggestions as the text of `<li>`s in its `<template>`; the auto-complete's
+  module searches them itself, in their order, shows them all by ArrowDown in the empty box, puts what was typed first
+  where other values go, which Enter or a comma takes, sends no form by Enter with what was typed, and writes the values
+  into the `<input>` as `["red","blue"]`. `Chips::max_values` (50 by default) bounds the values the field takes, and
+  `MultiAutocomplete::max_values` the choices, refused past it with `antilia-autocomplete-too-many` before any is
+  converted or looked up, and the browser adds no more; a value of chips longer than 200 characters (`MAX_VALUE`) is
+  `too-long`. The values a field of several is sent are made unique in one pass, not in a number of steps that grows as
+  their square. The page no longer loads Advanced Widgets' `chips.js`, nor the two chunks only it imported.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

@@ -44,7 +44,7 @@ for(const host of element.querySelectorAll(`[${kind.host}]`)){start(host);}});cl
 :Array.from(element.querySelectorAll(`[${kind.host}]`));for(const host of hosts){observers.get(host)?.disconnect();observers.delete(host);if(kind.current()===host){kind.setCurrent(null);}
 queueMicrotask(()=>{const key=kind.keyOf(host);const again=typeof key==='string'?document.getElementById(key):null;if(again?.hasAttribute(kind.host)){if(kind.isOpen(key)){kind.setCurrent(again);}}else{kind.forget(key);}});}});}
 for(const host of document.querySelectorAll(`[${kind.host}]`)){start(host);}}
-return{CHIP,CHIP_REMOVE,CHIP_TEXT,PAGE,changed,chipped,copied,fold,follow,marked,named,place,set,settled,shown,stepped};})();const HOST='data-antilia-autocomplete';const URL_ATTRIBUTE='data-url';const MIN_LENGTH='data-min-length';const MAX='data-max';const PLACEHOLDER='data-placeholder';const SEARCHING='data-searching';const NO_MATCH='data-no-match';const REMOVE='data-remove';const MULTIPLE='data-multiple';const HIGHLIGHT='data-highlight';const OPEN='antilia-autocomplete-open';const NATIVE='antilia-autocomplete-native';const FIELD='antilia-autocomplete-field';const CHIPS='antilia-autocomplete-chips';const TEXT='antilia-autocomplete-text';const MENU='antilia-autocomplete-menu';const LIST='antilia-autocomplete-list';const STATUS='antilia-autocomplete-status';const OPTIONS='[role="option"][data-index]';const STATE='bails-state';const PART_OPTION=0;const PART_MARK=1;const PART_CHIP=2;const DELAY=200;const SLOW=300;const MAX_TERM=200;const DEFAULT_MAX=20;const MOST=1000;const WATCHED=['hidden','class','style','title','value','tabindex','disabled','placeholder','aria-hidden','aria-label','aria-labelledby','aria-expanded','aria-selected','aria-activedescendant','data-id','data-index','id',HOST];const memories=new Map();const drawn=new WeakMap();let current=null;function keyOf(host){return host.id||host;}
+return{CHIP,CHIP_REMOVE,CHIP_TEXT,PAGE,changed,chipped,copied,fold,follow,marked,named,place,set,settled,shown,stepped};})();const HOST='data-antilia-autocomplete';const URL_ATTRIBUTE='data-url';const WRITTEN='data-written';const FREE='data-free';const MAX_VALUES='data-max-values';const MIN_LENGTH='data-min-length';const MAX='data-max';const PLACEHOLDER='data-placeholder';const SEARCHING='data-searching';const NO_MATCH='data-no-match';const REMOVE='data-remove';const MULTIPLE='data-multiple';const HIGHLIGHT='data-highlight';const OPEN='antilia-autocomplete-open';const NATIVE='antilia-autocomplete-native';const FIELD='antilia-autocomplete-field';const CHIPS='antilia-autocomplete-chips';const TEXT='antilia-autocomplete-text';const MENU='antilia-autocomplete-menu';const LIST='antilia-autocomplete-list';const STATUS='antilia-autocomplete-status';const SUGGESTIONS='ul[data-suggestions]';const OPTIONS='[role="option"][data-index]';const STATE='bails-state';const PART_OPTION=0;const PART_MARK=1;const PART_CHIP=2;const DELAY=200;const SLOW=300;const MAX_TERM=200;const DEFAULT_MAX=20;const MOST=1000;const WATCHED=['hidden','class','style','title','value','tabindex','disabled','placeholder','aria-hidden','aria-label','aria-labelledby','aria-expanded','aria-selected','aria-activedescendant','data-id','data-index','id',HOST];const memories=new Map();const drawn=new WeakMap();let current=null;function keyOf(host){return host.id||host;}
 function hostBy(key){if(typeof key!=='string'){return key.isConnected?key:null;}
 const host=document.getElementById(key);return host?.hasAttribute(HOST)?host:null;}
 function hostOf(element){return element?.closest(`[${HOST}]`)??null;}
@@ -64,10 +64,13 @@ const remove=host.getAttribute(REMOVE)??'';const chips=[];for(const choice of ch
 if(chip!==old){chip.setAttribute('data-id',choice.id);chipped(chip,choice.label,remove);}
 chips.push(chip);}
 parts.chips.replaceChildren(...chips);}
-function write(parts,choices){const value=choices.length===0?'':JSON.stringify(choices.map(({id,label})=>({id,label})));if(parts.input.value!==value){parts.input.value=value;}}
+function write(host,parts,choices){const value=choices.length===0
+?''
+:JSON.stringify(host.hasAttribute(WRITTEN)?choices.map(({id})=>id):choices.map(({id,label})=>({id,label})));if(parts.input.value!==value){parts.input.value=value;}}
 function termOf(text){return Array.from(text.replace(/\p{Cc}/gu,'').trim()).slice(0,MAX_TERM).join('');}
 function length(text){return Array.from(text).length;}
-function minLength(host){const min=Number(host.getAttribute(MIN_LENGTH));return Number.isInteger(min)&&min>1?min:1;}
+function minLength(host){const least=host.hasAttribute(WRITTEN)?0:1;const min=Number(host.getAttribute(MIN_LENGTH));return Number.isInteger(min)&&min>least?min:least;}
+function full(host,parts){const most=Number(host.getAttribute(MAX_VALUES));return host.hasAttribute(MULTIPLE)&&Number.isInteger(most)&&most>0&&chosen(parts).length>=most;}
 function maxOf(host){const max=Number(host.getAttribute(MAX));return Number.isInteger(max)&&max>0?Math.min(max,MOST):DEFAULT_MAX;}
 function parsed(data,max){if(!Array.isArray(data)){return null;}
 const choices=[];for(const each of data){if(choices.length>=max){break;}
@@ -92,6 +95,14 @@ const mark=copied(template,PART_MARK);if(mark){mark.textContent=label.slice(star
 at=end;}
 if(at<label.length||nodes.length===0){nodes.push(document.createTextNode(label.slice(at)));}
 return nodes;}
+function suggestionsOf(parts){const list=parts.template?.content.querySelector(SUGGESTIONS);const texts=new Set();for(const item of list?.children??[]){texts.add(item.textContent??'');}
+texts.delete('');return[...texts];}
+function found(host,parts,term){const words=folded(term).split(/\s+/).filter((word)=>word!=='');const taken=new Set(chosen(parts).map((choice)=>choice.id));const choices=[];for(const text of suggestionsOf(parts)){const label=folded(text);if(!taken.has(text)&&words.every((word)=>label.includes(word))){choices.push({id:text,label:text});}}
+if(host.hasAttribute(FREE)&&term!==''&&!taken.has(term)&&!choices.some((choice)=>choice.id===term)){choices.unshift({id:term,label:term});}
+return choices.slice(0,maxOf(host));}
+function searchWritten(host,parts,term){const memory=memoryOf(host);if(full(host,parts)){close(host,false);return;}
+memory.choices=found(host,parts,term);memory.term=term;memory.active=memory.choices.length>0?0:-1;if(memory.choices.length===0&&term===''){close(host,false);return;}
+memory.status=memory.choices.length>0?'none':'empty';opened(host);}
 function items(parts){return Array.from(parts.list.querySelectorAll(OPTIONS));}
 function drawList(host,parts,memory){const highlight=host.hasAttribute(HIGHLIGHT);const words=highlight?folded(memory.term).split(/\s+/).filter((word)=>word!==''):[];const key=JSON.stringify([words,memory.choices]);const{list}=parts;if(drawn.get(list)===key&&list.childElementCount===memory.choices.length){return;}
 const base=list.id.replace(/-list$/,'');const options=[];for(const[at,choice]of memory.choices.entries()){const item=copied(parts.template,PART_OPTION);if(!item){return;}
@@ -121,34 +132,41 @@ restore(host);const parts=focus?partsOf(host):null;if(parts){focusField(parts);}
 function focusField(parts){if(parts.text.disabled){return;}
 if(!parts.text.hidden){parts.text.focus({preventScroll:true});return;}
 const xs=parts.chips.querySelectorAll(`.${CHIP_REMOVE}`);xs[xs.length-1]?.focus({preventScroll:true});}
-function search(host,term){const memory=memoryOf(host);const parts=partsOf(host);cancel(memory);const url=urlOf(host,term);if(!parts||parts.text.disabled||url===null){return;}
+function search(host,term){const memory=memoryOf(host);const parts=partsOf(host);cancel(memory);if(parts&&!parts.text.disabled&&host.hasAttribute(WRITTEN)){searchWritten(host,parts,term);return;}
+const url=urlOf(host,term);if(!parts||parts.text.disabled||url===null){return;}
 const key=keyOf(host);const sequence=memory.sequence;const controller=new AbortController();memory.controller=controller;const live=()=>memory.sequence===sequence&&memories.get(key)===memory?hostBy(key):null;memory.slow=window.setTimeout(()=>{memory.slow=0;const now=live();if(now){memory.status='searching';opened(now);}},SLOW);fetch(url,{signal:controller.signal,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}}).then((response)=>{const type=response.headers.get('Content-Type')??'';if(!response.ok||!/^application\/json\b/i.test(type)){throw new Error(`the choices were not answered: ${response.status}`);}
 return response.json();}).then((data)=>{const now=live();if(!now){return;}
 const found=parsed(data,maxOf(now));if(found===null){throw new Error('the choices are no list');}
 window.clearTimeout(memory.slow);memory.slow=0;memory.controller=null;const nowParts=partsOf(now);const taken=nowParts&&now.hasAttribute(MULTIPLE)?chosen(nowParts).map((choice)=>choice.id):[];memory.choices=found.filter((choice)=>!taken.includes(choice.id));memory.term=term;memory.active=memory.choices.length>0?0:-1;memory.status=memory.choices.length>0?'none':'empty';opened(now);}).catch(()=>{const now=live();if(!now){return;}
 memory.choices=[];close(now,false);});}
 function typed(host,parts){const memory=memoryOf(host);memory.text=parts.text.value;const term=termOf(memory.text);if(length(term)<minLength(host)){close(host,false);return;}
+if(host.hasAttribute(WRITTEN)){search(host,term);return;}
 cancel(memory);memory.timer=window.setTimeout(()=>{memory.timer=0;const now=hostBy(keyOf(host));if(now&&memories.get(keyOf(now))===memory){search(now,term);}},DELAY);}
 function activate(host,parts,at){memoryOf(host).active=at;restore(host);items(parts)[at]?.scrollIntoView({block:'nearest'});}
 function move(host,parts,by){const memory=memoryOf(host);const count=memory.choices.length;if(count>0){activate(host,parts,stepped(count,memory.active,by));}}
-function choose(host,parts,at){const memory=memoryOf(host);const choice=memory.choices[at];if(!choice||parts.text.disabled){return;}
+function choose(host,parts,at){const choice=memoryOf(host).choices[at];if(choice){take(host,parts,choice);}}
+function takeTyped(host,parts){const term=termOf(parts.text.value);if(term!==''){take(host,parts,{id:term,label:term});}}
+function take(host,parts,choice){const memory=memoryOf(host);if(parts.text.disabled){return;}
 const multiple=host.hasAttribute(MULTIPLE);const before=chosen(parts);const after=multiple
-?before.some((each)=>each.id===choice.id)
+?before.some((each)=>each.id===choice.id)||full(host,parts)
 ?before
 :[...before,choice]
-:[choice];memory.text='';close(host,false);drawChips(host,parts,after);write(parts,after);restore(host);if(!same(before,after)){changed(parts.input);}
+:[choice];memory.text='';close(host,false);drawChips(host,parts,after);write(host,parts,after);restore(host);if(!same(before,after)){changed(parts.input);}
 focusField(parts);}
 function leaveOut(host,parts,id){if(parts.text.disabled){return;}
 const before=chosen(parts);const after=before.filter((choice)=>choice.id!==id);if(after.length===before.length){return;}
-drawChips(host,parts,after);write(parts,after);restore(host);changed(parts.input);focusField(parts);}
+drawChips(host,parts,after);write(host,parts,after);restore(host);changed(parts.input);focusField(parts);}
 function textKey(event,host,parts){const memory=memoryOf(host);const open=memory.open;switch(event.key){case'ArrowDown':if(open){move(host,parts,1);break;}
 if(length(termOf(parts.text.value))<minLength(host)){return;}
 memory.text=parts.text.value;search(host,termOf(memory.text));break;case'ArrowUp':if(!open){return;}
 if(event.altKey){close(host,false);}else{move(host,parts,-1);}
 break;case'PageDown':case'PageUp':if(!open){return;}
-move(host,parts,event.key==='PageDown'?PAGE:-PAGE);break;case'Enter':if(!open){return;}
-if(memory.active>=0){choose(host,parts,memory.active);}
-break;case'Escape':if(!open){return;}
+move(host,parts,event.key==='PageDown'?PAGE:-PAGE);break;case'Enter':if(open&&memory.active>=0){choose(host,parts,memory.active);break;}
+if(host.hasAttribute(WRITTEN)&&termOf(parts.text.value)!==''){if(host.hasAttribute(FREE)){takeTyped(host,parts);}
+break;}
+if(!open){return;}
+break;case',':if(!host.hasAttribute(FREE)){return;}
+takeTyped(host,parts);break;case'Escape':if(!open){return;}
 close(host,false);break;case'Tab':if(open){close(host,false);}
 return;case'Backspace':{const last=chosen(parts).at(-1);if(!host.hasAttribute(MULTIPLE)||parts.text.value!==''||!last){return;}
 leaveOut(host,parts,last.id);break;}
@@ -171,4 +189,4 @@ if(current&&!(target instanceof Node&&current.contains(target))){close(current,f
 setTimeout(()=>{for(const host of form.querySelectorAll(`[${HOST}]`)){const parts=partsOf(host);if(!parts){continue;}
 const memory=memoryOf(host);memory.text='';drawChips(host,parts,memory.rendered);close(host,false);}});});follow({host:HOST,watched:WATCHED,restore,updated(host,records){const memory=memoryOf(host);const parts=partsOf(host);if(parts&&memory.pending===0&&records.some((record)=>parts.chips.contains(record.target)||record.target===parts.input)){memory.accepted=values(parts);}},keyOf,isOpen:(key)=>memories.get(key)?.open??false,forget:(key)=>{const memory=memories.get(key);if(memory){cancel(memory);}
 memories.delete(key);},current:()=>current,setCurrent:(host)=>{current=host;},close,place:(host)=>{const parts=partsOf(host);if(parts){place(parts.field,parts.menu,parts.list);}},changes:memoryOf,values:(host)=>{const parts=partsOf(host);return parts?values(parts):null;},refused(host,accepted){const parts=partsOf(host);if(!parts){return;}
-const choices=choicesOf(accepted);drawChips(host,parts,choices);write(parts,choices);restore(host);}});
+const choices=choicesOf(accepted);drawChips(host,parts,choices);write(host,parts,choices);restore(host);}});

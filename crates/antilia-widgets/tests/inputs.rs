@@ -158,6 +158,19 @@ fn options(tester: &Tester, path: &str) -> serde_json::Value {
     .unwrap()
 }
 
+/// The texts of the chips of the chips at `path`.
+fn chip_texts(tester: &Tester, path: &str) -> Vec<String> {
+    const TEXT: &str = r#"<span class="antilia-chip-text">"#;
+    let element = tester.element(path).expect("the chips are there");
+    let html = element.html();
+    let field = &html[..html.find("<template>").expect("the chips have their template")];
+    field
+        .split(TEXT)
+        .skip(1)
+        .map(|chip| chip[..chip.find("</span>").expect("the text ends")].to_owned())
+        .collect()
+}
+
 /// The version of the widget whose wrapper is the element at `path`.
 fn version(tester: &Tester, path: &str) -> String {
     tester
@@ -227,20 +240,25 @@ async fn each_input_writes_its_wrapper_with_the_widget_around_the_control_the_fo
     assert_eq!(returns_options["open"], "Choose date and time");
 
     let tags = tester.element("form:tags").unwrap();
-    assert_eq!(tags.attribute("class"), Some("antilia-autocomplete"));
-    assert_eq!(tags.attribute("data-antilia"), Some("chips"));
     assert_eq!(
-        options(&tester, "form:tags"),
-        serde_json::json!({
-            "chosen": ["beach"],
-            "suggestions": ["beach", "mountain", "city"],
-            "free": true,
-            "placeholder": "Type to search…",
-            "noMatch": "No matches",
-            "remove": "Remove {0}",
-        })
+        tags.attribute("class"),
+        Some("antilia-autocomplete antilia-autocomplete-multiple")
     );
-    assert_eq!(options(&tester, "form:colors")["free"], false);
+    assert_eq!(tags.attribute("data-antilia"), None, "the server draws the chips");
+    assert_eq!(tags.attribute("data-antilia-autocomplete"), Some(""));
+    assert_eq!(tags.attribute("data-written"), Some(""));
+    assert_eq!(tags.attribute("data-free"), Some(""));
+    assert_eq!(tags.attribute("data-remove"), Some("Remove {0}"));
+    assert_eq!(chip_texts(&tester, "form:tags"), ["beach"]);
+    assert!(
+        tags.html()
+            .contains(r#"<ul data-suggestions=""><li>beach</li><li>mountain</li><li>city</li></ul></template>"#),
+        "the suggestions are in the template: {}",
+        tags.html()
+    );
+    let colors = tester.element("form:colors").unwrap();
+    assert_eq!(colors.attribute("data-written"), Some(""));
+    assert_eq!(colors.attribute("data-free"), None);
 }
 
 #[tokio::test]
@@ -249,16 +267,14 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
 
     let head = tester.head();
     let has = |kind: HeadKind, path: &str| head.iter().any(|item| item.kind == kind && item.url.contains(path));
-    for name in ["date-picker", "chips"] {
-        assert!(
-            has(HeadKind::Script, &format!("/widgets/{name}-")),
-            "the script of the {name} in {head:?}"
-        );
-        assert!(
-            has(HeadKind::Style, &format!("/widgets/{name}-")),
-            "the style sheet of the {name} in {head:?}"
-        );
-    }
+    assert!(
+        has(HeadKind::Script, "/widgets/date-picker-"),
+        "the script of the date picker in {head:?}"
+    );
+    assert!(
+        has(HeadKind::Style, "/widgets/date-picker-"),
+        "the style sheet of the date picker in {head:?}"
+    );
     assert!(
         has(HeadKind::Script, "/widgets/modules/dropdown-"),
         "the drop-down's module in {head:?}"
@@ -270,6 +286,15 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
     assert!(
         has(HeadKind::Style, "/widgets/styles/no-script-"),
         "the style sheet without the client in {head:?}"
+    );
+    assert!(
+        has(HeadKind::Script, "/widgets/modules/autocomplete-")
+            && has(HeadKind::Style, "/widgets/styles/autocomplete-"),
+        "the chips' module and style sheets, the auto-complete's, in {head:?}"
+    );
+    assert!(
+        !has(HeadKind::Script, "/widgets/chips-"),
+        "the browser draws no chips: {head:?}"
     );
 }
 
@@ -287,7 +312,10 @@ async fn the_texts_and_the_locale_are_those_of_the_pages_language() {
     let leaves = options(&tester, "form:leaves");
     assert_eq!(leaves["locale"], "es");
     assert_eq!(leaves["open"], "Elegir fecha");
-    assert_eq!(options(&tester, "form:tags")["remove"], "Quitar {0}");
+    assert_eq!(
+        tester.element("form:tags").unwrap().attribute("data-remove"),
+        Some("Quitar {0}")
+    );
 }
 
 // Submitting.
@@ -320,10 +348,7 @@ async fn a_valid_submit_writes_the_converted_values_into_the_state() {
         .assert_value("form:leaves", "2027-03-14")
         .assert_value("form:returns", "2027-03-21T18:30")
         .assert_value("form:tags", "beach, Old town");
-    assert_eq!(
-        options(&tester, "form:tags")["chosen"],
-        serde_json::json!(["beach", "Old town"])
-    );
+    assert_eq!(chip_texts(&tester, "form:tags"), ["beach", "Old town"]);
 }
 
 #[tokio::test]
@@ -356,9 +381,14 @@ async fn an_invalid_submit_shows_the_errors_on_the_fields_and_keeps_their_input(
         .assert_value("form:leaves", "2026-12-31")
         .assert_value("form:returns", "someday")
         .assert_value("form:tags", "a very long tag");
-    for field in ["leaves", "returns", "tags", "colors"] {
+    for field in ["leaves", "returns"] {
         tester.assert_contains(&format!(
             r#"aria-invalid="true" class="bails-invalid" bails:path="form:{field}">"#
+        ));
+    }
+    for field in ["tags", "colors"] {
+        tester.assert_contains(&format!(
+            r#"class="antilia-autocomplete-native bails-invalid" aria-invalid="true" bails:path="form:{field}">"#
         ));
     }
     tester

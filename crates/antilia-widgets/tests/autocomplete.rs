@@ -288,7 +288,7 @@ async fn an_auto_complete_writes_its_input_then_a_field_with_its_chips_and_an_em
         concat!(
             r#"<div class="antilia-autocomplete antilia-autocomplete-multiple" id="bails-form:copies" "#,
             r#"data-antilia-autocomplete="" data-active-class="antilia-autocomplete-active" "#,
-            r#"data-url="/invoice?r=form:copies.choices" data-min-length="2" data-max="20" "#,
+            r#"data-url="/invoice?r=form:copies.choices" data-min-length="2" data-max="20" data-max-values="50" "#,
             r#"data-placeholder="Type to search…" data-searching="Searching…" data-no-match="No matches" "#,
             r#"data-remove="Remove {0}" data-multiple="" data-highlight="">"#,
             // the form's control, which the module keeps out of sight: the keys chosen, apart by commas
@@ -543,6 +543,24 @@ async fn a_key_of_no_choice_is_refused_and_a_required_one_must_be_chosen() {
         .submit_with("save")
         .await;
     tester.assert_feedback("messages", &["customer must be one of the choices."]);
+}
+
+#[tokio::test]
+async fn an_auto_complete_of_several_takes_no_more_choices_than_its_most() {
+    let mut tester = invoice().await;
+
+    // Thousands of keys, as a forged request sends them: refused before the provider looks any up.
+    let many = serde_json::to_string(&(0..5000).map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+    tester
+        .form("form")
+        .fill("customer", "1")
+        .fill("copies", &many)
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_feedback("messages", &["At most 50 values."])
+        .assert_text("copies-shown", "Luis Mora");
 }
 
 #[tokio::test]

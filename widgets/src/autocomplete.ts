@@ -10,8 +10,13 @@
  * their labels that match the words typed marked, and moves the active one by the keys and the pointer. A choice
  * becomes a chip, and goes into the <input> as a JSON array of the choices with their labels, which sends its input and
  * change events as the browser's own would, so a form and the server's on_update take it as from any field; the box's
- * own events go no further than this module. The <input> is kept out of sight and out of the keyboard's way, and a
- * <label> that names it gives the box its name and the focus.
+ * own events go no further than this module. Chips are auto-completes of several whose choices the server wrote into
+ * the template, data-written, each the text of an <li>: this module searches them itself, as the user types, or shows
+ * all of them by ArrowDown in the empty box; with data-free, what was typed is the first choice, and Enter or a comma
+ * takes it. Their <input> holds the JSON array of their texts. An auto-complete of several takes no more than
+ * data-max-values.
+ * The <input> is kept out of sight and out of the keyboard's way, and a <label> that names it gives the box its name
+ * and the focus.
  *
  * It writes no markup: it sets attributes and classes, text with textContent, the list's place through the CSSOM,
  * and copies the template's parts. A MutationObserver on each auto-complete restores, idempotently, what an update takes
@@ -46,6 +51,16 @@ const HOST = 'data-antilia-autocomplete';
 
 /** The attribute of the wrapper that holds the URL of the resource that answers with the choices. */
 const URL_ATTRIBUTE = 'data-url';
+
+/**
+ * The flag of the wrapper whose choices the server wrote into the page, in its template, as chips have them: each the
+ * text of an <li>, both its key and its label; and the flag of one that takes what was typed too.
+ */
+const WRITTEN = 'data-written';
+const FREE = 'data-free';
+
+/** The attribute of the wrapper that holds the most choices it takes. */
+const MAX_VALUES = 'data-max-values';
 
 /** The attribute of the wrapper that holds the fewest characters typed the choices are asked for from. */
 const MIN_LENGTH = 'data-min-length';
@@ -90,6 +105,9 @@ const LIST = 'antilia-autocomplete-list';
 
 /** The class of the status, which says that it searches or found nothing. */
 const STATUS = 'antilia-autocomplete-status';
+
+/** The list of the choices the server wrote, in the template. */
+const SUGGESTIONS = 'ul[data-suggestions]';
 
 /** The options of the listbox, each with its index among the choices. */
 const OPTIONS = '[role="option"][data-index]';
@@ -321,9 +339,17 @@ function drawChips(host: HTMLElement, parts: Parts, choices: Choice[]): void {
 	parts.chips.replaceChildren(...chips);
 }
 
-/** Writes `choices` into the <input>, as a JSON array of their keys and labels; nothing for none. */
-function write(parts: Parts, choices: Choice[]): void {
-	const value = choices.length === 0 ? '' : JSON.stringify(choices.map(({ id, label }) => ({ id, label })));
+/**
+ * Writes `choices` into the <input>, as a JSON array of their keys and labels, or of their keys alone for choices the
+ * server wrote, whose keys are their labels; nothing for none.
+ */
+function write(host: HTMLElement, parts: Parts, choices: Choice[]): void {
+	const value =
+		choices.length === 0
+			? ''
+			: JSON.stringify(
+					host.hasAttribute(WRITTEN) ? choices.map(({ id }) => id) : choices.map(({ id, label }) => ({ id, label }))
+				);
 	if (parts.input.value !== value) {
 		parts.input.value = value;
 	}
@@ -341,9 +367,17 @@ function length(text: string): number {
 	return Array.from(text).length;
 }
 
+/** The fewest characters typed the list shows choices from: at least 1 for a resource, 0 for choices written. */
 function minLength(host: HTMLElement): number {
+	const least = host.hasAttribute(WRITTEN) ? 0 : 1;
 	const min = Number(host.getAttribute(MIN_LENGTH));
-	return Number.isInteger(min) && min > 1 ? min : 1;
+	return Number.isInteger(min) && min > least ? min : least;
+}
+
+/** Whether the auto-complete holds as many choices as it takes. */
+function full(host: HTMLElement, parts: Parts): boolean {
+	const most = Number(host.getAttribute(MAX_VALUES));
+	return host.hasAttribute(MULTIPLE) && Number.isInteger(most) && most > 0 && chosen(parts).length >= most;
 }
 
 function maxOf(host: HTMLElement): number {
@@ -464,6 +498,55 @@ function highlighted(template: HTMLTemplateElement | null, label: string, words:
 		nodes.push(document.createTextNode(label.slice(at)));
 	}
 	return nodes;
+}
+
+/** The texts of the choices the server wrote into the template of the auto-complete, each once. */
+function suggestionsOf(parts: Parts): string[] {
+	const list = parts.template?.content.querySelector(SUGGESTIONS);
+	const texts = new Set<string>();
+	for (const item of list?.children ?? []) {
+		texts.add(item.textContent ?? '');
+	}
+	texts.delete('');
+	return [...texts];
+}
+
+/**
+ * The choices the server wrote that have the words of `term`, regardless of case and accents, in their order, none of
+ * those chosen, at most as many as the list shows; what was typed first, if it takes it and it is none of them.
+ */
+function found(host: HTMLElement, parts: Parts, term: string): Choice[] {
+	const words = folded(term).split(/\s+/).filter((word) => word !== '');
+	const taken = new Set(chosen(parts).map((choice) => choice.id));
+	const choices: Choice[] = [];
+	for (const text of suggestionsOf(parts)) {
+		const label = folded(text);
+		if (!taken.has(text) && words.every((word) => label.includes(word))) {
+			choices.push({ id: text, label: text });
+		}
+	}
+	if (host.hasAttribute(FREE) && term !== '' && !taken.has(term) && !choices.some((choice) => choice.id === term)) {
+		choices.unshift({ id: term, label: term });
+	}
+	return choices.slice(0, maxOf(host));
+}
+
+/** Shows the choices the server wrote that match `term`, at once: the list closes when there are none to show. */
+function searchWritten(host: HTMLElement, parts: Parts, term: string): void {
+	const memory = memoryOf(host);
+	if (full(host, parts)) {
+		close(host, false);
+		return;
+	}
+	memory.choices = found(host, parts, term);
+	memory.term = term;
+	memory.active = memory.choices.length > 0 ? 0 : -1;
+	if (memory.choices.length === 0 && term === '') {
+		close(host, false);
+		return;
+	}
+	memory.status = memory.choices.length > 0 ? 'none' : 'empty';
+	opened(host);
 }
 
 /** The listbox's options. */
@@ -632,6 +715,10 @@ function search(host: HTMLElement, term: string): void {
 	const memory = memoryOf(host);
 	const parts = partsOf(host);
 	cancel(memory);
+	if (parts && !parts.text.disabled && host.hasAttribute(WRITTEN)) {
+		searchWritten(host, parts, term);
+		return;
+	}
 	const url = urlOf(host, term);
 	if (!parts || parts.text.disabled || url === null) {
 		return;
@@ -702,6 +789,10 @@ function typed(host: HTMLElement, parts: Parts): void {
 		close(host, false);
 		return;
 	}
+	if (host.hasAttribute(WRITTEN)) {
+		search(host, term);
+		return;
+	}
 	cancel(memory);
 	memory.timer = window.setTimeout(() => {
 		memory.timer = 0;
@@ -728,24 +819,39 @@ function move(host: HTMLElement, parts: Parts, by: number | 'first' | 'last'): v
 	}
 }
 
-/** Chooses the choice at `at`: the one choice, or one more of several; the list closes. */
+/** Chooses the choice at `at` of the list. */
 function choose(host: HTMLElement, parts: Parts, at: number): void {
+	const choice = memoryOf(host).choices[at];
+	if (choice) {
+		take(host, parts, choice);
+	}
+}
+
+/** Chooses what was typed, if anything, as chips that take it do. */
+function takeTyped(host: HTMLElement, parts: Parts): void {
+	const term = termOf(parts.text.value);
+	if (term !== '') {
+		take(host, parts, { id: term, label: term });
+	}
+}
+
+/** Takes `choice`: the one choice, or one more of several, unless it holds as many as it takes; the list closes. */
+function take(host: HTMLElement, parts: Parts, choice: Choice): void {
 	const memory = memoryOf(host);
-	const choice = memory.choices[at];
-	if (!choice || parts.text.disabled) {
+	if (parts.text.disabled) {
 		return;
 	}
 	const multiple = host.hasAttribute(MULTIPLE);
 	const before = chosen(parts);
 	const after = multiple
-		? before.some((each) => each.id === choice.id)
+		? before.some((each) => each.id === choice.id) || full(host, parts)
 			? before
 			: [...before, choice]
 		: [choice];
 	memory.text = '';
 	close(host, false);
 	drawChips(host, parts, after);
-	write(parts, after);
+	write(host, parts, after);
 	restore(host);
 	if (!same(before, after)) {
 		changed(parts.input);
@@ -764,7 +870,7 @@ function leaveOut(host: HTMLElement, parts: Parts, id: string): void {
 		return;
 	}
 	drawChips(host, parts, after);
-	write(parts, after);
+	write(host, parts, after);
 	restore(host);
 	changed(parts.input);
 	focusField(parts);
@@ -804,13 +910,28 @@ function textKey(event: KeyboardEvent, host: HTMLElement, parts: Parts): void {
 			move(host, parts, event.key === 'PageDown' ? PAGE : -PAGE);
 			break;
 		case 'Enter':
-			// While the list is open, Enter chooses, and sends no form.
+			// While the list is open, Enter chooses, and sends no form; nor with what was typed into chips, which it
+			// takes where they take it.
+			if (open && memory.active >= 0) {
+				choose(host, parts, memory.active);
+				break;
+			}
+			if (host.hasAttribute(WRITTEN) && termOf(parts.text.value) !== '') {
+				if (host.hasAttribute(FREE)) {
+					takeTyped(host, parts);
+				}
+				break;
+			}
 			if (!open) {
 				return;
 			}
-			if (memory.active >= 0) {
-				choose(host, parts, memory.active);
+			break;
+		case ',':
+			// A comma ends a value typed into chips that take it, and goes into none.
+			if (!host.hasAttribute(FREE)) {
+				return;
 			}
+			takeTyped(host, parts);
 			break;
 		case 'Escape':
 			// Escape that closes the list closes no dialog around it.
@@ -1021,7 +1142,7 @@ follow({
 		}
 		const choices = choicesOf(accepted);
 		drawChips(host, parts, choices);
-		write(parts, choices);
+		write(host, parts, choices);
 		restore(host);
 	}
 });

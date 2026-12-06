@@ -72,6 +72,9 @@ pub const TERM: &str = "term";
 /// The most characters of what was typed the resource takes, and the box to type in: a longer text is refused.
 pub const MAX_TERM: usize = 200;
 
+/// The most choices an auto-complete of several takes unless [`MultiAutocomplete::max_values`] says another number.
+pub const DEFAULT_MAX_VALUES: usize = 50;
+
 /// The wrapper the server writes around the auto-complete's `<input>`: its class is the look's.
 static WRAPPER: Markup = Markup::new(
     "",
@@ -97,7 +100,7 @@ const MATCH_CLASS: &str = "antilia-autocomplete-match";
 
 /// Asks for the auto-complete's module and style sheets: Advanced Widgets', then Bails' own, which keeps the `<input>`
 /// out of sight, and shows it in a browser without script.
-fn styles(head: &mut Head<'_>) {
+pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::AUTOCOMPLETE_JS.url());
     for style in [
         &assets::THEMES_CSS,
@@ -245,6 +248,8 @@ pub trait ChoiceProvider<S: ?Sized>: Send + Sync {
 struct Choices<P> {
     provider: P,
     max: usize,
+    /// The most choices an auto-complete of several takes.
+    max_values: usize,
     required: bool,
     configure: Configure<AutocompleteOptions>,
 }
@@ -254,6 +259,7 @@ impl<P> Choices<P> {
         Self {
             provider,
             max: 20,
+            max_values: DEFAULT_MAX_VALUES,
             required: false,
             configure: None,
         }
@@ -278,11 +284,6 @@ impl<P> Choices<P> {
         };
         input::expect_element(markup, &["input"], what)?;
         let name = input::control_name(cx, markup)?;
-        let value = chosen
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
         let mut options = AutocompleteOptions {
             url: input::without_state(&cx.resource_url(CHOICES)),
             multiple,
@@ -301,63 +302,30 @@ impl<P> Choices<P> {
         if let Some(configure) = &self.configure {
             configure(&mut options);
         }
-        let look = Look::around(cx);
-        let id = cx
-            .markup_id(markup)
-            .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
-        let enabled = cx.is_enabled();
-
-        let mut class = look.classes(&[Part::AUTOCOMPLETE]);
-        if multiple {
-            class.push(' ');
-            class.push_str(MULTIPLE_CLASS);
-        }
-        if !enabled {
-            class.push(' ');
-            class.push_str(DISABLED_CLASS);
-        }
-        cx.set_attribute("class", &class);
-        cx.set_attribute("id", &id);
-        cx.set_flag(HOST);
-        cx.set_attribute("data-active-class", &look.classes(&[Part::AUTOCOMPLETE_OPTION_ACTIVE]));
-        cx.set_attribute("data-url", &options.url);
-        cx.set_attribute("data-min-length", &min_length(&options).to_string());
-        cx.set_attribute("data-max", &self.max.to_string());
-        cx.set_attribute("data-placeholder", options.placeholder.as_deref().unwrap_or_default());
-        cx.set_attribute("data-searching", options.searching.as_deref().unwrap_or_default());
-        cx.set_attribute("data-no-match", options.no_match.as_deref().unwrap_or_default());
-        cx.set_attribute("data-remove", options.remove.as_deref().unwrap_or_default());
-        if multiple {
-            cx.set_flag("data-multiple");
-        }
-        if options.highlight_match {
-            cx.set_flag("data-highlight");
-        }
-        cx.open_tag(&WRAPPER);
-
-        let control = Control {
+        let value = options
+            .chosen
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let min_length = min_length(&options);
+        let drawing = Drawing {
             name,
+            value,
             required: self.required,
-            kind: None,
-            value: Some(&value),
-            flags: &[],
-            content: "",
-        };
-        input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
-        cx.close_tag(markup);
-
-        let drawn = Drawn {
-            id: &format!("{id}-control"),
-            look: &look,
-            options: &options,
             multiple,
-            required: self.required,
-            enabled,
-            invalid: cx.is_invalid(),
+            source: Source::Resource(options.url),
+            min_length,
+            max: self.max,
+            max_values: multiple.then_some(self.max_values),
+            highlight: options.highlight_match,
+            placeholder: options.placeholder.unwrap_or_default(),
+            no_match: options.no_match.unwrap_or_default(),
+            searching: options.searching.unwrap_or_default(),
+            remove: options.remove.unwrap_or_default(),
+            chosen: options.chosen,
         };
-        input::write(cx, &drawn.html());
-        cx.close_tag(&WRAPPER);
-        Ok(())
+        draw(markup, &drawing, cx)
     }
 
     /// The input a refused form kept, each key with its label: the one the form sent, else that of the state's choice
@@ -455,6 +423,9 @@ impl<P> Choices<P> {
         if !several && keys.len() > 1 {
             return Err(ValidationError::new("not-a-choice"));
         }
+        if several && keys.len() > self.max_values {
+            return Err(input::too_many(self.max_values));
+        }
         let mut choices = Vec::with_capacity(keys.len());
         for key in &keys {
             let choice = self
@@ -468,15 +439,119 @@ impl<P> Choices<P> {
     }
 }
 
+/// Where an auto-complete's choices come from: the component's resource, at its URL without the token of the page's
+/// state, or the list the server writes into the page, whose texts are both the keys and the labels.
+pub(crate) enum Source {
+    Resource(String),
+    Written { suggestions: Vec<String>, free: bool },
+}
+
+/// What the server writes of an auto-complete, or of chips, which are one whose choices are in the page.
+pub(crate) struct Drawing {
+    /// The `<input>`'s name and value: the keys chosen, apart by commas.
+    pub(crate) name: String,
+    pub(crate) value: String,
+    pub(crate) required: bool,
+    /// Whether it chooses several.
+    pub(crate) multiple: bool,
+    pub(crate) source: Source,
+    /// The fewest characters typed the list shows choices from, 0 for all of them as the box gets the focus.
+    pub(crate) min_length: u32,
+    /// The most choices the list shows.
+    pub(crate) max: usize,
+    /// The most choices the field takes, if the server refuses more.
+    pub(crate) max_values: Option<usize>,
+    /// Whether the parts of the labels that match what was typed are marked.
+    pub(crate) highlight: bool,
+    pub(crate) placeholder: String,
+    pub(crate) no_match: String,
+    pub(crate) searching: String,
+    /// The label of a chip's x, `{0}` standing for its text.
+    pub(crate) remove: String,
+    /// The choices chosen, with their labels.
+    pub(crate) chosen: Vec<ChoiceItem>,
+}
+
+/// Writes the auto-complete of `markup`'s `<input>` as `drawing` says: the wrapper, the `<input>`, the field, the list
+/// and the parts the module copies; see the [module](self).
+pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_>) -> Result<()> {
+    let look = Look::around(cx);
+    let id = cx
+        .markup_id(markup)
+        .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
+    let enabled = cx.is_enabled();
+
+    let mut class = look.classes(&[Part::AUTOCOMPLETE]);
+    if drawing.multiple {
+        class.push(' ');
+        class.push_str(MULTIPLE_CLASS);
+    }
+    if !enabled {
+        class.push(' ');
+        class.push_str(DISABLED_CLASS);
+    }
+    cx.set_attribute("class", &class);
+    cx.set_attribute("id", &id);
+    cx.set_flag(HOST);
+    cx.set_attribute("data-active-class", &look.classes(&[Part::AUTOCOMPLETE_OPTION_ACTIVE]));
+    match &drawing.source {
+        Source::Resource(url) => cx.set_attribute("data-url", url),
+        Source::Written { free, .. } => {
+            cx.set_flag("data-written");
+            if *free {
+                cx.set_flag("data-free");
+            }
+        }
+    }
+    cx.set_attribute("data-min-length", &drawing.min_length.to_string());
+    cx.set_attribute("data-max", &drawing.max.to_string());
+    if let Some(most) = drawing.max_values {
+        cx.set_attribute("data-max-values", &most.to_string());
+    }
+    cx.set_attribute("data-placeholder", &drawing.placeholder);
+    if let Source::Resource(_) = drawing.source {
+        cx.set_attribute("data-searching", &drawing.searching);
+    }
+    cx.set_attribute("data-no-match", &drawing.no_match);
+    cx.set_attribute("data-remove", &drawing.remove);
+    if drawing.multiple {
+        cx.set_flag("data-multiple");
+    }
+    if drawing.highlight {
+        cx.set_flag("data-highlight");
+    }
+    cx.open_tag(&WRAPPER);
+
+    let control = Control {
+        name: drawing.name.clone(),
+        required: drawing.required,
+        kind: None,
+        value: Some(&drawing.value),
+        flags: &[],
+        content: "",
+    };
+    input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
+    cx.close_tag(markup);
+
+    let drawn = Drawn {
+        id: &format!("{id}-control"),
+        look: &look,
+        drawing,
+        enabled,
+        invalid: cx.is_invalid(),
+    };
+    input::write(cx, &drawn.html());
+    cx.close_tag(&WRAPPER);
+    Ok(())
+}
+
 /// What the server draws of the auto-complete after its `<input>`: the field, with the chips and the box to type in,
 /// the list, closed and empty, and the parts the module copies.
 struct Drawn<'a> {
     /// The id of the `<input>`, which the ids of the other parts start with.
     id: &'a str,
     look: &'a Look,
-    options: &'a AutocompleteOptions,
-    multiple: bool,
-    required: bool,
+    drawing: &'a Drawing,
     enabled: bool,
     invalid: bool,
 }
@@ -499,7 +574,7 @@ impl Drawn<'_> {
     /// The field: the chips of the choices, and the box to type in, with no name, hidden while an auto-complete of
     /// one choice has it.
     fn field(&self, out: &mut HtmlWriter) {
-        let chosen = &self.options.chosen;
+        let chosen = &self.drawing.chosen;
         out.markup("<div");
         out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_FIELD]));
         out.markup("><span");
@@ -517,19 +592,19 @@ impl Drawn<'_> {
         );
         out.attribute("aria-controls", &format!("{}-list", self.id));
         out.attribute("maxlength", &MAX_TERM.to_string());
-        if self.required {
+        if self.drawing.required {
             out.markup(" aria-required=\"true\"");
         }
         if self.invalid {
             out.markup(" aria-invalid=\"true\"");
         }
         let placeholder = if chosen.is_empty() {
-            self.options.placeholder.as_deref().unwrap_or_default()
+            self.drawing.placeholder.as_str()
         } else {
             ""
         };
         out.attribute("placeholder", placeholder);
-        if !self.multiple && !chosen.is_empty() {
+        if !self.drawing.multiple && !chosen.is_empty() {
             out.markup(" hidden");
         }
         if !self.enabled {
@@ -556,14 +631,9 @@ impl Drawn<'_> {
             out.attribute("class", &self.classes(&[Part::CHIP_REMOVE]));
             out.markup(" role=\"button\"");
             // With one choice, the box to type in is hidden, and the x is where the focus goes.
-            out.attribute("tabindex", if self.multiple { "-1" } else { "0" });
+            out.attribute("tabindex", if self.drawing.multiple { "-1" } else { "0" });
             if let Some(item) = item {
-                let remove = self
-                    .options
-                    .remove
-                    .as_deref()
-                    .unwrap_or_default()
-                    .replace("{0}", &item.label);
+                let remove = self.drawing.remove.replace("{0}", &item.label);
                 out.attribute("aria-label", &remove);
                 out.attribute("title", &remove);
             }
@@ -584,7 +654,8 @@ impl Drawn<'_> {
         out.markup(" role=\"status\" hidden></div></div>");
     }
 
-    /// The parts the module copies, in a `<template>`: an option, the mark of a match, and a chip.
+    /// The parts the module copies, in a `<template>`: an option, the mark of a match, and a chip; and the choices
+    /// written into the page, if they are, each the text of an `<li>`, which the module reads, never as markup.
     fn parts(&self, out: &mut HtmlWriter) {
         out.markup("<template><li");
         out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_OPTION]));
@@ -592,6 +663,15 @@ impl Drawn<'_> {
         out.attribute("class", MATCH_CLASS);
         out.markup("></mark>");
         self.chip(out, None);
+        if let Source::Written { suggestions, .. } = &self.drawing.source {
+            out.markup("<ul data-suggestions>");
+            for suggestion in suggestions {
+                out.markup("<li>");
+                out.text(suggestion);
+                out.markup("</li>");
+            }
+            out.markup("</ul>");
+        }
         out.markup("</template>");
     }
 }
@@ -743,6 +823,13 @@ impl<L, P> MultiAutocomplete<L, P> {
     /// The same auto-complete, which shows at most `max` choices; 20 by default.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
+        self
+    }
+
+    /// The same auto-complete, which takes at most `most` choices, [`DEFAULT_MAX_VALUES`] unless this says another
+    /// number: the field refuses more with `antilia-autocomplete-too-many`, and the browser adds no more.
+    pub fn max_values(mut self, most: usize) -> Self {
+        self.choices.max_values = most;
         self
     }
 

@@ -10,13 +10,12 @@ use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
-use antilia_widgets::{ChipsOptions, ClipboardOptions, CopyOn, DatePickerOptions};
+use antilia_widgets::{ClipboardOptions, CopyOn, DatePickerOptions};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 /// The fixtures, by their names, as the browser side's build carries them.
 const FIXTURES: &[(&str, &str)] = &[
-    ("chips", include_str!("fixtures/chips.json")),
     ("clipboard", include_str!("fixtures/clipboard.json")),
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
@@ -87,28 +86,6 @@ fn the_fixtures_are_those_this_test_knows() {
     assert_eq!(
         found, known,
         "a fixture of the vendored @antilia/core this test does not check, or one gone"
-    );
-}
-
-#[test]
-fn chips() {
-    agrees(
-        "chips",
-        &[
-            ("typed", ChipsOptions::default()),
-            (
-                "suggested",
-                ChipsOptions {
-                    chosen: vec!["rust".into()],
-                    suggestions: vec!["rust".into(), "wicket".into()],
-                    free: true,
-                    min_length: Some(1),
-                    placeholder: text("Tags"),
-                    no_match: text("No match"),
-                    remove: text("Remove {0}"),
-                },
-            ),
-        ],
     );
 }
 

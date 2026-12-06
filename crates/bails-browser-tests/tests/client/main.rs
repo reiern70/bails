@@ -5,19 +5,19 @@
 //! and the notifications (#63), the inputs (#64), the tabs and the wizard (#65), the resumable uploader (#66), the menu
 //! (#113), and the looks, which paint the pages under them (#99) and which an Ajax answer changes under started widgets
 //! (#104), what the server pushes to the pages (#13), over server-sent events or WebSockets (#14), Bails' own data
-//! table, rendered on the server (#32), the pages without the client, whose links and forms the browser sends
-//! itself (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and
-//! answers: the application's, the page's scripts' and its elements' (#152), a handler that panics (#156), the CRUD
-//! panel (#155), with the client, with the widgets' scripts blocked, and without JavaScript, the downloads a handler
-//! orders, in each of their modes and without the client (#179), the Content Security Policy every page runs under,
-//! which the browser fails a test for breaking (#183), the attributes of an element's Ajax calls: a debounce, a
-//! channel, a child selector, parameters and an indicator, timers, and a form that checks its input as the user types
-//! (#186), with groups of radio buttons and check boxes (#211), what the browser tells of itself, and the calls an
-//! answer makes before its updates (#186), the looks of a framework of CSS, whose style sheet the page loads only
-//! while its look needs it (#223), bundles (#182), the notifications, the drop-downs and the auto-completes rendered
-//! on the server (#229), the intercepts that send a visitor to sign in and back to where they were going (#270), and
-//! the access rule that does it, and hides what a right taken away showed (#160), the links that write their event's
-//! URL once, in their `href` (#140), and applications under base paths, two on one host (#199).
+//! table, rendered on the server (#32), the pages without the client, whose links and forms the browser sends itself
+//! (#131), a form inside a form, with the client and without it (#142), and the listeners of Ajax calls and answers:
+//! the application's, the page's scripts' and its elements' (#152), a handler that panics (#156), the CRUD panel
+//! (#155), with the client, with the widgets' scripts blocked, and without JavaScript, the downloads a handler orders,
+//! in each of their modes and without the client (#179), the Content Security Policy every page runs under, which the
+//! browser fails a test for breaking (#183), the attributes of an element's Ajax calls: a debounce, a channel, a child
+//! selector, parameters and an indicator, timers, and a form that checks its input as the user types (#186), with
+//! groups of radio buttons and check boxes (#211), what the browser tells of itself, and the calls an answer makes
+//! before its updates (#186), the looks of a framework of CSS, whose style sheet the page loads only while its look
+//! needs it (#223), bundles (#182), the notifications, the drop-downs, the auto-completes and the chips rendered on the
+//! server (#229), the intercepts that send a visitor to sign in and back to where they were going (#270), and the
+//! access rule that does it, and hides what a right taken away showed (#160), the links that write their event's URL
+//! once, in their `href` (#140), and applications under base paths, two on one host (#199).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -29,6 +29,7 @@ mod base_path;
 mod board;
 mod bundles;
 mod calls;
+mod chips;
 mod client_info;
 mod crud_panel;
 mod csp;
