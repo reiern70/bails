@@ -5,13 +5,18 @@
 #[path = "suite/records.rs"]
 mod suite;
 
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
-use bails_sqlx::sqlx::sqlite::{SqlitePoolOptions, SqliteRow};
-use bails_sqlx::sqlx::{self, FromRow, Row};
-use suite::{Note, Ops, owner};
+use bails_sqlx::sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
+};
+use bails_sqlx::sqlx::{self, Connection, FromRow, Row};
+use http::StatusCode;
+use suite::{Note, Ops, insert_note, owner};
 
 impl FromRow<'_, SqliteRow> for Note {
     fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
@@ -54,6 +59,75 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     let scoped: SqlRecords<Sqlite, Note> = SqlRecords::new(pool.clone(), table.clone()).scope("owner", owner);
     let everyone: SqlRecords<Sqlite, Note> = SqlRecords::new(pool, table);
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+}
+
+/// A file deleted when the test ends, with SQLite's journal.
+struct Deleted(PathBuf);
+
+impl Drop for Deleted {
+    fn drop(&mut self) {
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let mut path = self.0.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// An insert whose commit fails is an error, never the key of a row rolled back (#362). In the rollback journal's
+/// mode a commit waits for the readers to let go, and SQLite rolls the insert back when one keeps reading past the
+/// busy timeout: the records read each statement to its end, so they see that, where they gave the key the statement
+/// gave before its end.
+#[tokio::test]
+async fn an_insert_whose_commit_fails_is_an_error() {
+    let file = Deleted(std::env::temp_dir().join(format!(
+        "bails-sqlx-records-{}.db",
+        bails::state::SessionId::generate().as_str()
+    )));
+    let options = SqliteConnectOptions::new()
+        .filename(&file.0)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Delete)
+        .busy_timeout(Duration::from_millis(20));
+    let pool = SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(options.clone())
+        .await
+        .expect("SQLite opens");
+    sqlx::query(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the table is created");
+    let table = Table::new("note").columns(["text", "rank"]);
+    let records: Arc<dyn Ops> = Arc::new(SqlRecords::<Sqlite, Note>::new(pool.clone(), table).scope("owner", owner));
+    let notes = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM note")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    let mut reader = SqliteConnection::connect_with(&options).await.expect("SQLite opens");
+    sqlx::query("BEGIN").execute(&mut reader).await.unwrap();
+    let _: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM note")
+        .fetch_one(&mut reader)
+        .await
+        .unwrap();
+    let (status, text) = insert_note(&records, 1, "pear", 3).await;
+    let rows = notes().await;
+    sqlx::query("COMMIT").execute(&mut reader).await.unwrap();
+
+    assert_eq!(
+        (status, rows),
+        (StatusCode::INTERNAL_SERVER_ERROR, 0),
+        "an insert whose commit failed answered {status} with {rows} rows: {text}"
+    );
+    let (status, text) = insert_note(&records, 1, "pear", 3).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(notes().await, 1);
 }
 
 #[test]

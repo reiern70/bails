@@ -134,6 +134,13 @@ async fn run(tester: &mut Tester, op: Op) -> Value {
     fetched.json()
 }
 
+/// Inserts a note with `records`, for `user`: the answer's status and text, whatever they are.
+#[allow(dead_code, reason = "only the tests on SQLite insert on their own")]
+pub async fn insert_note(records: &Arc<dyn Ops>, user: i64, text: &str, rank: i64) -> (StatusCode, String) {
+    let fetched = tester(records, Some(user)).fetch::<Run>(insert(text, rank)).await;
+    (fetched.status(), fetched.text().to_owned())
+}
+
 fn op(name: &str) -> Op {
     Op {
         op: name.to_owned(),

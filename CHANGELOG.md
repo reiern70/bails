@@ -297,6 +297,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   request listener's too, is refused as an `Internal` error, while another site's URL written whole, `https://…`, is
   followed as before. The JavaScript client goes nowhere for an answer's or a push's `redirect` to such a URL, and
   logs an error.
+- **Security: a render spent in a SQL database whose commit fails is not spent** (#362). `bails-sqlx` reads every
+  statement to its end: `sqlx`'s `fetch_optional` stops after the first row and drops the error the statement's end
+  brings, and a database commits a statement outside a transaction at its end. A spend's `INSERT … RETURNING` whose
+  commit failed, as SQLite's in the rollback journal's mode, whose commit waits for the readers past the busy timeout
+  and is then rolled back, answered `Spend::First` with no row in the renders' table, and the render's next spend
+  answered `Spend::First` again, running its event twice; now the spend fails. A record's insert (#155) whose commit
+  failed gave the key of a row rolled back; now it fails too.
+- **SQLite busy, then free** (#254): a statement of `bails-sqlx` that SQLite refuses as busy (`SQLITE_BUSY` and its
+  extended codes), once the pool's busy timeout passed, runs again, 4 times in all, after a pause a little longer each
+  time, with a random part. Such a statement changed nothing, so its next run is its first, a spend's too. No other
+  error runs again, and no other database's. The crate's documentation says how to set up SQLite under load: WAL,
+  `synchronous = NORMAL`, and a busy timeout that fits. The store suite's failures name what the database answered.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline
