@@ -43,5 +43,6 @@ example-contacts = Una libreta de direcciones cuyos contactos se añaden en diá
 example-account = La configuración de una cuenta en pestañas generadas por Ajax, y un asistente que invita a alguien.
 example-notes = Un cuaderno con una barra de menús y un menú lateral cuyas opciones actualizan la página.
 example-counter = Un número y los enlaces que lo cambian, por POST simple y por Ajax.
+example-tasks = Una lista de tareas propia de cada visitante, que el servidor envía a cada pestaña abierta en ella, con un aviso de lo que cambió.
 
 footer = Bails se distribuye bajo la Licencia Apache, versión 2.0.

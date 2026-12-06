@@ -8,13 +8,14 @@
 //!
 //! Each example is the application its crate builds, in [`Mode::Production`], with stores bounded for a server of
 //! little memory ([`Settings`]): its pages' states and its sessions in memory, reset at every start, and its secret
-//! made anew at every start, so the site needs no key. The guestbook and the CRUD example keep what visitors write:
-//! each visitor gets a copy of its own ([`visitors`]), so nothing one writes reaches another, and the copies are
-//! bounded too. Each address gets a limited number of requests and of new visitors ([`limits`]). The site logs no
-//! request and keeps nothing about its visitors but those counts and copies, in memory.
+//! made anew at every start, so the site needs no key. The guestbook, the CRUD example and the tasks keep what visitors
+//! write: each visitor gets a copy of its own ([`visitors`]), so nothing one writes reaches another, and the copies are
+//! bounded too. The tasks push what a visitor does to the other pages open on the same list: each visitor's board has
+//! a topic of its own (#200), so a push reaches that visitor's pages alone. Each address gets a limited number of
+//! requests and of new visitors ([`limits`]). The site logs no request and keeps nothing about its visitors but those
+//! counts and copies, in memory.
 //!
-//! The examples that keep visitors' files or push to every visitor (tasks, album and claims) are left out until they
-//! keep visitors apart (#200).
+//! The examples that keep visitors' files (album and claims) are left out until they keep visitors apart (#200).
 
 pub mod index;
 pub mod limits;
@@ -41,7 +42,7 @@ use visitors::{Visitors, visit};
 
 /// Each example the site serves: the first label of its host, and its category on the index, which says what it
 /// shows in its texts (`texts/en.ftl`, `example-crud`).
-pub const EXAMPLES: [(&str, Category); 9] = [
+pub const EXAMPLES: [(&str, Category); 10] = [
     ("crud", Category::Data),
     ("people", Category::Data),
     ("guestbook", Category::Forms),
@@ -51,6 +52,7 @@ pub const EXAMPLES: [(&str, Category); 9] = [
     ("account", Category::Layout),
     ("notes", Category::Layout),
     ("counter", Category::Ajax),
+    ("tasks", Category::Ajax),
 ];
 
 /// The categories of the examples on the index (#222).
@@ -86,7 +88,7 @@ impl Category {
 pub struct Settings {
     /// What each address may ask.
     pub allowance: Allowance,
-    /// Visitors whose copy of the data the guestbook and the CRUD example keep, each.
+    /// Visitors whose copy of the data the guestbook, the CRUD example and the tasks keep, each.
     pub visitors: usize,
     /// Page instances each example keeps, of all its sessions.
     pub pages: usize,
@@ -157,6 +159,13 @@ const GUESTBOOK_ENTRIES: usize = 50;
 /// products; past it, SQLite refuses to add any.
 const CRUD_PAGES: u32 = 128;
 
+/// How many tasks each visitor's board keeps, of [`tasks::TASK_LENGTH`] characters at most each.
+const TASKS: usize = 50;
+
+/// The most connections for the tasks' pushes a session may have open at once, and the site in all (#13): past the
+/// first, a session's oldest ends; past the second, a new one waits.
+const PUSH_CONNECTIONS: (usize, usize) = (4, 256);
+
 /// The site: the examples, each at its host, the index at the others, behind the limits of each address.
 pub async fn site(settings: Settings) -> Router {
     let limits = Arc::new(Limits::new(settings.allowance));
@@ -224,6 +233,27 @@ pub async fn site(settings: Settings) -> Router {
             Router::new()
                 .bails(bounded(guestbook::builder(Mode::Production)))
                 .layer(from_fn_with_state(guestbooks, visit::<guestbook::Guestbook>)),
+        ),
+    );
+
+    // The application's own board, which no request uses, as each brings its visitor's, whose topic is its own: what
+    // a visitor does is pushed to that visitor's pages alone (#200).
+    let boards = Arc::new(Visitors::new(settings.visitors, Arc::clone(&limits), || async {
+        let board = tasks::Board::apart(&visitors::random_key()).with_limit(TASKS);
+        for (text, by) in tasks::FIRST_TASKS {
+            board.add(text, by);
+        }
+        board
+    }));
+    hosts.insert(
+        "tasks",
+        example(
+            Router::new()
+                .bails(bounded(
+                    tasks::builder(Mode::Production, tasks::Board::new(), false)
+                        .push_limits(PUSH_CONNECTIONS.0, PUSH_CONNECTIONS.1),
+                ))
+                .layer(from_fn_with_state(boards, visit::<tasks::Board>)),
         ),
     );
 

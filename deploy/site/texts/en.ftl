@@ -43,5 +43,6 @@ example-contacts = An address book whose contacts are added in dialogs the serve
 example-account = An account's settings in tabs rendered by Ajax, and a wizard that invites someone.
 example-notes = A notebook with a menu bar and a side menu whose items update the page.
 example-counter = A number and the links that change it, over plain POST and over Ajax.
+example-tasks = A list of tasks of each visitor's own, which the server pushes to every tab open on it, with a notification of what changed.
 
 footer = Bails is licensed under the Apache License, Version 2.0.
