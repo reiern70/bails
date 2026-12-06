@@ -426,6 +426,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
   with limits, and `frame-ancestors` from the framing, which can name the sites that may show the pages. The tester
   fails on a page or an Ajax update the policy refuses, and the browser tests on any violation.
+- **Compressed pages give no secret of Bails' away** (#210, BREACH): each answer, a page or an Ajax answer, masks the
+  session's request token with a random pad of its own, the pad then the token's HMAC XOR the pad, which the server
+  unmasks before it compares in constant time, and keys its links with a random nonce of its own, which the key
+  carries; so no two answers hold the same bytes for either. A link's key is 30 characters, 8 more than before, which
+  cost the big page of #38 256 bytes gzipped, 58,157 in all (`docs/benchmarks.md`). The push tokens and the page's
+  public id stay the same over a page's answers, as the client compares them. `docs/hosting.md` lists what a page
+  holds of its session, why none of it is given away, and what is left to the application when its pages are
+  compressed.
 - **The policy's reports through the Reporting API** (#202): `Csp::report_to(group, url)` sends the reports of
   violations to a collector of the application's as the policy's group of `report-to`, with a `Reporting-Endpoints`
   header next to the policy, and `Csp::log_reports()` names Bails' own endpoint as the group `bails-csp` while keeping
@@ -580,6 +588,11 @@ Changes to interfaces that were on `main` before this release, for applications 
   that names its path, its type and its place in its template, and the tester fails on an `aria-*` or `for` attribute
   that points at a component's id no element has. `RenderContext::markup_id` asked for before the component's tag
   writes the id on it.
+- The request token and the links' keys are written in a new form (#210), and only that form is taken: a page
+  rendered before the upgrade gets `403` at its next event or link, which the client shows as an error, and is loaded
+  again for new ones. `bails_test::without_answer_bytes` takes out of a page what each answer draws anew, for tests
+  that compare two answers of one version; a test that read the request token or a link's key as the same over a
+  session's answers reads each answer's own.
 
 ### Known limitations
 

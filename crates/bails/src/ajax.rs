@@ -25,7 +25,8 @@ pub const EVENT_ATTRIBUTE_PREFIX: &str = "data-bails-on-";
 /// The name of the `<meta>` element, and of the request's form field, that hold the page's state token.
 pub const STATE_FIELD: &str = "bails-state";
 
-/// The name of the `<meta>` element, and of the request's form field, that hold the session's request token.
+/// The name of the `<meta>` element, and of the request's form field, that hold the session's request token, which
+/// each answer masks with a pad of its own (#210).
 pub const TOKEN_FIELD: &str = "bails-token";
 
 /// What parts the event of a link's URL from its key (#131): `/counter?s=7f3a.4&e=more.click~<key>`, the URL a link

@@ -281,10 +281,10 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
 
     let again = browser.get("/counter").await;
     assert!(again.headers.get(SET_COOKIE).is_none(), "the session is kept");
-    assert_eq!(
+    assert_ne!(
         again.meta("bails-token"),
         page.meta("bails-token"),
-        "one request token per session"
+        "each answer masks the session's request token with a pad of its own (#210)"
     );
     assert_ne!(
         again.meta("bails-state"),
@@ -735,6 +735,94 @@ async fn a_link_followed_twice_sends_its_event_to_its_version_each_time() {
         let shown = browser.get(answer.location()).await;
         assert!(shown.body.contains(">1</span>"), "{}", shown.body);
     }
+}
+
+// What each answer draws anew (#210): the request token's pad and the links' keys' nonce, so a compressed page that
+// reflects what an attacker chose tells nothing of them (BREACH).
+
+/// `text` with its character at `at` changed for another of URL-safe base64.
+fn changed_at(text: &str, at: usize) -> String {
+    let mut chars: Vec<char> = text.chars().collect();
+    chars[at] = if chars[at] == 'A' { 'B' } else { 'A' };
+    chars.into_iter().collect()
+}
+
+#[tokio::test]
+async fn two_answers_of_a_page_write_their_own_request_token_and_link_keys_and_each_is_good() {
+    let mut browser = Browser::new(app());
+    let page = browser.get("/counter").await;
+    let version = page.meta("bails-state").split('~').next().unwrap().to_owned();
+    // The same version of the same page instance, shown again: the answer an attacker would have to repeat.
+    let again = browser.get(&format!("/counter?s={version}")).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.meta("bails-state").split('~').next(), Some(version.as_str()));
+
+    let (token, other_token) = (page.meta("bails-token"), again.meta("bails-token"));
+    assert_eq!((token.len(), other_token.len()), (43, 43));
+    assert_ne!(token, other_token, "a pad of its own in each answer");
+    let key = |answer: &Answer| answer.link("increment.click").rsplit('~').next().unwrap().to_owned();
+    let (link_key, other_key) = (key(&page), key(&again));
+    assert_eq!((link_key.len(), other_key.len()), (30, 30));
+    assert_ne!(link_key[..8], other_key[..8], "a nonce of its own in each answer");
+    assert_ne!(link_key[8..], other_key[8..], "and so another key");
+
+    // Each answer's link runs its event, without the client.
+    for answer in [&page, &again] {
+        let followed = browser.get(&answer.link("increment.click")).await;
+        assert_eq!(followed.status, StatusCode::SEE_OTHER);
+    }
+
+    // Each answer's request token is the session's: an event of a third answer is taken with either.
+    for token in [&token, &other_token] {
+        let shown = browser.get(&format!("/counter?s={version}")).await;
+        let state = shown.meta("bails-state");
+        let answer = browser
+            .post(
+                "/counter?e=increment.click",
+                &[("bails-state", &state), ("bails-token", token)],
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{token}");
+    }
+
+    // A token or a key whose mask, nonce or MAC was changed is refused.
+    let shown = browser.get(&format!("/counter?s={version}")).await;
+    let state = shown.meta("bails-state");
+    for (bad, why) in [
+        (changed_at(&token, 3), "a changed pad"),
+        (changed_at(&token, 30), "a changed masked tag"),
+        (token[..42].to_owned(), "a cut token"),
+        (format!("{token}A"), "a token too long"),
+        (
+            format!("{}{}", &token[..21], &other_token[21..]),
+            "two answers' tokens mixed",
+        ),
+    ] {
+        let answer = browser
+            .post(
+                "/counter?e=increment.click",
+                &[("bails-state", &state), ("bails-token", &bad)],
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{why}");
+    }
+    let link = shown.link("increment.click");
+    let (start, key) = link.rsplit_once('~').unwrap();
+    for (bad, why) in [
+        (changed_at(key, 2), "a changed nonce"),
+        (changed_at(key, 12), "a changed MAC"),
+        (format!("{}{}", &other_key[..8], &key[8..]), "another answer's nonce"),
+        (key[8..].to_owned(), "a key without its nonce, as before #210"),
+        (key[..29].to_owned(), "a cut key"),
+    ] {
+        let answer = browser.get(&format!("{start}~{bad}")).await;
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{why}");
+    }
+    assert_eq!(
+        browser.get(&link).await.status,
+        StatusCode::SEE_OTHER,
+        "the key as written"
+    );
 }
 
 #[tokio::test]

@@ -187,6 +187,42 @@ async fn a_subscribed_component_writes_its_topics_tokens_signed_for_the_page_and
 }
 
 #[tokio::test]
+async fn a_pages_push_tokens_and_public_id_stay_the_same_over_its_answers() {
+    // Each answer masks the request token and keys the links anew (#210), but leaves alone what the client compares
+    // from one answer to the next: the push tokens, from which it connects again when they change, and the page's
+    // public id (#180), with which the tabs tell their pages apart.
+    let mut tester = Tester::new(app(Arc::default()));
+    tester.start::<BoardPage>(()).await;
+    let meta = |tester: &Tester, name: &str| {
+        let start = format!("<meta name=\"{name}\" content=\"");
+        let html = tester.html();
+        let at = html.find(&start).unwrap_or_else(|| panic!("no meta {name}")) + start.len();
+        html[at..].split('"').next().unwrap().to_owned()
+    };
+    let href = |tester: &Tester| tester.element("post").unwrap().attribute("href").unwrap().to_owned();
+    let (notes, badge, page) = (
+        tokens(&tester, "notes"),
+        tokens(&tester, "badge"),
+        meta(&tester, "bails-page"),
+    );
+    let (token, link) = (meta(&tester, "bails-token"), href(&tester));
+
+    // An Ajax answer that renders the component again.
+    tester.fire_with("notes", "push", &[("topic", "notes")]).await;
+    tester.assert_updated("notes");
+    assert_eq!(tokens(&tester, "notes"), notes, "an Ajax answer");
+
+    // The whole page rendered again.
+    tester.reload().await;
+    assert_ne!(meta(&tester, "bails-token"), token, "the request token is masked anew");
+    let key = |href: &str| href.rsplit_once('~').unwrap().1.to_owned();
+    assert_ne!(key(&href(&tester)), key(&link), "the links are keyed anew");
+    assert_eq!(tokens(&tester, "notes"), notes, "the same push tokens");
+    assert_eq!(tokens(&tester, "badge"), badge, "the same push tokens");
+    assert_eq!(meta(&tester, "bails-page"), page, "the same public id");
+}
+
+#[tokio::test]
 async fn a_push_that_fires_a_topic_runs_its_components_handler_with_its_data_by_ajax() {
     let mut tester = Tester::new(app(Arc::default()));
     tester.start::<BoardPage>(()).await;

@@ -14,7 +14,7 @@ use bails::{
     App, Component, Container, DataPage, InState, Keyed, Label, Loaded, Mode, PageContext, Result, TextField, Texts,
     lens, template,
 };
-use bails_test::{StatusCode, Tester, without_renders};
+use bails_test::{StatusCode, Tester, without_answer_bytes};
 use serde::{Deserialize, Serialize};
 
 const TEXTS: &str = "
@@ -176,11 +176,12 @@ async fn desk<const LOOK: u8>() -> Tester {
     tester
 }
 
-/// The page as `tester` shows it, without what two pages built alike differ in: the renders' ids, the state's id,
-/// the page's token, the instance's public id (#180), the links' keys and the nonce.
+/// The page as `tester` shows it, without what two pages built alike differ in: what each answer draws anew (the
+/// renders' ids, the request token's pad and the links' keys), the state's id, the instance's public id (#180) and the
+/// nonce.
 fn written(tester: &Tester) -> String {
-    let mut html = without_renders(tester.html());
-    for name in ["bails-state", "bails-token", "bails-page"] {
+    let mut html = without_answer_bytes(tester.html());
+    for name in ["bails-state", "bails-page"] {
         let meta = format!("<meta name=\"{name}\" content=\"");
         let at = html.find(&meta).expect("the page has its meta") + meta.len();
         let value = html[at..at + html[at..].find('"').expect("the meta ends")].to_owned();
@@ -189,29 +190,7 @@ fn written(tester: &Tester) -> String {
     if let Some(nonce) = tester.nonce().filter(|nonce| !nonce.is_empty()) {
         html = html.replace(nonce, "nonce");
     }
-    without_keys(&html)
-}
-
-/// `html` without the links' keys, `~` and 22 characters.
-fn without_keys(html: &str) -> String {
-    const KEY: usize = 22;
-    let url_safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
-    let bytes = html.as_bytes();
-    let mut out = String::with_capacity(html.len());
-    let mut from = 0;
-    for (tilde, _) in html.match_indices('~') {
-        let end = tilde + 1 + KEY;
-        if tilde >= from
-            && end <= bytes.len()
-            && bytes[tilde + 1..end].iter().all(|&byte| url_safe(byte))
-            && bytes.get(end).is_none_or(|&byte| !url_safe(byte))
-        {
-            out.push_str(&html[from..tilde]);
-            from = end;
-        }
-    }
-    out.push_str(&html[from..]);
-    out
+    html
 }
 
 /// The address of the plain table's link `action` of the product `1`, whose classes are `classes`.

@@ -91,7 +91,8 @@ for the state, and none at all on the server with the sealed store); startup in 
 (16 ms against 1.5 s). The one figure against Bails: its HTML is larger, 659 KB against 412 KB, 43 KB against 31 KB
 gzipped. Since its links work without the client ([#131](https://github.com/reiern70/bails/issues/131)) and its
 elements carry only the ids they need ([#140](https://github.com/reiern70/bails/issues/140)), it is 512 KB, 58 KB
-gzipped (see [The page's HTML](#the-pages-html)).
+gzipped; with a nonce in each link's key for each answer ([#210](https://github.com/reiern70/bails/issues/210)), 526 KB,
+still 58 KB gzipped (see [The page's HTML](#the-pages-html)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/server-time-dark.svg">
@@ -517,24 +518,56 @@ short counters (`id1776`). Every number is in the results,
 [before](../bench/results/2026-12-06-140-ids/before/pages/pages.md) and
 [after](../bench/results/2026-12-06-140-ids/after/pages/pages.md).
 
+## Keys and tokens drawn for each answer (#210)
+
+So that a compressed page gives away none of its secrets (BREACH), each answer since
+[#210](https://github.com/reiern70/bails/issues/210) masks the session's request token with a random pad of its own,
+at the same length, and keys its links with a random nonce of its own, which each key carries: 8 characters more per
+link. Masking each key with a pad as long as itself, as the request token is, would have doubled what does not
+compress: simulated on this page, 91.5 KB gzipped instead of 57.9 KB. The nonce, the same in all the links of one
+answer, compresses to almost nothing.
+
+```html
+<!-- Before -->
+<a href="/big?s=7605207257083581304.0~Y335bJNe8wikDb6QBR35KchzYu8w6bXB&amp;e=table:rows:0:click.click~gxhPsp6KF0UJkjMKNUP4YQ" data-bails-on-click>+1</a>
+<!-- After: the answer's nonce, then the key -->
+<a href="/big?s=5714730874405333356.0~zH-BK9K64wqa12072JbzWfkqaspmfUh0&amp;e=table:rows:0:click.click~586WpQM5lX3YJzc0jMcDJhv-RXMIRQ" data-bails-on-click>+1</a>
+```
+
+Before is `main` at `ca3f9c4`, after is #210 on it (`59bed29`), each the page of the second `GET` of a session
+(`bench/run.sh pages`); both pages' states have 19 digits.
+
+| The big page's HTML | Before | After | More |
+|---|---:|---:|---:|
+| Bytes | 510,365 | 526,373 | 16,008 (3.1%) |
+| Gzipped (level 6) | 57,901 | 58,157 | 256 (0.4%) |
+| The links' keys, gzipped | 38,410 | 38,658 | 248 |
+
+Each of the 2,001 links is 8 bytes longer, and about one eighth of a byte longer gzipped; the gzipped bytes move by
+about 50 from one page to the next with the keys, which are random. The links' keys are what a page's gzipped bytes
+lose without them: the page without its keys is 19,491 bytes gzipped before and 19,499 after. Every number is in the
+results, [before](../bench/results/2026-12-06-210-keys/before/pages/pages.md) and
+[after](../bench/results/2026-12-06-210-keys/after/pages/pages.md).
+
 ## The page's HTML
 
 The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs: Bails
-after [Ids only where needed](#ids-only-where-needed-140), Wicket as in the rest of this page.
+after [Keys and tokens drawn for each answer](#keys-and-tokens-drawn-for-each-answer-210), Wicket as in the rest of
+this page.
 
 | | Bails | Wicket |
 |---|---:|---:|
-| Bytes | 512,367 | 411,698 |
-| Gzipped (level 6) | 57,916 | 31,031 |
+| Bytes | 526,373 | 411,698 |
+| Gzipped (level 6) | 58,157 | 31,031 |
 | `id` attributes | 66,907 | 47,958 |
 | `data-bails-on-click` attributes | 40,020 | – |
-| `href` attributes | 253,003 | 18,009 |
+| `href` attributes | 267,010 | 18,009 |
 | Inline `<script>` | – | 193,079 |
 | The rest: tags and texts | 152,079 | 152,078 |
 
 ```html
 <!-- A row in Bails -->
-<tr><td>Customer 00001</td><td>Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?s=17081747149524640630.0~FPQr37VVEc3cdLQfoNGtxIwID1C08N7e&amp;e=table:rows:0:click.click~x4yKcTZveQehDFzAb3eckw" data-bails-on-click>+1</a></td></tr>
+<tr><td>Customer 00001</td><td>Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?s=5714730874405333356.0~zH-BK9K64wqa12072JbzWfkqaspmfUh0&amp;e=table:rows:0:click.click~586WpQM5lX3YJzc0jMcDJhv-RXMIRQ" data-bails-on-click>+1</a></td></tr>
 <!-- The same row in Wicket -->
 <tr><td>Customer 00001</td><td>Aguadulce</td><td id="id1776">0</td><td><a href="#" id="idfa4">+1</a></td></tr>
 ```
@@ -548,8 +581,8 @@ Bails, as Wicket, writes an `id` only on the elements that need one, since
 [Ids only where needed](#ids-only-where-needed-140); before, it wrote one on every component's element, 41% of the
 page. Its links carry the page's state and their key in `href`, so they work without the client
 ([#131](https://github.com/reiern70/bails/issues/131)), and write their event's URL once
-([A link's URL once](#a-links-url-once-140)): the keys, random, are most of what does not compress, 38 KB of the 58 KB
-gzipped. Wicket instead writes a script per link, 47% of its page, which a strict Content Security Policy allows only
+([A link's URL once](#a-links-url-once-140)): the keys, random, are most of what does not compress, 39 KB of the 58 KB
+gzipped, each with its answer's nonce ([#210](#keys-and-tokens-drawn-for-each-answer-210)). Wicket instead writes a script per link, 47% of its page, which a strict Content Security Policy allows only
 with its nonce.
 
 ## What this part does not cover yet

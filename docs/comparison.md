@@ -101,7 +101,7 @@ same machine ([The links' keys](benchmarks.md#the-links-keys-168)), its page's H
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
 | Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
-| The page's HTML, gzipped | 57.9 KB | 31.0 KB |
+| The page's HTML, gzipped | 58.2 KB | 31.0 KB |
 
 Wicket 11 ran on Jetty in deployment mode, with its default page manager: the page kept in the session, serialized
 with `JavaSerializer` and written to disk by `DiskPageStore`, the customers behind a `LoadableDetachableModel`. Its
