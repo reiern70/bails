@@ -99,12 +99,13 @@ use bails::markup::Node;
 use bails::table::last_page;
 use bails::{
     Answer, Args, BoxFuture, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head,
-    HtmlWriter, Keyed, Lens, Markup, PageContext, Params, RenderContext, ResourceContext, Result, TrustedHtml,
+    HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result, TrustedHtml,
     WithChildren,
 };
 use serde::Serialize;
 use serde_json::json;
 
+use crate::look::{Look, Part, WidgetLook};
 use crate::{Widget, assets};
 
 pub use column::{Column, Fields, Headers};
@@ -328,6 +329,7 @@ pub struct AntiliaTable<S, P: DataProvider, C = ()> {
     actions: Actions<S, P::Row>,
     row_actions: Option<Box<RowActionsFn<P::Row>>>,
     footer: Option<Box<dyn BoxedFooter<P::Filter>>>,
+    look: WidgetLook<S>,
 }
 
 impl<S: 'static, P: DataProvider> AntiliaTable<S, P> {
@@ -348,6 +350,7 @@ impl<S: 'static, P: DataProvider> AntiliaTable<S, P> {
             actions: Vec::new(),
             row_actions: None,
             footer: None,
+            look: WidgetLook::default(),
         }
     }
 }
@@ -390,6 +393,7 @@ impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
             actions: self.actions,
             row_actions: self.row_actions,
             footer: self.footer,
+            look: self.look,
         }
     }
 
@@ -404,6 +408,15 @@ impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
     /// [infinite](Self::infinite).
     pub fn rows_per_page(mut self, rows: u64) -> Self {
         self.rows_per_page = rows.max(1);
+        self
+    }
+
+    /// The same table, whose parts the server writes, as the table itself, its navigation, its checkboxes and its
+    /// footer, take the classes of the look `look` gives from the page's state: `table table-hover` for the table in
+    /// Bootstrap's. They are Antilia's without it. The browser draws the rows in the look of the element around the
+    /// table, a [`Styled`](crate::Styled) one's.
+    pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
+        self.look = WidgetLook::of(look);
         self
     }
 
@@ -553,14 +566,15 @@ where
         }
         let table = kept.table();
         let cells = self.cells(markup, cx)?;
-        let options = self.options(id, &cells, extras, cx)?;
+        let look = self.look.get(state);
+        let options = self.options(id, &cells, extras, &look, cx)?;
         // The content is written apart first, as the version of the element is a hash of it too.
         let page = std::mem::take(cx.out());
-        let written = self.content(&cells, table, extras, cx);
+        let written = self.content(&cells, table, extras, &look, cx);
         let content = std::mem::replace(cx.out(), page).into_string();
         written?;
         crate::mark_versioned::<DataTable>(cx, &options, &content)?;
-        cx.append_attribute("class", "ant-data-table", " ");
+        cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
         if let Some(extras) = extras {
             cx.append_attribute("class", extras.class, " ");
         }
@@ -871,12 +885,14 @@ where
         id: String,
         cells: &[Cells<'_, P::Row>],
         extras: Option<&Extras>,
+        look: &Look,
         cx: &RenderContext<'_>,
     ) -> Result<DataTableConfig> {
         let mut columns = Vec::with_capacity(cells.len() + 1);
         if self.selection != Selection::None {
             let mut checkbox = HtmlWriter::new();
-            checkbox.markup("<input type=\"checkbox\" class=\"ant-data-table-select\"");
+            checkbox.markup("<input type=\"checkbox\"");
+            checkbox.attribute("class", &look.classes(&[Part::TABLE_SELECT]));
             checkbox.attribute("data-dt-action", SELECT_ACTION);
             checkbox.attribute("data-dt-action-unchecked", DESELECT_ACTION);
             checkbox.attribute("aria-label", &cx.text("antilia-table-select-row")?);
@@ -919,6 +935,7 @@ where
         cells: &[Cells<'_, P::Row>],
         table: &bails::table::TableState<P::Filter>,
         extras: Option<&Extras>,
+        look: &Look,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let selectable = self.selection != Selection::None;
@@ -938,11 +955,17 @@ where
                 "colspan",
                 &(cells.len() + usize::from(selectable) + usize::from(extra.is_some())).to_string(),
             );
+            out.markup("><div class=\"ant-data-table-navigation\"><div class=\"ant-data-table-paging\"><div");
+            out.attribute("class", &look.classes(&[Part::TABLE_NAVIGATOR_LABEL]));
             out.markup(
-                "><div class=\"ant-data-table-navigation\"><div class=\"ant-data-table-paging\">\
-                 <div class=\"navigatorLabel\"><div data-bails-navigation=\"label\" role=\"status\"></div></div>\
-                 <div class=\"navigator\"><div>",
+                "><div data-bails-navigation=\"label\" role=\"status\"></div></div><div class=\"navigator\"><div",
             );
+            let pages = look.classes(&[Part::TABLE_PAGES]);
+            if !pages.is_empty() {
+                out.attribute("class", &pages);
+            }
+            out.markup(">");
+            let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
             let buttons = [
                 (FIRST_PAGE_ACTION, "first", "&lt;&lt;"),
                 (PREVIOUS_PAGE_ACTION, "prev", "&lt;"),
@@ -952,7 +975,11 @@ where
             for ((action, class, text), title) in buttons.into_iter().zip(&titles) {
                 // Disabled until the rows tell which page is shown.
                 out.markup("<a");
-                out.attribute("class", class);
+                if link.is_empty() {
+                    out.attribute("class", class);
+                } else {
+                    out.attribute("class", &format!("{class} {link}"));
+                }
                 out.attribute("data-dt-action", action);
                 out.attribute("title", title);
                 out.markup(" aria-disabled=\"true\">");
@@ -966,7 +993,8 @@ where
             Selection::None => {}
             Selection::One => out.markup("<th class=\"ant-data-table-selection\"></th>"),
             Selection::Many => {
-                out.markup("<th class=\"ant-data-table-selection\"><input type=\"checkbox\" class=\"ant-data-table-select-page\"");
+                out.markup("<th class=\"ant-data-table-selection\"><input type=\"checkbox\"");
+                out.attribute("class", &look.classes(&[Part::TABLE_SELECT_PAGE]));
                 out.attribute("data-dt-action", SELECT_PAGE_ACTION);
                 out.attribute("data-dt-action-unchecked", DESELECT_PAGE_ACTION);
                 out.attribute("aria-label", &select_page);
@@ -993,7 +1021,9 @@ where
         }
         out.markup("</tbody>");
         if cells.iter().any(|cells| cells.footer.is_some()) {
-            out.markup("<tfoot><tr class=\"ant-data-table-footer\">");
+            out.markup("<tfoot><tr");
+            out.attribute("class", &look.classes(&[Part::TABLE_FOOTER]));
+            out.markup(">");
             if selectable {
                 out.markup("<td class=\"ant-data-table-selection\"></td>");
             }

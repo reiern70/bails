@@ -200,3 +200,11 @@ antilia-theme-rose = Rosé
 antilia-theme-dark = Dunkel
 antilia-theme-bootstrap = Bootstrap
 antilia-theme-bootstrap-dark = Bootstrap (dunkel)
+
+## The looks (#223), Advanced Widgets' LookChoice.
+
+# The label of the choice, and the label of each look: the widgets' own, then those of a framework of CSS.
+antilia-look-choice = Darstellung
+antilia-look-antilia = Antilia
+antilia-look-bootstrap = Bootstrap
+antilia-look-daisyui = daisyUI

@@ -11,24 +11,28 @@
 //! - the wishes, chips typed in or chosen among those suggested.
 //!
 //! Each converts and checks what it is sent, and shows its error on its control; the form posts with or without the
-//! client. The page's theme, one of those of Advanced Widgets or the browser's, is chosen in a `ThemeChoice`
-//! (#223), kept in the page's state and written on its `<body>`, which an Ajax answer updates whole when the theme
-//! changes: the inputs go on in the new theme (#104).
+//! client. The page's theme, one of those of Advanced Widgets or the browser's, is chosen in a `ThemeChoice`, and its
+//! look, Antilia's, Bootstrap's or daisyUI's, in a `LookChoice` (#223). Both are kept in the page's state and written
+//! on its `<body>`, which an Ajax answer updates whole when they change: the inputs go on in the new theme and look
+//! (#104). A theme or a look made of a framework of CSS needs the framework's own style sheet, which the page loads
+//! before the others; a choice that needs another framework, or none, loads the page anew, since an Ajax answer adds
+//! style sheets after the others and takes none away (`frameworks`).
 //!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, MultiAutocomplete, MultiDropdown, Theme, ThemeChoice,
-    ThemeExt, WidgetTextsExt, WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, Look, LookChoice, LookExt, MultiAutocomplete,
+    MultiDropdown, Theme, ThemeChoice, WidgetTextsExt, WidgetsExt,
 };
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{Range, ValidationError};
 use bails::{
-    App, AppBuilder, BoxFuture, Button, Child, Children, Component, ComponentExt, FeedbackPanel, Form, Head, Label,
-    Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    App, AppBuilder, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel, Form,
+    Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
 };
 use chrono::{NaiveDate, NaiveDateTime};
+use frameworks::{Frameworks, FrameworksExt};
 use serde::{Deserialize, Serialize};
 
 #[template("page.html")]
@@ -223,6 +227,10 @@ pub const WISHES: [&str; 6] = [
 pub struct Booking {
     /// The page's theme.
     pub theme: Theme,
+    /// The page's look.
+    pub look: Look,
+    /// The frameworks of CSS whose style sheets the page loaded, for its theme and its look.
+    pub shown: Frameworks,
     /// The rooms free, of which the drop-down offers one.
     pub rooms: Vec<String>,
     /// The guest who books.
@@ -291,6 +299,8 @@ impl Page for BookingPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Booking> {
         Ok(Booking {
             theme: Theme::BROWSER,
+            look: Look::ANTILIA,
+            shown: Frameworks::of(Some(&Theme::BROWSER), Some(&Look::ANTILIA)),
             rooms: vec!["Garden room".into(), "Sea suite".into(), "Attic".into()],
             extras: vec!["Breakfast".into()],
             ..Booking::default()
@@ -300,7 +310,8 @@ impl Page for BookingPage {
     fn build(_booking: &Booking) -> Box<dyn Component<Booking>> {
         Box::new(PageView {
             page: Body(page_view::Page {
-                theme: ThemeChoice::of(lens!(Booking => theme), themes(), "page"),
+                theme: ThemeChoice::updating(lens!(Booking => theme), Theme::all(), chosen),
+                look: LookChoice::updating(lens!(Booking => look), Look::all(), chosen),
                 messages: FeedbackPanel::new(),
                 form: Form::new(page_view::page::Form {
                     guest: Autocomplete::new(lens!(Booking => guest), Guests)
@@ -362,23 +373,26 @@ impl Page for BookingPage {
                 }),
                 summary: Label::new(Booking::summary),
             })
-            .theme(|booking: &Booking| booking.theme.clone()),
+            .look(|booking: &Booking| booking.look)
+            .theme(|booking: &Booking| booking.theme.clone())
+            .brings(Frameworks::styles),
         })
     }
 }
 
-/// The themes the page offers: every theme but the two of Bootstrap, which take their colors from Bootstrap's style
-/// sheet, which the page does not load.
-fn themes() -> Vec<Theme> {
-    Theme::all()
-        .into_iter()
-        .filter(|theme| theme.bootstrap_mode().is_none())
-        .collect()
+/// Shows the theme or the look chosen: the page loads anew when they need the style sheets of other frameworks than
+/// those it loaded, which go before the others; else the answer updates its `<body>` whole.
+fn chosen(booking: &mut Booking, cx: &mut EventContext<'_>) {
+    if booking.shown.follow(Some(&booking.theme), Some(&booking.look)) {
+        cx.add("");
+    } else {
+        cx.add("page");
+    }
 }
 
-/// The page's `<body>`, which asks for the page's style sheet; [`ThemeExt::theme`] puts it under the page's theme. The
-/// answer to a theme chosen updates it whole: the client morphs it, and leaves the inputs alone, since their versions
-/// stay the same; they go on in the new theme.
+/// The page's `<body>`, which asks for the page's style sheet; [`LookExt::look`] puts it in the page's look and under
+/// its theme. The answer to a theme or a look chosen updates it whole: the client morphs it, and leaves the inputs
+/// alone, since their versions stay the same; they go on in the new theme and look.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -428,6 +442,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<BookingPage>("/")
         .texts(texts)
         .widgets()
+        .frameworks()
         .asset(&STYLE)
         .mode(mode)
 }

@@ -3,8 +3,8 @@
 //!
 //! A [`Theme`] is one of Advanced Widgets' twelve, [`Theme::BROWSER`], which is light or dark as the browser prefers,
 //! or an application's own ([`Theme::custom`]). A page puts it on an element, its `<body>` or any other, with
-//! [`ThemeExt::theme`], from its state, so an Ajax update of the element switches it; and lets the user choose one
-//! with a [`ThemeChoice`].
+//! [`ThemeExt::theme`](crate::ThemeExt::theme), from its state, so an Ajax update of the element switches it; and lets
+//! the user choose one with a [`ThemeChoice`].
 
 use std::borrow::Cow;
 use std::fmt;
@@ -12,11 +12,8 @@ use std::sync::Arc;
 
 use bails::asset::Asset;
 use bails::components::AttributeValue;
-use bails::form::{ChoiceRenderer, FormPart};
-use bails::{
-    Announcement, Answer, BoxFuture, Child, Component, ComponentExt, Event, EventContext, Head, Lens, Markup, Model,
-    Params, RenderContext, ResourceContext, Result, WithChildren,
-};
+use bails::form::ChoiceRenderer;
+use bails::{Component, ComponentExt, EventContext, Lens, RenderContext};
 use serde::de::{self, Deserializer};
 use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
@@ -31,8 +28,9 @@ pub const BOOTSTRAP_MODE_ATTRIBUTE: &str = "data-bs-theme";
 /// The theme of the widgets inside an element, and of the element: their colors.
 ///
 /// The element gets the classes `antilia-theme antilia-theme-<name>` ([`classes`](Self::classes)), whose colors are
-/// in the style sheets [`Theme::styles`], which every widget of this crate loads; [`ThemeExt::theme`] writes them.
-/// Outside a theme the widgets take the colors their style sheets fall back to.
+/// in the style sheets [`Theme::styles`], which every widget of this crate loads;
+/// [`ThemeExt::theme`](crate::ThemeExt::theme) writes them. Outside a theme the widgets take the colors their style
+/// sheets fall back to.
 ///
 /// The element takes the theme's colors too: the background around the content (`--antilia-theme-page`) and the text
 /// (`--antilia-theme-text`). A page whose `<body>` is under a theme so follows it with no colors of its own, and the
@@ -228,7 +226,7 @@ impl Theme {
     }
 
     /// The style sheets of the themes: Advanced Widgets' twelve, and the page's colors under a theme with
-    /// [`Theme::BROWSER`]. Every widget of this crate, and [`ThemeExt::theme`], asks for them.
+    /// [`Theme::BROWSER`]. Every widget of this crate, and [`ThemeExt::theme`](crate::ThemeExt::theme), asks for them.
     pub fn styles() -> [&'static Asset; 2] {
         [&assets::THEMES_CSS, &assets::LOOK_CSS]
     }
@@ -334,118 +332,6 @@ impl fmt::Display for ThemeError {
 
 impl std::error::Error for ThemeError {}
 
-/// Puts a theme on any component's element, from the page's state, with [`theme`](ThemeExt::theme).
-pub trait ThemeExt<S>: Component<S> + Sized {
-    /// The component, whose element gets the classes of the theme `theme` gives ([`Theme::classes`]) and, for a
-    /// theme of Bootstrap's colors, its [`BOOTSTRAP_MODE_ATTRIBUTE`], read at each render, so an Ajax update of the
-    /// element switches them; it asks for the themes' [style sheets](Theme::styles).
-    ///
-    /// ```
-    /// use antilia_widgets::{Theme, ThemeExt};
-    /// use bails::Container;
-    ///
-    /// struct Settings {
-    ///     theme: Theme,
-    /// }
-    ///
-    /// let body = Container::empty().theme(|settings: &Settings| settings.theme.clone());
-    /// # let _ = body;
-    /// ```
-    fn theme<M>(self, theme: M) -> Themed<Self, M>
-    where
-        M: Model<S, Value = Theme>,
-    {
-        Themed { inner: self, theme }
-    }
-}
-
-impl<S, C: Component<S>> ThemeExt<S> for C {}
-
-/// A component whose element is under a theme: see [`ThemeExt::theme`].
-pub struct Themed<C, M> {
-    inner: C,
-    theme: M,
-}
-
-/// A themed component holds the children of the one it themes, so a template's child may be themed.
-impl<C: WithChildren, M> WithChildren for Themed<C, M> {
-    type Children = C::Children;
-}
-
-impl<S, C, M> Component<S> for Themed<C, M>
-where
-    C: Component<S>,
-    M: Model<S, Value = Theme>,
-{
-    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let theme = self.theme.get(state);
-        cx.append_attribute("class", &theme.classes(), " ");
-        if let Some(mode) = theme.bootstrap_mode() {
-            cx.set_attribute(BOOTSTRAP_MODE_ATTRIBUTE, mode);
-        }
-        self.inner.render(markup, state, cx)
-    }
-
-    fn is_visible(&self, state: &S) -> bool {
-        self.inner.is_visible(state)
-    }
-
-    fn is_enabled(&self, state: &S) -> bool {
-        self.inner.is_enabled(state)
-    }
-
-    fn placeholder(&self) -> bool {
-        self.inner.placeholder()
-    }
-
-    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        self.inner.child(markup, state, id)
-    }
-
-    fn for_each_child(
-        &self,
-        markup: &Markup,
-        state: &S,
-        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
-    ) -> Result<()> {
-        self.inner.for_each_child(markup, state, visit)
-    }
-
-    fn on_event<'a>(
-        &'a self,
-        event: &'a Event,
-        state: &'a mut S,
-        cx: &'a mut EventContext<'_>,
-    ) -> BoxFuture<'a, Result<()>> {
-        self.inner.on_event(event, state, cx)
-    }
-
-    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
-        self.inner.on_announcement(announcement);
-    }
-
-    fn on_resource<'a>(
-        &'a self,
-        name: &'a str,
-        params: &'a Params,
-        state: &'a mut S,
-        cx: &'a ResourceContext<'_>,
-    ) -> BoxFuture<'a, Result<Answer>> {
-        self.inner.on_resource(name, params, state, cx)
-    }
-
-    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
-        for style in Theme::styles() {
-            head.style(style.url());
-        }
-        self.inner.head(state, head)
-    }
-
-    fn form_part(&self) -> Option<FormPart<'_, S>> {
-        self.inner.form_part()
-    }
-}
-
 /// The labels of the themes, from the widgets' texts: `antilia-theme-<name>`, or the name for a theme whose text the
 /// application has not.
 #[derive(Clone, Copy, Debug, Default)]
@@ -500,10 +386,27 @@ impl ThemeChoice {
         L: Lens<S, Target = Theme> + 'static,
     {
         let target = target.into();
+        Self::updating(lens, themes, move |_: &mut S, cx: &mut EventContext<'_>| {
+            cx.add(target.clone())
+        })
+    }
+
+    /// A drop-down of `themes` on the place `lens` points at, which calls `update` once the user chose one, with the
+    /// theme written: to render again the component under the theme, or the whole page when the theme needs style
+    /// sheets the page has not, as Bootstrap's.
+    pub fn updating<S, L>(
+        lens: L,
+        themes: Vec<Theme>,
+        update: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> impl Component<S>
+    where
+        S: Send + 'static,
+        L: Lens<S, Target = Theme> + 'static,
+    {
         Dropdown::new(lens, move |_: &S| themes.clone())
             .renderer(ThemeLabels)
             .required()
-            .on_update("change", move |_: &mut S, cx| cx.add(target.clone()))
+            .on_update("change", update)
     }
 }
 

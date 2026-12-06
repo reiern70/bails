@@ -198,6 +198,13 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   adds its own with `Theme::custom`; `ThemeChoice` is the drop-down that changes it by Ajax, with each theme's label in
   the widgets' languages, as on the booking example. `Theme` takes the place of `Look`, which had light, dark and the
   browser's: `Look::Light` is `Theme::DEFAULT`.
+- **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
+  aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
+  its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
+  `LookChoice` changes it by Ajax. The parts the server writes take theirs from the CRUD panel's, the wizard's, the
+  dialog's and the data table's own `.look(model)`, and are written as before without one. `Styled::brings` asks for
+  the framework's own style sheet before the others; the booking example offers every theme and look, and loads
+  Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
 - **Widget texts from the request** (#224): `Widget::localize` fills in the options a `WidgetComponent` read from the
   page state what comes from the request, such as a text in the page's language. A copy button tells screen readers
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a
