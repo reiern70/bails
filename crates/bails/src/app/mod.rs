@@ -74,8 +74,10 @@
 //! `reload`, and other errors with their status and a line of text, which in [`Mode::Development`] holds the details.
 //!
 //! A page whose state is gone, expired or evicted, answers with the "page expired" page, which links to the page's
-//! bookmarkable URL to start again. Every error page links to the application's [home page](AppBuilder::home) too, when
-//! it has one (#184). The error pages can be replaced with [`AppBuilder::error_pages`].
+//! bookmarkable URL to start again; or, with [`AppBuilder::expired_pages`], starts again from its URL's parameters
+//! (#184), as [`ExpiredPages::Recreate`] says. Its events never run. Every error page links to the application's
+//! [home page](AppBuilder::home) too, when it has one (#184). The error pages can be replaced with
+//! [`AppBuilder::error_pages`].
 //!
 //! Files, images, downloads and JSON are [resources](crate::resource) mounted at paths of their own, in the same
 //! table as the pages, with [`AppBuilder::mount_resource`] (#26). A resource makes no session, and its errors are
@@ -125,6 +127,7 @@ mod detach;
 mod development;
 mod downloads;
 mod errors;
+mod expired;
 mod hooks;
 pub(crate) mod live_reload;
 mod multipart;
@@ -158,6 +161,7 @@ use tower_service::Service;
 pub use detach::Detach;
 pub use development::PeerAddress;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
+pub use expired::ExpiredPages;
 use pages::PageType;
 use panics::Panic;
 use resources::ResourceType;
@@ -313,6 +317,7 @@ pub struct AppBuilder {
     cookie_domains: Vec<String>,
     language_cookie: Option<LanguageCookie>,
     error_pages: Option<Box<dyn ErrorPages>>,
+    expired_pages: ExpiredPages,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
@@ -397,6 +402,7 @@ impl Default for AppBuilder {
             cookie_domains: Vec::new(),
             language_cookie: None,
             error_pages: None,
+            expired_pages: ExpiredPages::default(),
             texts: Texts::default(),
             session_store: None,
             session_type: None,
@@ -750,6 +756,15 @@ impl AppBuilder {
     /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
     pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
         self.error_pages = Some(Box::new(pages));
+        self
+    }
+
+    /// What a request for a version of a page whose state is gone is answered with (#184): by default the "page
+    /// expired" error page, [`ExpiredPages::ErrorPage`]; or the page started again from its URL,
+    /// [`ExpiredPages::Recreate`], as Wicket's `recreateBookmarkablePagesAfterExpiry`, whose default differs. An event
+    /// of such a page never runs.
+    pub fn expired_pages(mut self, pages: ExpiredPages) -> Self {
+        self.expired_pages = pages;
         self
     }
 
@@ -1163,6 +1178,7 @@ impl AppBuilder {
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
+                expired_pages: self.expired_pages,
                 texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
@@ -1273,6 +1289,8 @@ pub(crate) struct Inner {
     /// The cookie the language a user chose is kept in, besides the session (#224).
     language_cookie: Option<Arc<LanguageCookie>>,
     error_pages: Box<dyn ErrorPages>,
+    /// What a request for a page whose version expired is answered with (#184).
+    expired_pages: ExpiredPages,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
     texts: Shelf,
@@ -1393,6 +1411,8 @@ struct Failure {
     logged: bool,
     /// Whether the request panicked (#156).
     panic: bool,
+    /// The state token an event brought, for the URL that starts its page again should it have expired (#184).
+    brought: Option<String>,
 }
 
 impl From<Error> for Failure {
@@ -1410,11 +1430,18 @@ impl From<Error> for Failure {
             allow: None,
             logged: false,
             panic: false,
+            brought: None,
         }
     }
 }
 
 impl Failure {
+    /// The failure of an event that brought the state token `token` (#184).
+    fn brought(mut self, token: Option<&str>) -> Self {
+        self.brought = token.map(str::to_owned);
+        self
+    }
+
     fn method_not_allowed(allow: impl Into<Cow<'static, str>>) -> Self {
         let allow = allow.into();
         Self {
@@ -1423,6 +1450,7 @@ impl Failure {
             allow: Some(allow),
             logged: false,
             panic: false,
+            brought: None,
         }
     }
 
@@ -1447,6 +1475,7 @@ impl Failure {
             allow: None,
             logged: true,
             panic: true,
+            brought: None,
         }
     }
 }
@@ -1928,6 +1957,11 @@ impl Inner {
                     .await;
             }
         };
+        // The path's parameters, for a page started again should its version have expired (#184).
+        let recreating = match self.expired_pages {
+            ExpiredPages::Recreate { notice } => Some((path_params.clone(), notice)),
+            ExpiredPages::ErrorPage => None,
+        };
         let answered = self.page(page, route, exchange, body, path_params, &query).await;
         // The page listeners hear of a page whose state is gone (#181).
         if let Err(failure) = &answered
@@ -1939,7 +1973,59 @@ impl Inner {
                 listener.expired(&start)
             });
         }
-        answered
+        match (answered, recreating) {
+            (Err(failure), Some((path_params, notice))) if failure.error.kind() == ErrorKind::Expired => {
+                self.recreate(page, route, exchange, failure, path_params, &query, notice)
+                    .await
+            }
+            (answered, _) => answered,
+        }
+    }
+
+    /// Starts again the page whose version a request asked for, which `failure` found expired (#184), as
+    /// [`ExpiredPages::Recreate`] says: a version asked for by `GET` or `HEAD` renders the page anew from the URL's
+    /// parameters, and an event without the client goes to the URL that does, never running its handler. An Ajax
+    /// event, a component's resource, and a fresh visit that failed so, are answered with the failure.
+    #[allow(clippy::too_many_arguments)]
+    async fn recreate(
+        &self,
+        page: &dyn pages::PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        failure: Failure,
+        path_params: Vec<(String, String)>,
+        query: &[(String, String)],
+        notice: bool,
+    ) -> Result<Response<Body>, Failure> {
+        let has = |name: &str| query.iter().any(|(n, _)| n == name);
+        if exchange.ajax || has(RESOURCE_PARAM) {
+            return Err(failure);
+        }
+        if has(EVENT_PARAM) {
+            // What the event did before it expired, should it have spent its render, stays as a failed version (#176).
+            self.save_unsaved(exchange).await;
+            let mut url = exchange.base.clone();
+            if let Some(token) = failure.brought.as_deref().map(security::without_render)
+                && expired::is_token_like(token)
+            {
+                routes::push_param(&mut url, STATE_PARAM, &[token]);
+            }
+            tracing::debug!(
+                path = exchange.parts.uri.path(),
+                "an event of a page whose version expired goes to the page started again: {}",
+                describe(&failure.error)
+            );
+            return Ok(self.redirect(exchange, &url)?);
+        }
+        if !has(STATE_PARAM) {
+            return Err(failure);
+        }
+        tracing::debug!(
+            path = exchange.parts.uri.path(),
+            "a page whose version expired is started again: {}",
+            describe(&failure.error)
+        );
+        Ok(page.fresh(self, route, exchange, path_params, query, notice).await?)
     }
 
     /// Answers the request with `page`, mounted at `route`: a fresh visit, a version shown again, an event, or a
@@ -1967,7 +2053,7 @@ impl Inner {
         }
         match param(EVENT_PARAM) {
             None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
-                None => Ok(page.fresh(self, route, exchange, path_params, query).await?),
+                None => Ok(page.fresh(self, route, exchange, path_params, query, false).await?),
                 Some(token) => {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
@@ -2013,22 +2099,25 @@ impl Inner {
             .split_once(LINK_KEY_SEPARATOR)
             .expect("a link's event holds its key");
         let (path, name) = parse_target(target, "event")?;
-        if exchange.new_session() {
-            return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
-        }
         let token = query
             .iter()
             .find(|(n, _)| n == STATE_PARAM)
             .map(|(_, value)| value.as_str())
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
-        let (token, render) = self.open_render(exchange, token)?;
-        let stored = self.load(exchange, &token).await?;
-        if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
-            return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
-        }
-        let event = Event::new(name, query.iter().cloned().collect());
-        let render = pages::EventRender::Unspent(render);
-        Ok(page.event(self, route, exchange, stored, path, event, render).await?)
+        let answered = async {
+            if exchange.new_session() {
+                return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
+            }
+            let (token, render) = self.open_render(exchange, token)?;
+            let stored = self.load(exchange, &token).await?;
+            if !exchange.session.link_keys(stored.key.instance).is_key(target, key) {
+                return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
+            }
+            let event = Event::new(name, query.iter().cloned().collect());
+            let render = pages::EventRender::Unspent(render);
+            Ok(page.event(self, route, exchange, stored, path, event, render).await?)
+        };
+        answered.await.map_err(|failure: Failure| failure.brought(Some(token)))
     }
 
     async fn event<B>(
@@ -2059,38 +2148,46 @@ impl Inner {
             instances,
             spent,
         } = submitted;
-        if exchange.new_session() {
-            return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
-        }
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
-        let session = exchange.session_id();
-        if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
-            return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
-        }
-        let (stored, render) = match spent {
-            Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent)),
-            None => {
-                let token = field(STATE_FIELD)
-                    .or_else(|| {
-                        query
-                            .iter()
-                            .find(|(n, _)| n == STATE_PARAM)
-                            .map(|(_, value)| value.as_str())
-                    })
-                    .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
-                let (token, render) = self.open_render(exchange, token)?;
-                (self.load(exchange, &token).await?, pages::EventRender::Unspent(render))
+        let brought = field(STATE_FIELD)
+            .or_else(|| {
+                query
+                    .iter()
+                    .find(|(n, _)| n == STATE_PARAM)
+                    .map(|(_, value)| value.as_str())
+            })
+            .map(str::to_owned);
+        let answered = async {
+            if exchange.new_session() {
+                return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
             }
+            let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
+            let session = exchange.session_id();
+            if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
+                return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
+            }
+            let (stored, render) = match spent {
+                Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent)),
+                None => {
+                    let token = brought
+                        .as_deref()
+                        .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+                    let (token, render) = self.open_render(exchange, token)?;
+                    (self.load(exchange, &token).await?, pages::EventRender::Unspent(render))
+                }
+            };
+            if instances.iter().any(|instance| *instance != stored.key.instance) {
+                return Err(Error::new(ErrorKind::Forbidden, "a file field's grant is of another page").into());
+            }
+            let params: Params = query.iter().chain(&form).cloned().collect();
+            let event = Event::new(name, params)
+                .with_form(form.into_iter().collect())
+                .with_refused_files(refused)
+                .with_files(files);
+            Ok(page.event(self, route, exchange, stored, target, event, render).await?)
         };
-        if instances.iter().any(|instance| *instance != stored.key.instance) {
-            return Err(Error::new(ErrorKind::Forbidden, "a file field's grant is of another page").into());
-        }
-        let params: Params = query.iter().chain(&form).cloned().collect();
-        let event = Event::new(name, params)
-            .with_form(form.into_iter().collect())
-            .with_refused_files(refused)
-            .with_files(files);
-        Ok(page.event(self, route, exchange, stored, target, event, render).await?)
+        let answered: Result<Response<Body>, Failure> = answered.await;
+        answered.map_err(|failure| failure.brought(brought.as_deref()))
     }
 
     /// The fields of a form body; none when the body is not a form.
@@ -2126,6 +2223,7 @@ impl Inner {
                     allow: None,
                     logged: false,
                     panic: false,
+                    brought: None,
                 }
             } else {
                 Error::new(ErrorKind::BadRequest, "cannot read the request's body")
@@ -2220,6 +2318,7 @@ impl Inner {
             allow,
             logged: _,
             panic: _,
+            brought: _,
         } = failure;
 
         let plain = if exchange.resource {

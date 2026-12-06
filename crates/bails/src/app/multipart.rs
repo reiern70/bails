@@ -390,6 +390,7 @@ fn too_large(why: String) -> Failure {
         allow: None,
         logged: false,
         panic: false,
+        brought: None,
     }
 }
 

@@ -240,7 +240,8 @@ the browser download without leaving the page (#179). The names are constants in
 - `v` (number): the protocol version, `1`. A client that does not know the version reloads the page.
 - `redirect` (string): go to this URL, and apply nothing else.
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
-  expired.
+  expired. The page's URL then answers with the "page expired" page, or with the page started again when the
+  application recreates expired pages (`ExpiredPages::Recreate`, #184).
 - `state` (string): the page's new state token, with the id of the answer's render, for the `bails-state` meta element
   and the next request, and for the links and forms that work without the client (see
   [Pages without the client](#pages-without-the-client)).
