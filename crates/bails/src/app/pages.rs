@@ -77,13 +77,21 @@ pub(crate) const STILL_PROCESSING_KEY: &str = "still-processing";
 /// The warning a double submit's copy of the page shows, in English.
 const STILL_PROCESSING: &str = "Your earlier request is still being processed.";
 
+/// The key of the warning a page started again shows, when the version it was asked for had expired and the application
+/// [recreates](crate::ExpiredPages::Recreate) such pages (#184); [`RECREATED`] unless the application's texts have it.
+pub(crate) const RECREATED_KEY: &str = "page-recreated";
+
+/// The warning a page started again shows, in English.
+const RECREATED: &str = "This page had expired, so it was started again.";
+
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
 pub(crate) trait PageHandler: Send + Sync {
     /// The page's type: its name and its id, for the page listeners (#181).
     fn page_type(&self) -> (&'static str, TypeId);
 
     /// A fresh visit to the page's URL: its state from its parameters, its data loaded, the state stored as version 0
-    /// of a new instance, and the page rendered.
+    /// of a new instance, and the page rendered; with `notice`, the page shows the warning that it was started again
+    /// as its version had expired (#184).
     fn fresh<'a>(
         &'a self,
         app: &'a Inner,
@@ -91,6 +99,7 @@ pub(crate) trait PageHandler: Send + Sync {
         exchange: &'a Exchange,
         path: Vec<(String, String)>,
         query: &'a [(String, String)],
+        notice: bool,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
     /// A stored version of the page's state, rendered again with its data loaded anew: a reload, or the back button.
@@ -168,6 +177,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         exchange: &'a Exchange,
         path: Vec<(String, String)>,
         query: &'a [(String, String)],
+        notice: bool,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
@@ -227,16 +237,22 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     listener.saved(info);
                 },
             );
-            render::<P>(
-                app,
-                route,
-                exchange,
-                &page,
-                &token,
-                (key.instance, 0),
-                &Feedback::new(),
-                &mark,
-            )
+            // The notice of a page started again shows once, in this render: it is not kept with the version (#184).
+            let mut feedback = Feedback::new();
+            if notice {
+                let text = exchange
+                    .texts
+                    .try_find(
+                        &exchange.language,
+                        &Default::default(),
+                        &ComponentPath::root(),
+                        RECREATED_KEY,
+                        None,
+                    )?
+                    .unwrap_or_else(|| RECREATED.to_owned());
+                feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
+            }
+            render::<P>(app, route, exchange, &page, &token, (key.instance, 0), &feedback, &mark)
         })
     }
 
@@ -1449,6 +1465,7 @@ impl PageHandler for () {
         _: &'a Exchange,
         _: Vec<(String, String)>,
         _: &'a [(String, String)],
+        _: bool,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

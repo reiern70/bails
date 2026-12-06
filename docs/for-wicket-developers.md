@@ -238,6 +238,16 @@ fn params(settings: &Settings) -> Option<Tab> {
 
 From the documentation of `Page::params`, [`crates/bails/src/page.rs`](../crates/bails/src/page.rs).
 
+A version whose state is gone, left open past `AppBuilder::state_ttl`, evicted, or of a session that ended, is Wicket's
+expired page. Wicket starts a bookmarkable page again by default (`recreateBookmarkablePagesAfterExpiry`); Bails
+answers with the "page expired" page, `410`, which links to the page's start and the home page, unless the application
+asks for `AppBuilder::expired_pages(ExpiredPages::Recreate { notice: true })` (#184). Bails keeps the error page as its
+default because a page's `init` may do more than read, as count a visit or reserve a seat, and a page started again
+runs it without the user asking. Recreated, the page starts from its URL's own parameters, in a new instance, guarded
+as any fresh visit, with a warning that says so when `notice`. An event of an expired page never runs, as with
+Wicket's `callListenerAfterExpiry` off, its default: without the client it goes to the page started again, by Ajax it
+reloads the page.
+
 `setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
 `BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
 component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
@@ -729,7 +739,7 @@ impl PageListener for Owners {
 | `isActionAuthorized`, `IRequestListener.canCallListener` | `handling`, before the handler or the resource; it may refuse |
 | `isActionAuthorized(RENDER)` of a page rendered again | `reopening`, before a stored version shows again; it may refuse |
 | `onInitialize`, `onConfigure` of a page | `made`, after `init` and `load` |
-| `PageExpiredException` | `expired`, then the "page expired" page |
+| `PageExpiredException` | `expired`, then the "page expired" page, or the page started again with `ExpiredPages::Recreate` (#184) |
 | None | `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and `render_finished` |
 
 A listener sees a page's state only for a page type it names, `page.state::<CustomerPage>()`, and a page's

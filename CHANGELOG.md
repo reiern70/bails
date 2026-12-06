@@ -153,6 +153,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   format 3 (`SESSION_FORMAT`), which keeps the destination of an intercept (#270), and the page state format 1
   (`PAGE_STATE_FORMAT`), and reads the session formats 1 to 3; sessions and pages' states stored before it start anew.
   Servers that write format 2 do not read a record of format 3: pin `session_format(2)` until every server reads 3.
+- **Pages started again after they expired** (#184), as Wicket's `recreateBookmarkablePagesAfterExpiry`:
+  `AppBuilder::expired_pages(ExpiredPages::Recreate { notice })` answers a version whose state is gone, asked for by
+  `GET` or `HEAD`, with a fresh visit to the page's URL, its state made from the URL's own parameters in a new
+  instance, guarded by the access rules (#160) and the page listeners' `making` as any fresh visit, and, with
+  `notice`, a warning at its root, the text `page-recreated`. An event of an expired page never runs: without the
+  client it is answered with a `303` to the page's bookmarkable URL with the state token it brought, which starts the
+  page again; by Ajax with `reload`, as before. A component's resource of such a version stays `410`.
+  `ExpiredPages::ErrorPage`, the "page expired" page, stays the default, unlike Wicket's, as a page's `init` may do
+  more than read.
 - **Intercepts** (#270): send the browser to a page and back to where it was going, as Wicket's
   `RestartResponseAtInterceptPageException` and `continueToOriginalDestination`: a refusal mapped with
   `RequestInfo::intercept::<P>(&params)` (`Mapped::Intercept`), or a handler's `EventContext::intercept::<P>(params)`,
