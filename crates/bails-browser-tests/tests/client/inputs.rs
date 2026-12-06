@@ -89,7 +89,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
         .await;
     assert_eq!(
         tab.text(&by_path("page:summary")).await,
-        "Mariana Paz; from Panama; arriving 2027-01-14; extras: Breakfast"
+        "Mariana Paz; from Panama; arriving January 14, 2027; extras: Breakfast"
     );
 
     browser.close().await;

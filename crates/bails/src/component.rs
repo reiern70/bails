@@ -1158,18 +1158,29 @@ impl<'r> RenderContext<'r> {
         &self.language
     }
 
+    /// The locale the page writes its numbers and dates in (#244): its [language](Self::language), with the region
+    /// the user chose or the browser asks for, `es-PA` where the language is `es`; the language alone outside a
+    /// request. See [`format`](crate::format).
+    pub fn locale(&self) -> &Language {
+        match &self.page {
+            Some(page) if page.language() == &self.language => page.locale(),
+            _ => &self.language,
+        }
+    }
+
     /// The text `key` for the component being rendered, in the page's language (#11): a Fluent message, `title`, or
     /// one of its attributes, `email.placeholder`. The [`text`](crate::text) module says where it is looked up.
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts.find(&self.language, &self.scope, &self.path, key, None)
+        self.texts
+            .find(&self.language, self.locale(), &self.scope, &self.path, key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
         self.texts
-            .find(&self.language, &self.scope, &self.path, key, Some(args))
+            .find(&self.language, self.locale(), &self.scope, &self.path, key, Some(args))
     }
 
     /// The scripts and style sheets the components rendered so far asked for in their
