@@ -222,3 +222,62 @@ antilia-look-choice = Look
 antilia-look-antilia = Antilia
 antilia-look-bootstrap = Bootstrap
 antilia-look-daisyui = daisyUI
+
+## The theme editor (#231), Advanced Widgets' ThemeEditorPanel.
+
+# The settings: the theme it starts from, light or dark, and the theme's name and class.
+antilia-theme-editor-start = Start from
+antilia-theme-editor-again = Start again
+antilia-theme-editor-scheme = Colors
+antilia-theme-editor-light = Light
+antilia-theme-editor-dark = Dark
+antilia-theme-editor-name = Name
+antilia-theme-editor-class = Class name
+antilia-theme-editor-apply = Apply
+# What screen readers read for the picker of a property, such as --antilia-theme-primary.
+antilia-theme-editor-pick = Pick the color of { $property }
+# The export.
+antilia-theme-editor-css = Your theme’s style sheet
+antilia-theme-editor-rust = Your theme in Rust
+antilia-theme-editor-download-css = Download the CSS
+antilia-theme-editor-download-rust = Download the Rust
+# A text and its background whose contrast is below what WCAG 2 asks for, as 2.84 and 4.5.
+antilia-theme-editor-contrast = { $foreground } on { $background } has a contrast of { $ratio }:1, below the { $needed }:1 WCAG asks for.
+antilia-theme-editor-contrast-fine = Every text has the contrast WCAG asks for.
+# Why a value is refused.
+antilia-theme-editor-empty = Write a value.
+antilia-theme-editor-too-long = The value is too long.
+antilia-theme-editor-not-a-color = This is not a color: write #rrggbb, rgb(…), hsl(…) or transparent.
+antilia-theme-editor-out-of-range = A number is out of its range.
+antilia-theme-editor-not-a-shadow = This is not a shadow: write lengths and a color, such as 0 1px 3px rgba(0, 0, 0, 0.2), or none.
+antilia-theme-editor-refused = Use only lowercase letters, digits and hyphens.
+antilia-theme-editor-taken = A theme of Advanced Widgets has this already.
+# What each property colors.
+antilia-theme-editor-property-primary = headers, the bar of a progress bar
+antilia-theme-editor-property-primary-dark = borders and gradients next to the primary color
+antilia-theme-editor-property-on-primary = text on the primary color
+antilia-theme-editor-property-accent = links, focus and drag indicators
+antilia-theme-editor-property-text = text
+antilia-theme-editor-property-surface = background of content, such as rows
+antilia-theme-editor-property-surface-alt = alternating background, such as every other row
+antilia-theme-editor-property-hover = background of the content under the pointer
+antilia-theme-editor-property-selected = background of selected content
+antilia-theme-editor-property-highlight = background of notices
+antilia-theme-editor-property-toolbar = background of toolbars
+antilia-theme-editor-property-border = borders
+antilia-theme-editor-property-progress = the filled part of a progress bar
+antilia-theme-editor-property-progress-dark = the gradient end of the filled part
+antilia-theme-editor-property-track = the empty part of a progress bar
+antilia-theme-editor-property-veil = the dimming over content blocked by a veil or a dialog
+antilia-theme-editor-property-success = the color of what went well, such as a notification of success
+antilia-theme-editor-property-error = the color of what went wrong, such as a notification of error
+antilia-theme-editor-property-warning = the color of what asks for attention, such as a warning
+antilia-theme-editor-property-info = the color of information, such as a notification of information
+antilia-theme-editor-property-page = the page’s background, around the content
+antilia-theme-editor-property-nav = the background of navigation, such as a side bar
+antilia-theme-editor-property-primary-soft = a soft tint of the primary color, behind the current item of a menu
+antilia-theme-editor-property-primary-text = the primary color as text, such as the current item of a menu
+antilia-theme-editor-property-muted = secondary text, such as hints and labels
+antilia-theme-editor-property-accent-hover = links under the pointer
+antilia-theme-editor-property-shadow = the shadow of raised content, such as cards
+antilia-theme-editor-property-focus = the ring around a focused control

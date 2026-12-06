@@ -65,6 +65,7 @@ mod socket;
 mod submit;
 mod table;
 mod tabs;
+mod theme_editor;
 mod timers;
 mod uploads;
 mod validating;

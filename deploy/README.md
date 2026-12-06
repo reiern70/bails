@@ -94,7 +94,7 @@ demo's websockets stay open).
 
 The block lists every host, as Caddy gets one certificate per host by the HTTP challenge, without access to the DNS:
 a wildcard certificate would need the DNS challenge. Let's Encrypt allows 50 certificates a week per domain; these are
-thirteen, renewed by Caddy every 60 days or so.
+fourteen, renewed by Caddy every 60 days or so.
 
 ## Security
 

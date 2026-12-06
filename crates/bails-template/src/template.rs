@@ -1,5 +1,5 @@
 //! Reads a template: static chunks of HTML, the elements with a `bails:id`, nested as in the file, the
-//! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), its
+//! `<bails:message>`s and `bails:message-…` attributes (#242), the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), its
 //! `<bails:fragment>`s (#157) and its enclosures (#158).
 
 use std::borrow::Cow;
@@ -129,6 +129,9 @@ pub enum Piece {
         /// The column it starts at.
         column: usize,
     },
+    /// A `bails:message-…` attribute of a plain element (#242), in its start tag, after the attributes it writes as
+    /// they are: the attribute, whose value is a text of the component whose markup holds the element.
+    MessageAttribute(MessageAttribute),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
@@ -140,10 +143,28 @@ pub enum Piece {
 pub struct SlotElement {
     /// The name as written.
     pub name: String,
-    /// The attributes, names and values, in the order written.
+    /// The attributes, names and values, in the order written, without its `bails:message-…`s.
     pub attributes: Vec<(String, Option<String>)>,
+    /// Its `bails:message-…` attributes (#242), in the order written: the attributes whose values are texts.
+    pub messages: Vec<MessageAttribute>,
     /// What kind of element it is.
     pub kind: Kind,
+}
+
+/// A `bails:message-…` attribute (#242), `bails:message-placeholder="search-hint"`: the attribute `placeholder`,
+/// whose value is the text `search-hint`, in the page's language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageAttribute {
+    /// The attribute the text goes into, one of [`TEXT_ATTRIBUTES`], in lowercase.
+    pub name: String,
+    /// The key of the text.
+    pub key: String,
+    /// The template it is in.
+    pub label: Rc<str>,
+    /// The line of the `bails:message-…` attribute.
+    pub line: usize,
+    /// Its column.
+    pub column: usize,
 }
 
 /// What kind of element a slot's is.
@@ -165,9 +186,13 @@ impl Slot {
         slots(&self.body).into_iter()
     }
 
-    /// Whether this slot, or one nested in it, holds a `<bails:message>`.
+    /// Whether this slot, or one nested in it, holds a `<bails:message>` or a `bails:message-…` attribute (#242), its
+    /// own element's too.
     pub fn has_messages(&self) -> bool {
-        has_messages(&self.body)
+        self.element
+            .as_ref()
+            .is_some_and(|element| !element.messages.is_empty())
+            || has_messages(&self.body)
     }
 
     /// Whether this slot holds nested slots.
@@ -176,12 +201,18 @@ impl Slot {
     }
 }
 
-/// Whether `body`, or a slot nested in it, holds a `<bails:message>`.
+/// Whether `body`, or a slot nested in it, holds a `<bails:message>` or a `bails:message-…` attribute (#242).
 pub fn has_messages(body: &[Piece]) -> bool {
     body.iter().any(|piece| match piece {
-        Piece::Message { .. } => true,
+        Piece::Message { .. } | Piece::MessageAttribute(_) => true,
         Piece::Slot(slot) => slot.has_messages(),
-        Piece::Enclosure(enclosure) => has_messages(&enclosure.body),
+        Piece::Enclosure(enclosure) => {
+            enclosure
+                .element
+                .as_ref()
+                .is_some_and(|element| !element.messages.is_empty())
+                || has_messages(&enclosure.body)
+        }
         Piece::Text(_) | Piece::Child | Piece::Nonce => false,
     })
 }
@@ -198,7 +229,7 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
         match piece {
             Piece::Slot(slot) => found.push(slot),
             Piece::Enclosure(enclosure) => add_slots(&enclosure.body, found),
-            Piece::Text(_) | Piece::Message { .. } | Piece::Child | Piece::Nonce => {}
+            Piece::Text(_) | Piece::Message { .. } | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }
@@ -215,6 +246,58 @@ const ENCLOSURE: &str = "bails:enclosure";
 const ASSET: &str = "bails:asset";
 /// The attribute of an element whose text keeps its white space as written (#184).
 pub const KEEP_WHITESPACE: &str = "bails:keep-whitespace";
+/// What an attribute whose value is a text starts with (#242): `bails:message-placeholder="search-hint"`.
+pub const MESSAGE_ATTRIBUTE: &str = "bails:message-";
+
+/// The attributes that take a text with `bails:message-…` (#242): those whose value a person reads or hears, and a
+/// browser never runs as code nor follows as a URL. `value` takes one only on an `<input>` whose `type` is one of
+/// [`CAPTION_TYPES`]: its caption. The list grows one name at a time, each argued in the issue that adds it.
+pub const TEXT_ATTRIBUTES: &[&str] = &[
+    "title",
+    "alt",
+    "placeholder",
+    "label",
+    "abbr",
+    "aria-label",
+    "aria-description",
+    "aria-roledescription",
+    "aria-placeholder",
+    "aria-valuetext",
+    "aria-braillelabel",
+    "aria-brailleroledescription",
+    "value",
+];
+
+/// The `type`s of an `<input>` whose `value` is its caption, the button's word, which `bails:message-value` may give
+/// a text (#242).
+pub const CAPTION_TYPES: &[&str] = &["submit", "button", "reset"];
+
+/// The attributes whose value is a URL, which a text never is (#242): what the refusal of one says.
+const URL_ATTRIBUTES: &[&str] = &[
+    "href",
+    "src",
+    "srcset",
+    "imagesrcset",
+    "action",
+    "formaction",
+    "poster",
+    "data",
+    "cite",
+    "ping",
+    "background",
+    "codebase",
+    "archive",
+    "manifest",
+    "longdesc",
+    "usemap",
+    "profile",
+    "classid",
+    "icon",
+    "itemid",
+    "itemtype",
+    "xlink:href",
+    "xmlns",
+];
 
 /// The elements whose text keeps its white space whatever the template says (#184): where it shows as written, or is
 /// code.
@@ -594,12 +677,16 @@ impl Reader<'_> {
                 }
                 continue;
             }
+            if is_message_attribute(&attribute.name) {
+                // Read with the element, once it is known what it is.
+                continue;
+            }
             if !attribute.name.eq_ignore_ascii_case(ID) {
                 return Err(Error {
                     offset: attribute.offset,
                     message: format!(
-                        "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:enclosure and \
-                         bails:keep-whitespace",
+                        "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:enclosure, \
+                         bails:keep-whitespace and bails:message-…",
                         attribute.name
                     ),
                 });
@@ -645,7 +732,8 @@ impl Reader<'_> {
                         .into(),
                 });
             }
-            return self.enclosure(element, Some(attribute), out, siblings);
+            let messages = self.message_attributes(element)?;
+            return self.enclosure(element, Some((attribute, messages)), out, siblings);
         }
 
         let Some(id) = id else {
@@ -657,7 +745,8 @@ impl Reader<'_> {
             }
             // A plain element: its tags are static text, and its ids belong to the same level as its siblings.
             refuse_nonce(element)?;
-            self.start_tag(element, out);
+            let messages = self.message_attributes(element)?;
+            self.start_tag(element, messages, out);
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -693,6 +782,7 @@ impl Reader<'_> {
             Kind::Normal
         };
         let attributes = attributes(element);
+        let messages = self.message_attributes(element)?;
 
         let mut body = Vec::new();
         self.depth += 1;
@@ -705,6 +795,7 @@ impl Reader<'_> {
             element: Some(SlotElement {
                 name: element.name.clone(),
                 attributes,
+                messages,
                 kind,
             }),
             body,
@@ -728,13 +819,7 @@ impl Reader<'_> {
             }
             let value = attribute.value.as_deref().unwrap_or("");
             if !is_key(value) {
-                return Err(Error {
-                    offset: attribute.offset,
-                    message: format!(
-                        "`{value}` is not the key of a text: a Fluent identifier, which starts with a letter and holds \
-                         only ASCII letters, digits, `_` and `-`, with an attribute after a `.`"
-                    ),
-                });
+                return Err(not_a_key(value, attribute.offset));
             }
             key = Some(value.to_owned());
         }
@@ -760,6 +845,84 @@ impl Reader<'_> {
             column,
         });
         Ok(())
+    }
+
+    /// Reads the `bails:message-…` attributes of `element` (#242), each the name of an attribute that takes a text and
+    /// the key of its text: one the element does not write itself.
+    fn message_attributes(&self, element: &Element) -> Result<Vec<MessageAttribute>, Error> {
+        let mut found = Vec::new();
+        for attribute in &element.attributes {
+            if !is_message_attribute(&attribute.name) {
+                continue;
+            }
+            let offset = attribute.offset;
+            let name = attribute.name[MESSAGE.len()..].strip_prefix('-').unwrap_or_default();
+            if name.is_empty() {
+                return Err(Error {
+                    offset,
+                    message: format!(
+                        "`{}` names no attribute: a text goes into the attribute a `bails:message-…` names, one each, \
+                         as `bails:message-placeholder=\"search-hint\" bails:message-title=\"search-title\"`",
+                        attribute.name
+                    ),
+                });
+            }
+            let name = name.to_ascii_lowercase();
+            if let Some(why) = takes_no_text(&name) {
+                return Err(Error {
+                    offset,
+                    message: format!(
+                        "`{}` is refused: {why}. A text goes only into an attribute people read or hear: {}, and \
+                         `value` on an <input> of type {}",
+                        attribute.name,
+                        TEXT_ATTRIBUTES
+                            .iter()
+                            .filter(|admitted| **admitted != "value")
+                            .map(|admitted| format!("`{admitted}`"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        caption_types()
+                    ),
+                });
+            }
+            if name == "value" && !is_caption_input(element) {
+                return Err(Error {
+                    offset,
+                    message: format!(
+                        "`{}` goes only on an <input> whose `type` is {}, written in the template: its value is its \
+                         caption; a field's value is what it holds, never a text",
+                        attribute.name,
+                        caption_types()
+                    ),
+                });
+            }
+            if let Some(written) = element
+                .attributes
+                .iter()
+                .find(|other| other.name.eq_ignore_ascii_case(&name))
+            {
+                return Err(Error {
+                    offset,
+                    message: format!(
+                        "<{}> writes `{}` itself and gets it from the text of `{}` too: keep one",
+                        element.name, written.name, attribute.name
+                    ),
+                });
+            }
+            let key = attribute.value.as_deref().unwrap_or("");
+            if !is_key(key) {
+                return Err(not_a_key(key, offset));
+            }
+            let (line, column) = html::line_column(self.source, offset);
+            found.push(MessageAttribute {
+                name,
+                key: key.to_owned(),
+                label: self.label.clone(),
+                line,
+                column,
+            });
+        }
+        Ok(found)
     }
 
     /// Reads the `<bails:child/>` of a layout: one at most, holding nothing, and outside the elements with a
@@ -819,17 +982,21 @@ impl Reader<'_> {
     }
 
     /// Reads an enclosure (#158): a `<bails:enclosure child="…">`, or the element `attribute`, its `bails:enclosure="…"`,
-    /// is on. What it holds is at the level around it, whose ids met so far are `siblings`. Its child is the path it
-    /// names, or the single id at its level inside it. Each id of the path is checked here, down to an element whose
-    /// ids are not in this template, as a panel's or a fragment's slot: the rest of the path is checked as the
-    /// enclosure renders.
+    /// is on, with the element's `bails:message-…` attributes (#242). What it holds is at the level around it, whose ids
+    /// met so far are `siblings`. Its child is the path it names, or the single id at its level inside it. Each id of
+    /// the path is checked here, down to an element whose ids are not in this template, as a panel's or a fragment's
+    /// slot: the rest of the path is checked as the enclosure renders.
     fn enclosure(
         &mut self,
         element: &Element,
-        attribute: Option<&Attribute>,
+        attribute: Option<(&Attribute, Vec<MessageAttribute>)>,
         out: &mut Vec<Piece>,
         siblings: &mut Vec<(String, usize)>,
     ) -> Result<(), Error> {
+        let (attribute, messages) = match attribute {
+            Some((attribute, messages)) => (Some(attribute), Some(messages)),
+            None => (None, None),
+        };
         // The path it names, and where.
         let mut named = None;
         match attribute {
@@ -951,9 +1118,10 @@ impl Reader<'_> {
             },
         };
 
-        let element_written = attribute.map(|_| SlotElement {
+        let element_written = messages.map(|messages| SlotElement {
             name: element.name.clone(),
             attributes: attributes(element),
+            messages,
             kind: if element.void {
                 Kind::Void
             } else if element.self_closing {
@@ -1107,7 +1275,7 @@ impl Reader<'_> {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
         refuse_nonce(element)?;
-        self.start_tag(element, out);
+        self.start_tag(element, Vec::new(), out);
         let keeps = keeps_whitespace(element);
         self.kept += usize::from(keeps);
         for node in &element.children {
@@ -1126,30 +1294,45 @@ impl Reader<'_> {
 
 impl Reader<'_> {
     /// Adds the start tag of the plain element `element` to `out`: static text, but for the answer's nonce, which a
-    /// `<script>` or a `<style>` gets before its `>` (#183). Their content is raw text, the template's own, so the
-    /// nonce vouches for nothing read at runtime.
-    fn start_tag(&self, element: &Element, out: &mut Vec<Piece>) {
+    /// `<script>` or a `<style>` gets before its `>` (#183), and the attributes of its `messages`, its
+    /// `bails:message-…`s, after it (#242). The content of a `<script>` or a `<style>` is raw text, the template's own,
+    /// so the nonce vouches for nothing read at runtime.
+    fn start_tag(&self, element: &Element, messages: Vec<MessageAttribute>, out: &mut Vec<Piece>) {
         let tag = &self.source[element.start..element.start_tag_end];
-        // `bails:keep-whitespace` tells the template how to read the element; the page never sees it (#184).
-        let tag: Cow<'_, str> = match element
+        // `bails:keep-whitespace` tells the template how to read the element, and a `bails:message-…` is written as the
+        // attribute it names: the page sees neither (#184, #242).
+        let mut left_out = element
             .attributes
             .iter()
-            .find(|attribute| attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
-        {
-            Some(attribute) => {
+            .filter(|attribute| {
+                attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE) || is_message_attribute(&attribute.name)
+            })
+            .peekable();
+        let tag: Cow<'_, str> = if left_out.peek().is_none() {
+            Cow::Borrowed(tag)
+        } else {
+            let mut kept = String::with_capacity(tag.len());
+            let mut at = 0;
+            for attribute in left_out {
                 let (from, to) = (attribute.offset - element.start, attribute.end - element.start);
                 let from = tag[..from].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
-                Cow::Owned(format!("{}{}", &tag[..from], &tag[to..]))
+                kept.push_str(&tag[at..from.max(at)]);
+                at = to;
             }
-            None => Cow::Borrowed(tag),
+            kept.push_str(&tag[at..]);
+            Cow::Owned(kept)
         };
-        if !takes_nonce(element) {
+        let nonce = takes_nonce(element);
+        if !nonce && messages.is_empty() {
             push_text(out, &tag);
             return;
         }
         let end = tag.len() - if element.self_closing { 2 } else { 1 };
         push_text(out, &tag[..end]);
-        out.push(Piece::Nonce);
+        if nonce {
+            out.push(Piece::Nonce);
+        }
+        out.extend(messages.into_iter().map(Piece::MessageAttribute));
         push_text(out, &tag[end..]);
     }
 }
@@ -1265,12 +1448,12 @@ fn unescape(value: &str) -> Option<String> {
     (!url.is_empty()).then_some(url)
 }
 
-/// The attributes of `element`, ready to be written between double quotes.
+/// The attributes of `element`, ready to be written between double quotes, without its `bails:message-…`s (#242).
 fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
     element
         .attributes
         .iter()
-        .filter(|a| !a.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
+        .filter(|a| !a.name.eq_ignore_ascii_case(KEEP_WHITESPACE) && !is_message_attribute(&a.name))
         .map(|a| {
             let value = a.value.as_ref().map(|v| {
                 if a.single_quoted {
@@ -1312,6 +1495,65 @@ fn is_bails(name: &str) -> bool {
     name.len() > 6 && name[..6].eq_ignore_ascii_case("bails:")
 }
 
+/// Whether `name` is a `bails:message-…` attribute (#242), or `bails:message` alone, which names no attribute.
+fn is_message_attribute(name: &str) -> bool {
+    name.get(..MESSAGE.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(MESSAGE))
+        && matches!(name.as_bytes().get(MESSAGE.len()), None | Some(b'-'))
+}
+
+/// Why the attribute `name`, in lowercase, takes no text with `bails:message-…`, if it does not (#242).
+fn takes_no_text(name: &str) -> Option<String> {
+    if TEXT_ATTRIBUTES.contains(&name) {
+        return None;
+    }
+    Some(if name.starts_with("on") {
+        format!("a text is never code, and `{name}` holds a script")
+    } else if name == "style" {
+        "a text is never code, and `style` holds CSS".to_owned()
+    } else if name == "srcdoc" {
+        "a text is never code, and `srcdoc` holds HTML".to_owned()
+    } else if URL_ATTRIBUTES.contains(&name) || name.starts_with("xmlns") {
+        format!("a text is never a URL, and `{name}` holds one")
+    } else if name.starts_with("data-") {
+        format!("a text is never code nor a URL, and a script may take `{name}` for either")
+    } else {
+        format!("`{name}` takes no text")
+    })
+}
+
+/// Whether `element` is an `<input>` whose `type`, written in the template, makes its `value` its caption (#242).
+fn is_caption_input(element: &Element) -> bool {
+    element.is("input")
+        && element.attributes.iter().any(|attribute| {
+            attribute.name.eq_ignore_ascii_case("type")
+                && attribute
+                    .value
+                    .as_deref()
+                    .is_some_and(|kind| CAPTION_TYPES.iter().any(|caption| kind.eq_ignore_ascii_case(caption)))
+        })
+}
+
+/// The types of [`CAPTION_TYPES`], as a sentence says them: `submit, button or reset`.
+fn caption_types() -> String {
+    match CAPTION_TYPES.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
+/// The refusal of `value`, at `offset`, as the key of a text.
+fn not_a_key(value: &str, offset: usize) -> Error {
+    Error {
+        offset,
+        message: format!(
+            "`{value}` is not the key of a text: a Fluent identifier, which starts with a letter and holds only ASCII \
+             letters, digits, `_` and `-`, with an attribute after a `.`"
+        ),
+    }
+}
+
 /// The key of a text, as `bails::Texts` looks it up: a Fluent identifier, `[a-zA-Z][a-zA-Z0-9_-]*`, with an
 /// attribute after a `.`.
 fn is_key(key: &str) -> bool {
@@ -1347,6 +1589,7 @@ mod tests {
                 Piece::Text(text) => text.clone(),
                 Piece::Slot(slot) => format!("[{}]", slot.id),
                 Piece::Message { key, line, column, .. } => format!("{{{key} at {line}:{column}}}"),
+                Piece::MessageAttribute(attribute) => message_attribute(attribute),
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
                 Piece::Enclosure(enclosure) => format!(
@@ -1362,6 +1605,13 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    fn message_attribute(attribute: &MessageAttribute) -> String {
+        format!(
+            "{{@{}={} at {}:{}}}",
+            attribute.name, attribute.key, attribute.line, attribute.column
+        )
     }
 
     /// The body of a template.
@@ -1549,6 +1799,219 @@ mod tests {
             assert!(
                 refused(holding).starts_with("a <bails:message> is replaced by its text"),
                 "{holding}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_message_attribute_is_written_after_the_attributes_of_a_plain_element() {
+        let template = read(
+            "<p><input type=\"search\" bails:message-placeholder=\"search-hint\" class=\"q\" \
+             BAILS:MESSAGE-Title=\"search.title\"></p>\n\
+             <img src=\"a.png\" bails:message-alt=\"logo\" />\
+             <style bails:message-title=\"sheet\">p{}</style>\
+             <pre bails:keep-whitespace bails:message-title=\"code\"> a </pre>",
+        )
+        .unwrap();
+
+        assert_eq!(
+            texts_and_ids(&template),
+            [
+                "<p><input type=\"search\" class=\"q\"",
+                "{@placeholder=search-hint at 1:25}",
+                "{@title=search.title at 1:75}",
+                "></p>\n<img src=\"a.png\" ",
+                "{@alt=logo at 2:18}",
+                "/><style",
+                "{nonce}",
+                "{@title=sheet at 2:52}",
+                ">p{}</style><pre",
+                "{@title=code at 2:118}",
+                "> a </pre>",
+            ]
+        );
+        assert!(template.has_messages());
+    }
+
+    #[test]
+    fn the_element_of_a_component_or_an_enclosure_holds_its_message_attributes_apart() {
+        let template = read(
+            "<form bails:id=\"f\"><input type=\"submit\" bails:id=\"save\" bails:message-value=\"save\" \
+             bails:message-title=\"save.title\"></form>\
+             <p bails:enclosure=\"n\" bails:message-title=\"note\"><b bails:id=\"n\"></b></p>",
+        )
+        .unwrap();
+
+        let form = template.children().next().unwrap();
+        assert!(form.element.as_ref().unwrap().messages.is_empty());
+        assert!(form.has_messages());
+        let save = form.children().next().unwrap().element.as_ref().unwrap();
+        assert_eq!(
+            save.attributes,
+            [
+                ("type".into(), Some("submit".into())),
+                ("bails:id".into(), Some("save".into()))
+            ]
+        );
+        assert_eq!(
+            save.messages.iter().map(message_attribute).collect::<Vec<_>>(),
+            ["{@value=save at 1:57}", "{@title=save.title at 1:84}"]
+        );
+        let Some(Piece::Enclosure(enclosure)) = template.body.last() else {
+            panic!("an enclosure: {:?}", template.body);
+        };
+        let element = enclosure.element.as_ref().unwrap();
+        assert_eq!(element.attributes, [("bails:enclosure".into(), Some("n".into()))]);
+        assert_eq!(
+            element.messages.iter().map(message_attribute).collect::<Vec<_>>(),
+            ["{@title=note at 1:147}"]
+        );
+        // A template whose only texts are in the attributes of its components has texts, for `Texts::check`.
+        assert!(
+            read(r#"<b bails:id="b" bails:message-title="t"></b>"#)
+                .unwrap()
+                .has_messages()
+        );
+        assert!(read(r#"<b bails:message-title="t"></b>"#).unwrap().has_messages());
+    }
+
+    #[test]
+    fn a_text_goes_only_into_an_attribute_people_read_or_hear() {
+        let why = |source: &str| {
+            let message = refused(source);
+            let (why, list) = message
+                .split_once(". A text goes only into an attribute people read or hear: ")
+                .unwrap_or_else(|| panic!("{source}: {message}"));
+            assert!(list.starts_with("`title`, `alt`, `placeholder`"), "{list}");
+            assert!(
+                list.ends_with("and `value` on an <input> of type submit, button or reset"),
+                "{list}"
+            );
+            why.to_owned()
+        };
+        assert_eq!(
+            why(r#"<button bails:message-onclick="go">Go</button>"#),
+            "`bails:message-onclick` is refused: a text is never code, and `onclick` holds a script"
+        );
+        assert_eq!(
+            why(r#"<b bails:message-ONLOAD="go"></b>"#),
+            "`bails:message-ONLOAD` is refused: a text is never code, and `onload` holds a script"
+        );
+        assert_eq!(
+            why(r#"<a bails:message-href="home">Home</a>"#),
+            "`bails:message-href` is refused: a text is never a URL, and `href` holds one"
+        );
+        assert_eq!(
+            why(r#"<form bails:message-action="send"></form>"#),
+            "`bails:message-action` is refused: a text is never a URL, and `action` holds one"
+        );
+        assert_eq!(
+            why(r#"<button bails:message-formaction="send"></button>"#),
+            "`bails:message-formaction` is refused: a text is never a URL, and `formaction` holds one"
+        );
+        assert_eq!(
+            why(r#"<img bails:message-src="logo">"#),
+            "`bails:message-src` is refused: a text is never a URL, and `src` holds one"
+        );
+        assert_eq!(
+            why(r#"<p bails:message-style="look"></p>"#),
+            "`bails:message-style` is refused: a text is never code, and `style` holds CSS"
+        );
+        assert_eq!(
+            why(r#"<iframe bails:message-srcdoc="page"></iframe>"#),
+            "`bails:message-srcdoc` is refused: a text is never code, and `srcdoc` holds HTML"
+        );
+        assert_eq!(
+            why(r#"<p bails:message-data-x="x"></p>"#),
+            "`bails:message-data-x` is refused: a text is never code nor a URL, and a script may take `data-x` for \
+             either"
+        );
+        for name in ["class", "id", "name", "type", "lang", "content"] {
+            assert_eq!(
+                why(&format!(r#"<meta bails:message-{name}="x">"#)),
+                format!("`bails:message-{name}` is refused: `{name}` takes no text")
+            );
+        }
+    }
+
+    #[test]
+    fn bad_message_attributes_are_refused() {
+        for (source, message) in [
+            (
+                r#"<input bails:message="placeholder:hint">"#,
+                "`bails:message` names no attribute: a text goes into the attribute a `bails:message-…` names, one \
+                 each, as `bails:message-placeholder=\"search-hint\" bails:message-title=\"search-title\"`",
+            ),
+            (
+                r#"<input bails:message-="hint">"#,
+                "`bails:message-` names no attribute: a text goes into the attribute a `bails:message-…` names, one \
+                 each, as `bails:message-placeholder=\"search-hint\" bails:message-title=\"search-title\"`",
+            ),
+            (
+                r#"<input placeholder="Search" bails:message-placeholder="hint">"#,
+                "<input> writes `placeholder` itself and gets it from the text of `bails:message-placeholder` too: \
+                 keep one",
+            ),
+            (
+                r#"<b bails:id="b" bails:message-title="t" TITLE="x"></b>"#,
+                "<b> writes `TITLE` itself and gets it from the text of `bails:message-title` too: keep one",
+            ),
+            (
+                r#"<b bails:message-title="t" bails:message-TITLE="u"></b>"#,
+                "the attribute `bails:message-TITLE` appears twice in <b>",
+            ),
+            (
+                r#"<bails:container bails:id="c" bails:message-title="t"></bails:container>"#,
+                "<bails:container> takes only bails:id: it writes no element to put attributes on",
+            ),
+            (
+                r#"<bails:enclosure child="b" bails:message-title="t"><b bails:id="b"></b></bails:enclosure>"#,
+                "<bails:enclosure> takes only `child`, not `bails:message-title`",
+            ),
+            (
+                r#"<bails:message key="k"><b bails:message-title="t"></b></bails:message>"#,
+                "a <bails:message> is replaced by its text: what it holds only previews the template, and cannot be \
+                 a bails:id or a <bails:…> element",
+            ),
+            (
+                r#"<html><bails:head><meta name="x" bails:message-title="t"></bails:head></html>"#,
+                "a <bails:head> holds plain HTML and <bails:message>s, not `bails:message-title`",
+            ),
+        ] {
+            assert_eq!(refused(source), message, "{source}");
+        }
+        for bad in ["", "2nd", "a.b.c", "a:b"] {
+            let message = refused(&format!(r#"<input bails:message-title="{bad}">"#));
+            assert!(
+                message.starts_with(&format!("`{bad}` is not the key of a text")),
+                "{bad}: {message}"
+            );
+        }
+        assert!(refused(r#"<input bails:message-title>"#).starts_with("`` is not the key of a text"));
+    }
+
+    #[test]
+    fn a_value_takes_a_text_only_as_the_caption_of_an_input_button() {
+        for kind in ["submit", "button", "RESET"] {
+            let template = read(&format!(r#"<input type="{kind}" bails:message-value="go">"#)).unwrap();
+            assert_eq!(
+                texts_and_ids(&template)[1],
+                format!("{{@value=go at 1:{}}}", 16 + kind.len())
+            );
+        }
+        for source in [
+            r#"<input type="text" bails:message-value="go">"#,
+            r#"<input bails:message-value="go">"#,
+            r#"<input type bails:message-value="go">"#,
+            r#"<button type="submit" bails:message-value="go"></button>"#,
+            r#"<option bails:message-value="go"></option>"#,
+            r#"<input bails:id="q" bails:message-value="go">"#,
+        ] {
+            assert_eq!(
+                refused(source),
+                "`bails:message-value` goes only on an <input> whose `type` is submit, button or reset, written in the \
+                 template: its value is its caption; a field's value is what it holds, never a text",
+                "{source}"
             );
         }
     }
@@ -2036,8 +2499,8 @@ mod tests {
         );
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
-            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:enclosure and \
-             bails:keep-whitespace"
+            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:enclosure, \
+             bails:keep-whitespace and bails:message-…"
         );
     }
 

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><title><bails:message key="heading">Search</bails:message></title></head>
+<body>
+<img src="logo.png" bails:message-alt="logo">
+<form bails:id="form" bails:message-aria-label="label">
+<input type="search" bails:id="query" bails:message-placeholder="hint" bails:message-title="hint.title">
+<input type="submit" bails:id="go" bails:message-value="go">
+<button type="button" class="help" bails:message-title="help">?</button>
+</form>
+<p bails:enclosure="count" id="found" bails:message-title="found"><span bails:id="count">3</span></p>
+<div bails:id="filters"></div>
+<a bails:id="mine" bails:message-title="help">Mine</a>
+<a bails:id="own" bails:message-title="help">Own</a>
+<a bails:id="refresh">Refresh</a>
+<a bails:id="english">English</a>
+</body>
+</html>

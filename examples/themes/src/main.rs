@@ -1,0 +1,23 @@
+//! Serves the theme editor on Axum.
+//!
+//! ```sh
+//! cargo run --example themes
+//! ```
+//!
+//! Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
+
+use std::net::SocketAddr;
+
+use bails::Mode;
+use bails_axum::RouterExt;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let router = favicon::routes().bails(themes::app(Mode::Development));
+
+    let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    println!("Listening on http://{}", listener.local_addr()?);
+    // With the peer's address, which the development mode checks (#272).
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+}

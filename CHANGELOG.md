@@ -362,6 +362,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   login now moves a kept session's record to its new id even when nothing is left in it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
+- **Texts in a template's attributes** (#242): `bails:message-placeholder="search-hint"` writes the attribute
+  `placeholder` with the text `search-hint`, in the page's language, escaped: on a plain element or an enclosure's, a
+  text of the component whose markup holds it, as a `<bails:message>`'s; on a component's element, one of that
+  component. An Ajax update writes it again in the request's language, and `Texts::check` finds the texts these
+  attributes use. Only attributes people read or hear take one: `title`, `alt`, `placeholder`, `label`, `abbr`, the
+  `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`; the macro refuses
+  the others (a text is never code nor a URL), a key that is not one, and an attribute the element writes itself. The
+  code that writes the attribute wins, as over a value the template wrote.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
@@ -605,14 +613,23 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
   `antilia_widgets::bootstrap_mode` gives the `data-bs-theme` a theme and a look call for, for a component that writes
   it on an element of its own, as the examples' bar does on `<html>` (#222).
+- **Theme editor** (#231): `antilia_widgets::theme_editor::ThemeEditor`, Advanced Widgets' theme editor as a plain
+  component rendered on the server, with no script of its own: it starts from a built-in theme, light or dark, and
+  changes each of its colors with an `<input type="color">` and a text field, which take only what a strict grammar of
+  CSS colors (`#rgb` to `#rrggbbaa`, `rgb()`, `hsl()`, `transparent`) and of shadows reads, a value out of range
+  refused, not clamped, so nothing typed reaches a style sheet. The theme being edited is the editor's own resource, a
+  style sheet named after the theme's version, linked with the page's nonce, never an inline style; its preview is the
+  application's own panel under it. It warns of text whose contrast is below WCAG's 4.5:1, and gives the theme's CSS
+  and the Rust of its `Theme::custom` to read and to download. The theme stays in the page's state, never in a cookie.
+  Its texts are in the widgets' four languages; without the client, «Apply» and «Start again» post its forms.
 - **Widget texts from the request** (#224): `Widget::localize` fills in the options a `WidgetComponent` read from the
   page state what comes from the request, such as a text in the page's language. A copy button tells screen readers
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a
   template words it its own way as any text; without texts, the browser side says `Copied`.
-- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes, crud and
-  lifecycle, whose journal is each of the application's listeners (#181): its page shows what they heard of the
-  request that rendered it, in order, the sessions kept, what the pages counted and the last requests, and its server
-  logs a line for each request.
+- **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes, crud,
+  themes, the theme editor (#231), and lifecycle, whose journal is each of the application's listeners (#181): its
+  page shows what they heard of the request that rendered it, in order, the sessions kept, what the pages counted and
+  the last requests, and its server logs a line for each request.
   Every example speaks English, Spanish, French and German (#224), and the examples' layout leaves `<html lang>` to
   Bails (#252); the site's tests check that each has the same texts in each language, and that its page carries the
   language it was asked in.

@@ -1062,14 +1062,15 @@ struct Cells<'m, R> {
     footer: Option<&'static str>,
 }
 
-/// The template of the cells of the column `column`: its content in the table's HTML, with its `<bails:message>`s
-/// written in the page's language.
+/// The template of the cells of the column `column`: its content in the table's HTML, with its `<bails:message>`s and
+/// `bails:message-…` attributes (#242) written in the page's language.
 pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String> {
     let mut out = HtmlWriter::new();
     for node in column.body() {
         match node {
             Node::Text(text) => out.markup(text),
             Node::Message(message) => out.text(&cx.text(message.key())?),
+            Node::MessageAttribute(attribute) => out.attribute(attribute.name(), &cx.text(attribute.message().key())?),
             _ => {
                 return Err(Error::new(
                     ErrorKind::Internal,

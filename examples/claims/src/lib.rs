@@ -34,7 +34,7 @@ use bails::form::{FileTextsExt, FileType, FilesField, UploadedFile};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
     FileField, Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
-    UploadProgress, WithChildren, current, lens, template,
+    UploadProgress, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -194,11 +194,7 @@ impl Page for ClaimsPage {
                         .max_total(ATTACHMENTS_SIZE)
                         .types(&[FileType::Pdf, FileType::Text, FileType::Png, FileType::Jpeg]),
                     save: Button::new(send),
-                    sent: UploadProgress::new().set_attribute("aria-label", |_: &Claims| {
-                        current::request()
-                            .and_then(|request| request.text("sending").ok())
-                            .unwrap_or_default()
-                    }),
+                    sent: UploadProgress::new(),
                 }),
                 claims: Container::new(page_view::page::Claims {
                     none: Container::empty().visible_when(|claims: &Claims| claims.sent.is_empty()),

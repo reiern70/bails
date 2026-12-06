@@ -159,7 +159,7 @@ What works:
 
 - **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
   (`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), with texts in them
-  (`<bails:message key="title">`), fragments a component renders in the slot the code chooses
+  (`<bails:message key="title">`) and in their attributes (`bails:message-placeholder="hint"`), fragments a component renders in the slot the code chooses
   (`<bails:fragment>`), and enclosures shown while the component inside them is (`<bails:enclosure>`).
 - **Components**: labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
   behaviors, and the scripts and style sheets a component needs (`Component::head`), written once into the page's head

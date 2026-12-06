@@ -40,7 +40,9 @@ use std::time::{Duration, Instant, SystemTime};
 use bails_template::layouts::{self, Read};
 use bails_template::template::{AssetKind, HeadPiece, Kind, Piece, Slot, Whitespace};
 
-use crate::markup::{Attribute, Element, ElementKind, Enclosure, HeadPart, Message, Node, TemplateInfo};
+use crate::markup::{
+    Attribute, Element, ElementKind, Enclosure, HeadPart, Message, MessageAttribute, Node, TemplateInfo,
+};
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
 /// How often, at most, the files of a template are looked at by default.
@@ -523,6 +525,7 @@ impl Builder {
                     leak_str(key),
                     leak_str(&format!("{label}:{line}:{column}")),
                 ))),
+                Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
                 Piece::Child => None,
                 Piece::Nonce => Some(Node::Nonce),
             })
@@ -641,6 +644,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                         leak_str(key),
                         leak_str(&format!("{label}:{line}:{column}")),
                     ))),
+                    Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
                     Piece::Nonce => Some(Node::Nonce),
                     Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
                 })
@@ -655,6 +659,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
 
 /// The `Element` of a slot's element.
 fn element_of(element: &bails_template::template::SlotElement) -> Element {
+    let messages: Vec<MessageAttribute> = element.messages.iter().map(message_attribute).collect();
     let attributes = element
         .attributes
         .iter()
@@ -666,7 +671,21 @@ fn element_of(element: &bails_template::template::SlotElement) -> Element {
         Kind::SelfClosing => ElementKind::SelfClosing,
         Kind::Container => ElementKind::Container,
     };
-    Element::new(leak_str(&element.name), leak_slice(attributes), kind)
+    let element = Element::new(leak_str(&element.name), leak_slice(attributes), kind);
+    if messages.is_empty() {
+        element
+    } else {
+        element.with_messages(leak_slice(messages))
+    }
+}
+
+/// The `MessageAttribute` of a `bails:message-…` attribute (#242).
+fn message_attribute(attribute: &bails_template::template::MessageAttribute) -> MessageAttribute {
+    MessageAttribute::new(
+        leak_str(&attribute.name),
+        leak_str(&attribute.key),
+        leak_str(&format!("{}:{}:{}", attribute.label, attribute.line, attribute.column)),
+    )
 }
 
 /// Whether `new` has the components of `old`: the same ids in the same order at each level, of kinds that render

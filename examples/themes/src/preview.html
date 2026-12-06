@@ -1,0 +1,29 @@
+<bails:panel><div bails:id="tabs">
+<section bails:id="controls">
+<h2><bails:message key="heading">A heading</bails:message></h2>
+<p><bails:message key="text">Text in the theme, with</bails:message> <a href="#top"><bails:message key="link">a link</bails:message></a> <span class="themes-muted"><bails:message key="muted">and a hint.</bails:message></span></p>
+<p class="themes-buttons"><button type="button" class="ant-button ant-button--primary"><bails:message key="primary">Primary</bails:message></button> <button type="button" class="ant-button"><bails:message key="button">Button</bails:message></button> <button type="button" class="ant-button ant-button--danger"><bails:message key="danger">Delete</bails:message></button></p>
+<form bails:id="form" class="themes-form">
+<label><bails:message key="fruit">Fruit</bails:message> <select bails:id="fruit"></select></label>
+<label><bails:message key="note">Note</bails:message> <input bails:id="note" type="text"></label>
+</form>
+</section>
+<section bails:id="table">
+<table class="themes-table">
+<thead><tr><th><bails:message key="name">Name</bails:message></th><th><bails:message key="city">City</bails:message></th></tr></thead>
+<tbody>
+<tr><td>Ada Lovelace</td><td>London</td></tr>
+<tr class="themes-selected"><td>Grace Hopper</td><td>New York</td></tr>
+<tr><td>Alan Turing</td><td>Manchester</td></tr>
+<tr class="themes-highlight"><td>Hedy Lamarr</td><td>Vienna</td></tr>
+</tbody>
+</table>
+</section>
+<section bails:id="notices">
+<p class="themes-notice themes-notice-success"><bails:message key="success">The order was saved.</bails:message></p>
+<p class="themes-notice themes-notice-info"><bails:message key="info">The shop closes at six.</bails:message></p>
+<p class="themes-notice themes-notice-warning"><bails:message key="warning">Two items are almost sold out.</bails:message></p>
+<p class="themes-notice themes-notice-error"><bails:message key="error">The payment was refused.</bails:message></p>
+<div class="themes-progress" role="progressbar" aria-valuenow="60" aria-valuemin="0" aria-valuemax="100"><div class="themes-progress-bar"></div></div>
+</section>
+</div></bails:panel>

@@ -21,6 +21,8 @@ use std::cell::Cell;
 use std::future::ready;
 use std::sync::{Mutex, PoisonError};
 
+use bails_template::template::CAPTION_TYPES;
+
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
 use crate::app::routes::Routes;
@@ -30,7 +32,7 @@ use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
-use crate::markup::{Element, ElementKind, Enclosure, HeadPart, Node};
+use crate::markup::{Element, ElementKind, Enclosure, HeadPart, MessageAttribute, Node};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
@@ -597,7 +599,7 @@ impl<'a, S> Held<'a, S> {
                     }
                 }
                 Node::Enclosure(inner) => self.collect(inner.body(), holder, markup, state),
-                Node::Text(_) | Node::Message(_) | Node::Nonce => {}
+                Node::Text(_) | Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce => {}
             }
         }
     }
@@ -737,8 +739,9 @@ pub struct RenderContext<'r> {
     forward_panics: bool,
     /// The type of the component being rendered, for the component listeners (#181).
     component: &'static str,
-    /// The first change a component listener made that Bails refused, in [`Mode::Development`] (#181): the render
-    /// fails with it.
+    /// The first problem met writing a start tag, which [`open_tag`](Self::open_tag) cannot return: a change a component
+    /// listener made that Bails refused, in [`Mode::Development`] (#181), or a text of a `bails:message-…` that is not
+    /// there (#242). The render fails with it.
     refused: Option<Error>,
     /// The paths of the components on the way to the child of each enclosure being rendered (#158): it found them
     /// visible, so they render without being asked again, and the enclosure shows exactly when they do.
@@ -1558,6 +1561,9 @@ impl<'r> RenderContext<'r> {
                                 })?;
                                 out.text(&text);
                             }
+                            Node::MessageAttribute(attribute) => {
+                                out.attribute(attribute.name(), &self.attribute_text(attribute)?);
+                            }
                             Node::Child(child) => {
                                 return Err(Error::new(
                                     ErrorKind::Internal,
@@ -1606,12 +1612,33 @@ impl<'r> RenderContext<'r> {
                     })?;
                     self.out.text(&text);
                 }
+                Node::MessageAttribute(attribute) => {
+                    let text = self.attribute_text(attribute)?;
+                    self.out.attribute(attribute.name(), &text);
+                }
                 Node::Enclosure(enclosure) => {
                     self.render_enclosure(enclosure, children, state, None)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// The text of the `bails:message-…` attribute `attribute` (#242), a text of the component being rendered, in the
+    /// page's language, as a `<bails:message>`'s: an error that says where the template wrote it when there is none.
+    fn attribute_text(&self, attribute: &MessageAttribute) -> Result<String> {
+        let message = attribute.message();
+        self.text(message.key()).map_err(|error| {
+            Error::new(
+                error.kind(),
+                format!(
+                    "at {}: the text of `{}`: {}",
+                    message.location(),
+                    attribute.name(),
+                    error.message()
+                ),
+            )
+        })
     }
 
     /// Renders `enclosure` (#158), whose ids are among `children`: while its child shows, its element, when it has
@@ -1647,7 +1674,7 @@ impl<'r> RenderContext<'r> {
             self.enclosed.push(path.clone());
         }
         if let (Some(element), Some(id)) = (element, &id) {
-            self.write_enclosure_tag(element, id);
+            self.write_enclosure_tag(element, id)?;
         }
         let result = self.render_nodes(enclosure.body(), children, state);
         if let Some(element) = element
@@ -1694,8 +1721,14 @@ impl<'r> RenderContext<'r> {
         Ok([&path.markup_id(), ENCLOSURE_ID_SUFFIX].concat())
     }
 
-    /// Writes the start tag of an enclosure's `element`, with its `id`.
-    fn write_enclosure_tag(&mut self, element: &Element, id: &str) {
+    /// Writes the start tag of an enclosure's `element`, with its `id` and the texts of its `bails:message-…`s (#242),
+    /// those of the component that holds the enclosure.
+    fn write_enclosure_tag(&mut self, element: &Element, id: &str) -> Result<()> {
+        let texts = element
+            .messages()
+            .iter()
+            .map(|attribute| self.attribute_text(attribute).map(|text| (attribute.name(), text)))
+            .collect::<Result<Vec<_>>>()?;
         self.out.push_raw("<");
         self.out.push_raw(element.name());
         let mut has_id = false;
@@ -1712,12 +1745,16 @@ impl<'r> RenderContext<'r> {
                 self.out.push_raw("\"");
             }
         }
+        for (name, text) in texts {
+            self.out.attribute(name, &text);
+        }
         if !has_id {
             self.out.push_raw(" id=\"");
             self.out.text(id);
             self.out.push_raw("\"");
         }
         self.out.push_raw(">");
+        Ok(())
     }
 
     /// Writes the placeholder of a hidden enclosure's element, whose `id` is `id`, which an Ajax answer can replace.
@@ -1934,9 +1971,9 @@ impl<'r> RenderContext<'r> {
                 .map(|change| change.name.clone())
                 .collect()
         };
-        // Room for the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
+        // Room for the texts (#242), the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
         let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> =
-            Vec::with_capacity(element.attributes().len() + changes.len() + 2);
+            Vec::with_capacity(element.attributes().len() + element.messages().len() + changes.len() + 2);
         attributes.extend(
             element
                 .attributes()
@@ -1944,7 +1981,40 @@ impl<'r> RenderContext<'r> {
                 .filter(|attribute| self.mode == Mode::Development || !is_bails(attribute.name()))
                 .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed))),
         );
+        // The texts of its `bails:message-…`s, the component's (#242), as attributes the template wrote; that of its
+        // `value`, a caption, kept to check the code left it one.
+        let mut caption = None;
+        for attribute in element.messages() {
+            match self.attribute_text(attribute) {
+                Ok(text) => {
+                    let text = escape_owned(text);
+                    if attribute.name() == "value" {
+                        caption = Some((attribute, text.clone()));
+                    }
+                    attributes.push((Cow::Borrowed(attribute.name()), Some(Cow::Owned(text))));
+                }
+                Err(error) => {
+                    self.refused.get_or_insert(error);
+                }
+            }
+        }
         for change in changes {
+            if !change.behavior
+                && self.mode == Mode::Development
+                && !matches!(change.kind, ChangeKind::Append(..))
+                && let Some(attribute) = element
+                    .messages()
+                    .iter()
+                    .find(|attribute| change.name.eq_ignore_ascii_case(attribute.name()))
+            {
+                let location = attribute.message().location();
+                warn_once("text replaced", location, || {
+                    format!(
+                        "the component `{}` writes `{}` itself, over the text the template gives it at {location}",
+                        self.path, change.name
+                    )
+                });
+            }
             apply_change(&mut attributes, change.name, change.kind);
         }
         if !(ajax.is_empty() && self.listeners.is_empty()) {
@@ -1952,6 +2022,9 @@ impl<'r> RenderContext<'r> {
         }
         if !self.components.is_empty() {
             self.tell_tag(name.unwrap_or(element.name()), &mut attributes, &owned);
+        }
+        if let Some((attribute, text)) = caption {
+            self.caption_only(element, attribute, &text, &mut attributes);
         }
         if self.id_wanted.get() && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((
@@ -2005,6 +2078,51 @@ impl<'r> RenderContext<'r> {
         let end = self.out.as_str().len();
         self.out.push_raw(">");
         Some(OpenTag { end, enctype })
+    }
+
+    /// Leaves out of `attributes`, the start tag of `element`, the `value` its `bails:message-value`, `attribute`, wrote,
+    /// `text`, unless the tag is still an `<input>` whose `type` makes its value its caption (#242): the template's
+    /// reader admits it only on such an `<input>`, but the code may write another `type`, as a field's, whose value is
+    /// what it holds and never a text. It fails the render in [`Mode::Development`], and is logged once in production.
+    fn caption_only(
+        &mut self,
+        element: &Element,
+        attribute: &MessageAttribute,
+        text: &str,
+        attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
+    ) {
+        let kind = attributes
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("type"))
+            .and_then(|(_, value)| value.as_deref().map(str::to_owned));
+        if kind
+            .as_deref()
+            .is_some_and(|kind| CAPTION_TYPES.iter().any(|caption| kind.eq_ignore_ascii_case(caption)))
+        {
+            return;
+        }
+        let Some(at) = attributes
+            .iter()
+            .position(|(name, value)| name.eq_ignore_ascii_case("value") && value.as_deref() == Some(text))
+        else {
+            // The code wrote a value of its own.
+            return;
+        };
+        attributes.remove(at);
+        let location = attribute.message().location();
+        let problem = format!(
+            "the text of `bails:message-value` at {location} is left out: `{}`'s <{}> has the type {}, whose value is \
+             not its caption",
+            self.path,
+            element.name(),
+            kind.map_or_else(|| "text, as it has none".to_owned(), |kind| format!("`{kind}`"))
+        );
+        if self.mode == Mode::Development {
+            self.refused
+                .get_or_insert_with(|| Error::new(ErrorKind::Internal, problem));
+        } else {
+            warn_once("value not a caption", location, || problem);
+        }
     }
 
     /// Writes the element's [`AJAX_ATTRIBUTE`] (#186): for each event it sends, the attributes of its calls, `ajax`'s
