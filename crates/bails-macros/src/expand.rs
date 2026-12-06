@@ -375,6 +375,19 @@ fn markup_body(statics_module: &Ident, markup: &Ident) -> TokenStream {
     }
 }
 
+/// The `MessageAttribute` of a `bails:message-…` attribute (#242).
+fn message_attribute(attribute: &template::MessageAttribute) -> TokenStream {
+    let template::MessageAttribute {
+        name,
+        key,
+        label,
+        line,
+        column,
+    } = attribute;
+    let location = format!("{label}:{line}:{column}");
+    quote!(::bails::markup::MessageAttribute::new(#name, #key, #location))
+}
+
 /// The `static` items of the markup.
 struct Statics {
     items: Vec<TokenStream>,
@@ -413,6 +426,10 @@ impl Statics {
                 } => {
                     let location = format!("{label}:{line}:{column}");
                     Some(quote!(::bails::markup::Node::Message(::bails::markup::Message::new(#key, #location))))
+                }
+                Piece::MessageAttribute(attribute) => {
+                    let attribute = message_attribute(attribute);
+                    Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
                 }
                 // Where the content of a template that extends this one goes: nothing, rendered alone.
                 Piece::Child => None,
@@ -525,7 +542,17 @@ impl Statics {
         let name = &element.name;
         self.items
             .push(quote!(pub(super) static #attributes: [::bails::markup::Attribute; #count] = [#(#values),*];));
-        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind))
+        // Its `bails:message-…`s (#242), when it has some.
+        let messages = (!element.messages.is_empty()).then(|| {
+            let statics = format_ident!("MESSAGES_{n}");
+            let count = element.messages.len();
+            let messages = element.messages.iter().map(message_attribute);
+            self.items.push(quote! {
+                pub(super) static #statics: [::bails::markup::MessageAttribute; #count] = [#(#messages),*];
+            });
+            quote!(.with_messages(&#statics))
+        });
+        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#messages)
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.

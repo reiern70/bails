@@ -1,7 +1,7 @@
 //! The reader of Bails' HTML templates (#2): a small, strict HTML parser ([`html`]), the reading of a template's
-//! `bails:id`s, `<bails:message>`s, layout, heads, fragments and enclosures ([`template`]), and the merging of a
-//! template with the layouts it extends ([`layouts`], #36), and the paths and content types of assets' files
-//! ([`assets`], #255).
+//! `bails:id`s, `<bails:message>`s and `bails:message-…` attributes (#242), layout, heads, fragments and enclosures
+//! ([`template`]), and the merging of a template with the layouts it extends ([`layouts`], #36), and the paths and
+//! content types of assets' files ([`assets`], #255).
 //!
 //! `bails-macros` reads templates with it when a crate compiles, and `bails` reads them again with it in development,
 //! when a template's file changed (#255), so both read a template the same way. It is a part of Bails, not an interface

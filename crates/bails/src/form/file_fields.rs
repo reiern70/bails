@@ -368,11 +368,12 @@ where
 }
 
 /// A bar that shows how much of its form's files went while an Ajax submit sends them (#177), on a `<progress>` inside
-/// the form: `<progress wicket:id="sent" aria-label="Sending"></progress>`. Bails writes it hidden; the JavaScript
-/// client shows it when the form's files start to go, fills it as their bytes go, and hides it again when the answer
-/// came. Meanwhile the page's veil waits for the last byte, so that it covers no bar. Without JavaScript it stays
+/// the form: `<progress bails:id="sent" bails:message-aria-label="sending"></progress>`. Bails writes it hidden; the
+/// JavaScript client shows it when the form's files start to go, fills it as their bytes go, and hides it again when the
+/// answer came. Meanwhile the page's veil waits for the last byte, so that it covers no bar. Without JavaScript it stays
 /// hidden, and the browser shows how the request goes its own way. The bar's label is the template's, as its
-/// `aria-label`; its content, which a browser without `<progress>` shows, too.
+/// `aria-label`, a text in the page's language with `bails:message-aria-label` (#242); its content, which a browser
+/// without `<progress>` shows, too.
 ///
 /// The client publishes the same progress to the page's scripts, as the topic `/ajax/call/progress` and the `progress`
 /// of the call's Ajax call listeners, with the bytes sent and their total, for a bar of their own.

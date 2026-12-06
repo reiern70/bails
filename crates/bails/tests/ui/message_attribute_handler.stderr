@@ -1,0 +1,5 @@
+error: message_attribute_handler.html:2:25: `bails:message-onclick` is refused: a text is never code, and `onclick` holds a script. A text goes only into an attribute people read or hear: `title`, `alt`, `placeholder`, `label`, `abbr`, `aria-label`, `aria-description`, `aria-roledescription`, `aria-placeholder`, `aria-valuetext`, `aria-braillelabel`, `aria-brailleroledescription`, and `value` on an <input> of type submit, button or reset
+ --> tests/ui/message_attribute_handler.rs:1:19
+  |
+1 | #[bails::template("message_attribute_handler.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

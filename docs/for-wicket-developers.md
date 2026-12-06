@@ -71,6 +71,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over `Records` |
 | `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
+| `wicket:message="placeholder:search.hint"` on a tag | `bails:message-placeholder="search-hint"`, one per attribute (#242) |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
@@ -1710,7 +1711,15 @@ thanks = Thank you for writing, { $name }!
 From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
 
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
-previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
+previews the template. A tag's `wicket:message="placeholder:search.hint,title:search.title"` is
+`bails:message-placeholder="search-hint" bails:message-title="search-title"`, one attribute each (#242): on a plain
+tag a text of the component whose markup holds it, on a component's tag that component's, escaped, and written again
+by an Ajax update in the request's language. Only attributes people read or hear take a text, `title`, `alt`,
+`placeholder`, `label`, `abbr`, the `aria-` labels and descriptions, and `value` on a submit, button or reset
+`<input>`; the template macro refuses an event handler, a URL such as `href` or `src`, `style`, `data-*` and any
+other, since a text is never code nor a URL, and the list grows one name at a time, each argued in its issue. It
+refuses too an attribute the tag also writes itself; the code that writes one, as `set_attribute`, wins over the
+template's text as over a value the template wrote. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
 Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
 keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
 and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails

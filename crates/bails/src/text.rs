@@ -56,6 +56,27 @@
 //! `intro` is a text of `form`, so in the template's bundle `form-intro` comes before `intro`. A text with
 //! arguments is written by a component, with [`RenderContext::text_with`](crate::RenderContext::text_with).
 //!
+//! An attribute whose value is a text is written `bails:message-` and its name, one each (#242):
+//!
+//! ```html
+//! <img src="logo.png" bails:message-alt="logo">
+//! <form bails:id="form"><input type="search" bails:id="query" bails:message-placeholder="hint"
+//!     bails:message-title="hint.title"> <button type="button" bails:message-title="help">?</button></form>
+//! ```
+//!
+//! On a plain element, or one with `bails:enclosure`, the text is one of the component whose markup holds it, as a
+//! `<bails:message>`'s: `logo` is the template's component's, `help` is `form`'s. On a component's element it is that
+//! component's: `hint` is a text of `form:query`, so `form-query-hint` comes before `hint`. It is escaped, written
+//! after the element's other attributes, in the page's language, and again by each Ajax update of its component in the
+//! request's. The code that writes the same attribute, as
+//! [`set_attribute`](crate::RenderContext::set_attribute), wins, as it wins over a value the template wrote.
+//!
+//! Only the attributes a person reads or hears take a text: `title`, `alt`, `placeholder`, `label`, `abbr`, the
+//! `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`, its caption.
+//! The `#[template]` macro refuses any other, since a text is never code nor a URL, and the list grows one name at a
+//! time, each argued in its issue. It refuses too a key that is not one, and an attribute the element also writes as
+//! it is.
+//!
 //! # Where a text is looked up
 //!
 //! Besides the application's own bundle, each template can have a bundle of its own, named after its file:
@@ -105,7 +126,7 @@ use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
-use crate::markup::{HeadPart, Message, Node};
+use crate::markup::{Element, HeadPart, Message, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
@@ -205,7 +226,7 @@ impl Texts {
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
-    /// every language has each text a template uses with `<bails:message>`: an error that names the keys each
+    /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242): an error that names the keys each
     /// language lacks, and in which bundle, and the texts missing where a template uses them. Meant for a test of
     /// the application:
     ///
@@ -1141,8 +1162,10 @@ fn head_messages(markup: &'static Markup, found: &mut Vec<(String, &'static Mess
     for part in markup.head() {
         if let HeadPart::Markup { body, .. } = part {
             for node in *body {
-                if let Node::Message(message) = node {
-                    found.push((String::new(), message));
+                match node {
+                    Node::Message(message) => found.push((String::new(), message)),
+                    Node::MessageAttribute(attribute) => found.push((String::new(), attribute.message())),
+                    _ => {}
                 }
             }
         }
@@ -1155,18 +1178,29 @@ fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Ve
     body_messages(markup.body(), ids, found);
 }
 
-/// The `<bails:message>`s of `body`, as [`messages`] finds them: those of its enclosures (#158) are the texts of the
-/// component whose markup holds them.
+/// The `<bails:message>`s and `bails:message-…` attributes (#242) of `body`, as [`messages`] finds them: those of its
+/// enclosures (#158), and of their elements, are the texts of the component whose markup holds them; those of a
+/// component's element, the component's.
 fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut Vec<(String, &'static Message)>) {
+    let attributes = |element: Option<&'static Element>, ids: &[&str], found: &mut Vec<(String, &'static Message)>| {
+        for attribute in element.map(Element::messages).unwrap_or_default() {
+            found.push((ids.join("-"), attribute.message()));
+        }
+    };
     for node in body {
         match node {
             Node::Message(message) => found.push((ids.join("-"), message)),
+            Node::MessageAttribute(attribute) => found.push((ids.join("-"), attribute.message())),
             Node::Child(child) => {
                 ids.push(child.id());
+                attributes(child.element(), ids, found);
                 messages(child, ids, found);
                 ids.pop();
             }
-            Node::Enclosure(enclosure) => body_messages(enclosure.body(), ids, found),
+            Node::Enclosure(enclosure) => {
+                attributes(enclosure.element(), ids, found);
+                body_messages(enclosure.body(), ids, found);
+            }
             Node::Text(_) | Node::Nonce => {}
         }
     }
