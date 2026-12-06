@@ -13,6 +13,7 @@ use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
 use crate::download::{Download, Ordered};
 use crate::form::{Feedback, Level, Message, UploadedFiles, ValidationError};
+use crate::given::{self, Gifts};
 use crate::push::{Audience, PageKey, Push};
 use crate::session::SessionCell;
 use crate::text::Scope;
@@ -234,6 +235,13 @@ impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Params {
 /// A handler [announces](Self::announce) a payload of a type of the application's to the other components of the
 /// page, which hear it once the handler is done, in the same request, and update themselves: a panel that saves a
 /// record and a summary next to it, which knows nothing of the panel (#185, [`announce`](crate::announce)).
+///
+/// # What the components around give
+///
+/// A handler reads the values the components around its component give, and the component itself, in
+/// [`Component::provide`](crate::Component::provide), as they read them while they render (#287, #230):
+/// [`given`](Self::given). They are those given as the event came, before the handler changed the state; see the
+/// [`given`](crate::given#in-handlers) module.
 pub struct EventContext<'r> {
     parts: &'r Parts,
     routes: &'r Routes,
@@ -279,6 +287,8 @@ pub struct EventContext<'r> {
     announcements: Announcements,
     /// Why the event failed, which a handler said (#186).
     failure: Option<crate::Error>,
+    /// The values the components around the component it acts for give, its own included, the nearest last (#230).
+    given: Gifts,
 }
 
 /// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
@@ -286,6 +296,16 @@ pub(crate) struct Acting {
     path: ComponentPath,
     scope: Scope,
     form: Option<usize>,
+    given: Gifts,
+}
+
+/// The component a context acted for before it [entered](EventContext::enter) a part of a form, for
+/// [`leave`](EventContext::leave).
+pub(crate) struct Entered {
+    path: ComponentPath,
+    scope: Scope,
+    /// What was given around it, when the part entered has its own (#230).
+    given: Option<Gifts>,
 }
 
 /// What a handler that keeps the page asked the Ajax answer for (#10): the paths of the components to render again,
@@ -334,6 +354,7 @@ impl<'r> EventContext<'r> {
             download: None,
             announcements: Announcements::default(),
             failure: None,
+            given: Gifts::new(),
         }
     }
 
@@ -912,6 +933,43 @@ impl<'r> EventContext<'r> {
         PageContext::of(self.parts, self.session, &self.language)
     }
 
+    /// The value of type `T` the nearest component around the one the event is sent to gives, or that component itself
+    /// gives, in [`Component::provide`](crate::Component::provide) (#230): what it read while it rendered, as the
+    /// event came. `None` when none does. While a form's button runs its handler, or a form inside the submitted one
+    /// runs its, the values given around the button, or that form; while a listener hears an announcement (#185),
+    /// around the listener. See the [`given`](crate::given#in-handlers) module.
+    ///
+    /// ```
+    /// use bails::{EventContext, Link};
+    ///
+    /// /// The unit the lengths inside a component are shown in, which it gives them.
+    /// struct Unit(&'static str);
+    ///
+    /// struct Board {
+    ///     added: Vec<String>,
+    /// }
+    ///
+    /// // A link that adds a length in the unit the components around it give, in metres without one.
+    /// let add = Link::new(|board: &mut Board, cx: &mut EventContext<'_>| {
+    ///     let unit = cx.given::<Unit>().map_or("m", |unit| unit.0);
+    ///     board.added.push(format!("1 {unit}"));
+    /// });
+    /// # let _ = add;
+    /// ```
+    pub fn given<T: std::any::Any>(&self) -> Option<&T> {
+        given::nearest(&self.given)
+    }
+
+    /// Where the dispatch keeps the values the components on its way down give (#230).
+    pub(crate) fn given_mut(&mut self) -> &mut Gifts {
+        &mut self.given
+    }
+
+    /// The values given around the component the context acts for, for a form to keep those of its parts (#230).
+    pub(crate) fn gifts(&self) -> &Gifts {
+        &self.given
+    }
+
     /// The templates the component sits in, which the dispatch finds on its way down.
     pub(crate) fn scope_mut(&mut self) -> &mut Scope {
         &mut self.scope
@@ -923,28 +981,34 @@ impl<'r> EventContext<'r> {
     }
 
     /// Acts for the component at `path`, which sits in the templates of `scope`, such as a form's field or button
-    /// (#9); gives back what the context acted for before, for [`leave`](Self::leave).
-    pub(crate) fn enter(&mut self, path: ComponentPath, scope: Scope) -> (ComponentPath, Scope) {
-        (
-            std::mem::replace(&mut self.path, path),
-            std::mem::replace(&mut self.scope, scope),
-        )
+    /// (#9), and, when `given` is some, is given those values (#230); gives back what the context acted for before, for
+    /// [`leave`](Self::leave).
+    pub(crate) fn enter(&mut self, path: ComponentPath, scope: Scope, given: Option<Gifts>) -> Entered {
+        Entered {
+            path: std::mem::replace(&mut self.path, path),
+            scope: std::mem::replace(&mut self.scope, scope),
+            given: given.map(|given| std::mem::replace(&mut self.given, given)),
+        }
     }
 
     /// Acts again for the component [`enter`](Self::enter) gave back.
-    pub(crate) fn leave(&mut self, (path, scope): (ComponentPath, Scope)) {
-        self.path = path;
-        self.scope = scope;
+    pub(crate) fn leave(&mut self, entered: Entered) {
+        self.path = entered.path;
+        self.scope = entered.scope;
+        if let Some(given) = entered.given {
+            self.given = given;
+        }
     }
 
     /// Acts for the listener at `path` (#185), which sits in the templates of `scope` and, when `form` is some, in a
-    /// form at that depth, the outermost; gives back what the context acted for before, for
-    /// [`act_again`](Self::act_again).
-    pub(crate) fn act_for(&mut self, path: ComponentPath, scope: Scope, form: Option<usize>) -> Acting {
+    /// form at that depth, the outermost, and is given `given` (#230); gives back what the context acted for before,
+    /// for [`act_again`](Self::act_again).
+    pub(crate) fn act_for(&mut self, path: ComponentPath, scope: Scope, form: Option<usize>, given: Gifts) -> Acting {
         Acting {
             path: std::mem::replace(&mut self.path, path),
             scope: std::mem::replace(&mut self.scope, scope),
             form: std::mem::replace(&mut self.form, form),
+            given: std::mem::replace(&mut self.given, given),
         }
     }
 
@@ -953,6 +1017,7 @@ impl<'r> EventContext<'r> {
         self.path = acting.path;
         self.scope = acting.scope;
         self.form = acting.form;
+        self.given = acting.given;
     }
 
     /// What the handler and the listeners announced (#185).

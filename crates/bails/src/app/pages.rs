@@ -31,6 +31,7 @@ use crate::ajax::{
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
+use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
@@ -774,7 +775,8 @@ async fn load<P: DataPage>(state: P::State, cx: &PageContext<'_>) -> Result<Load
 
 /// Walks from `component` down the `rest` of the path and sends the event to the component at its end. Every
 /// component on the way, and the target, must be visible and enabled. On the way it notes the templates the target
-/// sits in, for its texts.
+/// sits in, for its texts, and asks each component, once it is known to be visible and enabled, for the values it gives
+/// the ones inside it, the target's own included, for the handler (#230).
 ///
 /// A `submit` to a form is processed by Bails, which needs the form's markup to walk its fields (#9); when the form
 /// takes the input, the event goes on to the form's `on_event`, for its Ajax behavior (#10).
@@ -794,6 +796,7 @@ fn dispatch<'a, S: Send + Sync>(
         );
         return Box::pin(ready(Err(error)));
     }
+    component.provide(state, &mut Given::new(cx.given_mut()));
     match rest.split_first() {
         None => match component.form_part() {
             Some(FormPart::Form(form)) if event.name() == "submit" => Box::pin(async move {
@@ -916,7 +919,8 @@ fn hidden_enclosure(path: &ComponentPath) -> Error {
 }
 
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does for an event, and asks the component at
-/// its end for its resource `name`. Every component on the way, and the target, must be visible and enabled.
+/// its end for its resource `name`. Every component on the way, and the target, must be visible and enabled; each is
+/// asked for the values it gives, as [`dispatch`] asks them (#230).
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resource<'a, S: Send + Sync>(
     component: &'a dyn Component<S>,
@@ -935,6 +939,7 @@ fn dispatch_resource<'a, S: Send + Sync>(
         );
         return Box::pin(ready(Err(error)));
     }
+    component.provide(state, &mut Given::new(cx.given_mut()));
     match rest.split_first() {
         // Everything was checked: the component says how it takes the body, which is read or streamed only now (#178).
         None => Box::pin(async move {

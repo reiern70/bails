@@ -56,6 +56,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   once, from the root down. `provide` must be pure, from the state alone; the values live for one render and are never
   stored, and a page whose components give nothing allocates nothing for them. Components that wrap another forward
   it, as `Decorated` does.
+- **Values given to the handlers inside** (#230): `EventContext::given::<T>()` and `ResourceContext::given::<T>()` read
+  what the components around a handler's component give, and the component itself, as `RenderContext::given` does:
+  the dispatch asks each component on its way down, once, from the root down, and never one the request may not reach.
+  A handler reads the values given as the event came; the components it adds render with what is given from the state
+  it left. A form's button, and a form inside the submitted one, read what is given around them as the submit came,
+  before the fields took their input; a listener of an announcement, what is given around it as it hears.
 - **Models and lenses** (#4): closures as models, and `lens!(Order => lines[key].quantity)` into the state, checked
   by the compiler.
 - **Pages and state** (#5, #6, #15, #29): typed URL parameters; a `serde` state for each version of a page, stored in
