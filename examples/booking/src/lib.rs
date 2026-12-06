@@ -1,5 +1,6 @@
 //! The booking form: a hotel's guests book a room in one form whose inputs are those of Advanced Widgets in Bails
-//! (#64), drawn in the browser by `@antilia/core` over the form controls the server writes:
+//! (#64): the auto-completes and the drop-downs drawn by the server, with Bails' own modules (#229), the date pickers
+//! and the chips in the browser by `@antilia/core`, over the form controls the server writes:
 //!
 //! - the guest, an auto-complete whose choices the server finds among the hotel's guests as the user types, and the
 //!   companions, an auto-complete of several;

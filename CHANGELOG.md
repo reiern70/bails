@@ -562,7 +562,27 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Without JavaScript the `<select>` is the field (`styles/no-script.css`). The drop-downs' element is no longer a
   widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced
   Widgets' `dropdown.js`. Options a choice disables and Advanced Widgets' own scrollbar in the list wait for #335 and
-  #329.
+  #329. The auto-completes are the sixth: `Autocomplete` and `MultiAutocomplete` write, after the `<input>` the form
+  sends, with the keys chosen apart by commas, a field with a chip for each choice, its x named by `Remove {0}`, and a
+  box to type in, which has no name, so a form never sends it, and is hidden while an `Autocomplete` has its choice;
+  an empty listbox with its status; and a `<template>` of the option, the mark of a match and the chip the module
+  copies. Their resource `choices` gives the provider what was typed without its control characters and trimmed,
+  refuses more than 200 characters (`MAX_TERM`) as a bad request, finds nothing without asking the provider under the
+  minimum (`AutocompleteOptions::min_length`), and answers at most `max_choices` choices as JSON with `no-store` and
+  `nosniff`. Their module asks for the choices once the user stops typing for 200 ms, with the page's state, stops the
+  search before it and drops an answer to what was typed before; says it searches when the answer is slow, and that
+  nothing matches; checks the answer's shape and its number; shows the choices below the field or above it, the parts
+  of their labels that match the words typed marked without case or accents, in `<mark>`s made of text; moves the
+  active one by the arrows, Page Up and Down and the pointer; chooses by Enter and a click, a choice of several left
+  out of the list once chosen; closes the list by Escape before a dialog around it, by Tab and by a press outside;
+  takes a chip out by its x, by the keyboard on the x of one choice, and by Backspace in the empty box of several;
+  writes the choices into the `<input>` as `[{"id":"7","label":"Ana"}]` and sends its `change`, the box's own events
+  going no further; shows again the choices the server took when it refuses a change; and keeps across an update the
+  open list, its choices, the active one and what was typed. Without JavaScript the `<input>` is the field
+  (`styles/autocomplete.css`). `AutocompleteOptions` is no longer written into the page, the auto-completes' element is
+  no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads
+  Advanced Widgets' `autocomplete.js`. A pick mode, a search box whose value is the text, rows drawn from a template
+  and buttons on the rows wait for #351, #352, #353 and #354.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

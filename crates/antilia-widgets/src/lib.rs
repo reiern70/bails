@@ -93,7 +93,7 @@
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; each is drawn over the form control the server writes and the form sends, by
-//! `@antilia/core`, or by the server itself for the drop-down:
+//! `@antilia/core`, or by the server itself for the drop-down and the auto-complete:
 //!
 //! - [`dropdown`]: [`Dropdown`] and [`MultiDropdown`], a drop-down of one or several choices over a `<select>`, its
 //!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many;
@@ -102,7 +102,9 @@
 //! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
 //!   `type="datetime-local"`, with a calendar in the page's language.
 //! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]
-//!   finds on the server as the user types, answered at the component's resource `choices` (#27).
+//!   finds on the server as the user types, answered at the component's resource `choices` (#27); rendered on the
+//!   server, its chips, its box and its listbox driven by Bails' own module, and a plain `<input>` of keys without
+//!   scripts (#229).
 //! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list.
 //!
 //! # The theme

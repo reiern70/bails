@@ -34,11 +34,10 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     let server = bails_browser_tests::Server::start(Router::new().bails(booking::app(Mode::Development))).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/")).await;
-    tab.wait_for(&format!(
-        "document.querySelector('{} input[role=\"combobox\"]') !== null && \
+    tab.wait_for(
+        "document.getElementById('bails-page:form:guest-control')?.getAttribute('aria-hidden') === 'true' && \
          document.getElementById('bails-page:form:country-control')?.getAttribute('aria-hidden') === 'true'",
-        input("guest").replace('\\', "\\\\").replace('\'', "\\'")
-    ))
+    )
     .await;
 
     // A refused form keeps the guest chosen, with its name.
@@ -49,7 +48,10 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
         "document.querySelector('{} input[name]').value",
         input("guest").replace('\\', "\\\\").replace('\'', "\\'")
     );
-    assert_eq!(tab.eval::<String>(&guest).await, r#"["16"]"#);
+    assert_eq!(
+        tab.eval::<String>(&guest).await,
+        r#"[{"id":"16","label":"Mariana Paz"}]"#
+    );
     tab.click(&by_path("page:form:book")).await;
     tab.wait_for("document.querySelectorAll('[id=\"bails-page:messages\"] li').length === 2")
         .await;

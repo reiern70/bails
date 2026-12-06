@@ -4,7 +4,6 @@
 
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
-    script AUTOCOMPLETE_JS "autocomplete.js";
     style CHIPS_CSS "chips.css";
     script CHIPS_JS "chips.js";
     chunk CHUNK_FY3K7ZHN_JS "chunk-FY3K7ZHN.js";

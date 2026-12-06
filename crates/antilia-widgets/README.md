@@ -9,8 +9,8 @@ as Bails' own; the browser side is served by the application, under `/_bails/`.
 
 The widgets become plain Bails components one by one, rendered on the server in the markup of Advanced Widgets, whose
 style sheets, themes and looks draw them, with a small module of this crate's own in the browser: the notifications,
-the tabs, the menu, the dialog and the drop-downs so far. The others are still drawn in the browser by Advanced Widgets'
-`@antilia/core`.
+the tabs, the menu, the dialog, the drop-downs and the auto-completes so far. The others are still drawn in the browser
+by Advanced Widgets' `@antilia/core`.
 
 Bails is the core: the framework, which knows nothing of these widgets. This crate is a layer on top of it, as any
 application's own components are.

@@ -4,10 +4,14 @@
 <body>
 <p>Customer: <span bails:id="customer-shown"></span></p>
 <p>Copies: <span bails:id="copies-shown"></span></p>
+<p>Changes: <span bails:id="changes"></span></p>
 <ul bails:id="messages"></ul>
+<a bails:id="lock">Lock</a>
 <form bails:id="form">
   <label>Customer <input type="text" bails:id="customer"></label>
   <label>Copies to <input type="text" bails:id="copies"></label>
+  <label>Agent <input type="text" bails:id="agent"></label>
+  <input type="text" bails:id="bootstrap">
   <input type="text" bails:id="note">
   <button bails:id="save">Save</button>
 </form>

@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Auto-complete</title>
+</head>
+<body>
+<p><a href="#" bails:id="lock">Lock</a> <a href="#" bails:id="again">Again</a> <a href="#" bails:id="open">Open</a> <button type="button" id="outside">Outside</button> <span bails:id="said"></span></p>
+<form bails:id="first"><label>Room <select bails:id="room"></select></label></form>
+<form bails:id="form">
+<div><label for="bails-form:guest-control" id="guest-label">Guest</label> <input type="text" bails:id="guest"></div>
+<div><label>Companions <input type="text" bails:id="companions"></label></div>
+<div><label>Host <input type="text" bails:id="host"></label></div>
+<div><button bails:id="send">Send</button></div>
+<div id="spacer"></div>
+<div><label>Bottom <input type="text" bails:id="bottom"></label></div>
+</form>
+<div bails:id="dialog" id="dialog">
+<div class="modal-dialog-header"><h2 class="modal-dialog-title">Dialog</h2><button type="button" class="modal-dialog-close">×</button></div>
+<div class="modal-dialog-body"><form bails:id="inner"><label>Inner <input type="text" bails:id="pick"></label></form></div>
+</div>
+</body>
+</html>
