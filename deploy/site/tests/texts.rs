@@ -23,7 +23,7 @@ const LANGUAGES: [&str; 4] = ["en", "es", "fr", "de"];
 
 /// The examples the site does not serve, which keep visitors' files or push to every visitor (#200), show what the
 /// browser tells of itself, or log every request.
-const OFF_SITE: [&str; 4] = ["album", "claims", "lifecycle", "workshop"];
+const OFF_SITE: [&str; 2] = ["lifecycle", "workshop"];
 
 /// The crates in `examples/` that are not applications: the favicon's files, the style sheets of the frameworks of
 /// CSS that the widgets' looks are made of (#223), and the bar the site puts on top of every example (#222).
@@ -144,11 +144,9 @@ async fn page(router: &Router, host: &str, language: &str) -> String {
     String::from_utf8_lossy(&body).into_owned()
 }
 
-/// The application of the example `name` that the site does not serve, its files kept under `folder`.
-fn off_site(name: &str, folder: &Path) -> Router {
+/// The application of the example `name` that the site does not serve.
+fn off_site(name: &str) -> Router {
     let app = match name {
-        "album" => album::app(Mode::Production, &folder.join(name)).expect("the album starts"),
-        "claims" => claims::app(Mode::Production, &folder.join(name)).expect("the claims start"),
         "lifecycle" => lifecycle::app(Mode::Production),
         "workshop" => workshop::app(Mode::Production),
         other => panic!("{other} is no example off the site"),
@@ -158,8 +156,7 @@ fn off_site(name: &str, folder: &Path) -> Router {
 
 #[tokio::test]
 async fn every_examples_page_carries_the_language_it_was_asked_in() {
-    let site = site(Settings::default()).await;
-    let folder = std::env::temp_dir().join(format!("bails-site-texts-{}", std::process::id()));
+    let site = site(Settings::default()).await.unwrap();
     let mut problems = Vec::new();
     for name in names() {
         let on_site = EXAMPLES.iter().any(|(example, _)| *example == name);
@@ -170,7 +167,7 @@ async fn every_examples_page_carries_the_language_it_was_asked_in() {
         let (router, host) = if on_site {
             (site.clone(), format!("{name}.bails.example.com"))
         } else {
-            (off_site(&name, &folder), "localhost".to_owned())
+            (off_site(&name), "localhost".to_owned())
         };
         for language in LANGUAGES {
             let page = page(&router, &host, language).await;
@@ -181,7 +178,6 @@ async fn every_examples_page_carries_the_language_it_was_asked_in() {
             }
         }
     }
-    let _ = fs::remove_dir_all(&folder);
     assert!(problems.is_empty(), "the examples' pages:\n{}", problems.join("\n"));
 }
 

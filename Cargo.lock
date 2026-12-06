@@ -56,6 +56,7 @@ dependencies = [
  "http",
  "serde",
  "serde_json",
+ "site-bar",
  "tokio",
 ]
 
@@ -478,6 +479,7 @@ dependencies = [
  "favicon",
  "fluent-bundle",
  "form_urlencoded",
+ "futures-util",
  "getrandom 0.4.3",
  "guestbook",
  "http",
@@ -867,6 +869,7 @@ dependencies = [
 name = "claims"
 version = "0.1.0"
 dependencies = [
+ "antilia-widgets",
  "axum",
  "bails",
  "bails-axum",
@@ -874,6 +877,7 @@ dependencies = [
  "favicon",
  "http",
  "serde",
+ "site-bar",
  "tokio",
 ]
 

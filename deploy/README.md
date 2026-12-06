@@ -7,15 +7,16 @@ through an internal Docker network. Advanced Widgets' `deploy/` (its issue #208)
 files and join that network; this folder deploys the rest.
 
 A host per example rather than a path: a Bails application writes its URLs from the root of its host, so two cannot
-share one until #199. Album and claims are left out until they keep each visitor's files apart (#200).
+share one until #199. The album and the claims keep the files visitors send on a volume, each visitor's apart (#200,
+[Files](#files)).
 
 | File | What it does |
 |---|---|
 | `site/` | The binary, `bails-site`: the examples, each at its host, and their index; see its documentation, `cargo doc -p bails-site --open` |
-| `Dockerfile` | The binary built statically (musl) on Rust 1.88 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it |
+| `Dockerfile` | The binary built statically (musl) on Rust 1.88 and Alpine, on an empty image (`scratch`): 15 MB, nothing else in it but the empty folder `/data` of the files |
 | `Dockerfile.dockerignore` | Only the workspace's crates, examples, the site and the docs go to the build, never `.env` or a target |
-| `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port |
-| `bails.caddy` | The site block Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, compression, no access log |
+| `compose.yaml` | The project `bails` in `/opt/bails`: one container, read-only, without capabilities, 128 MB and no swap, on the network `caddy-sites` alone, named `bails-examples` there, publishing no port; the volume `files` at `/data` for the album's and the claims' files |
+| `bails.caddy` | The site blocks Caddy imports: the hosts, Advanced Widgets' security headers (`import common`), bodies up to 1 MB, 34 MiB for the album and the claims, compression, no access log |
 | `.env.example` | The site's settings, none a secret, all optional but its domain, `BAILS_SITE_DOMAIN`; copied to `.env` (mode 600) on the server, never committed |
 | `deploy.sh` | Builds the image here, sends it and this folder to the instance, and runs `start.sh` there: `deploy/deploy.sh ubuntu@<ip>` |
 | `start.sh` | On the instance: starts the new image, keeping the one before, and gives Caddy its site file once Caddy validated it |
@@ -54,8 +55,8 @@ Deploying is the owner's: nothing here was created or deployed. On the instance 
    The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`, and stops: fill in
    `BAILS_SITE_DOMAIN` in `/opt/bails/.env` with the index's host, `bails.<domain>` as in `bails.caddy`, and run it
    again. `start.sh` refuses to start while it is empty. An `.env` made before #222 lacks the line: add it.
-5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the eleven hosts from Let's Encrypt within a minute
-   of their first request, by itself.
+5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the thirteen hosts from Let's Encrypt within a
+   minute of their first request, by itself.
 
 Each later deployment is step 4 again. Logs, which hold only the site's warnings and errors, never a request:
 `ssh ubuntu@<ip> 'cd /opt/bails && docker compose logs -f site'`.
@@ -93,7 +94,7 @@ demo's websockets stay open).
 
 The block lists every host, as Caddy gets one certificate per host by the HTTP challenge, without access to the DNS:
 a wildcard certificate would need the DNS challenge. Let's Encrypt allows 50 certificates a week per domain; these are
-eleven, renewed by Caddy every 60 days or so.
+thirteen, renewed by Caddy every 60 days or so.
 
 ## Security
 
@@ -110,7 +111,8 @@ trusts no proxy before it; the site takes the last entry. The other headers of t
 Advanced Widgets' Jetty.
 
 **The container.** It runs the binary alone, on an empty image, as the user 65534, on a read-only file system with a
-tmpfs of 1 MB at `/tmp`, without any capability of Linux, unable to gain privileges, with at most 256 processes, and a
+tmpfs of 1 MB at `/tmp` and the volume `files` at `/data`, the only place it writes ([Files](#files)), without any
+capability of Linux, unable to gain privileges, with at most 256 processes, and a
 small init (`init: true`) that passes on `docker stop`'s signal. It publishes no port, and its only network,
 `caddy-sites`, is internal: Caddy alone reaches it, and it reaches nothing outside, the internet included. Its log is
 rotated, 3 files of 10 MB.
@@ -121,7 +123,8 @@ numbers.
 
 ## Robots, visitors and what is kept
 
-Everything below is in memory only, bounded, and gone when the container restarts.
+Everything below is in memory only, bounded, and gone when the container restarts; the album's and the claims' files
+are on disk, see [Files](#files).
 
 - **Requests.** Each address gets 600 requests at once and 10 more a second, then `429 Too Many Requests` with
   `Retry-After`. An IPv6 address counts by its `/64`. 10 000 addresses are remembered at most, each forgotten after 30
@@ -158,7 +161,50 @@ Everything below is in memory only, bounded, and gone when the container restart
   warnings and errors, which hold no URL, session or address.
 
 `.env` changes the numbers: `BAILS_SITE_BURST`, `BAILS_SITE_PER_SECOND`, `BAILS_SITE_NEW_VISITORS`,
-`BAILS_SITE_VISITORS`, `BAILS_SITE_PAGES` and `BAILS_SITE_SESSIONS` (see `.env.example`).
+`BAILS_SITE_VISITORS`, `BAILS_SITE_FILE_VISITORS`, `BAILS_SITE_PAGES` and `BAILS_SITE_SESSIONS` (see `.env.example`).
+
+## Files
+
+The album and the claims keep the files visitors send (#200), on the instance's disk rather than in the container's
+memory: in the volume `files`, at `/data` in the container (`BAILS_SITE_FILES`), owned by the user 65534, its folders
+readable by it alone.
+
+```text
+/data/album/incoming/          the album's files on their way, every visitor's: its uploads' pieces, and the files
+                               of a form sent whole, until they are saved or expire
+/data/album/spool/             any other file a form of the album brings, while its request lasts
+/data/album/visitors/<key>/    a visitor's photos and notes
+/data/claims/spool/            the files of a claim, while its request lasts
+/data/claims/visitors/<key>/   a visitor's claims' files
+```
+
+- **Each visitor apart.** A visitor of the album or of the claims gets a folder of its own, named by 32 hexadecimal
+  digits from the CSPRNG, not the visitor's number, which each of its requests brings: its handler moves the files
+  there, and nowhere else. The site names every folder and file itself; nothing a request brings names a path.
+- **Nothing is served.** No route reads a file back: the pages list what was kept, by the names the visitor gave, from
+  their own state. A request for a kept file by its name or its path, by its visitor or another, finds nothing: `404`,
+  or `405` for a `GET` at the album's uploads, which answer tus alone and tell there is no such upload.
+- **Bounds.** A visitor's folder of the album holds 40 MiB at most, of the claims 30 MiB, a file past it not kept and
+  its page saying so. Each of the two examples keeps 8 visitors' folders (`BAILS_SITE_FILE_VISITORS`), the one idle
+  longest going first, and one idle for 30 minutes. A folder goes when its visitor goes and the last of its requests
+  running ended, so that no handler moves a file into a folder going away; up to 4 more folders, of visitors gone
+  whose requests still run, may be there, and past those a new visitor's folder keeps nothing. The album's files on
+  their way take 96 MiB at most together, a new piece past it answered `507`, and an upload stopped expires 15 minutes
+  after its last piece; a session has 5 unfinished at most. A form with files sent whole brings 33 MiB of them at most
+  to the album, 26 MiB and 6 files to the claims; each example takes 4 such forms at once, the next answered `503`
+  with `Retry-After`, and Caddy refuses a body over 34 MiB at their hosts.
+- **The most on disk**, at the default numbers: the album's folders 12 × 40 MiB = 480 MiB, its files on their way 96
+  MiB, its spool 4 × 33 MiB = 132 MiB; the claims' folders 12 × 30 MiB = 360 MiB, their spool 4 × 26 MiB = 104 MiB:
+  1172 MiB, some 1.15 GiB, in all. With `BAILS_SITE_FILE_VISITORS` at `n`, the folders take
+  (n + 4) × 70 MiB.
+- **Cleaned.** At every start the site empties `album` and `claims` under `/data`, and nothing else: what they held
+  belonged to visitors and sessions that were in memory. It deletes only under those two, in the folder of the files
+  as its real path read at start, and follows no symbolic link: a link there is deleted, not what it leads to, and a
+  `BAILS_SITE_FILES` that is one is refused, the site not starting; so does a file there its user cannot delete, as
+  one written by root. A body broken off in the middle of a file leaves nothing: the form is refused, and its files are
+  deleted.
+- **Churn.** One client that keeps making new visitors, up to its address's 20 in 10 minutes, can push other visitors'
+  folders out early, their files then gone: acceptable for a demonstration, which keeps nothing anyone needs.
 
 ## Memory
 
@@ -172,7 +218,9 @@ Bails' container itself takes little: 3 MB idle, and at most 23 MB on the stand-
 for 30 seconds from robots without cookies, each making a session, a page's state and, for the guestbook and the CRUD
 example, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, the visitors' databases
 512 KB at most each, their lists of tasks some 25 KB at most each, and the tasks' 256 connections and 256 pushes kept
-some kilobytes each. Past 128 MB, the kernel would end it and Docker start it again; it uses no swap.
+some kilobytes each. The album's and the claims' files go to disk ([Files](#files)): a file of a form sent whole once
+it passes 64 KiB, and each piece of an upload, 256 KiB at most, as it comes. Past 128 MB, the kernel would end it and
+Docker start it again; it uses no swap.
 
 Before the first deployment, look at what the instance has (step 2): `free -m` should show some 300 MB `available`
 or more, and `docker stats` Jetty's real use. If it is tighter, lower Jetty's heap (`-Xmx768m` in Advanced Widgets'
@@ -196,3 +244,17 @@ throwaway key, put the examples there, and:
 - a site file Caddy refused, with a previous one or without, left the previous one, or none, and Caddy as it was;
 - a second deployment kept the image before as `bails-site:previous`, and going back to it worked;
 - 60 000 requests (with the limits raised) all answered `200`, the memory staying at 23 MB at most.
+
+The album and the claims (#200) ran the same way before they were merged, on Docker on the developer's machine and
+never a server: the image of their branch with `compose.yaml`, behind `caddy:2` with `bails.caddy` and Advanced
+Widgets' snippet `common` stood in for, on a network of their own, and:
+
+- the volume `files` was made with the owner and mode of the image's `/data`, 65534 and 700, on the read-only file
+  system, and the site made its folders in it;
+- a photo of 1 MiB sent whole through Caddy was kept in a visitor's folder of the album, and of the claims; at their
+  hosts Caddy refused a body of 35 MiB, `413`, and let one of 32 MiB through to the site, while it refused one of
+  2 MiB at the others;
+- the tasks' server-sent events came through Caddy uncompressed, and their page compressed;
+- a restart, `SIGTERM` handled in 0.4 s, and a start emptied `album` and `claims`, deleting a link in them and not what
+  it led to, and kept the files beside them; a file there that root wrote stopped the site from starting, saying so;
+- the memory stayed at 12 MB.

@@ -15,15 +15,22 @@
 //! requests and of new visitors ([`limits`]). The site logs no request and keeps nothing about its visitors but those
 //! counts and copies, in memory.
 //!
-//! The examples that keep visitors' files (album and claims) are left out until they keep visitors apart (#200).
+//! The album and the claims keep the files visitors send, on disk ([`files`]): each visitor in a folder of its own,
+//! with a limit of bytes, deleted with the visitor, a limit of folders, and the pieces and forms on their way bounded
+//! too (#200).
 
+pub mod files;
 pub mod index;
 pub mod limits;
 pub mod visitors;
 
 use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use antilia_widgets::upload::{DiskStore, Uploads};
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::middleware::from_fn_with_state;
@@ -34,20 +41,24 @@ use bails::{AppBuilder, MemorySessionStore, MemoryStore, Mode};
 use bails_axum::RouterExt;
 use http::HeaderValue;
 use http::header::{CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIONS};
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
+use files::{BoundedStore, Root, Visit, VisitorFolders, gate};
 use limits::{Allowance, Limits};
 use site_bar::SiteIndex;
 use visitors::{Visitors, visit};
 
 /// Each example the site serves: the first label of its host, and its category on the index, which says what it
 /// shows in its texts (`texts/en.ftl`, `example-crud`).
-pub const EXAMPLES: [(&str, Category); 10] = [
+pub const EXAMPLES: [(&str, Category); 12] = [
     ("crud", Category::Data),
     ("people", Category::Data),
     ("guestbook", Category::Forms),
     ("booking", Category::Forms),
     ("coupons", Category::Forms),
+    ("album", Category::Forms),
+    ("claims", Category::Forms),
     ("contacts", Category::Layout),
     ("account", Category::Layout),
     ("notes", Category::Layout),
@@ -90,6 +101,12 @@ pub struct Settings {
     pub allowance: Allowance,
     /// Visitors whose copy of the data the guestbook, the CRUD example and the tasks keep, each.
     pub visitors: usize,
+    /// Visitors whose folder the album and the claims keep, each (#200); [`FORMS_WITH_FILES`] more folders, of
+    /// visitors gone whose requests still run, may be there, and past those a new one keeps nothing.
+    pub file_visitors: usize,
+    /// The folder of the files of the album and the claims (#200), whose folders `album` and `claims` the site
+    /// empties at start; with none, a new one in the system's temporary folder, deleted with the site.
+    pub files: Option<PathBuf>,
     /// Page instances each example keeps, of all its sessions.
     pub pages: usize,
     /// Sessions each example keeps.
@@ -100,12 +117,14 @@ pub struct Settings {
 }
 
 impl Default for Settings {
-    /// The [default allowance](Allowance::default); 48 visitors' copies; 256 pages and 1000 sessions an example; the
-    /// index at `localhost:3000`.
+    /// The [default allowance](Allowance::default); 48 visitors' copies, and 8 visitors' folders; 256 pages and 1000
+    /// sessions an example; the files in a temporary folder; the index at `localhost:3000`.
     fn default() -> Self {
         Self {
             allowance: Allowance::default(),
             visitors: 48,
+            file_visitors: 8,
+            files: None,
             pages: 256,
             sessions: 1000,
             index: SiteIndex::new(DEFAULT_DOMAIN).expect("the default domain is a host"),
@@ -115,9 +134,9 @@ impl Default for Settings {
 
 impl Settings {
     /// The default settings, changed by the environment's `BAILS_SITE_BURST`, `BAILS_SITE_PER_SECOND`,
-    /// `BAILS_SITE_NEW_VISITORS` (in 10 minutes), `BAILS_SITE_VISITORS`, `BAILS_SITE_PAGES`, `BAILS_SITE_SESSIONS`
-    /// and `BAILS_SITE_DOMAIN`, the index's host (#222); a value that is no number, or no host, is an error that names
-    /// it.
+    /// `BAILS_SITE_NEW_VISITORS` (in 10 minutes), `BAILS_SITE_VISITORS`, `BAILS_SITE_FILE_VISITORS`,
+    /// `BAILS_SITE_PAGES`, `BAILS_SITE_SESSIONS`, `BAILS_SITE_FILES`, the folder of the files (#200), and
+    /// `BAILS_SITE_DOMAIN`, the index's host (#222); a value that is no number, or no host, is an error that names it.
     pub fn from_env() -> Result<Self, String> {
         fn read<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
             match std::env::var(name) {
@@ -136,6 +155,10 @@ impl Settings {
                 visitor_window: default.allowance.visitor_window,
             },
             visitors: read("BAILS_SITE_VISITORS", default.visitors)?,
+            file_visitors: read("BAILS_SITE_FILE_VISITORS", default.file_visitors)?,
+            files: std::env::var_os("BAILS_SITE_FILES")
+                .filter(|folder| !folder.is_empty())
+                .map(PathBuf::from),
             pages: read("BAILS_SITE_PAGES", default.pages)?,
             sessions: read("BAILS_SITE_SESSIONS", default.sessions)?,
             index: match std::env::var("BAILS_SITE_DOMAIN") {
@@ -166,9 +189,41 @@ const TASKS: usize = 50;
 /// first, a session's oldest ends; past the second, a new one waits.
 const PUSH_CONNECTIONS: (usize, usize) = (4, 256);
 
-/// The site: the examples, each at its host, the index at the others, behind the limits of each address.
-pub async fn site(settings: Settings) -> Router {
+/// The most bytes each visitor's folder of the album holds: a whole album, four photos of 8 MiB and the notes, and
+/// some more.
+pub const ALBUM_VISITOR_BYTES: u64 = 40 * 1024 * 1024;
+
+/// The most bytes the pieces of the album's uploads take together, of every visitor, until they are saved or expire.
+pub const ALBUM_INCOMING_BYTES: u64 = 96 * 1024 * 1024;
+
+/// How long an upload of the album that stopped is kept.
+const ALBUM_UPLOAD_EXPIRY: Duration = Duration::from_secs(15 * 60);
+
+/// How many uploads of the album a session may have unfinished at once: four photos and the notes.
+const ALBUM_UNFINISHED: usize = 5;
+
+/// The most bytes the files of an album's form sent whole may be: four photos of 8 MiB, the notes, and some more.
+const ALBUM_FILES: u64 = 33 * 1024 * 1024;
+
+/// The most bytes each visitor's folder of the claims holds: a whole claim, a photo of 5 MiB and attachments of 20 MiB,
+/// and some more.
+pub const CLAIMS_VISITOR_BYTES: u64 = 30 * 1024 * 1024;
+
+/// The most bytes the files of a claim may be together, and the most files.
+const CLAIMS_FILES: (u64, usize) = (26 * 1024 * 1024, 1 + claims::ATTACHMENTS);
+
+/// How many forms with files the album and the claims take at once, each: their files wait on disk while their
+/// requests last.
+pub const FORMS_WITH_FILES: usize = 4;
+
+/// The site: the examples, each at its host, the index at the others, behind the limits of each address. An error when
+/// the folder of the files cannot be made ready.
+pub async fn site(settings: Settings) -> io::Result<Router> {
     let limits = Arc::new(Limits::new(settings.allowance));
+    let root = Arc::new(match &settings.files {
+        Some(folder) => Root::at(folder)?,
+        None => Root::temporary()?,
+    });
     let bounded = |builder: AppBuilder| {
         let builder = builder
             .mode(Mode::Production)
@@ -257,6 +312,87 @@ pub async fn site(settings: Settings) -> Router {
         ),
     );
 
+    // The album: the pieces of every visitor's uploads in one store, bounded, each upload its session's alone; the
+    // photos saved in the visitor's folder, which each request brings, as the application has none (#200).
+    let album = root.example("album", &["incoming", "spool", "visitors"])?;
+    let uploads = Uploads::builder(BoundedStore::new(
+        DiskStore::new(album.join("incoming"))?,
+        ALBUM_INCOMING_BYTES,
+    ))
+    .chunk_size(album::PIECE)
+    .expiry(ALBUM_UPLOAD_EXPIRY)
+    .max_unfinished(ALBUM_UNFINISHED)
+    .build();
+    let albums = VisitorFolders::new(
+        Arc::clone(&root),
+        album.join("visitors"),
+        ALBUM_VISITOR_BYTES,
+        settings.file_visitors + FORMS_WITH_FILES,
+    );
+    let albums = Arc::new(
+        Visitors::new(settings.file_visitors, Arc::clone(&limits), move || {
+            let made = albums.make();
+            let folder = album::Folder::new(made.path).with_limit(made.limit);
+            async move {
+                Visit {
+                    folder,
+                    keep: made.keep,
+                }
+            }
+        })
+        .put_with(files::put::<album::Folder>),
+    );
+    hosts.insert(
+        "album",
+        example(
+            Router::new()
+                .bails(bounded(
+                    album::builder(Mode::Production, uploads, None)
+                        .upload_dir(album.join("spool"))
+                        .file_limit(ALBUM_FILES),
+                ))
+                .layer(from_fn_with_state(albums, visit::<Visit<album::Folder>>))
+                .layer(from_fn_with_state(Arc::new(Semaphore::new(FORMS_WITH_FILES)), gate)),
+        ),
+    );
+
+    // The claims: their files wait for their requests in the spool, a few forms at once, and are kept in the visitor's
+    // folder, which each request brings (#200).
+    let claims = root.example("claims", &["spool", "visitors"])?;
+    let folders = VisitorFolders::new(
+        Arc::clone(&root),
+        claims.join("visitors"),
+        CLAIMS_VISITOR_BYTES,
+        settings.file_visitors + FORMS_WITH_FILES,
+    );
+    let visitors_claims = Arc::new(
+        Visitors::new(settings.file_visitors, Arc::clone(&limits), move || {
+            let made = folders.make();
+            let folder = claims::Folder::new(made.path).with_limit(made.limit);
+            async move {
+                Visit {
+                    folder,
+                    keep: made.keep,
+                }
+            }
+        })
+        .put_with(files::put::<claims::Folder>),
+    );
+    hosts.insert(
+        "claims",
+        example(
+            Router::new()
+                .bails(bounded(
+                    claims::builder(Mode::Production, None)
+                        .upload_dir(claims.join("spool"))
+                        .file_limit(CLAIMS_FILES.0)
+                        .file_count_limit(CLAIMS_FILES.1),
+                ))
+                .layer(from_fn_with_state(visitors_claims, visit::<Visit<claims::Folder>>))
+                .layer(from_fn_with_state(Arc::new(Semaphore::new(FORMS_WITH_FILES)), gate)),
+        ),
+    );
+
     // The application's own products, which no request uses, as each brings its visitor's.
     let unused = crud::product::products(crud::product::database_with(&[]).await);
     let catalogues = Arc::new(Visitors::new(settings.visitors, Arc::clone(&limits), || async {
@@ -275,10 +411,10 @@ pub async fn site(settings: Settings) -> Router {
         hosts,
         index: index::router(settings.index.clone()),
     });
-    Router::new()
+    Ok(Router::new()
         .fallback(dispatch)
         .with_state(sites)
-        .layer(from_fn_with_state(limits, limits::limit))
+        .layer(from_fn_with_state(limits, limits::limit)))
 }
 
 /// A database of the CRUD example with its catalogue, which may grow to 128 pages of 4 KiB, some thousands of
