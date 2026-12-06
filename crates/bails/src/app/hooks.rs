@@ -133,7 +133,7 @@ pub(super) fn refused_destination(exchange: &Exchange, resolved: &Resolved, inte
     if !page || exchange.resource || security::is_prefetch(&exchange.parts) {
         return None;
     }
-    security::destination(&exchange.base, intercept)
+    security::destination(&exchange.page_url(), intercept)
 }
 
 /// What a request for the page or resource at `route`, which reaches what `answering` names, is for; `route` is none

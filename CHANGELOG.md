@@ -219,6 +219,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   name routes as they are mounted and kinds of requests, never a URL, a query, a session's id or a token, and their
   memory is bounded by the routes. They count with a request and a session listener of Bails' own, so the server's
   adapter sweeps the sessions that ended on their own.
+- **A language in the path** (#184): `AppBuilder::language_prefix(true)` lets a path begin with one of the texts'
+  languages, as they are written: `/es/orders/7` is the page at `/orders/7`, answered in Spanish before the language
+  cookie, the session and `Accept-Language`, and `/es` the one at `/`. The URLs of pages and resources Bails writes in
+  answer, links, forms, events, redirects and the sign-in page's, begin with it too, or with the language an event
+  chooses with `EventContext::set_language`; Bails' own paths never do. The path's language is kept as the user's
+  choice, in the session and the language cookie, only for a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`,
+  never for another site's link. A page mounted under a language's segment panics at `build`. Off by default.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the

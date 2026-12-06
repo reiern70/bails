@@ -4,6 +4,7 @@ use http::request::Parts;
 
 use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
+use crate::app::prefix::UrlPrefix;
 use crate::app::routes::Routes;
 use crate::app::security;
 use crate::app::{Exchange, accept_language};
@@ -245,7 +246,10 @@ pub struct EventContext<'r> {
     scope: Scope,
     ajax: bool,
     /// The URL of the page the event is sent to, without Bails' own parameters: what an intercept remembers (#270).
-    page_url: &'r str,
+    page_url: String,
+    /// The language the request's URLs begin with, when its path began with one (#184), which a change of the language
+    /// changes.
+    prefix: Option<&'r UrlPrefix>,
     redirect: Option<String>,
     /// Where the browser was going, which the session remembers when the handler intercepts (#270).
     destination: Option<String>,
@@ -309,7 +313,8 @@ impl<'r> EventContext<'r> {
             session: &exchange.session,
             scope: Scope::default(),
             ajax: exchange.ajax,
-            page_url: &exchange.base,
+            page_url: exchange.page_url(),
+            prefix: exchange.prefix.as_ref(),
             redirect: None,
             destination: None,
             keep: false,
@@ -484,8 +489,16 @@ impl<'r> EventContext<'r> {
     /// In an application that keeps the choice in a cookie too
     /// ([`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie), #224), the answer writes the cookie with
     /// the application's language that `language` matches, `es` for `es-PA`, or removes it when there is none.
+    ///
+    /// In a request whose path began with a language
+    /// ([`AppBuilder::language_prefix`](crate::AppBuilder::language_prefix), #184), the URLs Bails writes from now on
+    /// begin with the language chosen, the new version's too, so the browser goes on in it.
     pub fn set_language(&mut self, language: Option<Language>) {
         self.language = self.texts.choose(language.as_ref(), accept_language(self.parts));
+        // The URLs written from now on begin with the new language, when the request's began with one (#184).
+        if let Some(prefix) = self.prefix {
+            prefix.set(self.language.clone());
+        }
         let spoken = language.as_ref().and_then(|language| self.texts.speaks(language));
         if let Err(error) = self.session.cookies().keep_language(spoken.as_ref()) {
             self.fail(error);
@@ -788,7 +801,7 @@ impl<'r> EventContext<'r> {
     /// path.
     pub fn intercept<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         let url = self.routes.url_of::<P>(&params)?;
-        self.destination = security::destination(self.page_url, &url);
+        self.destination = security::destination(&self.page_url, &url);
         self.redirect = Some(url);
         Ok(())
     }
@@ -804,7 +817,7 @@ impl<'r> EventContext<'r> {
         let Some(destination) = self.session.lock().take_destination() else {
             return false;
         };
-        if security::path_of(&destination) == security::path_of(self.page_url) {
+        if security::path_of(&destination) == security::path_of(&self.page_url) {
             tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
             return false;
         }

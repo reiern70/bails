@@ -22,7 +22,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
 use super::routes::{self, RESOURCE_PARAM, push_param, with_param};
-use super::{Exchange, Failure, Inner, answering, panics, security};
+use super::{Exchange, Failure, Inner, answering, panics, prefix, security};
 use crate::ajax::{DOWNLOAD_COOKIE_PREFIX, DownloadOrder, KEY_PARAM, TICKET_PARAM};
 use crate::current::{self, Scope};
 use crate::download::{DownloadMode, Ordered, failure_text};
@@ -159,6 +159,7 @@ impl Inner {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
             tracked,
+            prefix: None,
         };
         // The current request (#187), which reads as the resource's once its URL is known.
         let scope = Scope::new(Arc::clone(self), exchange, None);
@@ -280,6 +281,11 @@ impl Inner {
         let mut parts = exchange.parts.clone();
         parts.method = Method::GET;
         parts.uri = uri;
+        // The page wrote the URL with the language its URLs began with, which the resource answers in (#184).
+        let url_language = self.url_language(parts.uri.path()).map(|(language, path)| {
+            parts.uri = prefix::with_path(&parts.uri, &path);
+            language
+        });
         for name in [
             IF_MATCH,
             IF_MODIFIED_SINCE,
@@ -312,13 +318,17 @@ impl Inner {
             parts,
             session: Arc::clone(&exchange.session),
             ajax: exchange.ajax,
-            language: exchange.language.clone(),
+            language: url_language
+                .as_ref()
+                .and_then(|language| exchange.texts.speaks(language))
+                .unwrap_or_else(|| exchange.language.clone()),
             texts: Arc::clone(&exchange.texts),
             resource: exchange.resource,
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
             tracked: None,
+            prefix: url_language.map(prefix::UrlPrefix::new),
         };
         let scope = Scope::new(Arc::clone(self), redispatched, answering);
         let answered = async {

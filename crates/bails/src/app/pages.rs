@@ -722,7 +722,7 @@ fn admit<P: DataPage>(
 fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
     match P::params(state) {
         Some(params) => app.routes.url(route, &params),
-        None => Ok(exchange.base.clone()),
+        None => Ok(exchange.page_url()),
     }
 }
 

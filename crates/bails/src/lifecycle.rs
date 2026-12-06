@@ -582,7 +582,8 @@ impl Unmatched {
         &self.parts.method
     }
 
-    /// The request's path, as the browser sent it, percent-encoded: `/old/news.php`.
+    /// The request's path, as the browser sent it, percent-encoded: `/old/news.php`; without the language it began
+    /// with, in an application with [`AppBuilder::language_prefix`](crate::AppBuilder::language_prefix) (#184).
     pub fn path(&self) -> &str {
         self.parts.uri.path()
     }
