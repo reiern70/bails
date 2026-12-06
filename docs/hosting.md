@@ -1,7 +1,8 @@
 # Hosting Bails on several servers
 
 What a Bails application keeps between requests, where, so that several servers behind one load balancer share it;
-and how servers of two versions share it while a deploy replaces them one by one (#233).
+how servers of two versions share it while a deploy replaces them one by one (#233); and what compressing the answers
+gives away, and what it does not (#210).
 
 ## What the servers share
 
@@ -77,3 +78,64 @@ and one that writes the new, or keep them as they are while servers of two versi
 
 The tokens Bails gives the pages, such as the download tickets, are read across versions too; giving them formats of
 their own is [#281](https://github.com/reiern70/bails/issues/281).
+
+The release that masks the request token and keys the links for each answer (#210) changed both: a server of either
+version refuses the other's, `403`. A page another version rendered gets that answer to its next event, which the
+client shows as an error, and a reload gives it the tokens of the server that answers. Deploy that release with sticky
+sessions, or at an hour when few pages are open.
+
+## Compressing the answers
+
+A proxy in front of the application compresses its answers, as the examples' site's Caddy does
+(`encode zstd gzip`, [`deploy/bails.caddy`](../deploy/bails.caddy)), or a layer of the application's own, as
+`tower_http`'s `CompressionLayer` with [`bails-axum`](../crates/bails-axum/src/lib.rs). An HTTPS answer that is
+compressed, holds a secret that stays the same from one answer to the next, and reflects what an attacker chose, such
+as a search field's text or a form refused with its values, gives the secret away to whoever can make the victim's
+browser ask for many such pages and see how long the answers are: BREACH, and its relatives such as HEIST.
+
+Bails writes no such secret of its own (#210). What a page holds of its session and of its page instance:
+
+- **Drawn anew for each answer**, so no two answers hold the same bytes for them:
+  - The request token, in the `bails-token` meta element and in the forms' hidden fields. It is the session's, an
+    HMAC of its id, but each answer writes it masked with a random pad of its own: the pad, then the HMAC XOR the
+    pad. The server unmasks it before it compares it, in constant time; the client sends it as the page holds it,
+    and never needs it unmasked.
+  - The links' keys (#131), which each answer makes with a random nonce of its own, which the key carries.
+  - The render's id in the state token of the events (#176), the download tickets (#179) and the nonce of the
+    Content Security Policy (#183).
+  - The pad and the nonce come from the operating system's generator. An answer for which it gives none fails, with
+    `500`; it never goes out without them.
+- **Bound to the page instance**, which each fresh visit makes anew, with a random id. They stay the same only over
+  the answers of one instance: those of its events, which another site cannot send (the request token, the links'
+  keys and the check of `Origin` stop them), and those of its URL with its state token, `?s=`, which only whoever
+  holds the token can ask for. None of them lets a request go on its own:
+  - The push tokens, `data-bails-push` (#13), which subscribe the page to its topics through its connection. That
+    connection checks the session's cookie and the request's `Origin`, and another site cannot read what it brings.
+    The client connects again when they change, so they stay the same over a page's answers.
+  - The push mark, `bails-push-mark` (#139): where the pushes stood, from which the page's own connection catches up.
+    It moves with the pushes.
+  - The page's public id, `bails-page` (#180), with which the tabs tell their pages apart. They compare it over a
+    page's answers, so it stays the same too; it lets nothing go.
+  - The grants of the file fields (#177), in their inputs' names. They bound what a post brings to the field, and
+    the post needs the request token besides.
+  - The version's state token, without the render's id, in the resources' URLs and in `s`. A link's event needs a
+    render's id with it, which each answer draws anew, and an event the request token.
+- **No secret**: the paths of the socket (`bails-socket`) and of the base (`bails-base`), and the debug bar's sizes
+  in development.
+
+What remains is the application's own: a value it writes into a page that stays the same over the answers and is
+worth something to an attacker, next to what the page reflects. Such as:
+
+- the session's key (`PageContext::session_key`, #66) or a page's key (`EventContext::page_key`, #13), which Bails
+  never writes into a page;
+- a token or a key of another service;
+- a user's own data, as an address or an account number.
+
+Antilia-widgets' upload grants hold their expiry, to the second, and need the request token besides.
+
+So:
+
+- Compressing the assets under `/_bails/`, the client and the widgets' scripts and styles, is always safe.
+- Compressing the pages and the Ajax answers is safe for what Bails writes. A page that writes a secret of the
+  application's next to what it reflects is not: keep the secret out of the page, mask it for each answer as Bails
+  masks its request token, or leave that page uncompressed.

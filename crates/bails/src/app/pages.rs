@@ -20,7 +20,7 @@ use super::downloads::ScriptlessDownload;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
-use super::security::{LinkKeys, MAX_PUSH_PARAMS};
+use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
@@ -38,7 +38,7 @@ use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
-use crate::state::{PAGE_STATE_FORMAT, encode_after};
+use crate::state::{PAGE_STATE_FORMAT, encode_after, try_random_bytes};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
     Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
@@ -547,7 +547,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let wanted = listened.take_wanted()?;
             let root = P::build(&page);
             let pushed = PushPage::of::<P>(route, &page.state)?;
-            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed);
+            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed)?;
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -1115,27 +1115,44 @@ struct PageUrls<'a> {
     instance: InstanceId,
     /// The page's mount and parameters, which its push tokens name too (#297).
     page: PushPage<'a>,
-    /// The session's request token, which the forms write for a post without the client (#131).
+    /// The session's request token, masked with the answer's pad (#210), which the meta element and the forms write for
+    /// a post without the client (#131).
     request: String,
-    /// The keys of the page's links (#131), made at its first link and dropped with the render (#168).
-    links: OnceLock<LinkKeys>,
+    /// The nonce of the keys of the answer's links (#210).
+    nonce: [u8; LINK_NONCE_LEN],
+    /// The keys of the page's links (#131), with the answer's nonce, made at its first link and dropped with the render
+    /// (#168).
+    links: OnceLock<AnswerLinkKeys>,
     /// Whether the page subscribes to a topic: it made a push token (#139).
     subscribes: AtomicBool,
 }
 
 impl<'a> PageUrls<'a> {
-    fn new(base: &'a str, state: &'a str, session: &'a SessionCell, instance: InstanceId, page: PushPage<'a>) -> Self {
-        Self {
+    /// The URLs of one answer, with a pad for its request token and a nonce for its links' keys of its own (#210), drawn
+    /// from the operating system's generator: an error, which fails the answer, when it gives none, as the answer has no
+    /// other way to write them.
+    fn new(
+        base: &'a str,
+        state: &'a str,
+        session: &'a SessionCell,
+        instance: InstanceId,
+        page: PushPage<'a>,
+    ) -> Result<Self> {
+        let random = |error| Error::internal("the operating system gave no random bytes for the answer", error);
+        let pad: [u8; REQUEST_PAD_LEN] = try_random_bytes().map_err(random)?;
+        let nonce = try_random_bytes().map_err(random)?;
+        Ok(Self {
             base,
             state,
             events: session.render_keys().event_token(state, new_render()),
             session,
             instance,
             page,
-            request: session.request_token(),
+            request: session.request_token(&pad),
+            nonce,
             links: OnceLock::new(),
             subscribes: AtomicBool::new(false),
-        }
+        })
     }
 }
 
@@ -1150,7 +1167,9 @@ impl EventUrls for PageUrls<'_> {
 
     /// Written once, into a buffer of its size: the separator and the key need no percent-encoding (#168).
     fn link_url(&self, path: &ComponentPath, event: &str) -> String {
-        let links = self.links.get_or_init(|| self.session.link_keys(self.instance));
+        let links = self
+            .links
+            .get_or_init(|| self.session.link_keys(self.instance).of_answer(&self.nonce));
         let path = path.as_ref();
         let mut url = String::with_capacity(self.base.len() + self.events.len() + path.len() + event.len() + 32);
         url.push_str(self.base);
@@ -1255,7 +1274,7 @@ fn render<P: DataPage>(
         &exchange.session,
         at.0,
         PushPage::of::<P>(route, &page.state)?,
-    );
+    )?;
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
@@ -2142,7 +2161,6 @@ mod tests {
         let session = crate::session::for_tests::<()>().keyed(secret, true);
         let instance = InstanceId::generate();
         let key = SessionKey::new(security::session_key(&secret, session.lock().id()));
-        let links = LinkKeys::new(&secret, &key, instance);
         for base in ["/counter", "/customers/7?tab=orders", "/a%20b?q=x%26y"] {
             let page = PushPage {
                 route: "/",
@@ -2150,7 +2168,8 @@ mod tests {
                 params: Some("n".to_owned()),
                 told: AtomicBool::new(false),
             };
-            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page);
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page).unwrap();
+            let links = security::LinkKeys::new(&secret, &key, instance).of_answer(&urls.nonce);
             for (path, event) in [("increment", "click"), ("rows:1999:cells:4:link", "click"), ("a", "b")] {
                 let path: ComponentPath = path.parse().unwrap();
                 let target = format!("{path}.{event}");
@@ -2193,7 +2212,7 @@ mod tests {
                 params: Some("n".to_owned()),
                 told: AtomicBool::new(false),
             };
-            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page);
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page).unwrap();
             for (path, event) in [
                 ("increment", "click"),
                 ("rows:1999:cells:4:link", "click"),
@@ -2207,6 +2226,50 @@ mod tests {
                     "{link}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn each_answer_masks_the_request_token_and_keys_its_links_with_random_bytes_of_its_own() {
+        use base64::Engine;
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+        let secret = [5; 32];
+        let session = crate::session::for_tests::<()>().keyed(secret, true);
+        let instance = InstanceId::generate();
+        let answer = || {
+            let page = PushPage {
+                route: "/",
+                mount: MountId(0),
+                params: Some("n".to_owned()),
+                told: AtomicBool::new(false),
+            };
+            PageUrls::new("/counter", "7f3a.4", &session, instance, page).unwrap()
+        };
+        let (first, second) = (answer(), answer());
+        let pad = |urls: &PageUrls<'_>| URL_SAFE_NO_PAD.decode(&urls.request).unwrap()[..16].to_vec();
+        assert_ne!(pad(&first), pad(&second), "two answers, two pads: none is used again");
+        assert_ne!(first.request, second.request);
+        assert_ne!(first.nonce, second.nonce, "two answers, two nonces");
+        let path: ComponentPath = "rows:7:more".parse().unwrap();
+        let key = |urls: &PageUrls<'_>| {
+            let link = urls.link_url(&path, "click");
+            link.rsplit_once(LINK_KEY_SEPARATOR).unwrap().1.to_owned()
+        };
+        assert_ne!(key(&first), key(&second), "two answers, two keys for a link");
+        for urls in [&first, &second] {
+            let id = session.lock().id().clone();
+            assert!(
+                security::is_request_token(&secret, &id, &urls.request),
+                "each answer's token is good"
+            );
+            assert_eq!(
+                urls.request_token(),
+                Some(urls.request.as_str()),
+                "the forms write the answer's token"
+            );
+            assert_eq!(key(urls), key(urls), "one nonce for all of an answer's links");
+            assert!(session.link_keys(instance).is_key("rows:7:more.click", &key(urls)));
         }
     }
 }

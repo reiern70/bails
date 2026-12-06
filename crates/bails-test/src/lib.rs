@@ -208,12 +208,14 @@ pub const HOST_NAME: &str = "bails.test";
 
 /// `text` without the renders' ids that the state tokens of a page's events carry (#176), `<state token>~<render>`:
 /// two renders of one version of a page differ in them alone, so a test that compares them, or reads the version a
-/// page's events bring, takes them out. A link's key, `~` and 22 characters, stays.
+/// page's events bring, takes them out. A link's key, `~` and 30 characters, stays: [`without_answer_bytes`] takes
+/// it out too.
 ///
 /// ```
 /// let page = "<meta name=\"bails-state\" content=\"7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ\">";
 /// assert_eq!(bails_test::without_renders(page), "<meta name=\"bails-state\" content=\"7.3\">");
-/// assert_eq!(bails_test::without_renders("?e=more.click~sPb6bKo8RUBExhZQ45bkjw"), "?e=more.click~sPb6bKo8RUBExhZQ45bkjw");
+/// let link = "?e=more.click~8A3K_gEC95CPAD1ftkDKL3FK82EMhg";
+/// assert_eq!(bails_test::without_renders(link), link);
 /// ```
 pub fn without_renders(text: &str) -> String {
     const RENDER: usize = 32;
@@ -237,6 +239,68 @@ pub fn without_renders(text: &str) -> String {
         }
     }
     out.push_str(&text[from..]);
+    out
+}
+
+/// `text` without what each answer of a page draws anew, so that two answers of one version of a page read alike: the
+/// renders' ids (#176), as [`without_renders`] takes them out; the request token, masked with the answer's pad (#210),
+/// in the `bails-token` meta element and the forms' hidden fields, whose values it empties; and the links' keys, made
+/// with the answer's nonce (#210), `~` and 30 characters, of which it keeps the `~`.
+///
+/// ```
+/// let page = "<meta name=\"bails-token\" content=\"pbSHluHww9ItPA8eaXhLWo0XEDI7eg1jzIb654JFBY4\">\
+///             <input type=\"hidden\" name=\"bails-token\" value=\"pbSHluHww9ItPA8eaXhLWo0XEDI7eg1jzIb654JFBY4\">\
+///             <a href=\"/?s=7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ&amp;e=more.click~8A3K_gEC95CPAD1ftkDKL3FK82EMhg\">";
+/// assert_eq!(
+///     bails_test::without_answer_bytes(page),
+///     "<meta name=\"bails-token\" content=\"\"><input type=\"hidden\" name=\"bails-token\" value=\"\">\
+///      <a href=\"/?s=7.3&amp;e=more.click~\">"
+/// );
+/// ```
+pub fn without_answer_bytes(text: &str) -> String {
+    const KEY: usize = 30;
+    let text = without_renders(text);
+    let url_safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    let bytes = text.as_bytes();
+    let mut keyless = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while let Some(found) = text[at..].find('~') {
+        let tilde = at + found;
+        let end = tilde + 1 + KEY;
+        // A push token's parts, separated by `~` too, are no link's key.
+        let key = end <= bytes.len()
+            && bytes[tilde + 1..end].iter().all(|&byte| url_safe(byte))
+            && bytes
+                .get(end)
+                .is_none_or(|&byte| !url_safe(byte) && byte != b'~' && byte != b'.');
+        if key {
+            keyless.push_str(&text[from..=tilde]);
+            from = end;
+            at = end;
+        } else {
+            at = tilde + 1;
+        }
+    }
+    keyless.push_str(&text[from..]);
+
+    let mut out = String::with_capacity(keyless.len());
+    let mut rest = keyless.as_str();
+    while let Some(at) = rest.find("\"bails-token\"") {
+        let start = rest[..at].rfind('<').unwrap_or(0);
+        let end = rest[at..].find('>').map_or(rest.len(), |end| at + end);
+        out.push_str(&rest[..start]);
+        let mut tag = rest[start..end].to_owned();
+        for attribute in ["content=\"", "value=\""] {
+            if let Some(value) = tag.find(attribute).map(|found| found + attribute.len())
+                && let Some(len) = tag[value..].find('"')
+            {
+                tag.replace_range(value..value + len, "");
+            }
+        }
+        out.push_str(&tag);
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
     out
 }
 

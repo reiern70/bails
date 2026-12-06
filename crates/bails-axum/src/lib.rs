@@ -24,6 +24,9 @@
 //! [`Router::route_layer`] wraps only the routes, not the application. This crate's tests check tracing
 //! (`tower_http::trace::TraceLayer`), compression (`CompressionLayer`), timeouts (`TimeoutLayer`) and body limits
 //! (`RequestBodyLimitLayer`, which a too large body meets with `413 Payload Too Large`, however it is sent).
+//! Compressed pages give away none of Bails' tokens, which each answer masks or draws anew (#210); what a page of the
+//! application's writes of its own next to what it reflects is the application's to look after, as Bails'
+//! `docs/hosting.md` says under "Compressing the answers".
 //!
 //! The application reads at most [its own limit](bails::AppBuilder::body_limit) of a request's body, 1 MiB by
 //! default. Axum's [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) limits only Axum's extractors, so it does not

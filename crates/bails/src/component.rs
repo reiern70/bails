@@ -623,8 +623,9 @@ pub trait EventUrls: Send + Sync {
         self.event_url(path, event)
     }
 
-    /// The session's request token against cross-site requests, which a form writes into a hidden input for a post
-    /// without the JavaScript client (#131); `None` by default, outside a page, as in tests of components.
+    /// The session's request token against cross-site requests, masked with the answer's pad (#210), which a form
+    /// writes into a hidden input for a post without the JavaScript client (#131); `None` by default, outside a page,
+    /// as in tests of components.
     fn request_token(&self) -> Option<&str> {
         None
     }

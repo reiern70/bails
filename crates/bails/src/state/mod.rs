@@ -277,9 +277,15 @@ pub(crate) fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> 
 }
 
 pub(crate) fn random_bytes<const N: usize>() -> [u8; N] {
+    try_random_bytes().expect("the operating system gives random bytes")
+}
+
+/// `N` random bytes from the operating system's generator, or its error: for what an answer must not be written
+/// without, as the pad of its request token and the nonce of its links' keys (#210), which have no fallback.
+pub(crate) fn try_random_bytes<const N: usize>() -> Result<[u8; N], getrandom::Error> {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("the operating system gives random bytes");
-    bytes
+    getrandom::fill(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

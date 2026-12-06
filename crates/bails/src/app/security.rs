@@ -27,16 +27,50 @@ fn mac(secret: &[u8; 32], session: &SessionId) -> HmacSha256 {
     mac
 }
 
-/// The session's request token: an HMAC of the session id, so the server keeps nothing for it.
-pub(crate) fn request_token(secret: &[u8; 32], session: &SessionId) -> String {
-    URL_SAFE_NO_PAD.encode(mac(secret, session).finalize().into_bytes())
+/// The bytes of a request token's pad, and of its tag (#210).
+pub(crate) const REQUEST_PAD_LEN: usize = 16;
+
+/// The length of a request token as an answer writes it (#210): its 32 bytes in URL-safe base64.
+const REQUEST_TOKEN_LEN: usize = 43;
+
+/// The session's request token as one answer writes it, masked with `pad` (#210): `pad`, then the tag XOR `pad`, in
+/// URL-safe base64, 43 characters. The tag is the first 16 bytes of an HMAC of the session id, so the server keeps
+/// nothing for it.
+///
+/// Each answer masks the tag with a pad of its own, drawn from the operating system's generator, so no two answers
+/// write the same bytes for it, and a compressed answer that reflects what an attacker chose tells nothing of it
+/// (BREACH). Every place an answer writes the token, its meta element and its forms' hidden fields, writes the same
+/// masked bytes; the client sends them as they are.
+pub(crate) fn masked_request_token(secret: &[u8; 32], session: &SessionId, pad: &[u8; REQUEST_PAD_LEN]) -> String {
+    let tag = mac(secret, session).finalize().into_bytes();
+    let mut bytes = [0; 2 * REQUEST_PAD_LEN];
+    bytes[..REQUEST_PAD_LEN].copy_from_slice(pad);
+    for (masked, (tag, pad)) in bytes[REQUEST_PAD_LEN..].iter_mut().zip(tag.iter().zip(pad)) {
+        *masked = tag ^ pad;
+    }
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Whether `token` is the session's request token, compared in constant time.
+/// Whether `token` is the session's request token as an answer wrote it, [masked](masked_request_token) with any pad
+/// (#210): 43 characters of URL-safe base64, without trailing bits, of 32 bytes, whose halves XOR to the tag, which is
+/// compared in constant time. Anything else is refused before the HMAC is made, as is the unmasked token of the pages
+/// written before #210.
 pub(crate) fn is_request_token(secret: &[u8; 32], session: &SessionId, token: &str) -> bool {
-    URL_SAFE_NO_PAD
-        .decode(token)
-        .is_ok_and(|tag| mac(secret, session).verify_slice(&tag).is_ok())
+    if token.len() != REQUEST_TOKEN_LEN {
+        return false;
+    }
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(token) else {
+        return false;
+    };
+    let Ok(bytes) = <[u8; 2 * REQUEST_PAD_LEN]>::try_from(bytes.as_slice()) else {
+        return false;
+    };
+    let (pad, masked) = bytes.split_at(REQUEST_PAD_LEN);
+    let mut tag = [0; REQUEST_PAD_LEN];
+    for (tag, (masked, pad)) in tag.iter_mut().zip(masked.iter().zip(pad)) {
+        *tag = masked ^ pad;
+    }
+    mac(secret, session).verify_truncated_left(&tag).is_ok()
 }
 
 /// The session's key (#66): an HMAC of the session id, apart from the request token's, which names the session to
@@ -199,59 +233,122 @@ pub(crate) fn push_token(
     format!("{topic}~{page}~{mount}~{params}~{mac}")
 }
 
+/// The bytes of the nonce an answer makes its links' keys with (#210).
+pub(crate) const LINK_NONCE_LEN: usize = 6;
+
+/// The length of the nonce of a link's key in URL-safe base64.
+const LINK_NONCE_CHARS: usize = 8;
+
+/// The length of a link's key as its URL writes it (#210): its nonce, 8 characters, then its MAC, 22.
+const LINK_KEY_LEN: usize = LINK_NONCE_CHARS + 22;
+
 /// The keys of the links of the page `instance` of the session of key `session` (#131).
 ///
-/// A link's key lets a `GET` without the client send its event's target, `<path>.<event>`, to a version of the page:
-/// the first 16 bytes of an HMAC, keyed with the application's secret, of `bails link key\0`, then the session's key,
-/// the page instance, as 16 hexadecimal digits, and the target, each framed with its length as 8 bytes, big-endian, so
-/// no two inputs read alike; as 22 characters of URL-safe base64. It names one event of one page, and is worth nothing
-/// to another session or page. It does not name the version, which the URL's `s` does, so the client keeps a link's
-/// URL at the page's version by changing `s` alone.
+/// A link's key lets a `GET` without the client send its event's target, `<path>.<event>`, to a version of the page.
+/// It is the nonce of the answer that wrote it, 6 random bytes as 8 characters of URL-safe base64, then the first 16
+/// bytes of an HMAC, keyed with the application's secret, of `bails link key 2\0`, then the session's key, the page
+/// instance, as 16 hexadecimal digits, the nonce and the target, each framed with its length as 8 bytes, big-endian, so
+/// no two inputs read alike, as 22 characters of URL-safe base64: 30 characters in all. It names one event of one page,
+/// and is worth nothing to another session or page. It does not name the version, which the URL's `s` does, so the
+/// client keeps a link's URL at the page's version by changing `s` alone; it is checked with the nonce it carries, not
+/// with anything of `s`.
+///
+/// Each answer, a page or an Ajax answer, draws a nonce of its own from the operating system's generator for the keys of
+/// the links it writes (#210), so two answers never write the same key for a link, and a compressed answer that
+/// reflects what an attacker chose tells nothing of the keys (BREACH). The nonce is the same in all the links of one
+/// answer, where it compresses to almost nothing; a key made with any nonce is good for its link.
 ///
 /// What the keys of a page share, the HMAC's key schedule, the marker, the session's key and the instance, is fed to
-/// the HMAC once, when the page renders its first link (#168); each key clones that state and feeds it its target
-/// alone, for the same bytes. The state lives as long as the render or the check of a link that made it, within the
-/// request: never in the page's state, the session or a store, and never in `Debug` output, which it has none of.
+/// the HMAC once, when the page renders its first link (#168), and the answer's nonce once after them
+/// ([`AnswerLinkKeys`]); each key clones that state and feeds it its target alone. The state lives as long as the
+/// render or the check of a link that made it, within the request: never in the page's state, the session or a store,
+/// and never in `Debug` output, which it has none of.
 pub(crate) struct LinkKeys {
-    /// The HMAC, fed everything but the target.
+    /// The HMAC, fed everything but the nonce and the target.
     mac: HmacSha256,
 }
 
 impl LinkKeys {
     pub(crate) fn new(secret: &[u8; 32], session: &SessionKey, instance: InstanceId) -> Self {
         let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
-        mac.update(b"bails link key\0");
-        for part in [session.as_str(), &push_page(instance, false)] {
-            mac.update(&(part.len() as u64).to_be_bytes());
-            mac.update(part.as_bytes());
+        mac.update(b"bails link key 2\0");
+        for part in [session.as_str().as_bytes(), push_page(instance, false).as_bytes()] {
+            frame(&mut mac, part);
         }
         Self { mac }
     }
 
-    /// The HMAC of the target made of `parts`, framed as one part: the length of all of them, then each.
-    fn target_mac(&self, parts: &[&str]) -> HmacSha256 {
-        let mut mac = self.mac.clone();
-        let len: usize = parts.iter().map(|part| part.len()).sum();
-        mac.update(&(len as u64).to_be_bytes());
-        for part in parts {
-            mac.update(part.as_bytes());
+    /// The keys of the links of an answer whose nonce is `nonce`.
+    pub(crate) fn of_answer(&self, nonce: &[u8; LINK_NONCE_LEN]) -> AnswerLinkKeys {
+        let mut written = String::with_capacity(LINK_NONCE_CHARS);
+        URL_SAFE_NO_PAD.encode_string(nonce, &mut written);
+        AnswerLinkKeys {
+            mac: self.nonce_mac(nonce),
+            nonce: written,
         }
+    }
+
+    /// The HMAC fed the nonce `nonce` after the rest.
+    fn nonce_mac(&self, nonce: &[u8]) -> HmacSha256 {
+        let mut mac = self.mac.clone();
+        frame(&mut mac, nonce);
         mac
     }
 
+    /// Whether `key` is a key of `target`, `<path>.<event>`, with the nonce it carries: 30 characters of URL-safe
+    /// base64 without trailing bits, 6 bytes of nonce and 16 of MAC, which is compared in constant time. Anything else
+    /// is refused before the HMAC is made, as is the key of the pages written before #210, without a nonce.
+    pub(crate) fn is_key(&self, target: &str, key: &str) -> bool {
+        if key.len() != LINK_KEY_LEN {
+            return false;
+        }
+        let (nonce, tag) = key.as_bytes().split_at(LINK_NONCE_CHARS);
+        let (Ok(nonce), Ok(tag)) = (URL_SAFE_NO_PAD.decode(nonce), URL_SAFE_NO_PAD.decode(tag)) else {
+            return false;
+        };
+        if nonce.len() != LINK_NONCE_LEN || tag.len() != 16 {
+            return false;
+        }
+        target_mac(self.nonce_mac(&nonce), &[target])
+            .verify_truncated_left(&tag)
+            .is_ok()
+    }
+}
+
+/// The keys of the links of one answer of a page (#210): the [`LinkKeys`] of the page, with the answer's nonce.
+pub(crate) struct AnswerLinkKeys {
+    /// The HMAC, fed everything but the target.
+    mac: HmacSha256,
+    /// The nonce, as the keys write it.
+    nonce: String,
+}
+
+impl AnswerLinkKeys {
     /// Writes the key of the event `event` of the component at `path`, of target `<path>.<event>`, at the end of
-    /// `out`.
+    /// `out`: the answer's nonce, then the MAC.
     pub(crate) fn write_key(&self, path: &str, event: &str, out: &mut String) {
-        let mac = self.target_mac(&[path, ".", event]).finalize().into_bytes();
+        out.push_str(&self.nonce);
+        let mac = target_mac(self.mac.clone(), &[path, ".", event])
+            .finalize()
+            .into_bytes();
         URL_SAFE_NO_PAD.encode_string(&mac[..16], out);
     }
+}
 
-    /// Whether `key` is the key of `target`, `<path>.<event>`, compared in constant time.
-    pub(crate) fn is_key(&self, target: &str, key: &str) -> bool {
-        URL_SAFE_NO_PAD
-            .decode(key)
-            .is_ok_and(|tag| tag.len() == 16 && self.target_mac(&[target]).verify_truncated_left(&tag).is_ok())
+/// Feeds `part` to `mac`, framed with its length as 8 bytes, big-endian.
+fn frame(mac: &mut HmacSha256, part: &[u8]) {
+    mac.update(&(part.len() as u64).to_be_bytes());
+    mac.update(part);
+}
+
+/// `mac` fed the target made of `parts`, framed as one part: the length of all of them, then each.
+fn target_mac(mut mac: HmacSha256, parts: &[&str]) -> HmacSha256 {
+    let len: usize = parts.iter().map(|part| part.len()).sum();
+    mac.update(&(len as u64).to_be_bytes());
+    for part in parts {
+        mac.update(part.as_bytes());
     }
+    mac
 }
 
 /// What separates a page's state token from its render (#176) in the state token of its events:
@@ -834,16 +931,102 @@ mod tests {
         request.body(()).unwrap().into_parts().0
     }
 
-    #[test]
-    fn a_request_token_belongs_to_its_session_and_secret() {
-        let (secret, session) = ([1; 32], SessionId::generate());
-        let token = request_token(&secret, &session);
+    /// `text`, URL-safe base64 whose last character ends in bits that must be 0, with the last of those set: the same
+    /// bytes to a decoder that takes trailing bits.
+    fn with_trailing_bit(text: &str) -> String {
+        const ALPHABET: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let (start, last) = text.split_at(text.len() - 1);
+        let at = ALPHABET.find(last).unwrap();
+        assert_eq!(at % 4, 0, "the last character ends in 2 bits or more that must be 0");
+        let changed = format!("{start}{}", &ALPHABET[at + 1..at + 2]);
+        let lenient = base64::engine::GeneralPurpose::new(
+            &base64::alphabet::URL_SAFE,
+            base64::engine::general_purpose::NO_PAD.with_decode_allow_trailing_bits(true),
+        );
+        assert_eq!(lenient.decode(&changed).unwrap(), URL_SAFE_NO_PAD.decode(text).unwrap());
+        changed
+    }
 
+    /// The request token's tag as #210 makes it, apart from the code under test: the first 16 bytes of an HMAC.
+    fn request_tag(secret: &[u8; 32], session: &SessionId) -> [u8; 16] {
+        let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        mac.update(b"bails request token\0");
+        mac.update(session.as_str().as_bytes());
+        mac.finalize().into_bytes()[..16].try_into().unwrap()
+    }
+
+    #[test]
+    fn a_request_token_is_its_pad_then_its_tag_masked_with_it() {
+        let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let session = SessionId::new("0123456789abcdef0123456789abcdef");
+        let pad: [u8; 16] = std::array::from_fn(|i| 0xa5 ^ (i as u8 * 17));
+        let token = masked_request_token(&secret, &session, &pad);
+        // Computed apart from Bails, with Python's `hmac`.
+        assert_eq!(token, "pbSHluHww9ItPA8eaXhLWo0XEDI7eg1jzIb654JFBY4");
+        let bytes = URL_SAFE_NO_PAD.decode(&token).unwrap();
+        assert_eq!(&bytes[..16], &pad, "the pad first");
+        let tag = request_tag(&secret, &session);
+        let unmasked: Vec<u8> = bytes[16..].iter().zip(&pad).map(|(masked, pad)| masked ^ pad).collect();
+        assert_eq!(unmasked, tag, "then the tag XOR the pad");
+        assert_eq!(
+            masked_request_token(&secret, &session, &[0; 16]),
+            URL_SAFE_NO_PAD.encode([[0; 16], tag].concat()),
+            "a pad of zeros leaves the tag as it is"
+        );
+    }
+
+    #[test]
+    fn a_request_token_belongs_to_its_session_and_secret_with_any_pad() {
+        let (secret, session) = ([1; 32], SessionId::generate());
+        let token = masked_request_token(&secret, &session, &random_bytes());
+        let again = masked_request_token(&secret, &session, &random_bytes());
+        assert_ne!(token, again, "each answer's pad of its own makes other bytes");
         assert!(is_request_token(&secret, &session, &token));
+        assert!(is_request_token(&secret, &session, &again));
+
         assert!(!is_request_token(&secret, &SessionId::generate(), &token));
         assert!(!is_request_token(&[2; 32], &session, &token));
-        assert!(!is_request_token(&secret, &session, ""));
-        assert!(!is_request_token(&secret, &session, "not base64!"));
+        let bytes = URL_SAFE_NO_PAD.decode(&token).unwrap();
+        let changed = |at: usize| {
+            let mut bytes = bytes.clone();
+            bytes[at] ^= 1;
+            URL_SAFE_NO_PAD.encode(bytes)
+        };
+        // The token of the pages before #210: the whole HMAC, unmasked.
+        let mut mac = HmacSha256::new_from_slice(&secret).unwrap();
+        mac.update(b"bails request token\0");
+        mac.update(session.as_str().as_bytes());
+        let unmasked = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        // The last character holds 4 bits of the 32 bytes, then 2 that must be 0.
+        let trailing = with_trailing_bit(&token);
+        for (bad, why) in [
+            (changed(0), "a bit of the pad changed"),
+            (changed(15), "another bit of the pad changed"),
+            (changed(16), "a bit of the masked tag changed"),
+            (changed(31), "another bit of the masked tag changed"),
+            (URL_SAFE_NO_PAD.encode(&bytes[..31]), "31 bytes"),
+            (URL_SAFE_NO_PAD.encode([&bytes[..], &[0]].concat()), "33 bytes"),
+            (URL_SAFE_NO_PAD.encode(&bytes[16..]), "the masked tag alone"),
+            (
+                URL_SAFE_NO_PAD.encode(request_tag(&secret, &session)),
+                "the tag, unmasked",
+            ),
+            (unmasked, "the whole HMAC, unmasked, as before #210"),
+            (format!("{token}="), "padded"),
+            (trailing, "trailing bits set"),
+            (format!("+{}", &token[1..]), "standard base64's `+`"),
+            ("é".repeat(21) + "a", "43 bytes that are not base64"),
+            ("not base64!".to_owned(), "not base64"),
+            (String::new(), "no token"),
+        ] {
+            assert!(!is_request_token(&secret, &session, &bad), "{why}");
+        }
+    }
+
+    #[test]
+    fn the_session_key_is_not_the_request_token() {
+        let (secret, session) = ([1; 32], SessionId::generate());
+        let token = masked_request_token(&secret, &session, &[0; 16]);
         assert_ne!(
             session_key(&secret, &session),
             token,
@@ -1105,20 +1288,31 @@ mod tests {
         assert_eq!(RenderKeys::new(&secret, &session).event_token("7.3", 42), expected);
     }
 
-    /// A link's key as #131 made it, before #168 fed what a page's links share once: a new HMAC for each key.
-    fn key_of_131(secret: &[u8; 32], session: &SessionKey, instance: InstanceId, target: &str) -> String {
+    /// A link's key as #210 makes it, without what #168 feeds once for a page's links: a new HMAC for each key, of its
+    /// parts framed one by one, after the nonce in URL-safe base64.
+    fn key_of_210(
+        secret: &[u8; 32],
+        session: &SessionKey,
+        instance: InstanceId,
+        nonce: &[u8; 6],
+        target: &str,
+    ) -> String {
         let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
-        mac.update(b"bails link key\0");
+        mac.update(b"bails link key 2\0");
         let page = push_page(instance, false);
-        for part in [session.as_str(), &page, target] {
+        for part in [session.as_str().as_bytes(), page.as_bytes(), nonce, target.as_bytes()] {
             mac.update(&(part.len() as u64).to_be_bytes());
-            mac.update(part.as_bytes());
+            mac.update(part);
         }
-        URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16])
+        format!(
+            "{}{}",
+            URL_SAFE_NO_PAD.encode(nonce),
+            URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16])
+        )
     }
 
     /// The key that `links` writes for `target`, `<path>.<event>`.
-    fn key(links: &LinkKeys, target: &str) -> String {
+    fn key(links: &AnswerLinkKeys, target: &str) -> String {
         let (path, event) = target.rsplit_once('.').unwrap();
         let mut key = String::from("before ");
         links.write_key(path, event, &mut key);
@@ -1126,68 +1320,93 @@ mod tests {
     }
 
     #[test]
-    fn a_links_key_is_the_same_byte_for_byte_as_before_168() {
-        // Taken from `main` at c945836, before #168.
+    fn a_links_key_is_its_answers_nonce_then_an_hmac_of_its_framed_parts() {
         let secret: [u8; 32] = std::array::from_fn(|i| i as u8);
         let session = SessionKey::new(session_key(
             &secret,
             &SessionId::new("0123456789abcdef0123456789abcdef"),
         ));
         assert_eq!(session.as_str(), "0qV-s1RYGrQsh0IzEC1GEH_tgq-XtZkHzv2Jj3mLOmY");
+        // Pinned, so the keys of a page written by one server are good on the others, whatever their build.
+        let nonce = [0xf0, 0x0d, 0xca, 0xfe, 0x01, 0x02];
+        // Computed apart from Bails, with Python's `hmac`.
         for (instance, target, expected) in [
-            (0, "link.click", "sPb6bKo8RUBExhZQ45bkjw"),
-            (1, "rows.0.name.click", "lp3FUlUrqbGjzWz8VD989g"),
+            (0, "link.click", "8A3K_gEC95CPAD1ftkDKL3FK82EMhg"),
+            (1, "rows.0.name.click", "8A3K_gECizqECQocxLNxxCfEyL4j9g"),
             (
                 0x0123_4567_89ab_cdef,
                 "rows.1999.cells.4.link.click",
-                "XvJwWPWjkvvreB1Bemm7BQ",
+                "8A3K_gECh7eYAeiVFIoOVyuGHd-2Vw",
             ),
-            (u64::MAX, "a.b", "RVjLm3KgjhMFe-pzc-qdsw"),
-            (42, "año.clic", "_boY4DaUJzF8tkUNCRZMUQ"),
+            (u64::MAX, "a.b", "8A3K_gECmI-oQsrbXl0pggEgzLActQ"),
+            (42, "año.clic", "8A3K_gEC0oMu1-5mZ9ie3qMk1TRj8w"),
             (
                 7,
                 "a-very-long-path.with.many.segments.that.goes.past.one.block.of.sha.two.five.six.click",
-                "8OXwoaoOGHvbnrOpDRkTMQ",
+                "8A3K_gEC9XnHLoLb-zH15rDtceue9w",
             ),
         ] {
             let links = LinkKeys::new(&secret, &session, InstanceId(instance));
-            assert_eq!(key(&links, target), expected, "{instance:#x} {target}");
+            assert_eq!(
+                key(&links.of_answer(&nonce), target),
+                expected,
+                "{instance:#x} {target}"
+            );
             assert!(links.is_key(target, expected), "{instance:#x} {target}");
         }
 
-        // And the same as #131's for targets of every length around the blocks of SHA-256, on pages of any instance.
+        // And the same as made without #168's shared state, for targets of every length around the blocks of SHA-256,
+        // on pages of any instance, with any nonce.
         let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
         for instance in [InstanceId(0), InstanceId::generate(), InstanceId::generate()] {
             let links = LinkKeys::new(&secret, &session, instance);
-            for len in 0..200 {
-                let target = format!("rows:{}.click", "x".repeat(len));
-                let expected = key_of_131(&secret, &session, instance, &target);
-                assert_eq!(key(&links, &target), expected, "{len}");
-                assert!(links.is_key(&target, &expected), "{len}");
+            for nonce in [[0; 6], [0xff; 6], random_bytes()] {
+                let answer = links.of_answer(&nonce);
+                for len in 0..200 {
+                    let target = format!("rows:{}.click", "x".repeat(len));
+                    let expected = key_of_210(&secret, &session, instance, &nonce, &target);
+                    assert_eq!(key(&answer, &target), expected, "{len}");
+                    assert!(links.is_key(&target, &expected), "{len}");
+                }
             }
         }
     }
 
     #[test]
-    fn a_links_key_is_good_for_its_session_page_and_target_alone() {
+    fn a_links_key_is_good_for_its_session_page_and_target_alone_with_any_answers_nonce() {
         let secret = [3; 32];
         let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
         let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
         let instance = InstanceId(0x0123_4567_89ab_cdef);
         let links = LinkKeys::new(&secret, &session, instance);
         let target = "rows:7:name.click";
-        let good = key(&links, target);
-        assert_eq!(good.len(), 22);
+        let answer = links.of_answer(&random_bytes());
+        let good = key(&answer, target);
+        assert_eq!(good.len(), 30);
         assert!(links.is_key(target, &good));
         assert!(
             links.is_key(target, &good),
             "the state is cloned for each key, never used up"
         );
-        assert_eq!(key(&links, target), good, "the same key each time");
+        assert_eq!(key(&answer, target), good, "the same key in one answer");
+        let again = key(&links.of_answer(&random_bytes()), target);
+        assert_ne!(again, good, "another answer's nonce makes another key");
+        assert_ne!(again[8..], good[8..], "and another MAC");
+        assert!(links.is_key(target, &again), "which is good too");
 
-        let full = URL_SAFE_NO_PAD.encode(links.target_mac(&[target]).finalize().into_bytes());
-        let mut changed = URL_SAFE_NO_PAD.decode(&good).unwrap();
-        changed[15] ^= 1;
+        let (nonce, tag) = good.split_at(8);
+        let changed = |part: &str, at: usize| {
+            let mut bytes = URL_SAFE_NO_PAD.decode(part).unwrap();
+            bytes[at] ^= 1;
+            URL_SAFE_NO_PAD.encode(bytes)
+        };
+        let full = URL_SAFE_NO_PAD.encode(
+            target_mac(links.nonce_mac(&URL_SAFE_NO_PAD.decode(nonce).unwrap()), &[target])
+                .finalize()
+                .into_bytes(),
+        );
+        // The last character of the MAC holds 2 of its bits, then 4 that must be 0.
+        let trailing = with_trailing_bit(&good);
         for (links, target, key, why) in [
             (
                 &LinkKeys::new(&secret, &other, instance),
@@ -1209,11 +1428,28 @@ mod tests {
             ),
             (&links, "rows:7:name.change", good.clone(), "another event"),
             (&links, "rows:8:name.click", good.clone(), "another component"),
-            (&links, target, URL_SAFE_NO_PAD.encode(&changed), "a changed key"),
-            (&links, target, good[..21].to_owned(), "a cut key"),
-            (&links, target, URL_SAFE_NO_PAD.encode(&changed[..15]), "15 bytes"),
-            (&links, target, full, "the whole MAC"),
+            (&links, target, format!("{}{tag}", changed(nonce, 0)), "a changed nonce"),
+            (
+                &links,
+                target,
+                format!("{}{tag}", changed(nonce, 5)),
+                "another changed nonce",
+            ),
+            (&links, target, format!("{nonce}{}", changed(tag, 15)), "a changed MAC"),
+            (
+                &links,
+                target,
+                format!("{}{tag}", &again[..8]),
+                "another answer's nonce",
+            ),
+            (&links, target, tag.to_owned(), "the MAC alone, as the keys before #210"),
+            (&links, target, good[..29].to_owned(), "a cut key"),
+            (&links, target, format!("{good}A"), "a key too long"),
+            (&links, target, format!("{nonce}{full}"), "the whole MAC"),
             (&links, target, format!("{good}="), "padded"),
+            (&links, target, trailing, "trailing bits set"),
+            (&links, target, "é".repeat(15), "30 bytes that are not base64"),
+            (&links, target, format!("é{}", &good[2..]), "a character cut in two"),
             (&links, target, String::new(), "no key"),
         ] {
             assert!(!links.is_key(target, &key), "{why}");

@@ -6,7 +6,7 @@
 #
 # The same headers as Advanced Widgets' site (common: HSTS with the subdomains, nosniff, Referrer-Policy,
 # X-Frame-Options, Permissions-Policy, no Server), no body over 1 MB (Bails reads 1 MiB at most), compression, no access
-# log. The tasks' pages keep a connection open for what the server pushes, server-sent events at /_bails/push, which
+# log. Compressed pages give away none of Bails' tokens, which each answer masks or draws anew (#210, docs/hosting.md). The tasks' pages keep a connection open for what the server pushes, server-sent events at /_bails/push, which
 # Caddy passes on as they come, uncompressed. Caddy sets X-Forwarded-For to the client's address, ignoring the client's
 # own, and the site counts its limits by its last entry; the other headers of the kind are dropped, so that a client
 # cannot choose them.

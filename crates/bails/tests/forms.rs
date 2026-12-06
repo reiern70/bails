@@ -14,7 +14,7 @@ use bails::{
     InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
     TextField, Texts, keys, lens, template,
 };
-use bails_test::{StatusCode, Tester, without_renders};
+use bails_test::{StatusCode, Tester, without_answer_bytes};
 use bytes::Bytes;
 use chrono::NaiveDate;
 use http::Request;
@@ -1390,25 +1390,49 @@ async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
         let at = html.find(&start).unwrap() + start.len();
         html[at..].split('"').next().unwrap().to_owned()
     };
-    let tokens = |tester: &Tester| {
-        format!(
-            " bails:path=\"form\"><input type=\"hidden\" name=\"bails-state\" value=\"{}\">\
-             <input type=\"hidden\" name=\"bails-token\" value=\"{}\">\n<input",
-            meta(tester, "bails-state"),
-            meta(tester, "bails-token")
-        )
+    // The form's request token: the one the answer that wrote the form masked with its pad (#210).
+    let field = |tester: &Tester| {
+        let start = " bails:path=\"form\"><input type=\"hidden\" name=\"bails-state\" value=\"";
+        let html = tester.html();
+        let at = html.find(start).unwrap() + start.len();
+        let (state, rest) = html[at..].split_once('"').unwrap();
+        let token = rest
+            .strip_prefix("><input type=\"hidden\" name=\"bails-token\" value=\"")
+            .unwrap();
+        let (token, rest) = token.split_once('"').unwrap();
+        assert!(rest.starts_with(">\n<input"), "the tokens come first");
+        (state.to_owned(), token.to_owned())
     };
-    tester.assert_contains(&tokens(&tester));
+    assert_eq!(
+        field(&tester),
+        (meta(&tester, "bails-state"), meta(&tester, "bails-token")),
+        "a page's forms write its tokens"
+    );
 
-    // The client keeps them at the page's version, as an update of the form writes them.
+    // The client keeps the state at the page's version, as an update of the form writes it.
     tester.click("clear").await.assert_not_updated("form");
-    tester.assert_contains(&tokens(&tester));
+    assert_eq!(
+        field(&tester),
+        (meta(&tester, "bails-state"), meta(&tester, "bails-token"))
+    );
     tester.form("form").fill("text", "Bread").submit_with("add").await;
-    tester.assert_updated("form").assert_contains(&tokens(&tester));
+    tester.assert_updated("form");
+    let (state, token) = field(&tester);
+    assert_eq!(state, meta(&tester, "bails-state"));
+    // An update writes the session's request token masked with a pad of its own, which the client leaves in the form.
+    assert_eq!(token.len(), 43);
+    assert_ne!(token, meta(&tester, "bails-token"));
+    // A post without the client brings it, and is taken.
+    let before = tester.url().to_owned();
+    tester.set_javascript(false);
+    tester.form("form").fill("text", "Milk").submit_with("add").await;
+    tester.assert_status(StatusCode::OK);
+    assert_ne!(tester.url(), before, "the post made a new version");
+    tester.set_javascript(true);
     // Each render has an id of its own (#176), which the page's events bring.
-    let applied = without_renders(tester.html());
+    let applied = without_answer_bytes(tester.html());
     tester.reload().await;
-    assert_eq!(without_renders(tester.html()), applied);
+    assert_eq!(without_answer_bytes(tester.html()), applied);
 }
 
 #[derive(Default, Serialize, Deserialize)]
