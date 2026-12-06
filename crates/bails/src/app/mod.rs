@@ -113,7 +113,7 @@
 //!
 //! A program built with `panic = "abort"` catches no panic: it ends at the first.
 //!
-//! The paths under `/_bails/` are Bails' own, for its [assets](crate::asset), each at a URL with a hash of its content,
+//! The paths under `/_bails/` are Bails' own, for its [assets](mod@crate::asset), each at a URL with a hash of its content,
 //! kept by browsers for a year: the JavaScript client, at [`client_url`](crate::ajax::client_url),
 //! `/_bails/client-<hash>.js`, which every page's `<head>` loads after the meta elements of its tokens, and those that
 //! crates built on Bails add with [`AppBuilder::asset`], such as the scripts and style sheets of their components.
@@ -478,9 +478,10 @@ impl AppBuilder {
         self
     }
 
-    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, to
-    /// read it again when they changed (#255); 250 milliseconds by default, and every render with
-    /// [`Duration::ZERO`]. As Wicket's resource poll frequency. In [`Mode::Production`] the files are never looked at.
+    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, or
+    /// of an [`asset!`](crate::asset!) a page or a browser asks for, to read it again when they changed (#255); 250
+    /// milliseconds by default, and every time with [`Duration::ZERO`]. As Wicket's resource poll frequency. In
+    /// [`Mode::Production`] the files are never looked at.
     pub fn poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval;
         self
@@ -888,7 +889,7 @@ impl AppBuilder {
         self
     }
 
-    /// Gives every head item of one of the application's [assets](crate::asset) or bundles that has no `integrity` the
+    /// Gives every head item of one of the application's [assets](mod@crate::asset) or bundles that has no `integrity` the
     /// hash of the file it asks for (#182, [`Asset::integrity`]): its scripts, style sheets and preload links, which the
     /// browser then refuses if what it fetched differs, as a proxy that changed it. Off by default; the assets are of
     /// the site's own origin, so the items need no `crossorigin`.
@@ -946,6 +947,12 @@ impl AppBuilder {
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
         self.head.bundles.finish(bundling, integrity);
+        if self.mode == Mode::Development && self.assets.unsourced() {
+            tracing::warn!(
+                "the application runs in development mode, but assets of `asset!` were built without debug assertions, \
+                 as by `--release`, so they carry no files to read again: they are served as they were compiled"
+            );
+        }
         let secret = self.secret.unwrap_or_else(|| {
             let mut secret = [0; 32];
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");
@@ -1320,6 +1327,11 @@ impl Asks {
 }
 
 impl Inner {
+    /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
+    fn development_poll(&self) -> Option<Duration> {
+        (self.mode == Mode::Development).then_some(self.poll_interval)
+    }
+
     /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
     /// otherwise as [`answer`](Self::answer) does. Every answer of the application comes from here, and gets its
     /// security headers (#188).
@@ -1450,7 +1462,7 @@ impl Inner {
             let Some(begun) = begun else {
                 return match report {
                     true => self.csp_reports.answer(&parts, body).await,
-                    false => self.assets.answer(&parts),
+                    false => self.assets.answer(&parts, self.development_poll()),
                 };
             };
             let resolved = if report { Resolved::CspReport } else { Resolved::Asset };
@@ -1460,7 +1472,7 @@ impl Inner {
                     self.resolved(&parts, &tracked);
                     match report {
                         true => self.csp_reports.answer(&parts, body).await,
-                        false => self.assets.answer(&parts),
+                        false => self.assets.answer(&parts, self.development_poll()),
                     }
                 }
                 Err(error) => self.refused(&Asks::of_parts(&parts), &parts, error),

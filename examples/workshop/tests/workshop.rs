@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use bails::Mode;
 use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
+use bails::asset::Asset;
 use bails::client_info::CLIENT_INFO_EVENT;
 use bails::head::{HeadItem, HeadKind};
 use bails_test::{StatusCode, Tester};
@@ -422,4 +423,45 @@ async fn the_workshop_speaks_english_spanish_french_and_german() {
 #[test]
 fn every_language_has_every_text() {
     texts().check().unwrap();
+}
+
+/// The page's files, as they were made by hand before `asset!` made them (#255).
+static BY_HAND: [Asset; 3] = [
+    Asset::new(
+        "workshop/page.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../src/page.js"),
+    ),
+    Asset::new(
+        "workshop/page.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../src/page.css"),
+    ),
+    Asset::new(
+        "workshop/form.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../src/form.css"),
+    ),
+];
+
+#[tokio::test]
+async fn production_serves_the_assets_of_asset_at_the_urls_of_those_made_by_hand() {
+    let mut tester = Tester::new(workshop::app(Mode::Production));
+    tester.start::<WorkshopPage>(()).await;
+
+    for (made, by_hand) in [&SCRIPT, &STYLE, &FORM_STYLE].into_iter().zip(&BY_HAND) {
+        assert_eq!(made.name(), by_hand.name());
+        assert_eq!(made.content_type(), by_hand.content_type());
+        assert_eq!(made.bytes(), by_hand.bytes());
+        assert_eq!(made.url(), by_hand.url());
+        assert_eq!(made.integrity(), by_hand.integrity());
+
+        let fetched = tester.fetch_url(by_hand.url()).await;
+        assert_eq!(fetched.status(), StatusCode::OK, "{}", by_hand.url());
+        assert_eq!(fetched.bytes(), by_hand.bytes());
+        assert_eq!(
+            fetched.header("cache-control"),
+            Some("public, max-age=31536000, immutable")
+        );
+    }
 }

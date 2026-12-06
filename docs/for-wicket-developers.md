@@ -24,6 +24,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup read again in development, `ResourceSettings.setResourcePollFrequency` | Templates read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
+| `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
 | `wicket:id` | `bails:id`, checked at compile time |
@@ -49,7 +50,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
-| `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
+| `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
@@ -136,6 +137,13 @@ path of the machine it was built on, and renders its templates as compiled in ev
 in development. Only the files under the crate's directory are read, each up to 1 MiB; one outside it, through a
 symbolic link, renders as compiled. Each change read keeps its markup until the process ends, and after 1,000 a
 warning says to restart. `Mode::Production` never looks at the files, which need not be there.
+
+The assets of `asset!` are read again the same way, as Wicket serves a changed package resource with a new version in
+its URL. Their files are looked at once per poll interval at most, and hashed only when their time or length changed; an
+asset's URL is then that of its file as it is now, `/_bails/shop/cart/cart-<hash>.css`, whose answer is that file, kept
+as any asset's since the URL names its content. The URL of an older version of the asset gets the file as it is now
+too, with `Cache-Control: no-cache`, and any other path under `/_bails/` is still not found. Files are read up to 16 MiB. `Asset::bytes` and the bundles, written in production,
+stay those compiled; an `Asset::new` of bytes knows no file.
 
 ## Pages and `PageParameters`
 
@@ -1051,13 +1059,21 @@ fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
 From the documentation of [`crates/bails/src/head/mod.rs`](../crates/bails/src/head/mod.rs).
 
 A `PackageResourceReference` is an `Asset`: a file compiled into the binary, served under `/_bails/` at a URL with a
-hash of its content, which browsers keep for a year:
+hash of its content, which browsers keep for a year. `asset!` makes one of a file next to the code, as a package
+resource is next to its class (#255): it is named below the path of its module, and its content type is its
+extension's. In `src/cart.rs` of the crate `shop`:
 
 ```rust
-static STYLE: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".cart { display: grid }");
+static STYLE: Asset = asset!("cart.css"); // src/cart.css, served as /_bails/shop/cart/cart-<hash>.css
+static NAMED: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".cart { display: grid }");
 ```
 
 From the documentation of [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs).
+
+The hash in the URL is Wicket's `FilenameWithVersionResourceCachingStrategy` with a content hash, always on: in
+production it is the compiled content's, and the answer is kept for a year; in development, an asset of `asset!` is
+read again when its file changes, and its URL has the hash of the file as it is now (see
+[Development mode](#development-mode)).
 
 Wicket's `ResourceBundles`, several files served as one, are a `Bundle`, added with `AppBuilder::bundle`: style sheets
 Bails joins at startup, or a file the application's bundler made of its scripts, which stands for them. A component

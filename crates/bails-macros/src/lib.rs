@@ -1,6 +1,7 @@
 //! The compile-time macros of Bails: HTML templates (#2) and lenses (#4). Use them through the `bails` crate, which
 //! re-exports them.
 
+mod asset;
 mod expand;
 mod lens;
 
@@ -138,6 +139,31 @@ use proc_macro::TokenStream;
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();
     expand::template(attribute.into(), item.into(), source_file)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// An asset of a file next to the code (#255), as Wicket's package resources: a `bails::asset::Asset`, for a `static`.
+///
+/// ```ignore
+/// // In src/shop/cart.rs, of the crate `shop`: src/shop/cart.css, served as /_bails/shop/cart/cart-<hash>.css.
+/// static STYLE: Asset = asset!("cart.css");
+/// static DATA: Asset = asset!("rates.csv", "text/csv; charset=utf-8");
+/// ```
+///
+/// The path is relative to the folder of the file the macro is in, as `include_bytes!`'s, which compiles the file into
+/// the binary; its segments are written with `/`, without `.` or `..`. The asset is named below the path of the module
+/// the macro is in, its crate's name first, `shop/cart/cart.css`, and its content type is that of its extension: `css`,
+/// `js`, `mjs`, `json`, `map`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf`,
+/// `otf`, `wasm` and `txt`; for another, the second argument gives it.
+///
+/// With debug assertions, the asset knows its file, which an application in development reads again when it changes;
+/// a release build records no path.
+#[proc_macro]
+pub fn asset(input: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(input as asset::AssetInput);
+    let source_file = proc_macro::Span::call_site().local_file();
+    asset::expand(&input, source_file)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

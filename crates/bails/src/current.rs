@@ -185,6 +185,12 @@ pub fn mode() -> Option<Mode> {
     with(|scope| Some(scope.app.mode))
 }
 
+/// How often an application in development looks at the files of its templates and assets (#255), for a request of
+/// one; `None` outside a request, and for one of an application in production.
+pub(crate) fn development_poll() -> Option<std::time::Duration> {
+    with(|scope| (scope.app.mode == Mode::Development).then_some(scope.app.poll_interval))
+}
+
 /// A copy of the value of type `T` in the request's extensions, as [`CurrentRequest::extension`] finds it: what
 /// [`AppBuilder::extension`](crate::AppBuilder::extension) puts into every request, such as a database pool, or what a
 /// `tower` layer put there. `None` outside a request, or when there is none.

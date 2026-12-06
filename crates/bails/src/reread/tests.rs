@@ -15,12 +15,12 @@ use super::*;
 use crate::{App, Children, Component, Label, Page, PageContext, Template};
 
 /// A crate's directory of its own for one test, removed after it.
-struct Crate {
-    dir: PathBuf,
+pub(crate) struct Crate {
+    pub(crate) dir: PathBuf,
 }
 
 impl Crate {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "bails-reread-{}-{}",
@@ -33,7 +33,7 @@ impl Crate {
         }
     }
 
-    fn write(&self, file: &str, source: &str) {
+    pub(crate) fn write(&self, file: &str, source: &str) {
         let path = self.dir.join(file);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
