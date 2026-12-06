@@ -137,7 +137,7 @@ async fn a_booking_writes_what_each_input_converted() {
 
     tester.assert_feedback("page:messages", &["Booked."]).assert_text(
         "page:summary",
-        "Mariana Paz; with Luis Mora; from Panama; in the Sea suite; arriving 2027-02-14; picked up 2027-02-14 09:30; \
+        "Mariana Paz; with Luis Mora; from Panama; in the Sea suite; arriving February 14, 2027; picked up 2/14/2027, 9:30 AM; \
          extras: Breakfast, Spa; wishes: Sea view, Late dinner",
     );
 }
@@ -177,7 +177,7 @@ async fn the_pickup_tells_the_summary_at_once() {
 
     tester
         .assert_updated("page:summary")
-        .assert_text("page:summary", "picked up 2027-03-01 18:45; extras: Breakfast");
+        .assert_text("page:summary", "picked up 3/1/2027, 6:45 PM; extras: Breakfast");
 }
 
 #[tokio::test]
@@ -196,7 +196,7 @@ async fn the_form_works_without_the_client() {
 
     tester.assert_feedback("page:messages", &["Booked."]).assert_text(
         "page:summary",
-        "Ana Pérez; from Spain; arriving 2027-01-01; extras: Breakfast; wishes: Crib, Quiet room",
+        "Ana Pérez; from Spain; arriving January 1, 2027; extras: Breakfast; wishes: Crib, Quiet room",
     );
 }
 
@@ -330,7 +330,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
                 "Arrival must be at least 2027-01-01.",
             ],
             "Booked.",
-            "Ana Pérez; from Spain; in the Sea suite; arriving 2027-01-01; extras: Breakfast",
+            "Ana Pérez; from Spain; in the Sea suite; arriving January 1, 2027; extras: Breakfast",
         ),
         (
             "es",
@@ -344,7 +344,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
                 "Para la llegada, lo mínimo es 2027-01-01.",
             ],
             "Reserva hecha.",
-            "Ana Pérez; de España; habitación: Suite con vista al mar; llega el 2027-01-01; extras: Desayuno",
+            "Ana Pérez; de España; habitación: Suite con vista al mar; llega el 1 de enero de 2027; extras: Desayuno",
         ),
         (
             "fr",
@@ -359,7 +359,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             ],
             "Réservation faite.",
             // The tester's text collapses white space, the no-break spaces of French too.
-            "Ana Pérez; pays : Espagne; chambre : Suite vue mer; arrivée le 2027-01-01; suppléments : Petit-déjeuner",
+            "Ana Pérez; pays : Espagne; chambre : Suite vue mer; arrivée le 1 janvier 2027; suppléments : Petit-déjeuner",
         ),
         (
             "de",
@@ -373,7 +373,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
                 "Für die Ankunft ist das Minimum 2027-01-01.",
             ],
             "Gebucht.",
-            "Ana Pérez; aus Spanien; Zimmer: Suite mit Meerblick; Ankunft am 2027-01-01; Extras: Frühstück",
+            "Ana Pérez; aus Spanien; Zimmer: Suite mit Meerblick; Ankunft am 1. Januar 2027; Extras: Frühstück",
         ),
     ] {
         let mut tester = Tester::new(booking::app(Mode::Development));

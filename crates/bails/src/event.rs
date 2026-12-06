@@ -250,6 +250,8 @@ pub struct EventContext<'r> {
     params: &'r Params,
     texts: &'r Texts,
     language: Language,
+    /// The locale of the request (#244), which follows its language.
+    locale: Language,
     session: &'r SessionCell,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
@@ -333,6 +335,7 @@ impl<'r> EventContext<'r> {
             params: event.params(),
             texts,
             language: exchange.language.clone(),
+            locale: exchange.locale.clone(),
             session: &exchange.session,
             scope: Scope::default(),
             ajax: exchange.ajax,
@@ -487,6 +490,12 @@ impl<'r> EventContext<'r> {
         &self.language
     }
 
+    /// The locale the request writes its numbers and dates in (#244): its [language](Self::language), which [`set_language`](Self::set_language) changes, with the region
+    /// the user chose or the browser asks for, `es-PA` where the language is `es`. See [`format`](crate::format).
+    pub fn locale(&self) -> &Language {
+        &self.locale
+    }
+
     /// Sets `cookie` on the answer, should the request succeed or redirect (#239); in place of one of the same name,
     /// domain and path the request set before. See [`cookie`](crate::cookie) for its defaults and its rules.
     ///
@@ -521,6 +530,7 @@ impl<'r> EventContext<'r> {
     /// begin with the language chosen, the new version's too, so the browser goes on in it.
     pub fn set_language(&mut self, language: Option<Language>) {
         self.language = self.texts.choose(language.as_ref(), accept_language(self.parts));
+        self.locale = self.language.locale(language.as_ref(), accept_language(self.parts));
         // The URLs written from now on begin with the new language, when the request's began with one (#184).
         if let Some(prefix) = self.prefix {
             prefix.set(self.language.clone());
@@ -580,6 +590,7 @@ impl<'r> EventContext<'r> {
         self.session.lock().end();
         let kept = self.session.cookies().chosen_language();
         self.language = self.texts.choose(kept.as_ref(), accept_language(self.parts));
+        self.locale = self.language.locale(kept.as_ref(), accept_language(self.parts));
     }
 
     /// The text `key` for the component the event was sent to, in the request's language (#11), as
@@ -587,13 +598,14 @@ impl<'r> EventContext<'r> {
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts.find(&self.language, &self.scope, &self.path, key, None)
+        self.texts
+            .find(&self.language, &self.locale, &self.scope, &self.path, key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
         self.texts
-            .find(&self.language, &self.scope, &self.path, key, Some(args))
+            .find(&self.language, &self.locale, &self.scope, &self.path, key, Some(args))
     }
 
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
@@ -961,7 +973,7 @@ impl<'r> EventContext<'r> {
     /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that finds the row an event is
     /// about (#62).
     pub fn page_context(&self) -> PageContext<'_> {
-        PageContext::of(self.parts, self.session, &self.language).with_routes(self.routes)
+        PageContext::of(self.parts, self.session, (&self.language, &self.locale)).with_routes(self.routes)
     }
 
     /// The value of type `T` the nearest component around the one the event is sent to gives, or that component itself
@@ -1058,7 +1070,8 @@ impl<'r> EventContext<'r> {
 
     /// The text `key` with `args` for the component the context acts for; `None` when there is none (#9).
     pub(crate) fn find_text(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
-        self.texts.try_find(&self.language, &self.scope, &self.path, key, args)
+        self.texts
+            .try_find(&self.language, &self.locale, &self.scope, &self.path, key, args)
     }
 
     /// A form refused its input: the state goes back to what it was before the event, and the form's fields keep

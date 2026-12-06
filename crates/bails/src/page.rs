@@ -624,6 +624,7 @@ pub struct PageContext<'r> {
     parts: &'r Parts,
     session: &'r SessionCell,
     language: &'r Language,
+    locale: &'r Language,
     /// The path of the field whose input is being read, in [`Field::update`].
     field: Option<&'r crate::ComponentPath>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
@@ -660,15 +661,25 @@ impl Going<'_> {
 
 impl<'r> PageContext<'r> {
     pub(crate) fn new(exchange: &'r Exchange, routes: &'r Routes) -> Self {
-        Self::of(&exchange.parts, &exchange.session, &exchange.language).with_routes(routes)
+        Self::of(
+            &exchange.parts,
+            &exchange.session,
+            (&exchange.language, &exchange.locale),
+        )
+        .with_routes(routes)
     }
 
-    /// The context of the request of `parts`, with its `session` and `language`.
-    pub(crate) fn of(parts: &'r Parts, session: &'r SessionCell, language: &'r Language) -> Self {
+    /// The context of the request of `parts`, with its `session`, `language` and `locale`.
+    pub(crate) fn of(
+        parts: &'r Parts,
+        session: &'r SessionCell,
+        (language, locale): (&'r Language, &'r Language),
+    ) -> Self {
         Self {
             parts,
             session,
             language,
+            locale,
             field: None,
             files: None,
             going: None,
@@ -731,6 +742,12 @@ impl<'r> PageContext<'r> {
     /// `Accept-Language` asks for (#11, #28). The page's data can be loaded in it.
     pub fn language(&self) -> &'r Language {
         self.language
+    }
+
+    /// The locale the request writes its numbers and dates in (#244): its [language](Self::language), with the region
+    /// the user chose or the browser asks for, `es-PA` where the language is `es`. See [`format`](crate::format).
+    pub fn locale(&self) -> &'r Language {
+        self.locale
     }
 
     /// What the browser told of itself, its time zone, languages and screen (#186), kept in the session since a page
@@ -1031,7 +1048,7 @@ mod tests {
         let (parts, ()) = http::Request::new(()).into_parts();
         let session = crate::session::for_tests::<()>();
         let language = Language::default();
-        let cx = PageContext::of(&parts, &session, &language);
+        let cx = PageContext::of(&parts, &session, (&language, &language));
 
         assert!(!cx.redirect::<Elsewhere>(()).unwrap());
         assert!(!cx.redirect_home().unwrap());

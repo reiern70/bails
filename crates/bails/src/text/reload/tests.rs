@@ -38,6 +38,7 @@ fn text(texts: &Texts, language: &str, key: &str) -> String {
     texts
         .find(
             &Language::parse(language).unwrap(),
+            &Language::parse(language).unwrap(),
             &Scope::default(),
             &ComponentPath::root(),
             key,
@@ -143,6 +144,7 @@ fn texts_that_check_finds_worse_are_not_taken() {
     assert!(
         texts
             .try_find(
+                &Language::parse("en").unwrap(),
                 &Language::parse("en").unwrap(),
                 &Scope::default(),
                 &ComponentPath::root(),

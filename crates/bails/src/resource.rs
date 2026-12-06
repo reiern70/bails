@@ -194,6 +194,7 @@ pub struct ResourceContext<'r> {
     /// takes it (#178); in a mutex, as the body is no `Sync`.
     arrived: Mutex<Option<(Arrived, u64)>>,
     language: &'r Language,
+    locale: &'r Language,
     routes: &'r Routes,
     texts: &'r Texts,
     /// Where the files of a multipart body are kept (#178).
@@ -211,7 +212,7 @@ impl<'r> ResourceContext<'r> {
         parts: &'r Parts,
         session: &'r SessionCell,
         body: Taken,
-        language: &'r Language,
+        (language, locale): (&'r Language, &'r Language),
         routes: &'r Routes,
         texts: &'r Texts,
         uploads: &'r TempStore,
@@ -227,6 +228,7 @@ impl<'r> ResourceContext<'r> {
             body,
             arrived: Mutex::new(None),
             language,
+            locale,
             routes,
             texts,
             uploads,
@@ -333,12 +335,14 @@ impl<'r> ResourceContext<'r> {
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts.find(self.language, &self.scope, &self.path, key, None)
+        self.texts
+            .find(self.language, self.locale, &self.scope, &self.path, key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
-        self.texts.find(self.language, &self.scope, &self.path, key, Some(args))
+        self.texts
+            .find(self.language, self.locale, &self.scope, &self.path, key, Some(args))
     }
 
     /// The request's method: `GET`, or one of [`Resource::METHODS`].
@@ -464,11 +468,17 @@ impl<'r> ResourceContext<'r> {
         self.language
     }
 
+    /// The locale the request writes its numbers and dates in (#244): its [language](Self::language), with the region
+    /// the user chose or the browser asks for, `es-PA` where the language is `es`. See [`format`](crate::format).
+    pub fn locale(&self) -> &'r Language {
+        self.locale
+    }
+
     /// What a page's [`load`](DataPage::load) can see of this request, the same request: its headers and extensions,
     /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that reads a component's rows
     /// (#62).
     pub fn page_context(&self) -> PageContext<'r> {
-        PageContext::of(self.parts, self.session, self.language).with_routes(self.routes)
+        PageContext::of(self.parts, self.session, (self.language, self.locale)).with_routes(self.routes)
     }
 
     /// The bookmarkable URL of page `P` with `params`, as [`App::url_of`](crate::App::url_of) gives it.

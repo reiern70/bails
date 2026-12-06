@@ -90,6 +90,9 @@
 //!   `RequestCycle.get()` and `Session.get()`: its language, its session, what it reached (#187).
 //! - [`text`]: the application's [`Texts`], Fluent bundles read by a [`TextsBuilder`] and looked up by component path,
 //!   in a [`Language`], by components and by the templates' `<bails:message>`s (#11).
+//! - [`format`](mod@format): numbers, amounts and dates written in the request's locale, its language and region, by
+//!   Fluent's `NUMBER` and `DATETIME` and by a [`Label`] of a [`format::Number`] or a [`format::Date`] (#244), as
+//!   Wicket's converters per locale.
 //! - [`app`]: the application, [`App`], as a `tower` service over the `http` crate's types: pages mounted at URLs,
 //!   events by `POST`, post/redirect/get, Ajax answers that update single components (#10), expired pages and error
 //!   pages (#6).
@@ -132,6 +135,7 @@ pub mod event;
 #[cfg(test)]
 mod fixtures;
 pub mod form;
+pub mod format;
 pub mod given;
 pub mod head;
 pub mod headers;

@@ -21,6 +21,7 @@ use crate::ajax::{
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
+use crate::format::{Date, DateTime, Number};
 use crate::html::escape_owned;
 use crate::path::shows_as;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
@@ -45,8 +46,9 @@ fn needs_body(markup: &Markup, what: &str) -> Result<()> {
     }
 }
 
-/// Shows a model's value as text, escaped, in place of its element's body: a value with [`Display`], or a [`Text`] of
-/// the bundles, in the page's language (#243).
+/// Shows a model's value as text, escaped, in place of its element's body: a value with [`Display`]; a [`Text`] of the
+/// bundles, in the page's language (#243); or a [`Number`], a [`Date`] or a [`DateTime`], in the page's locale (#244):
+/// `Label::new(|order: &Order| Number::from(order.total).currency("USD"))`.
 pub struct Label<M> {
     model: M,
 }
@@ -90,7 +92,8 @@ where
     }
 }
 
-/// What a [`Label`] shows: a value with [`Display`], as it writes itself, or a [`Text`], in the page's language (#243).
+/// What a [`Label`] shows: a value with [`Display`], as it writes itself; a [`Text`], in the page's language (#243);
+/// or a [`Number`], a [`Date`] or a [`DateTime`], in the page's locale (#244).
 pub trait LabelValue {
     /// The text to show, not yet escaped; an error when it is a [`Text`] that cannot be found or formatted.
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String>;
@@ -105,6 +108,27 @@ impl<T: Display> LabelValue for T {
 impl LabelValue for Text {
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
         cx.text_with(self.key(), self.args())
+    }
+}
+
+/// A number written in the page's locale (#244).
+impl LabelValue for Number {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        self.format(cx.locale())
+    }
+}
+
+/// A date written in the page's locale (#244).
+impl LabelValue for Date {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        self.format(cx.locale())
+    }
+}
+
+/// A date and a time written in the page's locale (#244).
+impl LabelValue for DateTime {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        self.format(cx.locale())
     }
 }
 
@@ -474,7 +498,8 @@ impl<S> Component<S> for RepeatingView<S> {
     }
 }
 
-/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), or `None` for no attribute.
+/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
+/// [`DateTime`] in the page's locale (#244), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;
@@ -501,6 +526,27 @@ impl AttributeValue for Text {
 
     fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
         cx.text_with(self.key(), self.args()).map(Some)
+    }
+}
+
+/// A number written in the page's locale (#244).
+impl AttributeValue for Number {
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        self.format(cx.locale()).map(Some)
+    }
+}
+
+/// A date written in the page's locale (#244).
+impl AttributeValue for Date {
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        self.format(cx.locale()).map(Some)
+    }
+}
+
+/// A date and a time written in the page's locale (#244).
+impl AttributeValue for DateTime {
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        self.format(cx.locale()).map(Some)
     }
 }
 

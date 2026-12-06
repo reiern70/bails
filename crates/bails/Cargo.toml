@@ -19,6 +19,7 @@ base64.workspace = true
 bytes.workspace = true
 chacha20poly1305.workspace = true
 chrono = { workspace = true, optional = true }
+fixed_decimal = { workspace = true, optional = true }
 fluent-bundle.workspace = true
 fluent-langneg.workspace = true
 fluent-syntax.workspace = true
@@ -31,7 +32,14 @@ http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
 httpdate.workspace = true
+icu_calendar = { workspace = true, optional = true }
+icu_datetime = { workspace = true, optional = true }
+icu_decimal = { workspace = true, optional = true }
+icu_experimental = { workspace = true, optional = true }
+icu_locale_core = { workspace = true, optional = true }
+icu_provider = { workspace = true, optional = true }
 inventory.workspace = true
+intl-memoizer.workspace = true
 multer.workspace = true
 percent-encoding.workspace = true
 postcard.workspace = true
@@ -47,16 +55,29 @@ unic-langid.workspace = true
 url.workspace = true
 
 [features]
-default = ["chrono", "decimal", "regex"]
+default = ["chrono", "decimal", "formats", "regex"]
 # Form fields of dates and times: `chrono::NaiveDate`, `NaiveTime` and `NaiveDateTime` (#9).
 chrono = ["dep:chrono"]
 # Form fields of decimal amounts: `rust_decimal::Decimal` (#9).
 decimal = ["dep:rust_decimal"]
+# Numbers, amounts and dates written as the request's language and region write them, by Fluent's `NUMBER` and
+# `DATETIME` and by `bails::format` (#244), with ICU4X and its CLDR data; without it they are written plain.
+formats = [
+    "dep:fixed_decimal",
+    "dep:icu_calendar",
+    "dep:icu_datetime",
+    "dep:icu_decimal",
+    "dep:icu_experimental",
+    "dep:icu_locale_core",
+    "dep:icu_provider",
+]
 # The `Pattern` validator of form fields, with a regular expression (#9).
 regex = ["dep:regex"]
 
 [dev-dependencies]
 bails-test.workspace = true
+# A page's state keeps its decimals as text: postcard cannot read `Decimal`'s own serde.
+rust_decimal = { workspace = true, features = ["serde-with-str"] }
 tokio = { workspace = true, features = ["test-util", "time"] }
 trybuild.workspace = true
 

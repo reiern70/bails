@@ -423,6 +423,7 @@ mod tests {
                 let text = texts
                     .try_find(
                         &Language::parse(language).unwrap(),
+                        &Language::parse(language).unwrap(),
                         &crate::text::Scope::default(),
                         &ComponentPath::root(),
                         key,
