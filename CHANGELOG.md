@@ -257,7 +257,11 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,
   `<theme>.<look>` from fixed lists, `HttpOnly`, `Secure`, `SameSite=Lax`, on the domain of the deployment's
   `BAILS_SITE_DOMAIN`, never the request's host; examples that choose their own, booking, coupons and the notebook,
-  start from it and keep theirs. The bar has a place for the language a later change puts there.
+  start from it and keep theirs. The bar and the index choose the language too (#224), one of English, Spanish,
+  French and German, kept in the cookie `bails-lang` with the same rules and domain as `bails-look`, so a language
+  chosen anywhere on the site holds on every example; the index and the bar speak the four languages, and the bar's
+  texts are added to an application's with `site_bar_texts`. The index's `POST /choose` refuses a request from another
+  site, by its `Sec-Fetch-Site` or its `Origin`, with `403`.
 
 ### Known limitations
 

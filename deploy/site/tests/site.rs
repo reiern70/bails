@@ -1,5 +1,6 @@
 //! The site as Caddy reaches it: each example at its host, the index at the others, each visitor with a copy of its
-//! own of the guestbook, and the limits of each address.
+//! own of the guestbook, and the limits of each address. The index and the examples in the language a visitor chose,
+//! and the choices of the index refused from another site.
 
 use std::time::Duration;
 
@@ -7,7 +8,9 @@ use axum::Router;
 use axum::body::Body;
 use bails_site::limits::Allowance;
 use bails_site::{EXAMPLES, Settings, crud_database, index, site};
-use http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
+use http::header::{
+    ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_LANGUAGE, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, RETRY_AFTER, SET_COOKIE,
+};
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use site_bar::SiteIndex;
@@ -81,13 +84,30 @@ fn href_after(body: &str, start: &str) -> String {
 
 /// A `POST` of the form `form` to `/choose` at `host`.
 async fn choose(site: &Router, host: &str, form: &str) -> Answer {
-    let request = Request::post("/choose")
+    choose_with(site, host, form, &[]).await
+}
+
+/// A `POST` of the form `form` to `/choose` at `host`, with `headers`.
+async fn choose_with(site: &Router, host: &str, form: &str, headers: &[(&str, &str)]) -> Answer {
+    let mut request = Request::post("/choose")
         .header("host", host)
         .header("x-forwarded-for", "203.0.113.9")
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(form.to_owned()))
-        .unwrap();
-    send(site, request).await
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    send(site, request.body(Body::from(form.to_owned())).unwrap()).await
+}
+
+/// A `GET` of `/` at `host`, with `headers`.
+async fn get_with(site: &Router, host: &str, headers: &[(&str, &str)]) -> Answer {
+    let mut request = Request::get("/")
+        .header("host", host)
+        .header("x-forwarded-for", "203.0.113.10");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    send(site, request.body(Body::empty()).unwrap()).await
 }
 
 #[tokio::test]
@@ -473,4 +493,174 @@ async fn a_visitors_catalogue_cannot_grow_past_its_pages() {
     };
     assert!(added > 100, "room for a visitor's products: {added}");
     assert!(refused.to_string().contains("full"), "{refused}");
+}
+
+#[tokio::test]
+async fn the_index_speaks_the_language_its_cookie_keeps_or_the_browser_asks_for() {
+    let site = site(at_example_com()).await;
+    for (headers, language, title) in [
+        (vec![], "en", "Bails: examples"),
+        (
+            vec![(ACCEPT_LANGUAGE.as_str(), "es-PA,es;q=0.9,en;q=0.5")],
+            "es",
+            "Bails: ejemplos",
+        ),
+        (vec![(ACCEPT_LANGUAGE.as_str(), "de")], "de", "Bails: Beispiele"),
+        (vec![(ACCEPT_LANGUAGE.as_str(), "pt-BR")], "en", "Bails: examples"),
+        // The cookie wins over the browser's languages.
+        (
+            vec![(ACCEPT_LANGUAGE.as_str(), "de"), (COOKIE.as_str(), "bails-lang=fr")],
+            "fr",
+            "Bails\u{a0}: exemples",
+        ),
+        // A cookie that keeps no language of the list counts as none.
+        (
+            vec![(ACCEPT_LANGUAGE.as_str(), "es"), (COOKIE.as_str(), "bails-lang=fr-FR")],
+            "es",
+            "Bails: ejemplos",
+        ),
+        (
+            vec![(COOKIE.as_str(), "bails-lang=%22%3E%3Cscript%3E")],
+            "en",
+            "Bails: examples",
+        ),
+    ] {
+        let index = get_with(&site, "bails.example.com", &headers).await;
+        assert_eq!(index.status, StatusCode::OK);
+        assert!(
+            index.body.contains(&format!("<html lang=\"{language}\"")),
+            "{headers:?}"
+        );
+        assert!(index.body.contains(&format!("<title>{title}</title>")), "{headers:?}");
+        assert!(
+            index
+                .body
+                .contains(&format!("<option value=\"{language}\" lang=\"{language}\" selected>")),
+            "{headers:?}"
+        );
+        assert_eq!(index.headers[CONTENT_LANGUAGE], language);
+        assert_eq!(index.headers["vary"], "Accept-Language, Cookie");
+        assert!(!index.body.contains("\"><script>"), "{headers:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_language_chosen_on_the_index_is_kept_in_the_sites_cookie_and_the_examples_speak_it() {
+    let site = site(at_example_com()).await;
+    let chosen = choose(&site, "bails.example.com", "theme=navy&look=daisyui&lang=de").await;
+    assert_eq!(chosen.status, StatusCode::SEE_OTHER);
+    assert_eq!(chosen.headers[LOCATION], "/");
+    let set: Vec<&str> = chosen
+        .headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .collect();
+    assert_eq!(
+        set,
+        [
+            "bails-look=navy.daisyui; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; \
+             SameSite=Lax",
+            "bails-lang=de; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax",
+        ]
+    );
+    // The language alone, when the theme and the look are not both there.
+    let alone = choose(&site, "bails.example.com", "lang=es").await;
+    assert_eq!(
+        alone.headers[SET_COOKIE],
+        "bails-lang=es; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax"
+    );
+    for lang in [
+        "pt",
+        "ES",
+        "es-PA",
+        "es%3B+Domain%3Dexample.com",
+        "es%0D%0ASet-Cookie%3A+x%3Dy",
+        "",
+    ] {
+        let refused = choose(&site, "bails.example.com", &format!("lang={lang}")).await;
+        assert_eq!(refused.status, StatusCode::SEE_OTHER, "{lang}");
+        assert!(
+            refused.headers.get(SET_COOKIE).is_none(),
+            "{lang}: {:?}",
+            refused.headers
+        );
+    }
+
+    // Each example reads the site's cookie: its page is in the language chosen on the index, with the bar's choice.
+    for (name, _) in EXAMPLES {
+        let page = get_with(
+            &site,
+            &format!("{name}.bails.example.com"),
+            &[(ACCEPT_LANGUAGE.as_str(), "en"), (COOKIE.as_str(), "bails-lang=de")],
+        )
+        .await;
+        assert!(page.body.contains("<html lang=\"de\""), "{name}");
+        assert!(page.body.contains("Sprache"), "{name}: the bar's label");
+        assert!(
+            page.body
+                .contains("<option value=\"de\" lang=\"de\" selected>Deutsch</option>"),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_choice_from_another_site_is_refused() {
+    let site = site(at_example_com()).await;
+    let form = "theme=navy&look=daisyui&lang=fr";
+    let fetch_site = "sec-fetch-site";
+    for (headers, kept) in [
+        // The browser says where the request comes from.
+        (vec![(fetch_site, "same-origin")], true),
+        (vec![(fetch_site, "same-site")], true),
+        (vec![(fetch_site, "cross-site")], false),
+        (vec![(fetch_site, "none")], false),
+        (
+            vec![(fetch_site, "cross-site"), (ORIGIN.as_str(), "https://elsewhere.test")],
+            false,
+        ),
+        // Its `Origin` is the index's or one of its examples', at the domain the site was given.
+        (vec![(ORIGIN.as_str(), "https://bails.example.com")], true),
+        (vec![(ORIGIN.as_str(), "https://crud.bails.example.com")], true),
+        (
+            vec![
+                (fetch_site, "cross-site"),
+                (ORIGIN.as_str(), "https://bails.example.com"),
+            ],
+            true,
+        ),
+        (vec![(ORIGIN.as_str(), "https://elsewhere.test")], false),
+        (
+            vec![(ORIGIN.as_str(), "https://bails.example.com.elsewhere.test")],
+            false,
+        ),
+        (vec![(ORIGIN.as_str(), "https://evil.bails.example.com")], false),
+        (vec![(ORIGIN.as_str(), "https://crudbails.example.com")], false),
+        (vec![(ORIGIN.as_str(), "null")], false),
+        (vec![(ORIGIN.as_str(), "bails.example.com")], false),
+        // Neither, as an older browser: the request is taken.
+        (vec![], true),
+    ] {
+        let answer = choose_with(&site, "bails.example.com", form, &headers).await;
+        if kept {
+            assert_eq!(answer.status, StatusCode::SEE_OTHER, "{headers:?}");
+            assert_eq!(answer.headers.get_all(SET_COOKIE).iter().count(), 2, "{headers:?}");
+        } else {
+            assert_eq!(answer.status, StatusCode::FORBIDDEN, "{headers:?}");
+            assert!(answer.headers.get(SET_COOKIE).is_none(), "{headers:?}");
+            assert!(answer.headers.get(LOCATION).is_none(), "{headers:?}");
+            assert_eq!(answer.headers[CACHE_CONTROL], "no-store");
+        }
+    }
+    // On a developer's computer, the index's origin has its port.
+    let local = site_at_default().await;
+    for (origin, kept) in [
+        ("http://localhost:3000", true),
+        ("http://counter.localhost:3000", true),
+        ("http://localhost:3001", false),
+    ] {
+        let answer = choose_with(&local, "localhost:3000", form, &[(ORIGIN.as_str(), origin)]).await;
+        assert_eq!(answer.status == StatusCode::SEE_OTHER, kept, "{origin}");
+    }
 }
