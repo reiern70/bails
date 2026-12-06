@@ -143,8 +143,20 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `AppBuilder::page_state_format` pin the formats written to older ones, for the first step of a deploy that changes
   them; `build` refuses a format Bails does not know. Fixtures of each format, in `crates/bails/tests/fixtures`, must
   read in every later version. [docs/hosting.md](docs/hosting.md) says how a deploy goes. 0.1.0 writes the session
-  format 2 (`SESSION_FORMAT`) and the page state format 1 (`PAGE_STATE_FORMAT`), and reads the session formats 1 and
-  2; sessions and pages' states stored before it start anew.
+  format 3 (`SESSION_FORMAT`), which keeps the destination of an intercept (#270), and the page state format 1
+  (`PAGE_STATE_FORMAT`), and reads the session formats 1 to 3; sessions and pages' states stored before it start anew.
+  Servers that write format 2 do not read a record of format 3: pin `session_format(2)` until every server reads 3.
+- **Intercepts** (#270): send the browser to a page and back to where it was going, as Wicket's
+  `RestartResponseAtInterceptPageException` and `continueToOriginalDestination`: a refusal mapped with
+  `RequestInfo::intercept::<P>(&params)` (`Mapped::Intercept`), or a handler's `EventContext::intercept::<P>(params)`,
+  sends the browser to `P`, and the session remembers where it was going: a page's URL without Bails' own parameters,
+  that of the event's page for an event, by Ajax, without the client, over the socket or by a timer, and nothing for a
+  resource, a page asked by another method than `GET` or `HEAD`, or a prefetch. `EventContext::continue_to_destination`
+  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a fresh visit's `init`;
+  `clear_destination` forgets it. It is a path of the application's alone, of printable ASCII without a backslash or a
+  control character, encoded or not, and at most 2 KiB, checked when it is remembered and when it is followed, never
+  read from a query parameter; never the intercept's own page, nor followed to the page that follows it. A refused
+  request keeps it, and nothing else; a login that renews the session keeps it, a logout drops it.
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those

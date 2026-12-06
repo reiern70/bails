@@ -63,6 +63,10 @@ and nobody does:
    not written: a session keeps it no longer.
 2. Once every server runs the new version, remove the pins and deploy again.
 
+The session format 3 (#270) keeps where an intercept found the browser going: a server that knows format 2 alone does
+not read such a record, so keep `session_format(2)` until every server runs the version that reads 3. Until then,
+an intercept still sends the browser to its page, but where it was going is not remembered.
+
 Sticky sessions, which keep each user on the same server for the deploy, are the other way. A release that changes no
 format needs neither: the changelog says which formats each release writes.
 
