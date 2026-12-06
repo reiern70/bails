@@ -1,8 +1,9 @@
 //! A page's `<html lang>` says the language it is answered in (#252): one of the application's, never what the request
 //! asked for, with `dir="rtl"` for a language written right to left; it follows a change of the language, by Ajax and
-//! without JavaScript; a template's own `lang` stays, and an application without texts gets none.
+//! without JavaScript; an Ajax answer updates its components only; a template's own `lang` stays, and an application
+//! without texts gets none.
 
-use bails::{App, AppBuilder, Component, Language, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, AppBuilder, Component, Label, Language, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,8 @@ impl Page for HomePage {
 
     fn build(_home: &Home) -> Box<dyn Component<Home>> {
         Box::new(HomeView {
+            said: Label::new(|_: &Home| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
+            again: Link::new(|_: &mut Home, cx| cx.add("said")),
             spanish: Link::new(|_: &mut Home, cx| cx.set_language(Language::parse("es-PA"))),
             arabic: Link::new(|_: &mut Home, cx| cx.set_language(Language::parse("ar"))),
         })
@@ -130,6 +133,19 @@ async fn the_lang_follows_a_change_of_the_language() {
         tester.click("arabic").await;
         tester.assert_contains("<html lang=\"ar\" dir=\"rtl\" class=\"page\">");
     }
+}
+
+#[tokio::test]
+async fn an_ajax_answer_updates_only_its_components() {
+    let mut tester = tester("es");
+    tester.start::<HomePage>(()).await;
+    tester.click("again").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates.len(), 1);
+    let html = &answer.updates[0].html;
+    assert!(html.starts_with("<p ") && html.ends_with(">es</p>"), "{html}");
+    assert!(!html.contains("lang="), "{html}");
+    tester.assert_contains("<html lang=\"es\" class=\"page\">");
 }
 
 #[tokio::test]
