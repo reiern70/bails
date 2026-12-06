@@ -1136,7 +1136,8 @@ kept in a cache (`Cache-Control: no-store`), as the URL serves once:
   method than `GET` hear no more than their status, and set no cookie, so no other site fills the browser's cookies
   with them. The cookie is `Path=/; Max-Age=60; SameSite=Strict`, and `Secure` when the request came over HTTPS, as
   the application judges it for `Strict-Transport-Security` (#188): the URL's scheme, or `Forwarded` and
-  `X-Forwarded-Proto`. It is not `HttpOnly`, since the page reads it; it holds no secret.
+  `X-Forwarded-Proto`; with `AppBuilder::https`, those of the proxies it trusts only, or the server's mark of TLS
+  (#184). It is not `HttpOnly`, since the page reads it; it holds no secret.
 
 ### The client's modes
 

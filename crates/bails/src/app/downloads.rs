@@ -180,7 +180,7 @@ impl Inner {
     /// `opened` or not.
     async fn download_exchange(self: &Arc<Self>, exchange: &Exchange, opened: Result<()>) -> Response<Body> {
         let parts = &exchange.parts;
-        let https = headers::is_https(&parts.uri, &parts.headers);
+        let https = headers::is_https(parts);
         let key = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
             .find(|(name, _)| name == KEY_PARAM)
             .map(|(_, key)| key.into_owned())

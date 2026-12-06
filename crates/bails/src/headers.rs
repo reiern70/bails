@@ -177,7 +177,10 @@
 //!   The first proxy, the one the browser reached, is the one read.
 //!
 //! A client can forge those headers, but browsers ignore `Strict-Transport-Security` that comes over plain HTTP (RFC
-//! 6797, 8.1), so a forged one changes nothing. It is never sent to `localhost` or a name under it, such as
+//! 6797, 8.1), so a forged one changes nothing. An application with [`AppBuilder::https`](crate::AppBuilder::https)
+//! judges it as its redirects to HTTPS do (#184): the forwarded protocol is then read only from the proxies it trusts,
+//! and the header is sent unless its configured host is `localhost`; see [which requests came over
+//! HTTPS](crate::https#which-requests-came-over-https). It is never sent to `localhost` or a name under it, such as
 //! `app.localhost`, so a developer's machine is not held to HTTPS for months. The name read is the one the browser
 //! asked for: the `Host` with TLS ended by the server, or the proxy's `Forwarded: host=` or `X-Forwarded-Host`. A proxy
 //! that sends its own name in `Host`, such as `localhost:3000`, does not stop the header.
@@ -335,6 +338,12 @@ impl SecurityHeaders {
         let hsts = self.hsts.as_ref()?;
         let host = secure_host(request)?;
         (!is_localhost(host.as_deref())).then(|| hsts.value())
+    }
+
+    /// The `Strict-Transport-Security` value for an answer to a request that came over HTTPS to another host than
+    /// `localhost`, which `secure` says, as the application's [`Https`](crate::https::Https) judges it (#184).
+    pub(crate) fn transport_if(&self, secure: bool) -> Option<HeaderValue> {
+        secure.then(|| self.hsts.as_ref().map(|hsts| hsts.value())).flatten()
     }
 
     /// Adds the headers to the answer of `headers`, but those it has already; with `transport`, the
@@ -655,11 +664,15 @@ fn secure_host<B>(request: &Request<B>) -> Option<Option<String>> {
     secure_host_of(request.uri(), request.headers())
 }
 
-/// Whether the request of `uri` and `headers` came over HTTPS, as [`SecurityHeaders`] judges it for
-/// `Strict-Transport-Security`: the URI's scheme, or the proxy's `Forwarded: proto=` or `X-Forwarded-Proto`. The cookie
-/// of a download's outcome is `Secure` only then (#179), so it reaches a page served over plain HTTP in development.
-pub(crate) fn is_https(uri: &Uri, headers: &HeaderMap) -> bool {
-    secure_host_of(uri, headers).is_some()
+/// Whether the request of `parts` came over HTTPS: as the application's [`Https`](crate::https::Https) judged it, when
+/// it has one (#184); else as [`SecurityHeaders`] judges it for `Strict-Transport-Security`, from the URI's scheme or
+/// the proxy's `Forwarded: proto=` or `X-Forwarded-Proto`. The cookie of a download's outcome is `Secure` only then
+/// (#179), so it reaches a page served over plain HTTP in development.
+pub(crate) fn is_https(parts: &http::request::Parts) -> bool {
+    match parts.extensions.get::<crate::https::OverHttps>() {
+        Some(over) => over.0,
+        None => secure_host_of(&parts.uri, &parts.headers).is_some(),
+    }
 }
 
 fn secure_host_of(uri: &Uri, headers: &HeaderMap) -> Option<Option<String>> {
@@ -700,7 +713,7 @@ fn first<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
 }
 
 /// Whether `host`, with or without its port, is `localhost` or a name under it; an unknown one is not.
-fn is_localhost(host: Option<&str>) -> bool {
+pub(crate) fn is_localhost(host: Option<&str>) -> bool {
     let Some(host) = host else {
         return false;
     };

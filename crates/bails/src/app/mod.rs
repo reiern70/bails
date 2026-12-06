@@ -145,6 +145,7 @@ pub(crate) mod updates;
 
 use std::any::TypeId;
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
@@ -177,9 +178,10 @@ use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
+use crate::https::{self, Https, OverHttps};
 use crate::lifecycle::{
-    ApplicationListener, Begun, ComponentListener, Named, OverSocket, PageListener, PageStart, RequestListener,
-    Resolved, SessionListener, Tracked, UrlListener, tell_pages,
+    ApplicationListener, Begun, ComponentListener, Mapped, Named, OverSocket, PageListener, PageStart, RequestListener,
+    Resolved, SessionListener, Tracked, Unmatched, UrlListener, tell_pages,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -334,6 +336,12 @@ pub struct AppBuilder {
     language_cookie: Option<LanguageCookie>,
     error_pages: Option<Box<dyn ErrorPages>>,
     expired_pages: ExpiredPages,
+    /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
+    https: Option<Https>,
+    /// The pages that must be asked for over HTTPS (#184).
+    https_pages: HashSet<TypeId>,
+    /// What answers a request for a path nothing is mounted at, before the page not found (#184).
+    fallback: Option<Fallback>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
@@ -370,6 +378,9 @@ pub struct AppBuilder {
 
 /// The sign-in page's type, and what writes its URL once every page is mounted (#160).
 type SignInUrl = (TypeId, Box<dyn FnOnce(&Routes) -> Result<String> + Send + Sync>);
+
+/// What answers a request for a path nothing is mounted at (#184): [`AppBuilder::fallback`].
+type Fallback = Box<dyn Fn(Unmatched) -> BoxFuture<'static, Option<Mapped>> + Send + Sync>;
 
 /// How the application pushes to pages (#13).
 pub(crate) struct PushOptions {
@@ -424,6 +435,9 @@ impl Default for AppBuilder {
             language_cookie: None,
             error_pages: None,
             expired_pages: ExpiredPages::default(),
+            https: None,
+            https_pages: HashSet::new(),
+            fallback: None,
             texts: Texts::default(),
             session_store: None,
             session_type: None,
@@ -839,6 +853,62 @@ impl AppBuilder {
         self
     }
 
+    /// Reaches the application over HTTPS at the host and port of `https` (#184), as Wicket's `HttpsConfig`: a request
+    /// that came over plain HTTP for a page that [requires HTTPS](Self::require_https), or for anything with
+    /// [`Https::everywhere`], is sent there with a `308` when it is a `GET` or a `HEAD`, and refused with a `403`
+    /// otherwise. See [`bails::https`](crate::https), and which requests came over HTTPS, the judgment
+    /// `Strict-Transport-Security` follows then too.
+    pub fn https(mut self, https: Https) -> Self {
+        self.https = Some(https);
+        self
+    }
+
+    /// Page `P` must be asked for over HTTPS (#184), as Wicket's `@RequireHttps`: its visits, its events and its
+    /// components' resources that come over plain HTTP are answered as [`https`](Self::https) says. `P` may be mounted
+    /// before or after.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when the application has no [`https`](Self::https), which names where to send them.
+    pub fn require_https<P: DataPage>(mut self) -> Self {
+        self.https_pages.insert(TypeId::of::<P>());
+        self
+    }
+
+    /// Answers the requests for paths no page or resource is mounted at with `fallback` (#184), as a request mapper of
+    /// Wicket's own added after the mounted ones: before the page not found, which answers when it gives `None`. It is
+    /// never asked about Bails' own paths, under `/_bails/`. It gets the request's method, path and query and its
+    /// headers but those that carry credentials, as an [`Unmatched`], and answers as a request listener maps a failure:
+    /// a [`Mapped::Redirect`] sends the browser elsewhere with a `303`, or, to an Ajax request, with its answer; a
+    /// [`Mapped::Answer`] answers with its own status and body. A [`Mapped::Intercept`] redirects as
+    /// [`Mapped::Redirect`] does, but remembers nothing, since there was no page there to go on to.
+    ///
+    /// ```
+    /// use bails::lifecycle::Mapped;
+    /// use bails::App;
+    ///
+    /// let app = App::builder()
+    ///     // The pages of the site this one replaced go to its home page.
+    ///     .fallback(|request| async move {
+    ///         if request.path().ends_with(".php") {
+    ///             return request.home_url().ok().flatten().map(Mapped::Redirect);
+    ///         }
+    ///         None
+    ///     })
+    ///     .build();
+    /// # drop(app);
+    /// ```
+    ///
+    /// Its requests are [`Resolved::Fallback`] to the request listeners, whatever it answers.
+    pub fn fallback<F, A>(mut self, fallback: F) -> Self
+    where
+        F: Fn(Unmatched) -> A + Send + Sync + 'static,
+        A: Future<Output = Option<Mapped>> + Send + 'static,
+    {
+        self.fallback = Some(Box::new(move |request| Box::pin(fallback(request))));
+        self
+    }
+
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
     ///
@@ -1207,6 +1277,10 @@ impl AppBuilder {
             "Bails writes the page state formats 1 to {PAGE_STATE_FORMAT}, not {}",
             self.page_state_format
         );
+        assert!(
+            self.https_pages.is_empty() || self.https.is_some(),
+            "pages require HTTPS, but the application has no `AppBuilder::https` that names where to send them"
+        );
         panics::install();
         // The statistics count with listeners of their own, after the application's (#184).
         if let Some(stats) = &self.request_stats {
@@ -1286,6 +1360,8 @@ impl AppBuilder {
                 language_cookie: self.language_cookie.map(Arc::new),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
+                https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
+                fallback: self.fallback,
                 texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
@@ -1345,8 +1421,16 @@ where
     fn call(&mut self, mut request: Request<B>) -> Self::Future {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            // Read before the request is answered: whether it came over HTTPS, for HSTS.
-            let transport = inner.security_headers.transport(&request);
+            // Read before the request is answered: whether it came over HTTPS, for HSTS, as the application's HTTPS judges
+            // it when it has one (#184), which the cookies and the downloads read then too.
+            let over_https = inner.https.as_ref().map(|guard| guard.https().over_https(&request));
+            let transport = match (over_https, &inner.https) {
+                (Some(secure), Some(guard)) => {
+                    request.extensions_mut().insert(OverHttps(secure));
+                    inner.security_headers.transport_if(secure && guard.https().hsts_host())
+                }
+                _ => inner.security_headers.transport(&request),
+            };
             // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
             let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
             if let Some(nonce) = &nonce {
@@ -1355,7 +1439,10 @@ where
             // An application in development mode answers only the machines near it (#272).
             let mut response = match inner.development.check(request.extensions()) {
                 Some(refused) => refused,
-                None => inner.respond(request).await,
+                None => match inner.plain_http(&request, over_https) {
+                    Some(refused) => refused,
+                    None => inner.respond(request).await,
+                },
             };
             inner
                 .security_headers
@@ -1403,6 +1490,10 @@ pub(crate) struct Inner {
     error_pages: Box<dyn ErrorPages>,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
+    /// What sends the requests over plain HTTP to HTTPS (#184).
+    https: Option<https::Guard>,
+    /// What answers a request for a path nothing is mounted at (#184).
+    fallback: Option<Fallback>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
     texts: Shelf,
@@ -1709,6 +1800,19 @@ impl Inner {
         }
     }
 
+    /// The answer to `request`, which came over plain HTTP, `over_https` says, when it must come over HTTPS (#184): a
+    /// redirect there, or a refusal; `None` when it may be answered.
+    fn plain_http<B>(&self, request: &Request<B>, over_https: Option<bool>) -> Option<Response<Body>> {
+        let guard = self.https.as_ref()?;
+        if over_https != Some(false) {
+            return None;
+        }
+        let mounted = self.routes.find(request.uri().path()).map(|(route, _)| route.type_id());
+        guard
+            .requires(mounted)
+            .then(|| guard.refuse(request.method(), request.uri()))
+    }
+
     /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
     /// otherwise as [`answer`](Self::answer) does. Every answer of the application comes from here, and gets its
     /// security headers (#188).
@@ -1872,7 +1976,10 @@ impl Inner {
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         let (tracked, opened) = match begun {
             Some(begun) => {
-                let resolved = hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref());
+                let resolved = match (&mounted, &self.fallback) {
+                    (None, Some(_)) => Resolved::Fallback,
+                    _ => hooks::resolve(mounted.as_ref().map(|(route, _)| *route), answering.as_ref()),
+                };
                 let (tracked, begun) = begun.tracked(resolved);
                 // A request a listener's `begun` refused is answered as its error, whatever its session.
                 (Some(tracked), begun.and(opened))
@@ -2067,7 +2174,7 @@ impl Inner {
 
     /// Answers the request with the page or resource `mounted` at its path.
     async fn route<B>(
-        &self,
+        self: &Arc<Self>,
         exchange: &Exchange,
         mounted: Option<(&Route, Vec<(String, String)>)>,
         body: B,
@@ -2077,6 +2184,18 @@ impl Inner {
         B::Error: Into<BoxError>,
     {
         let Some((route, path_params)) = mounted else {
+            // The application's fallback answers before the page not found (#184).
+            if let Some(fallback) = &self.fallback {
+                let app = App {
+                    inner: Arc::clone(self),
+                };
+                if let Some(mapped) = fallback(Unmatched::new(&exchange.parts, app)).await {
+                    return Ok(match mapped {
+                        Mapped::Redirect(url) | Mapped::Intercept(url) => self.redirect(exchange, &url)?,
+                        Mapped::Answer(answer) => answer.into_response(&exchange.parts)?,
+                    });
+                }
+            }
             let path = exchange.parts.uri.path();
             return Err(Error::new(ErrorKind::NotFound, format!("no page at `{path}`")).into());
         };

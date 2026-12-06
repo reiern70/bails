@@ -27,6 +27,8 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `DebugSettings.setAjaxDebugModeEnabled`, the Ajax debug window; `DebugBar` of `wicket-devutils` | `AppBuilder::client_log`, the calls in the browser's console; `AppBuilder::debug_bar`; in `Mode::Development` only (#184) |
 | `RequestLoggerSettings.setRequestLoggerEnabled`, `IRequestLogger`'s live sessions and requests | `AppBuilder::request_stats(RequestStats::new())`, read with `App::request_stats()` (#184) |
+| `HttpsConfig`, `HttpsMapper`, `@RequireHttps` | `AppBuilder::https(Https::host("example.com"))`, `.require_https::<P>()`, `Https::everywhere()` (#184) |
+| A request mapper of one's own after the mounted ones, for the paths nothing is mounted at | `AppBuilder::fallback(…)`, before the page not found (#184) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
@@ -171,6 +173,22 @@ with those that failed on the server, the ten slowest requests and the ten large
 `/customers/{id}`, and a kind of request, page, event, resource, asset, push or not found, never a URL, a query, a
 session's id or a token, and their memory is bounded by the routes. A page of the application's may show them to its
 administrators, behind an access rule.
+
+Wicket's `HttpsMapper`, with an `HttpsConfig` of ports, sends a page annotated `@RequireHttps` to HTTPS, and the
+others back to plain HTTP. Bails' counterpart (#184), `AppBuilder::https(Https::host("example.com"))` with
+`.require_https::<P>()` for each such page, or `Https::everywhere()` for all of them, answers a `GET` or `HEAD` over
+plain HTTP with a `308` to `https://` and the configured host and port, never one read from the request's `Host`, and
+any other method with a `403`, since what was posted has already crossed the network in clear. It never sends a request
+back to plain HTTP. A request came over HTTPS when its URI says so, when the server that ended TLS put
+`bails::https::Tls` into its extensions, or when a proxy the application trusts, `Https::behind_proxy([…])`, says so in
+`Forwarded` or `X-Forwarded-Proto`: the last value of each, which the proxy must overwrite or append to, and each that
+names a protocol must say `https`, so a browser's own header the proxy passes on beside the one it sets is not
+believed, and a header that cannot be read makes the request one over plain HTTP. The same headers from any other peer are ignored, and no proxy is trusted by default.
+`Strict-Transport-Security` follows that judgment then. The paths no page is mounted at, which Wicket leaves to a
+request mapper of one's own added after the others, go to `AppBuilder::fallback(…)`, an `async` closure that gets the
+request's method, path, query and headers but the credentials and answers with a `Mapped` redirect or answer, or with
+`None` for the page not found. It runs after the mounted pages and resources, and never for Bails' own paths under
+`/_bails/`.
 
 The assets of `asset!` are read again the same way, as Wicket serves a changed package resource with a new version in
 its URL. Their files are looked at once per poll interval at most, and hashed only when their time or length changed; an
@@ -1731,7 +1749,7 @@ Tomcat's `HttpHeaderSecurityFilter` does, or a filter of the application's, or t
 itself ([`bails::headers`](../crates/bails/src/headers.rs), #188). `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: strict-origin-when-cross-origin` go on every answer. `X-Frame-Options: SAMEORIGIN` and
 `Cross-Origin-Opener-Policy: same-origin` go on HTML answers. `Strict-Transport-Security` goes over HTTPS when the
-application asks for it:
+application asks for it, over HTTPS as `AppBuilder::https` judges it when the application has one (#184):
 
 ```rust
 let app = App::builder()
