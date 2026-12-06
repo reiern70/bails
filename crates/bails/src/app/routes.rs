@@ -221,6 +221,14 @@ impl Routes {
         self.url(self.mounted::<P>(false)?, params)
     }
 
+    /// Where page `P` is mounted, and the URL it writes with `params` (#296): before the URL listeners, the language and
+    /// the base path, so two values of `params` that write the same URL are the same. An error of kind
+    /// [`Internal`](ErrorKind::Internal) when `P` is not mounted or `params` do not fit its path.
+    pub(crate) fn written_of<P: DataPage>(&self, params: &P::Params) -> Result<(&Route, String)> {
+        let route = self.mounted::<P>(false)?;
+        Ok((route, route.url(params)?))
+    }
+
     /// The URL of page `P` with its parameters written already as `pairs`, as the URL listeners map it (#181).
     pub(crate) fn url_of_pairs<P: 'static>(&self, pairs: &[(String, String)]) -> Result<String> {
         self.url(self.mounted::<P>(false)?, &pairs)
@@ -347,10 +355,17 @@ impl Routes {
 
     /// The URL of the home page (#184), as the URL listeners map it (#181); `None` when the application has none.
     pub(crate) fn home_url(&self) -> Result<Option<String>> {
-        match &self.home {
-            Some(home) => self.mapped(&self.routes[home.route], home.url.clone()).map(Some),
+        match self.home_written() {
+            Some((route, url)) => self.mapped(route, url.to_owned()).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The home page's route and the URL it writes (#296), before the URL listeners, the language and the base path;
+    /// `None` when the application has none.
+    pub(crate) fn home_written(&self) -> Option<(&Route, &str)> {
+        let home = self.home.as_ref()?;
+        Some((&self.routes[home.route], &home.url))
     }
 
     /// The parameters of page `P` in `url`, a path with its query, as a request for `url` would give them to `P`. An

@@ -133,7 +133,7 @@
 //! [`EventContext::continue_to_destination`](crate::EventContext::continue_to_destination) once the user signed in,
 //! after [`renew_session`](crate::EventContext::renew_session) gave the session a new id against its fixation (#28),
 //! or from its `init` with [`PageContext::continue_to_destination`](crate::PageContext::continue_to_destination), for
-//! a user who signed in already; [`clear_destination`](crate::EventContext::clear_destination) forgets it, for a login
+//! a user who signed in already, as a page [sends the browser elsewhere](#a-page-sends-the-browser-elsewhere); [`clear_destination`](crate::EventContext::clear_destination) forgets it, for a login
 //! page the user left.
 //!
 //! ```
@@ -183,6 +183,72 @@
 //! is kept for it, with its id's cookie, as it is once anything is in it. While the application pins its sessions'
 //! records to a format before 3 for a rolling deploy ([`SESSION_FORMAT`](crate::session::SESSION_FORMAT)), nothing is
 //! remembered.
+//!
+//! # A page sends the browser elsewhere
+//!
+//! A page about to be shown may send the browser to another page instead (#296), as Wicket's
+//! `RestartResponseException` thrown from a page's constructor or its `onConfigure` does:
+//! [`PageContext::redirect`](crate::PageContext::redirect) to a page by its type and parameters,
+//! [`PageContext::redirect_home`](crate::PageContext::redirect_home) to the [home page](crate::AppBuilder::home), and
+//! [`PageContext::continue_to_destination`](crate::PageContext::continue_to_destination) on to where an
+//! [intercept](#intercepts) found it going. Bails answers with a `303 See Other`, which no cache keeps, or, by Ajax, the
+//! answer that sends the browser there. The URL is written as every URL Bails writes: the [URL listeners](#urls) map it,
+//! and the language and the base path go in front.
+//!
+//! ```
+//! use bails::{Error, ErrorKind, PageContext, Result};
+//! # #[derive(serde::Serialize, serde::Deserialize)]
+//! # struct Order { id: u32 }
+//! # async fn find(_id: u32) -> Result<Option<Order>> { Ok(None) }
+//! # struct OrdersPage;
+//! # impl bails::Page for OrdersPage {
+//! #     type Params = ();
+//! #     type State = ();
+//! #     async fn init(_: (), _: &PageContext<'_>) -> Result<()> { Ok(()) }
+//! #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+//! # }
+//!
+//! /// The data of an order's page: the order, or, when it was deleted since, the list of orders, from a reload or the
+//! /// back button too. Before an event's handler, which goes nowhere, "not found".
+//! async fn load(id: &u32, cx: &PageContext<'_>) -> Result<Order> {
+//!     match find(*id).await? {
+//!         Some(order) => Ok(order),
+//!         None if cx.redirect::<OrdersPage>(())? => Ok(Order { id: *id }),
+//!         None => Err(Error::new(ErrorKind::NotFound, "the order was deleted")),
+//!     }
+//! }
+//! ```
+//!
+//! Where it goes from, and what is left of the page:
+//!
+//! - a fresh visit's [`init`](crate::DataPage::init): nothing of the page is loaded, kept or rendered, as no instance,
+//!   no version and no render of it are made; the [page listeners](#pages) heard `making`, and hear nothing more of it;
+//!   a page started again as its version had expired ([`ExpiredPages::Recreate`](crate::ExpiredPages::Recreate)) shows
+//!   no warning then, as it is not shown;
+//! - [`load`](crate::DataPage::load) on a fresh visit: the state `init` made is not kept either;
+//! - `load` on a version shown again, by a reload, the back button or a page without the client: the version stays
+//!   stored as it was, neither saved again nor kept longer, and is not rendered; the page listeners heard `reopening`.
+//!
+//! Elsewhere, in `load` before an event's handler, a component's resource or the parts of a page an Ajax answer renders
+//! again, and in a context made outside a request, it does nothing, and says so with `false`; an event's handler sends
+//! the browser elsewhere with [`EventContext::redirect`](crate::EventContext::redirect). A page that does not look at
+//! the `false` renders as it would have.
+//!
+//! What the page changed in the session, and the cookies it set, are kept, and the request listeners commit the
+//! request's work, as for an event's redirect; an error the page gives after the call wins over it. Of several calls,
+//! the last that sends the browser somewhere wins.
+//!
+//! A redirect to the page itself, with parameters that write the URL of its fresh visit, is dropped with `false`, so a
+//! page never sends the browser to itself over and over. The parameters compare by the URL they write, before the URL
+//! listeners, so a query in another order, or with parameters the page does not take, is the same; with other
+//! parameters, as a wizard's next step or an order's canonical address, it goes. From a version shown again, a redirect
+//! to the page itself starts the page again, a fresh visit, where the same redirect is dropped.
+//!
+//! Two pages that send the browser to each other loop: Bails answers one request at a time, keeps no count of them, and
+//! the browser stops after some twenty redirects. A page redirects on a condition the page it sends the browser to never
+//! reverses. Each redirect is logged at the `debug` level with the paths the two pages are mounted at, never their
+//! parameters, so a loop shows in the log. Another site's URL, as Wicket's `RedirectToUrlException`, is not there yet:
+//! [#372](https://github.com/reiern70/bails/issues/372).
 //!
 //! # URLs
 //!

@@ -205,11 +205,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   sends the browser to `P`, and the session remembers where it was going: a page's URL without Bails' own parameters,
   that of the event's page for an event, by Ajax, without the client, over the socket or by a timer, and nothing for a
   resource, a page asked by another method than `GET` or `HEAD`, or a prefetch. `EventContext::continue_to_destination`
-  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a fresh visit's `init`;
+  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a page about to be shown;
   `clear_destination` forgets it. It is a path of the application's alone, of printable ASCII without a backslash or a
   control character, encoded or not, and at most 2 KiB, checked when it is remembered and when it is followed, never
   read from a query parameter; never the intercept's own page, nor followed to the page that follows it. A refused
   request keeps it, and nothing else; a login that renews the session keeps it, a logout drops it.
+- **A page sends the browser elsewhere** (#296), as Wicket's `RestartResponseException`:
+  `PageContext::redirect::<P>(params)` and `PageContext::redirect_home()`, from a fresh visit's `init`, and from `load`
+  on a fresh visit or a version shown again, answer with a `303` (`Cache-Control: no-store`), or the Ajax answer that
+  says so, to the URL the URL listeners map, with the language and the base path; the page is neither rendered nor
+  kept, a version shown again stays stored as it was, and what the page changed in the session and its cookies are
+  kept. They give `false`, with nothing done, elsewhere, in `load` before an event's handler say, and for the page
+  itself with parameters that write the URL of its visit, so a page never loops on itself. `PageContext::home_url`
+  gives the home page's URL wherever a `PageContext` is given.
 - **Authorization in one place** (#160), `bails::access`, as Wicket's `IAuthorizationStrategy` and wicket-auth-roles:
   a page says what it needs with `DataPage::access`, given its parameters (the URL's on a fresh visit, those its stored
   state gives on the other requests, never the URL's there), and a mounted resource with `Resource::access`; the

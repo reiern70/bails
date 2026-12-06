@@ -46,6 +46,7 @@ mod fire;
 mod fixtures;
 mod framework_looks;
 mod head;
+mod init_redirect;
 mod inputs;
 mod intercept;
 mod links;
