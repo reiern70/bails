@@ -558,6 +558,61 @@ describe('answers', () => {
 		expect(environment.assign).toHaveBeenCalledWith('https://other.example/');
 	});
 
+	test('an answer that sends the browser to another site leaves it no Referer (#372)', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect: 'https://pay.example/checkout?order=7' }));
+		await settle();
+
+		expect(environment.assign).toHaveBeenCalledWith('https://pay.example/checkout?order=7');
+		expect(document.querySelector<HTMLMetaElement>('meta[name="referrer"]')?.content).toBe('no-referrer');
+	});
+
+	test('an answer that sends the browser to a page of its own origin keeps the page\'s Referrer-Policy (#372)', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, redirect: `${location.origin}/customers/42` }));
+		await settle();
+
+		expect(environment.assign).toHaveBeenCalledWith(`${location.origin}/customers/42`);
+		expect(document.querySelector('meta[name="referrer"]')).toBeNull();
+	});
+
+	test('an answer that would send the browser to what is not a page, a script or data, leaves the page where it is (#372)', async () => {
+		page(COUNTER);
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const urls = [
+			'javascript:alert(1)',
+			' JavaScript:alert(1)',
+			'java\tscript:alert(1)',
+			'data:text/html,<p>x</p>',
+			'blob:https://other.example/1',
+			'mailto:someone@example.com',
+			'https://',
+		];
+
+		for (const [i, url] of urls.entries()) {
+			click('#bails-increment');
+			expect(server.requests, url).toHaveLength(i + 1);
+			server.requests[i].answer(
+				json({ v: 1, redirect: url, updates: [{ id: 'bails-count', html: '<span id="bails-count">9</span>' }] }),
+			);
+			await settle();
+		}
+
+		expect(environment.assign).not.toHaveBeenCalled();
+		expect(document.getElementById('bails-count')!.textContent).not.toBe('9');
+		expect(document.querySelector('meta[name="referrer"]')).toBeNull();
+		expect(error.mock.calls.map((call) => call[0])).toEqual(
+			urls.map(
+				(url) => `Bails: the answer sends the browser to "${url}", which is not the URL of a page, so the page stays`,
+			),
+		);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+
 	test('the fixture reload.json loads the page again', async () => {
 		page(COUNTER);
 

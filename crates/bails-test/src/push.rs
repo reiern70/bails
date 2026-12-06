@@ -19,7 +19,7 @@ use http::{Method, StatusCode};
 use http_body::Body as _;
 use scraper::{ElementRef, Html};
 
-use crate::{Posted, Tester, markup, resolve};
+use crate::{Posted, Tester, leaves, markup, resolve};
 
 /// How long [`Tester::receive`] waits for a push, and an event sent over a socket for its answer.
 pub(crate) const WAIT: Duration = Duration::from_secs(5);
@@ -363,9 +363,15 @@ impl Tester {
             self.push = None;
         }
         let page = self.current().url.clone();
+        self.left = None;
         if let Some(location) = &push.answer.redirect {
             self.push = None;
-            self.navigate(Method::GET, resolve(&page, location), None).await;
+            if leaves(location) {
+                // Another site's page (#372): the tester does not follow it.
+                self.left = Some(location.clone());
+            } else {
+                self.navigate(Method::GET, resolve(&page, location), None).await;
+            }
             return;
         }
         if push.answer.reload {

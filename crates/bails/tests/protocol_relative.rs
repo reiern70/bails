@@ -1,8 +1,8 @@
 //! The URLs Bails writes as paths of the application's never start with `//` or `/\`, which a browser takes for another
 //! host's (#339): a request's path that begins with `/\`, as `/\evil.example` does for a page mounted at `/{slug}`,
 //! comes back in the page's links, its redirects and the error page's link with the backslash written `%5C`, with a
-//! base path or without; and a request listener's redirect to `//host` is refused, while one to `https://host` is
-//! written as it is.
+//! base path or without; and a request listener's redirect to `//host` is refused, as one to `javascript:` is (#372),
+//! while one to `https://host` is written as it is, and sends the host no `Referer`.
 
 use std::time::Duration;
 
@@ -10,7 +10,7 @@ use bails::lifecycle::{FailureInfo, Mapped, RequestInfo, RequestListener};
 use bails::{App, AppBuilder, Component, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
-use http::header::LOCATION;
+use http::header::{LOCATION, REFERRER_POLICY};
 use http::{Request, Response};
 use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
@@ -197,15 +197,23 @@ async fn under_a_base_path_the_backslash_is_written_so_too() {
 async fn a_request_listener_s_redirect_to_another_host_goes_only_whole() {
     let app = builder().build();
 
-    // Another site's URL, written whole on purpose.
+    // Another site's URL, written whole on purpose; the site gets no `Referer` (#372).
     let (response, _) = call(&app, away("https://other.example/", false)).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[LOCATION], "https://other.example/");
+    assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
     let (_, body) = call(&app, away("https://other.example/", true)).await;
     assert!(body.contains("\"redirect\":\"https://other.example/\""), "{body}");
 
-    // A URL a browser would take for another host's is refused, by Ajax too: the failure's own answer goes.
-    for to in ["//evil.example/", "/\\evil.example/", "\\\\evil.example/"] {
+    // A URL a browser would take for another host's is refused, by Ajax too: the failure's own answer goes. So is one
+    // of what is not a page (#372).
+    for to in [
+        "//evil.example/",
+        "/\\evil.example/",
+        "\\\\evil.example/",
+        "javascript:alert('evil.example')",
+        "data:text/html,evil.example",
+    ] {
         let (response, _) = call(&app, away(to, false)).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{to}");
         assert!(response.headers().get(LOCATION).is_none(), "{to}");

@@ -218,6 +218,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   kept. They give `false`, with nothing done, elsewhere, in `load` before an event's handler say, and for the page
   itself with parameters that write the URL of its visit, so a page never loops on itself. `PageContext::home_url`
   gives the home page's URL wherever a `PageContext` is given.
+- **An event's handler or a page sends the browser to another site, with no open redirect** (#372), as Wicket's
+  `RedirectToUrlException`: `EventContext::redirect_to_site(url)` and `PageContext::redirect_to_site(url)`, from where
+  `redirect` goes, to a payment provider's form or an identity provider's sign-in, only to an origin the application
+  lists with `AppBuilder::redirect_origins(["https://pay.example"])`. The URL is parsed as the browser parses it (the
+  `url` crate) and sent as it was parsed: written whole, `https://` (`http://` in development), its origin equal to
+  an allowed one, whole, no subdomain, no wildcard, no credentials, at most 8 KiB; any other, a relative URL, `//…`,
+  `javascript:` or another origin, is an `Internal` error and the browser goes nowhere. An origin that is not one, or
+  holds `*`, panics where it is given; an `http://` origin panics at build outside development. The `303`, or the Ajax
+  answer, sends the site no `Referer`, and the calls kept for the next page are dropped. A policy's `form-action`, when
+  it has one, gets the allowed origins. The tester stops at a redirect to another site and names it,
+  `Tester::left_for`.
 - **Authorization in one place** (#160), `bails::access`, as Wicket's `IAuthorizationStrategy` and wicket-auth-roles:
   a page says what it needs with `DataPage::access`, given its parameters (the URL's on a fresh visit, those its stored
   state gives on the other requests, never the URL's there), and a mounted resource with `Resource::access`; the
@@ -305,6 +316,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   request listener's too, is refused as an `Internal` error, while another site's URL written whole, `https://…`, is
   followed as before. The JavaScript client goes nowhere for an answer's or a push's `redirect` to such a URL, and
   logs an error.
+- **Security: no redirect to what is not a page, and no `Referer` to another site** (#372). A redirect to a URL of
+  another scheme than `https` or `http`, `javascript:` or `data:`, is refused as an `Internal` error, a request
+  listener's `Mapped::Redirect` and a resource's `Answer::redirect` too, which also refuses `//…` and `/\…` now; the
+  client follows an answer's or a push's `redirect` only to an `http:` or `https:` URL, so one to `javascript:` runs no
+  script with a policy that would let it. A redirect to another site's URL carries `Referrer-Policy: no-referrer`, and
+  the client adds `<meta name="referrer" content="no-referrer">` before it goes to another origin, so the page's URL,
+  with its state token, never reaches the other site, whatever the application's `Referrer-Policy`. That these send
+  the browser only to an origin of `AppBuilder::redirect_origins` too is #374.
 - **Security: a render spent in a SQL database whose commit fails is not spent** (#362). `bails-sqlx` reads every
   statement to its end: `sqlx`'s `fetch_optional` stops after the first row and drops the error the statement's end
   brings, and a database commits a statement outside a transaction at its end. A spend's `INSERT … RETURNING` whose

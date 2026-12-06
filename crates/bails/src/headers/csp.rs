@@ -157,6 +157,28 @@ impl Csp {
             .map(|(_, sources)| sources.as_slice())
     }
 
+    /// Adds `origins`, those of the other sites the browser may be sent to (#372), to `form-action`, when the policy
+    /// has it: browsers check the redirect after a form's submit against it too, so a form posted without the client
+    /// whose answer is a `303` to one of them would be held. A policy without `form-action` lets the forms go anywhere,
+    /// and stays so; one whose `form-action` is `'none'`, or has no source, lets them go nowhere, and stays so too.
+    pub(crate) fn allow_form_targets(&mut self, origins: &[String]) {
+        let Some((_, sources)) = self
+            .directives
+            .iter_mut()
+            .find(|(directive, _)| *directive == Directive::FormAction)
+        else {
+            return;
+        };
+        if sources.is_empty() || sources.iter().any(|source| source.eq_ignore_ascii_case("'none'")) {
+            return;
+        }
+        for origin in origins {
+            if !sources.contains(origin) {
+                sources.push(origin.clone());
+            }
+        }
+    }
+
     /// Sends the policy as `Content-Security-Policy-Report-Only`: the browser lets through what the policy refuses, and
     /// only reports it, to the console and to the policy's report URLs ([`log_reports`](Self::log_reports),
     /// [`report_uri`](Self::report_uri)). For trying a policy out on a running application before enforcing it.
@@ -529,6 +551,34 @@ mod tests {
              img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         );
         assert_eq!(Csp::default(), Csp::strict());
+    }
+
+    #[test]
+    fn the_sites_the_browser_is_sent_to_join_form_action_when_the_policy_has_it() {
+        let origins = ["https://pay.example".to_owned(), "http://localhost:8107".to_owned()];
+
+        let mut own = Csp::strict().set(Directive::FormAction, ["'self'", "https://pay.example"]);
+        own.allow_form_targets(&origins);
+        assert_eq!(
+            own.sources(Directive::FormAction),
+            Some(
+                &[
+                    "'self'".to_owned(),
+                    "https://pay.example".to_owned(),
+                    "http://localhost:8107".to_owned()
+                ][..]
+            )
+        );
+
+        // Without `form-action`, the forms go anywhere; with `'none'` or no source, nowhere: both stay.
+        let mut strict = Csp::strict();
+        strict.allow_form_targets(&origins);
+        assert_eq!(strict, Csp::strict());
+        for closed in [vec!["'none'"], vec!["'NONE'"], vec![]] {
+            let mut csp = Csp::strict().set(Directive::FormAction, closed.clone());
+            csp.allow_form_targets(&origins);
+            assert_eq!(csp, Csp::strict().set(Directive::FormAction, closed));
+        }
     }
 
     #[test]

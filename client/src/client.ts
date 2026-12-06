@@ -1666,6 +1666,19 @@ export class Client {
 				);
 				return;
 			}
+			// Only a page's URL, `http:` or `https:`, never one that runs a script or shows data in its place (#372).
+			const target = webUrl(answer.redirect, this.#document.baseURI);
+			if (target === null) {
+				console.error(
+					`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,
+				);
+				return;
+			}
+			// Another site gets no Referer, as with the `303` Bails answers without the client: the page's URL, with its
+			// state token, stays here.
+			if (target.origin !== this.#environment.window.location.origin) {
+				sendNoReferrer(this.#document);
+			}
 			this.#leave();
 			this.#environment.assign(answer.redirect);
 			return;
@@ -2349,6 +2362,28 @@ function isProtocolRelative(url: string): boolean {
 }
 
 /** `url` made whole against the page's, when it is of the page's origin; `null` otherwise. */
+/** `url` resolved against `base`, when it is a page's URL, `http:` or `https:`; else `null`. */
+function webUrl(url: string, base: string): URL | null {
+	try {
+		const whole = new URL(url, base);
+		return whole.protocol === 'https:' || whole.protocol === 'http:' ? whole : null;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Makes the page send no `Referer` from now on, as it leaves for another site (#372): a `<meta name="referrer">` in its
+ * head, which browsers apply as soon as it is added. `no-referrer` is the only policy that never sends more than the
+ * page's own did.
+ */
+function sendNoReferrer(document: Document): void {
+	const meta = document.createElement('meta');
+	meta.name = 'referrer';
+	meta.content = 'no-referrer';
+	document.head.append(meta);
+}
+
 function sameOrigin(window: Window, url: string): string | null {
 	try {
 		const whole = new URL(url, window.location.href);
