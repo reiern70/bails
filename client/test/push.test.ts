@@ -100,11 +100,12 @@ async function settle(): Promise<void> {
 	await vi.advanceTimersByTimeAsync(0);
 }
 
-/** Shows a page of `body`, and starts its client, which connects once the page has loaded. */
-function page(body: string): void {
+/** Shows a page of `body`, with `head` too, and starts its client, which connects once the page has loaded. */
+function page(body: string, head = ''): void {
 	document.head.innerHTML =
 		'<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">' +
-		'<meta name="bails-push-mark" content="1f.2a.~mk">';
+		'<meta name="bails-push-mark" content="1f.2a.~mk">' +
+		head;
 	document.body.innerHTML = body;
 	stop = client.listen();
 }
@@ -164,6 +165,29 @@ describe('the connection', () => {
 		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2']);
 		expect(events().mark).toBe('1f.2a.~mk');
 		expect(events().last).toBeNull();
+	});
+
+	test('is below the base path of the page (#199)', async () => {
+		page(BOARD, '<meta name="bails-base" content="/shop/admin">');
+
+		await settle();
+
+		expect(opened).toHaveLength(1);
+		expect(events().url.pathname).toBe('/shop/admin/_bails/push');
+		expect(events().tokens).toEqual(['notes~0a~m1', 'news~0a~m2']);
+	});
+
+	test('is not opened when the page names no base path that is right, which the console hears once (#199)', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		for (const base of ['/shop/', '//evil.test', '/shop/../x', '/shop%2Fx', '/_bails', '/sh op', 'shop']) {
+			page(BOARD, `<meta name="bails-base" content="${base}">`);
+			await settle();
+			stop();
+		}
+
+		expect(opened).toHaveLength(0);
+		expect(error).toHaveBeenCalledTimes(1);
+		expect(String(error.mock.calls[0][0])).toContain('bails-base');
 	});
 
 	test('is not opened by a page that subscribes to nothing', async () => {

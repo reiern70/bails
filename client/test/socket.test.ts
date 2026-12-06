@@ -116,11 +116,12 @@ const BOARD =
 	'<a id="bails-post" href="#" data-bails-on-click="/board?e=post.click">Post</a>';
 
 /** Shows a page of an application that takes sockets, and starts its client, which connects once the page loaded. */
-function page(body = BOARD, socketMeta = true): void {
+function page(body = BOARD, socketMeta = true, base = ''): void {
 	document.head.innerHTML =
 		'<meta name="bails-state" content="7f3a.3"><meta name="bails-token" content="tok">' +
 		'<meta name="bails-push-mark" content="1f.2a.~mk">' +
-		(socketMeta ? '<meta name="bails-socket" content="/_bails/socket">' : '');
+		(base ? `<meta name="bails-base" content="${base}">` : '') +
+		(socketMeta ? `<meta name="bails-socket" content="${base}/_bails/socket">` : '');
 	document.body.innerHTML = body;
 	stop = client.listen();
 }
@@ -321,6 +322,23 @@ describe('the socket', () => {
 		server.requests[0].answer(new Response(null, { status: 204 }));
 		await settle();
 		expect(environment.assign).toHaveBeenCalledWith('/home');
+	});
+
+	test('is opened, and sets the cookies an answer brought, below the base path of the page (#199)', async () => {
+		page(BOARD, true, '/shop');
+		await settle();
+
+		expect(socket().url.href).toBe(`ws://${location.host}/shop/_bails/socket?t=notes%7E0a%7Em1&mark=1f.2a.%7Emk`);
+		socket().greet();
+		post();
+		socket().frame({ re: 1, answer: { v: 1, redirect: '/shop/home' }, cookie: 'sealed' });
+		await settle();
+
+		expect(server.requests).toHaveLength(1);
+		expect(server.requests[0].url).toBe('/shop/_bails/cookie');
+		server.requests[0].answer(new Response(null, { status: 204 }));
+		await settle();
+		expect(environment.assign).toHaveBeenCalledWith('/shop/home');
 	});
 
 	test('fails an answer whose cookies were not set', async () => {

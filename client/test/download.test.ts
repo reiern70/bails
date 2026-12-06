@@ -177,6 +177,42 @@ describe('a blob', () => {
 		expect(server.requests).toHaveLength(2);
 	});
 
+	test('is fetched below the base path of the page (#199), and not from outside it', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-base" content="/shop">');
+		await order({ url: '/shop/_bails/download?t=c2VhbGVk' });
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.requests[1].url).toBe('/shop/_bails/download?t=c2VhbGVk');
+		server.requests[1].answer(new Response('1,10', { headers: { 'Content-Disposition': 'attachment; filename="a.csv"' } }));
+		await settle();
+		expect(server.requests[2].url).toBe('/orders?e=export.downloaded');
+		server.requests[2].answer(json({ v: 1, state: '7f3a.5' }));
+		await settle();
+
+		for (const url of ['/_bails/download?t=x', '/shopping/_bails/download?t=x', '/shop/x/_bails/download?t=x']) {
+			server.requests.length = 0;
+			await order({ url });
+
+			expect(server.requests).toHaveLength(2);
+			expect(server.requests[1].url).toBe('/orders?e=export.download-failed');
+			server.requests[1].answer(json({ v: 1, state: '7f3a.5' }));
+			await settle();
+		}
+	});
+
+	test('is not fetched when the page names no base path that is right (#199)', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-base" content="/shop/">');
+		await order({ url: '/shop/_bails/download?t=x' });
+
+		expect(server.requests).toHaveLength(2);
+		expect(server.requests[1].url).toBe('/orders?e=export.download-failed');
+		expect(new Map(server.body(1)).get('status')).toBe('0');
+		server.requests[1].answer(json({ v: 1, state: '7f3a.5' }));
+		await settle();
+	});
+
 	test('from a URL not under /_bails/download is not fetched, and fails with status 0', async () => {
 		vi.spyOn(console, 'error').mockImplementation(() => undefined);
 		for (const url of ['https://evil.test/_bails/download?t=x', '//evil.test/_bails/download?t=x', '/_bails/downloads?t=x', '/x']) {
@@ -331,6 +367,15 @@ describe('what the client reads', () => {
 		for (const url of ['/_bails/download', '/_bails/download/x?t=1', 'http://a/_bails/download?t=x', 7, null]) {
 			expect(isDownloadUrl(url)).toBe(false);
 		}
+	});
+
+	test('a download URL under a base path is below it (#199)', () => {
+		expect(isDownloadUrl('/shop/_bails/download?t=x', '/shop')).toBe(true);
+		expect(isDownloadUrl('/shop/admin/_bails/download?t=x', '/shop/admin')).toBe(true);
+		for (const url of ['/_bails/download?t=x', '/shopping/_bails/download?t=x', '//shop/_bails/download?t=x']) {
+			expect(isDownloadUrl(url, '/shop')).toBe(false);
+		}
+		expect(isDownloadUrl('/_bails/download?t=x', null)).toBe(false);
 	});
 
 	test('the outcome of a cookie', () => {

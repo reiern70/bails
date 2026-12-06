@@ -9,6 +9,7 @@ import {
 	AJAX_ATTRIBUTE,
 	AJAX_HEADER,
 	AWAY_META,
+	BASE_META,
 	CALL_LISTENERS_ATTRIBUTE,
 	CHILD_FIELD,
 	CALLS_META,
@@ -42,6 +43,7 @@ import {
 	TOKEN_FIELD,
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
+	basePathOf,
 	isReservedParam,
 	linkEventUrl,
 	type Answer,
@@ -179,6 +181,11 @@ export interface Api {
 	 * user or the server's data: an element with the nonce runs whatever it holds.
 	 */
 	readonly nonce: string;
+	/**
+	 * The base path the application is served under (#199), `/shop`, empty at the site's root: for a script that makes
+	 * a URL of the application's, `${Bails.base}/orders.json`. Empty too when the page's meta holds no base path.
+	 */
+	readonly base: string;
 	Event: EventApi;
 }
 
@@ -395,6 +402,8 @@ export class Client {
 	#afterCheck: Array<() => void> = [];
 	/** Whether a second tab shows the page (#180), which sends nothing more. */
 	#duplicated = false;
+	/** Whether the console was told that the page's base path is wrong (#199). */
+	#wrongBase = false;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
@@ -608,6 +617,7 @@ export class Client {
 	/** What the page's scripts reach as `window.Bails`. */
 	api(): Api {
 		const topics = this.topics;
+		const base = (): string => this.#base() ?? '';
 		return Object.freeze({
 			fire: (element: Element, event: string, fields?: Fields) => this.fire(element, event, fields),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
@@ -621,6 +631,9 @@ export class Client {
 				this.#alias([Topic.PUSH_MESSAGE, Topic.WEBSOCKET_MESSAGE], listener, 'the messages'),
 			configure: (options: Partial<Options>) => this.configure(options),
 			nonce: this.#nonce,
+			get base(): string {
+				return base();
+			},
 			Event: Object.freeze({
 				Topic,
 				subscribe: (topic: string, subscriber: Subscriber) => topics.subscribe(topic, subscriber),
@@ -1436,7 +1449,11 @@ export class Client {
 		const body = new URLSearchParams();
 		body.append(COOKIE_FIELD, sealed);
 		body.append(TOKEN_FIELD, token);
-		const response = await this.#environment.fetch(COOKIE_PATH, {
+		const base = this.#base();
+		if (base === null) {
+			throw new Error(`the page's ${BASE_META} is not a base path, so the cookies of the answer were not set`);
+		}
+		const response = await this.#environment.fetch(`${base}${COOKIE_PATH}`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
 			body: body.toString(),
@@ -1521,7 +1538,14 @@ export class Client {
 				}
 			}
 		}
-		this.#push.update(tokens, this.#socketUrl(), meta(this.#document, MARK_META));
+		// A base path the page's meta does not give right turns the connection off, rather than send the tokens to
+		// another application's path (#199).
+		const base = this.#base();
+		if (base === null) {
+			this.#push.update([]);
+			return;
+		}
+		this.#push.update(tokens, this.#socketUrl(), meta(this.#document, MARK_META), base);
 	}
 
 	/**
@@ -1559,6 +1583,19 @@ export class Client {
 		}
 		this.#leave();
 		this.#environment.reload();
+	}
+
+	/**
+	 * The application's base path (#199), as the page's meta gives it: empty for none; `null`, said once in the console,
+	 * when the meta holds no base path, so the client sends nothing to its own paths.
+	 */
+	#base(): string | null {
+		const base = basePathOf(this.#document);
+		if (base === null && !this.#wrongBase) {
+			this.#wrongBase = true;
+			console.error(`Bails: the page's ${BASE_META} is not a base path, so the client sends nothing to its own paths`);
+		}
+		return base;
 	}
 
 	/** The URL of the page's WebSocket (#14), when the application takes them and the page's scripts did not refuse. */

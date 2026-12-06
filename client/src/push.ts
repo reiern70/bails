@@ -82,6 +82,8 @@ export class PushConnection {
 	#tokens: string[] = [];
 	/** The page's push mark (#139). */
 	#mark = '';
+	/** The application's base path (#199), which `PUSH_PATH` is below; empty for none. */
+	#base = '';
 	/** The id of the last push. */
 	#last = '';
 	/** The failures since the connection was last open. */
@@ -115,9 +117,10 @@ export class PushConnection {
 	/**
 	 * Opens the connection for `tokens`, the tokens of the page's subscriptions, unless it is open for them, or waits to
 	 * be, or was ended for them; with none, closes it. With `socket`, the URL of the page's WebSocket, it opens a socket,
-	 * unless one did not open before. `mark`, the page's push mark, goes with every connection (#139).
+	 * unless one did not open before. `mark`, the page's push mark, goes with every connection (#139). The connection of
+	 * server-sent events is below `base`, the application's base path (#199), empty for none.
 	 */
-	update(tokens: string[], socket = '', mark = ''): void {
+	update(tokens: string[], socket = '', mark = '', base = ''): void {
 		const same = tokens.length === this.#tokens.length && tokens.every((token, i) => token === this.#tokens[i]);
 		if (same && (this.#source !== null || this.#socket !== null || this.#timer !== undefined || this.#ended)) {
 			return;
@@ -125,6 +128,7 @@ export class PushConnection {
 		this.close();
 		this.#tokens = tokens;
 		this.#mark = mark;
+		this.#base = base;
 		this.#socketUrl = this.#openSocket && !this.#refused ? socket : '';
 		this.#ended = false;
 		this.#failures = 0;
@@ -215,7 +219,7 @@ export class PushConnection {
 			this.#connectSocket(`${this.#socketUrl}?${query}`);
 			return;
 		}
-		const url = `${PUSH_PATH}?${query}`;
+		const url = `${this.#base}${PUSH_PATH}?${query}`;
 		let source: EventSource;
 		try {
 			source = this.#open(url);
