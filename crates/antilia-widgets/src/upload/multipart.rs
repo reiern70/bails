@@ -18,7 +18,11 @@ impl FileParts for Uploads {
     fn start(&self, part: &FilePart<'_>) -> Result<Box<dyn FileSink>, ValidationError> {
         self.sweep_now_and_then();
         let now = now();
-        let session = part.session_key().as_str();
+        // A grant is the session's: a part without one has none (#178).
+        let session = part
+            .session_key()
+            .ok_or_else(|| ValidationError::new(keys::GRANT))?
+            .as_str();
         let grant = part
             .field(&format!("{}{GRANT_SUFFIX}", part.name()))
             .and_then(|sealed| Grant::open(sealed, self.key(), session))

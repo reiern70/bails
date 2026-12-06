@@ -11,6 +11,7 @@ use http::Uri;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserializer, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::pages::PageHandler;
 use super::resources::ResourceHandler;
@@ -65,6 +66,8 @@ const QUERY_VALUE: &AsciiSet = &CONTROLS
 pub(crate) struct Routes {
     routes: Vec<Route>,
     by_type: HashMap<TypeId, usize>,
+    /// The pages, by the id their push tokens name them by (#297).
+    by_mount: HashMap<MountId, usize>,
     /// The listeners of the URLs written for them (#181), in order.
     url_listeners: Vec<Box<dyn UrlListener>>,
     /// The application's home page (#184).
@@ -87,10 +90,34 @@ pub(crate) struct Route {
     /// The same type, which the application's head items match (#182).
     type_id: TypeId,
     segments: Vec<Segment>,
+    /// The id the push tokens of its page name it by (#297).
+    mount: MountId,
     pub(crate) target: Target,
     /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
     /// render starts at, so that it rarely grows (#141).
     rendered: AtomicUsize,
+}
+
+/// What the push tokens of a page name its mount by (#297): the first 64 bits of a SHA-256 of the page's type name
+/// and the pattern it is mounted at, written as 16 hexadecimal digits. Not a secret: the token's MAC covers it. The
+/// name is [`std::any::type_name`]'s, which a new compiler may write otherwise; the id changes then, and the pages open
+/// across that deploy reload once, as their connections are refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct MountId(pub(crate) u64);
+
+impl MountId {
+    /// The id of page `name` mounted at `pattern`.
+    pub(crate) fn of(name: &str, pattern: &str) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(b"bails mount\0");
+        hash.update(name.as_bytes());
+        hash.update(b"\0");
+        hash.update(pattern.as_bytes());
+        let digest = hash.finalize();
+        let mut first = [0; 8];
+        first.copy_from_slice(&digest[..8]);
+        Self(u64::from_be_bytes(first))
+    }
 }
 
 /// The most a page's next render reserves for its HTML from the size of its last, so that one huge render does not
@@ -137,11 +164,17 @@ impl Routes {
         if self.by_type.insert(TypeId::of::<T>(), self.routes.len()).is_some() {
             panic!("cannot mount at `{pattern}`: {} is mounted already", type_name::<T>());
         }
+        let mount = MountId::of(type_name::<T>(), pattern);
+        if matches!(target, Target::Page(_)) && self.by_mount.insert(mount, self.routes.len()).is_some() {
+            // 64 bits of SHA-256 of two different inputs: never, in practice.
+            panic!("cannot mount at `{pattern}`: its id is another page's");
+        }
         self.routes.push(Route {
             pattern: Arc::from(pattern),
             name: type_name::<T>(),
             type_id: TypeId::of::<T>(),
             segments,
+            mount,
             target,
             rendered: AtomicUsize::new(0),
         });
@@ -226,6 +259,12 @@ impl Routes {
             listener.url_mapped(&mut mapped)?;
         }
         Ok(mapped.url())
+    }
+
+    /// The page whose mount `id` names (#297); `None` when no page is mounted so in this application, as after a
+    /// deploy that moved it.
+    pub(crate) fn page_by_mount(&self, id: MountId) -> Option<&Route> {
+        self.by_mount.get(&id).map(|index| &self.routes[*index])
     }
 
     /// Where `T` is mounted, as a resource or as a page.
@@ -328,6 +367,11 @@ impl Route {
         self.name
     }
 
+    /// The id the push tokens of its page name it by (#297).
+    pub(crate) fn mount_id(&self) -> MountId {
+        self.mount
+    }
+
     /// A route of page `T` at `pattern`, for the tests.
     #[cfg(test)]
     pub(crate) fn for_test<T: 'static>(pattern: &str) -> Self {
@@ -336,6 +380,7 @@ impl Route {
             name: type_name::<T>(),
             type_id: TypeId::of::<T>(),
             segments: parse_pattern(pattern).unwrap(),
+            mount: MountId::of(type_name::<T>(), pattern),
             target: Target::Page(Box::new(())),
             rendered: AtomicUsize::new(0),
         }
@@ -442,6 +487,22 @@ impl Route {
             Segment::Param(name) => Some(name.as_str()),
             Segment::Literal(_) => None,
         })
+    }
+
+    /// The parameters of the page at this route from `encoded`, the URL-encoded pairs a push token carries (#297): read
+    /// as those of the page's URL are, the first pair of each of the path's parameters as the path's and the rest as
+    /// the query's.
+    pub(crate) fn encoded_params<T: DeserializeOwned>(&self, encoded: &str) -> Result<T> {
+        let mut path: Vec<(String, String)> = Vec::new();
+        let mut query = Vec::new();
+        for (name, value) in form_urlencoded::parse(encoded.as_bytes()).into_owned() {
+            if self.param_names().any(|param| param == name) && !path.iter().any(|(taken, _)| *taken == name) {
+                path.push((name, value));
+            } else {
+                query.push((name, value));
+            }
+        }
+        self.params(path, &query)
     }
 
     /// The page's or resource's typed parameters, from the `{…}` segments and the query; the query's own values of the
@@ -751,6 +812,50 @@ mod tests {
     }
 
     #[test]
+    fn a_page_s_mount_is_named_by_its_type_and_its_pattern() {
+        struct Orders;
+        struct Other;
+        let mut routes = Routes::default();
+        routes.mount::<Orders>("/orders", Target::Page(Box::new(())));
+        routes.mount::<Other>("/other", Target::Page(Box::new(())));
+        let orders = MountId::of(type_name::<Orders>(), "/orders");
+        assert_eq!(routes.page_by_mount(orders).map(Route::pattern), Some("/orders"));
+        assert_eq!(routes.routes[0].mount_id(), orders);
+        assert_eq!(
+            orders,
+            MountId::of(type_name::<Orders>(), "/orders"),
+            "the same in every run"
+        );
+        assert_ne!(orders, MountId::of(type_name::<Orders>(), "/shop/orders"), "moved");
+        assert_ne!(orders, MountId::of(type_name::<Other>(), "/orders"), "replaced");
+        assert_ne!(MountId::of("ab", "c"), MountId::of("a", "bc"), "each part is framed");
+        assert!(routes.page_by_mount(MountId(0)).is_none());
+    }
+
+    #[test]
+    fn a_push_token_s_parameters_read_as_those_of_the_url_they_write() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Shelf {
+            id: String,
+            tab: Option<String>,
+            page: u32,
+        }
+        let route = Route::for_test::<Shelf>("/shelves/{id}");
+        let shelf = Shelf {
+            id: "a~b&c=d e+f%20g?h#i/j\u{fc}".to_owned(),
+            tab: Some("x=y&z".to_owned()),
+            page: 3,
+        };
+        let encoded = serde_urlencoded::to_string(&shelf).unwrap();
+        assert_eq!(route.encoded_params::<Shelf>(&encoded).unwrap(), shelf);
+        // The path's parameter is the path's alone, as in a URL: a second value of it is left out.
+        let twice = format!("{encoded}&id=other");
+        assert_eq!(route.encoded_params::<Shelf>(&twice).unwrap(), shelf);
+        let error = route.encoded_params::<Shelf>("id=a&page=many").unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::BadRequest);
+    }
+
+    #[test]
     fn literal_segments_win_over_parameters() {
         let routes = Routes {
             routes: vec![
@@ -760,6 +865,7 @@ mod tests {
                 route("/"),
             ],
             by_type: HashMap::new(),
+            by_mount: HashMap::new(),
             url_listeners: Vec::new(),
             home: None,
         };
@@ -784,6 +890,7 @@ mod tests {
         let routes = Routes {
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
+            by_mount: HashMap::new(),
             url_listeners: Vec::new(),
             home: None,
         };

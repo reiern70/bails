@@ -16,6 +16,24 @@ interface BailsClient {
 
 	/** `listener(element)` is called before an update takes `element` out of the page. */
 	onNodeRemoving(listener: (element: Element) => void): Unsubscribe;
+
+	/**
+	 * Sends `event` to the URL of `element`'s attribute `data-bails-on-<event>`, or of the closest element around it with
+	 * one, with `fields`: whether the client took it.
+	 */
+	fire(element: Element, event: string, fields?: Record<string, unknown>): boolean;
+
+	/** The topics the client publishes. */
+	Event: BailsEvents;
+}
+
+/** The part of window.Bails.Event the widgets' modules use. */
+interface BailsEvents {
+	/** The names of the client's topics. */
+	Topic: Readonly<Record<string, string>>;
+
+	/** `subscriber(event, ...args)` is called when `topic` is published, with its arguments. */
+	subscribe(topic: string, subscriber: (event: { type: string }, ...args: never[]) => unknown): Unsubscribe;
 }
 
 interface Window {

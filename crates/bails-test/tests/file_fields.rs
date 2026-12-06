@@ -111,6 +111,41 @@ async fn each_file_goes_where_its_control_says_with_the_client_and_without() {
 }
 
 #[tokio::test]
+async fn a_files_name_is_shown_cleaned_and_escaped() {
+    let app = App::builder()
+        .mount::<PapersPage>("/papers")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(false);
+    tester.start::<PapersPage>(()).await;
+
+    // A name with markup, and a character that turns the text so `exe.png` would show as `png.exe`.
+    tester
+        .form("form")
+        .attach(
+            "photo",
+            "C:\\fakepath\\<img src=x onerror=alert(1)>\u{202e}gnp.exe",
+            "image/png",
+            "photo",
+        )
+        .submit_with("save")
+        .await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("got", "| <img src=x onerror=alert(1)>gnp.exe=photo | |");
+    assert!(
+        tester
+            .html()
+            .contains("&lt;img src=x onerror=alert(1)&gt;gnp.exe=photo"),
+        "{}",
+        tester.html()
+    );
+    assert!(!tester.html().contains('\u{202e}'));
+}
+
+#[tokio::test]
 async fn a_field_left_without_a_file_takes_none() {
     for javascript in [true, false] {
         let app = App::builder()

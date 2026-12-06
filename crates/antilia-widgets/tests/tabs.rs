@@ -1,15 +1,16 @@
-//! The tabs of Advanced Widgets (#65), server side: their list of tabs, with their titles from the texts and their
-//! links to the page at each tab, and their panels; the tab chosen by Ajax, kept in the page state and in its URL, so a
-//! page opened at that URL, or a tab's link followed without the client, shows the tab; hidden and unknown tabs; and
-//! lazy tabs, whose panel is rendered only once it is chosen, by Ajax. Driven with the tester (#8), as the widget drives
-//! the tabs in a browser: a click on a tab sends its key, and `load` when its panel is not in the page, to the tabs'
-//! `data-bails-on-select`. Only the panel of the lazy tab chosen hears what the page announces (#185).
+//! The tabs of Advanced Widgets (#65, #229), server side: their list of tabs, with their titles from the texts and
+//! their links to the page at each tab, the menu of all tabs with the same links, and their panels; the tab chosen by
+//! Ajax, kept in the page state and in its URL, so a page opened at that URL, or a tab's link followed without the
+//! client, shows the tab; hidden and unknown tabs; lazy tabs, whose panel is rendered only once it is chosen, by Ajax;
+//! and the classes of their look. Driven with the tester (#8), as the module drives the tabs in a browser: a click on
+//! a tab sends its key, and the tab shown before, to the tabs' `data-bails-on-select`. Only the panel of the lazy tab
+//! chosen hears what the page announces (#185).
 
-use antilia_widgets::WidgetTextsExt;
-use antilia_widgets::tabs::{Design, Orientation, TabsOptions};
-use antilia_widgets::{Tabs, WidgetsExt};
+use antilia_widgets::tabs::{Design, Orientation};
+use antilia_widgets::{Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, AppBuilder, Component, ComponentExt, Container, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
+    Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,10 @@ history = History
 sales = Sales
 stock = Stock
 staff = Staff
+one = One
+two = Two
+first = First
+second = Second
 ";
 
 // The settings: eager tabs, the history shown once there were visits.
@@ -157,21 +162,84 @@ impl Page for ReportsPage {
     }
 }
 
+// The looks: tabs inside a component in Bootstrap's look, and lazy tabs in daisyUI's of their own, each panel showing
+// the look around it.
+
+#[template("templates/looks_tabs.html")]
+struct LooksView;
+
+#[derive(Serialize, Deserialize)]
+struct Looks {
+    pills: String,
+    own: String,
+}
+
+/// Shows the look around it.
+struct Seen;
+
+impl<S> Component<S> for Seen {
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let look = Look::around(cx).name();
+        cx.open_tag(markup);
+        cx.out().text(&look);
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+struct LooksPage;
+
+impl Page for LooksPage {
+    type Params = ();
+    type State = Looks;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Looks> {
+        Ok(Looks {
+            pills: String::new(),
+            own: String::new(),
+        })
+    }
+
+    fn build(_looks: &Looks) -> Box<dyn Component<Looks>> {
+        Box::new(LooksView {
+            around: Container::new(looks_view::Around {
+                pills: Tabs::new("pills", lens!(Looks => pills))
+                    .design(Design::Pills)
+                    .with_children(looks_view::around::Pills {
+                        one: Container::new(looks_view::around::pills::One { seen: Seen }),
+                        two: Container::new(looks_view::around::pills::Two { seen: Seen }),
+                    }),
+            })
+            .look(|_: &Looks| Look::BOOTSTRAP),
+            own: Tabs::new("own", lens!(Looks => own))
+                .lazy()
+                .look(|_: &Looks| Look::DAISYUI)
+                .with_children(looks_view::Own {
+                    first: Container::new(looks_view::own::First { seen: Seen }),
+                    second: Container::new(looks_view::own::Second { seen: Seen }),
+                }),
+        })
+    }
+}
+
 fn tester() -> Tester {
+    Tester::new(app().build())
+}
+
+fn app() -> AppBuilder {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .add_template("settings", "en", "tabs-profile = Your profile")
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
-    let app = App::builder()
+    App::builder()
         .mount::<SettingsPage>("/settings")
         .mount::<ReportsPage>("/reports")
+        .mount::<LooksPage>("/looks")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
-        .build();
-    Tester::new(app)
 }
 
 async fn settings(tab: Option<&str>) -> Tester {
@@ -192,13 +260,37 @@ async fn reports() -> Tester {
     tester
 }
 
-/// The options of the tabs at `path` on the current page.
-fn options(tester: &Tester, path: &str) -> TabsOptions {
-    let options = tester
+/// The key of the tab chosen of the tabs at `path` on the current page, as their list of tabs says.
+fn chosen(tester: &Tester, path: &str) -> String {
+    let html = tester
         .element(path)
-        .and_then(|tabs| tabs.attribute("data-antilia-options").map(str::to_owned))
-        .expect("the tabs have their options");
-    serde_json::from_str(&options).expect("the options are the tabs'")
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned();
+    let at = html.find("aria-selected=\"true\"").expect("the tabs have a tab chosen");
+    let wrapper = html[..at].rfind("data-tab=\"").expect("the tab has its key") + "data-tab=\"".len();
+    let end = wrapper + html[wrapper..].find('"').expect("the key ends");
+    assert_eq!(
+        html.matches("aria-selected=\"true\"").count(),
+        1,
+        "one tab is chosen: {html}"
+    );
+    html[wrapper..end].to_owned()
+}
+
+/// The menu of all tabs of the tabs at `path`, as the page writes it.
+fn menu(tester: &Tester, path: &str) -> String {
+    let html = tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned();
+    let start = html
+        .find("<div class=\"antilia-tabs-overflow")
+        .expect("the tabs have their menu of all tabs");
+    let end =
+        start + html[start..].find("</ul></li></ul></div>").expect("the menu ends") + "</ul></li></ul></div>".len();
+    html[start..end].to_owned()
 }
 
 /// The attribute `name` of the element of the component at `path`.
@@ -235,7 +327,10 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
     let tester = settings(None).await;
 
     tester
-        .assert_attribute("tabs", "data-antilia", "tabs")
+        .assert_attribute("tabs", "data-antilia-tabs", "")
+        .assert_no_attribute("tabs", "data-antilia")
+        .assert_no_attribute("tabs", "data-antilia-options")
+        .assert_no_attribute("tabs", "data-bails-widget")
         .assert_attribute(
             "tabs",
             "class",
@@ -248,13 +343,8 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
         .assert_contains("<span class=\"antilia-tab-title\">Billing</span>")
         .assert_not_contains("History");
     assert_eq!(
-        options(&tester, "tabs"),
-        TabsOptions {
-            selected: "profile".into(),
-            orientation: Orientation::Horizontal,
-            design: Design::Tabs,
-            all: "All tabs".into(),
-        },
+        chosen(&tester, "tabs"),
+        "profile",
         "the first tab is chosen when the state names none"
     );
     assert!(
@@ -263,13 +353,17 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
     );
     assert!(tester.element("tabs:history").is_none(), "a hidden tab has no panel");
     let head: Vec<String> = tester.head().into_iter().map(|item| item.url.to_string()).collect();
+    let asks = |start: &str, end: &str| head.iter().any(|url| url.starts_with(start) && url.ends_with(end));
     assert!(
-        head.iter()
-            .any(|url| url.starts_with("/_bails/widgets/tabs-") && url.ends_with(".js"))
-            && head
-                .iter()
-                .any(|url| url.starts_with("/_bails/widgets/tabs-") && url.ends_with(".css")),
-        "the page loads the tabs' script and style sheet: {head:?}"
+        asks("/_bails/widgets/modules/tabs-", ".js")
+            && asks("/_bails/widgets/tabs-", ".css")
+            && asks("/_bails/widgets/themes-", ".css")
+            && asks("/_bails/widgets/look-", ".css"),
+        "the page loads the tabs' module and style sheets: {head:?}"
+    );
+    assert!(
+        !asks("/_bails/widgets/tabs-", ".js"),
+        "Advanced Widgets' script of the tabs is gone: {head:?}"
     );
 
     let tabs = attribute(&tester, "tabs", "id").expect("the tabs have an id");
@@ -306,12 +400,106 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
     );
 }
 
+#[tokio::test]
+async fn the_menu_of_all_tabs_has_a_link_to_each_tab_hidden_until_the_module_shows_it() {
+    let mut tester = settings(Some("billing")).await;
+    let tabs = attribute(&tester, "tabs", "id").unwrap();
+
+    assert_eq!(
+        menu(&tester, "tabs"),
+        format!(
+            "<div class=\"antilia-tabs-overflow antilia-menu antilia-menu-horizontal antilia-menu-bar\" id=\"{tabs}-all\" \
+             data-current-classes=\"antilia-menu-current\" hidden=\"\"><ul class=\"antilia-menu-list\" role=\"menubar\" \
+             aria-orientation=\"horizontal\"><li class=\"antilia-menu-item\" role=\"none\"><button type=\"button\" \
+             class=\"antilia-menu-link antilia-tabs-overflow-button antilia-menu-current-parent\" title=\"All tabs\" \
+             aria-label=\"All tabs\" role=\"menuitem\" tabindex=\"0\" id=\"{tabs}-all-button\" aria-haspopup=\"menu\" \
+             aria-controls=\"{tabs}-all-menu\" aria-expanded=\"false\"><svg viewBox=\"0 0 24 24\" width=\"14\" \
+             height=\"14\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M6 9l6 6 6-6\" fill=\"none\" \
+             stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"></path></svg>\
+             </button><ul class=\"antilia-menu-submenu\" id=\"{tabs}-all-menu\" role=\"menu\" \
+             aria-labelledby=\"{tabs}-all-button\" hidden=\"\"><li class=\"antilia-menu-submenu-item\" role=\"none\"><a \
+             class=\"antilia-menu-submenu-link\" href=\"/settings?tab=profile\" data-tab=\"profile\" role=\"menuitem\" \
+             tabindex=\"-1\"><span class=\"antilia-menu-label\">Your profile</span></a></li><li \
+             class=\"antilia-menu-submenu-item\" role=\"none\"><a class=\"antilia-menu-submenu-link antilia-menu-current\" \
+             href=\"/settings?tab=billing\" data-tab=\"billing\" aria-current=\"true\" role=\"menuitem\" \
+             tabindex=\"-1\"><span class=\"antilia-menu-label\">Billing</span></a></li></ul></li></ul></div>"
+        ),
+        "the menu is written as Advanced Widgets' menu of all tabs, with links: the tab hidden has none"
+    );
+    for key in ["profile", "billing"] {
+        assert!(
+            menu(&tester, "tabs").contains(&format!("href=\"{}\"", href(&tester, &tabs, key))),
+            "the entry of {key} goes where its tab goes"
+        );
+    }
+
+    // Without the client, the entries are links as the tabs are.
+    tester.set_javascript(false);
+    tester.get("/settings?tab=profile").await;
+    assert_eq!(chosen(&tester, "tabs"), "profile");
+    assert!(menu(&tester, "tabs").contains(
+        "<a class=\"antilia-menu-submenu-link antilia-menu-current\" href=\"/settings?tab=profile\" data-tab=\"profile\" \
+         aria-current=\"true\""
+    ));
+}
+
+#[tokio::test]
+async fn the_tabs_take_the_classes_of_their_look_and_give_it_to_their_panels() {
+    let mut tester = tester();
+    tester.start::<LooksPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    // In Bootstrap's look, around them: Bootstrap's pills, and its menu bar and current entry.
+    let pills = tester.element("around:pills").unwrap().html().to_owned();
+    assert!(
+        pills.contains("<div class=\"antilia-tabs-list nav nav-pills\" role=\"tablist\""),
+        "{pills}"
+    );
+    assert!(
+        pills.contains("data-current-classes=\"antilia-menu-current active\"")
+            && pills.contains("<ul class=\"antilia-menu-list nav bg-body-tertiary border rounded\" role=\"menubar\"")
+            && pills.contains("<a class=\"antilia-menu-submenu-link antilia-menu-current active\""),
+        "{pills}"
+    );
+    tester
+        .assert_attribute(
+            "around:pills",
+            "class",
+            "antilia-tabs antilia-tabs-horizontal antilia-tabs-pills",
+        )
+        .assert_text("around:pills:one:seen", "bootstrap")
+        .assert_text("around:pills:two:seen", "bootstrap");
+
+    // Their own, daisyUI's: its lifted tabs, and the panels' widgets take it.
+    let own = tester.element("own").unwrap().html().to_owned();
+    assert!(
+        own.contains("<div class=\"antilia-tabs-list tabs tabs-lift\" role=\"tablist\"")
+            && own.contains("data-current-classes=\"antilia-menu-current menu-active\"")
+            && own.contains("<ul class=\"antilia-menu-list menu bg-base-200 rounded-box\" role=\"menubar\""),
+        "{own}"
+    );
+    tester.assert_text("own:first:seen", "daisyui");
+
+    // A lazy panel the answer of the select renders takes it too.
+    tester
+        .fire_with("own", "select", &[("tab", "second"), ("from", "first")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("own:second")
+        .assert_text("own:second:seen", "daisyui");
+
+    // The application's look, for tabs with none around them.
+    let mut tester = Tester::new(app().default_look(|_| Look::DAISYUI).build());
+    tester.start::<SettingsPage>(Tab::default()).await;
+    tester.assert_contains("<div class=\"antilia-tabs-list tabs tabs-lift\" role=\"tablist\"");
+}
+
 // The tab chosen.
 
 #[tokio::test]
 async fn a_tab_chosen_by_ajax_is_kept_in_the_state_and_in_the_url() {
     let mut tester = settings(None).await;
-    let version = attribute(&tester, "tabs", "data-bails-widget");
 
     tester.fire_with("tabs", "select", &[("tab", "billing")]).await;
 
@@ -321,7 +509,7 @@ async fn a_tab_chosen_by_ajax_is_kept_in_the_state_and_in_the_url() {
     tester.reload().await;
 
     assert_eq!(
-        options(&tester, "tabs").selected,
+        chosen(&tester, "tabs"),
         "billing",
         "a page loaded again shows the same tab"
     );
@@ -329,10 +517,13 @@ async fn a_tab_chosen_by_ajax_is_kept_in_the_state_and_in_the_url() {
     assert!(attribute(&tester, "tabs:profile", "hidden").is_some());
     let tabs = attribute(&tester, "tabs", "id").unwrap();
     assert!(link(&tester, &tabs, "billing").contains("aria-selected=\"true\""));
-    assert_ne!(
-        attribute(&tester, "tabs", "data-bails-widget"),
-        version,
-        "the tabs are drawn again when an update renders them with another tab"
+    assert!(
+        menu(&tester, "tabs").contains(
+            "<a class=\"antilia-menu-submenu-link antilia-menu-current\" href=\"/settings?tab=billing\" \
+             data-tab=\"billing\" aria-current=\"true\""
+        ),
+        "the menu marks the tab chosen: {}",
+        menu(&tester, "tabs")
     );
 }
 
@@ -343,13 +534,13 @@ async fn a_page_opened_at_a_tab_s_url_shows_the_tab() {
     tester.get("/settings?tab=billing").await;
 
     tester.assert_status(StatusCode::OK);
-    assert_eq!(options(&tester, "tabs").selected, "billing");
+    assert_eq!(chosen(&tester, "tabs"), "billing");
     tester.assert_no_attribute("tabs:billing", "hidden");
 
     tester.get("/settings?tab=nowhere").await;
 
     assert_eq!(
-        options(&tester, "tabs").selected,
+        chosen(&tester, "tabs"),
         "profile",
         "an unknown tab chooses the first one"
     );
@@ -365,7 +556,7 @@ async fn the_tabs_links_open_the_page_at_their_tab_without_the_client() {
 
     tester.get(&billing).await;
 
-    assert_eq!(options(&tester, "tabs").selected, "billing");
+    assert_eq!(chosen(&tester, "tabs"), "billing");
     assert_eq!(
         href(&tester, &tabs, "profile"),
         "/settings?tab=profile",
@@ -394,7 +585,7 @@ async fn a_tab_shown_once_the_state_says_so_is_chosen_as_any() {
 
     tester.assert_status(StatusCode::OK);
     tester.reload().await;
-    assert_eq!(options(&tester, "tabs").selected, "history");
+    assert_eq!(chosen(&tester, "tabs"), "history");
     tester.assert_text("tabs:history:visits", "1");
 }
 
@@ -428,15 +619,7 @@ async fn a_lazy_tab_s_panel_is_rendered_only_when_it_is_chosen() {
         .assert_contains("aria-orientation=\"vertical\"")
         .assert_text("reports:sales:total", "1200")
         .assert_no_attribute("reports:sales", "data-load");
-    assert_eq!(
-        options(&tester, "reports"),
-        TabsOptions {
-            selected: "sales".into(),
-            orientation: Orientation::Vertical,
-            design: Design::Pills,
-            all: "All tabs".into(),
-        }
-    );
+    assert_eq!(chosen(&tester, "reports"), "sales");
     for key in ["stock", "staff"] {
         let path = format!("reports:{key}");
         assert!(

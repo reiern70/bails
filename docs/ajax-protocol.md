@@ -145,10 +145,15 @@ the browser download without leaving the page (#179). The names are constants in
   `bails-page:email~enclosure`. While its child is hidden it renders `<template id="…" data-bails-placeholder>` with
   that id. Ids hold `:` and `~`, so a script finds them with `document.getElementById`, or `CSS.escape` in a selector.
 - An element whose component subscribes the page to topics (#13) has `data-bails-push="<token> <token>"`, a token per
-  topic, `<topic>~<page>~<signature>`: the topic, 1 to 200 ASCII letters, digits and `-_.:/@`; the page instance, as
-  16 hexadecimal digits, followed by `k` when the store kept the page's session when it rendered; and a signature of
-  both for the session (see [Push](#push)). When the component runs a handler for the pushes that fire a topic, the
-  element also has `data-bails-on-push="<url>"`, the URL of its event `push`.
+  topic, `<topic>~<page>~<mount>~<params>~<signature>`: the topic, 1 to 200 ASCII letters, digits and `-_.:/@`; the
+  page instance, as 16 hexadecimal digits, followed by `k` when the store kept the page's session when it rendered;
+  the page's mount (#297), 16 hexadecimal digits of a SHA-256 of the page's type name and the path it is mounted at;
+  the parameters the page gave for the state it rendered (#297), `n` when it gave none, otherwise `p` and their
+  URL-encoded pairs in URL-safe base64 without padding, at most 2048 characters in all; and a signature of all four
+  for the session (see [Push](#push)). The type name is Rust's `std::any::type_name`, which a new compiler may write
+  otherwise: the mount changes then, and the pages open across that deploy reload once. A page whose parameters take
+  more than 2048 characters gets no token, and its components no `data-bails-push`. When the component runs a handler
+  for the pushes that fire a topic, the element also has `data-bails-on-push="<url>"`, the URL of its event `push`.
 - An element whose Ajax calls have listeners in the page's scripts (#152) has
   `data-bails-call-listeners="<name> <name>"`, the names of the Ajax call listeners the scripts register with
   `Bails.ajaxCallListener` (see [Listeners](#listeners)): ASCII letters, digits, `-`, `_` and `.`.
@@ -179,7 +184,9 @@ the browser download without leaving the page (#179). The names are constants in
     goes to the application's `FileParts`, whose text is the field's input in place of the file; a file it refuses is
     the field's error. Its fields together are within the application's body limit, its files within its file limit,
     and their number within its file count limit (`413` past any), and a file before the request token is refused
-    (`403`). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
+    (`403`). The parser takes the body 8 KiB at a time; the headers of a part are within 8 KiB (`413`), a file's name
+    within 1 KiB (`400`), the boundary within RFC 2046's 70 characters (`400`), and a part that is a `multipart/mixed`
+    body of its own is refused (`400`) (#178). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
     the same once a field in it takes files, for a browser without the client (#124). The client sends it by
     `XMLHttpRequest`, which tells how much of the body went, where `fetch` tells nothing (#177): it publishes
     `/ajax/call/progress` (see [The page's scripts'](#the-pages-scripts)) as the bytes go, and shows the form's
@@ -680,8 +687,8 @@ Accept: text/event-stream
 ```
 
 - `t`: the tokens of the page's elements, each once, in the order of the page. They name the topics the page
-  subscribes to, and the page, which they must all name; the server checks their signatures against the session the
-  request brings (its cookie), so a token another browser copied subscribes nothing.
+  subscribes to, and the page and its mount, which they must all name; the server checks their signatures against the
+  session the request brings (its cookie), so a token another browser copied subscribes nothing.
 - `mark`: the page's push mark (#139), the content of its `<meta name="bails-push-mark">`, which a page that
   subscribes to topics has: where the server's pushes stood when the page began to render, signed for the page and its
   session. With it, the server sends first what was pushed to the page since: see [catching up](#catching-up). The
@@ -704,8 +711,23 @@ data: {"v":1,"fire":[{"topic":"people"}]}
 While nothing is pushed, the server sends a comment now and then, `:` and an empty line, a heartbeat that keeps
 proxies from closing the connection. Other answers: `400` without tokens or with more than 64, or with tokens that are
 malformed or name more than one page; `403` from another site, with tokens of another session, or with a mark that is
-not the page's, of another page or session; `405` for another method; `503` when the server holds as many connections
-as it may, so the page tries later.
+not the page's, of another page or session, and when the page's own access or the application's access rule refuses
+the page the tokens name, with any of the sets of parameters they carry, or that page is no longer mounted (#297), the
+same bytes whatever refused it; `405` for another method; `503` when the
+server holds as many connections as it may, or could not tell whether the rule allows the connection, as its session
+store failed, so the page tries later.
+
+The access rule is asked about the connection as it opens, and again at a fixed interval, the heartbeat's, whatever
+was pushed meanwhile (#297). When it refuses a connection that is open, the server sends a last push that reloads the
+page and ends the connection, without an id, and drops what waited:
+
+```json
+{ "v": 1, "reload": true, "end": true }
+```
+
+When the server cannot tell, it closes the connection without a push, and the page connects again, which asks anew.
+The application closes so the connections of a session whose rights changed, on every server at once
+(`Pusher::end_session`).
 
 The page connects again when its elements change its tokens, with `last`, and closes the connection when it goes
 (`pagehide`), or its client stops; it connects again, with `last`, when the browser shows it again from its cache. When
@@ -715,7 +737,7 @@ together do not come back together.
 
 A server keeps a session's connections to a limit: a new one past it ends the oldest with `end`. It ends them all with
 `end` when the session ends, at a logout, or when the store no longer keeps a session it kept when the page rendered
-(the `k` of the token).
+(the `k` of the token), which it checks with the access rule.
 
 ### Catching up
 
@@ -750,8 +772,10 @@ renders the components from the page's state and data, so it shows the same; mes
 when they come twice, or carry an id the page's script skips.
 
 A connection that fails before it opens may have been refused: the page shown again from the browser's cache after a
-login or a logout has tokens of the session that was. An `EventSource` cannot tell, so the page asks: it sends the same
-request with `fetch`, the first time the connection fails since it was last open, and reads its status alone. On `403`,
+login or a logout has tokens of the session that was, and a connection the server closed for the access rule to be
+asked anew (#297) may be refused as it opens again. An `EventSource` cannot tell, so the page asks: it sends the same
+request with `fetch`, the first time the connection fails to open since the page loaded or since it was last open (one
+that opened and closed is no failure), and reads its status alone. On `403`,
 it loads again, with tokens and a mark of its own; once a minute at most in a tab (the session storage's
 `bails-push-refused`), so a page that keeps being refused never loops, but keeps trying.
 
@@ -826,7 +850,9 @@ no upgrade gets `426`; an application that does not take sockets, `404`; and one
 
 Socket and server-sent events share the server's connections: the same limits per session and per server, the same
 pushes kept for those that connect again, the same [catching up](#catching-up), the same heartbeats, which a socket
-sends as pings, and the same end, when the session ends.
+sends as pings, the same checks of the access rule (#297), and the same end, when the session ends. A socket the rule
+refuses as it opens gets `403` before anything is upgraded, and the page falls back to server-sent events, which are
+refused the same way; one it refuses later gets the push that reloads the page, and closes.
 
 ### Frames
 

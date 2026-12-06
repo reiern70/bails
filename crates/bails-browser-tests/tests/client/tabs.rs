@@ -1,11 +1,21 @@
-//! The tabs of Advanced Widgets (#65) in a browser, on the account example: the tabs start with the page, a click on a
-//! tab shows its panel, which the answer of its event brings, takes the panel left out and puts the tab into the
-//! address bar, without loading the page; a handler in a panel updates it; and the page opens at the tab its URL names.
+//! The tabs of Advanced Widgets (#65, #229) in a browser, with Bails' own module: on the account example, a click on
+//! a tab shows its panel, which the answer of its event brings, takes the panel left out and puts the tab into the
+//! address bar, without loading the page; a handler in a panel updates it; and the page opens at the tab its URL
+//! names. On a page of their own: a select the server refuses, or a page whose state expired, chooses the tab shown
+//! before again; the menu of all tabs shows while the tabs overflow, an update of the tabs included, and opens and is
+//! moved through by the pointer and the keys; and Home and End choose the first and the last tab.
 
+use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::Mode;
+use bails::{
+    App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use crate::board::Forgetful;
 
 /// The JavaScript expression of the element of the panel of tab `key`.
 fn panel(key: &str) -> String {
@@ -86,4 +96,264 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     let other = browser.open(&server.url("/?tab=invoices")).await;
     shows(&other, "invoices").await;
     assert_eq!(other.text(&by_id("bails-tabs:invoices:none")).await, "No invoices yet.");
+}
+
+#[template("tabs_refused.html")]
+struct RefusedView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Refused {
+    tab: String,
+    /// Whether the billing's tab is hidden: the server no longer shows it, though the page still does.
+    hidden: bool,
+}
+
+struct RefusedPage;
+
+impl Page for RefusedPage {
+    type Params = ();
+    type State = Refused;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Refused> {
+        Ok(Refused::default())
+    }
+
+    fn build(_refused: &Refused) -> Box<dyn Component<Refused>> {
+        Box::new(RefusedView {
+            hide: Link::new(|refused: &mut Refused, cx| {
+                refused.hidden = true;
+                cx.keep_page();
+            }),
+            again: Link::new(|_: &mut Refused, cx| cx.add("tabs")),
+            tabs: Tabs::new("tab", lens!(Refused => tab))
+                .lazy()
+                .with_children(refused_view::Tabs {
+                    profile: Container::new(refused_view::tabs::Profile {
+                        name: Label::new(|_: &Refused| "Ada"),
+                    }),
+                    billing: Container::new(refused_view::tabs::Billing {
+                        plan: Label::new(|_: &Refused| "Free"),
+                    })
+                    .visible_when(|refused: &Refused| !refused.hidden),
+                    history: Container::new(refused_view::tabs::History {
+                        visits: Label::new(|_: &Refused| 3),
+                    }),
+                }),
+        })
+    }
+}
+
+/// Serves the page of the tabs, with a store that forgets when told.
+async fn refused(store: &Forgetful) -> (Server, Browser, Tab) {
+    let texts = Texts::builder()
+        .add("en", "profile = Profile\nbilling = Billing\nhistory = History\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<RefusedPage>("/tabs")
+        .widgets()
+        .texts(texts)
+        .store(store.clone())
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/tabs")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    (server, browser, tab)
+}
+
+/// Waits until the tabs of the page of their own show tab `key`, and its panel alone, none of them busy.
+async fn settled(tab: &Tab, key: &str) {
+    tab.wait_for(&format!(
+        "document.getElementById('tabs-tab-{key}').getAttribute('aria-selected') === 'true' && \
+         document.querySelectorAll('#tabs [aria-selected=\"true\"]').length === 1 && \
+         [...document.querySelectorAll('#tabs .antilia-tabs-panel')]\
+             .every((panel) => panel.hidden === (panel.dataset.tab !== '{key}') && !panel.hasAttribute('aria-busy'))"
+    ))
+    .await;
+}
+
+/// The `data-tab` of the element with the focus.
+async fn focused(tab: &Tab) -> String {
+    tab.eval("document.activeElement?.dataset.tab ?? document.activeElement?.parentElement?.dataset.tab ?? ''")
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
+    let (server, _browser, tab) = refused(&Forgetful::default()).await;
+    settled(&tab, "profile").await;
+    tab.run("Bails.configure({ veilDelay: 60000 })").await;
+
+    // The server hides the billing's tab, which the page still shows.
+    tab.click(&by_id("bails-hide")).await;
+    server.wait_for_answers(1).await;
+
+    // The keyboard chooses it: it shows at once, its panel busy until the answer.
+    tab.run("document.getElementById('tabs-tab-profile').focus()").await;
+    server.hold();
+    tab.press("ArrowRight").await;
+    tab.wait_for(
+        "document.getElementById('tabs-tab-billing').getAttribute('aria-selected') === 'true' && \
+         !document.getElementById('bails-tabs:billing').hidden && \
+         document.getElementById('bails-tabs:billing').getAttribute('aria-busy') === 'true' && \
+         document.getElementById('bails-tabs:profile').hidden",
+    )
+    .await;
+    assert_eq!(focused(&tab).await, "billing");
+    server.open();
+
+    // Refused: the profile's tab again, nothing busy, and the focus back on it.
+    settled(&tab, "profile").await;
+    assert_eq!(focused(&tab).await, "profile", "the focus goes back to the tab shown");
+    let ajax = server.wait_for_answers(2).await;
+    assert_eq!(ajax[1].field("tab"), Some("billing"));
+    assert_eq!(ajax[1].status, Some(StatusCode::NOT_FOUND));
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('bails-tabs:profile').textContent.trim()")
+            .await,
+        "Ada",
+        "the panel shown before is left as it was"
+    );
+
+    // The tabs it still shows are chosen as before.
+    tab.click(&by_id("tabs-tab-history")).await;
+    settled(&tab, "history").await;
+    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_select_for_a_page_whose_state_expired_loads_it_again_at_the_tab_before() {
+    let store = Forgetful::default();
+    let (server, _browser, tab) = refused(&store).await;
+    settled(&tab, "profile").await;
+    tab.run("window.marker = 'kept'").await;
+
+    store.forget();
+    tab.click(&by_id("tabs-tab-history")).await;
+
+    // The answer loads the page's address again, a fresh page at its first tab: the one shown before.
+    tab.wait_for("window.marker === undefined && window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    let ajax = server.ajax();
+    assert_eq!(ajax.last().and_then(|last| last.field("tab")), Some("history"));
+    assert_eq!(
+        ajax.last().and_then(|last| last.answer.clone()),
+        Some(serde_json::json!({ "v": 1, "reload": true }))
+    );
+    settled(&tab, "profile").await;
+    assert_eq!(tab.text(&by_id("bails-tabs:profile:name")).await, "Ada");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_menu_of_all_tabs_shows_while_they_overflow_and_chooses_a_tab() {
+    let (server, _browser, tab) = refused(&Forgetful::default()).await;
+    settled(&tab, "profile").await;
+    let menu_hidden = "document.getElementById('tabs-all').hidden";
+    assert!(tab.eval::<bool>(menu_hidden).await, "the tabs fit: no menu");
+
+    // Narrower than its tabs, the list shows the menu's button. The page around them is narrowed, as an update of the
+    // tabs writes their element as the server does.
+    tab.run("document.body.style.width = '9em'").await;
+    tab.wait_for(&format!("!{menu_hidden}")).await;
+
+    // The pointer opens it, the focus staying on the button.
+    let open = "!document.getElementById('tabs-all-menu').hidden && \
+                document.getElementById('tabs-all-button').getAttribute('aria-expanded') === 'true'";
+    tab.click(&by_id("tabs-all-button")).await;
+    tab.wait_for(open).await;
+    assert_eq!(tab.eval::<String>("document.activeElement.id").await, "tabs-all-button");
+    assert!(
+        tab.eval::<bool>(
+            "(() => { const menu = document.getElementById('tabs-all-menu').getBoundingClientRect(); \
+             return menu.left >= 0 && menu.right <= innerWidth && menu.top >= \
+             document.getElementById('tabs-all-button').getBoundingClientRect().bottom - 1; })()"
+        )
+        .await,
+        "the menu opens under its button, in the window"
+    );
+
+    // The keys move through its entries; Escape closes it, the focus back on the button.
+    tab.press("ArrowDown").await;
+    assert_eq!(focused(&tab).await, "profile");
+    tab.press("ArrowDown").await;
+    assert_eq!(focused(&tab).await, "billing");
+    tab.press("End").await;
+    assert_eq!(focused(&tab).await, "history");
+    tab.press("Home").await;
+    assert_eq!(focused(&tab).await, "profile");
+    tab.press("ArrowUp").await;
+    assert_eq!(focused(&tab).await, "history");
+    tab.press("Escape").await;
+    tab.wait_for("document.getElementById('tabs-all-menu').hidden").await;
+    assert_eq!(tab.eval::<String>("document.activeElement.id").await, "tabs-all-button");
+
+    // ArrowUp opens it at its last entry, and Enter chooses it: its tab, in view, with the focus.
+    tab.press("ArrowUp").await;
+    tab.wait_for(open).await;
+    assert_eq!(focused(&tab).await, "history");
+    tab.press("Enter").await;
+    settled(&tab, "history").await;
+    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+    assert!(
+        tab.eval::<bool>("document.getElementById('tabs-all-menu').hidden")
+            .await
+    );
+    assert_eq!(
+        tab.eval::<String>("document.activeElement.id").await,
+        "tabs-tab-history"
+    );
+    // The tab chosen is clear of the menu's button.
+    tab.wait_for(
+        "document.getElementById('tabs-tab-history').getBoundingClientRect().right <= \
+         document.getElementById('tabs-all').getBoundingClientRect().left + 1",
+    )
+    .await;
+
+    // A click outside the menu closes it.
+    tab.click(&by_id("tabs-all-button")).await;
+    tab.wait_for(open).await;
+    tab.click("h1").await;
+    tab.wait_for("document.getElementById('tabs-all-menu').hidden").await;
+
+    // An update of the tabs writes the menu hidden: it shows again, as they still overflow.
+    let answers = server.ajax().len();
+    tab.click(&by_id("bails-again")).await;
+    server.wait_for_answers(answers + 1).await;
+    tab.wait_for(&format!("!{menu_hidden}")).await;
+    settled(&tab, "history").await;
+
+    // Wide again, the tabs fit, and the button goes.
+    tab.run("document.body.style.width = ''").await;
+    tab.wait_for(menu_hidden).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn home_and_end_choose_the_first_and_the_last_tab() {
+    let (_server, _browser, tab) = refused(&Forgetful::default()).await;
+    settled(&tab, "profile").await;
+    tab.run("document.getElementById('tabs-tab-profile').focus()").await;
+
+    tab.press("End").await;
+    settled(&tab, "history").await;
+    assert_eq!(focused(&tab).await, "history");
+    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+
+    tab.press("Home").await;
+    settled(&tab, "profile").await;
+    assert_eq!(focused(&tab).await, "profile");
+    assert_eq!(tab.text(&by_id("bails-tabs:profile:name")).await, "Ada");
+
+    // The arrows go round.
+    tab.press("ArrowLeft").await;
+    settled(&tab, "history").await;
+    tab.press("ArrowRight").await;
+    settled(&tab, "profile").await;
 }

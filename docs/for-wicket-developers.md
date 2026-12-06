@@ -66,6 +66,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over `Records` |
+| `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
@@ -1383,6 +1384,14 @@ client sends them, and asks for the next only once the resource took the last, s
 memory. Its limit counts the bytes as they come, and a `Content-Length` past it is refused before the body is read. As
 `setMaxSize` does, but before anything of the body was read: the method, the resource's access and the application's
 rule, and the request token in the `Bails-Token` header are checked first.
+
+A `multipart/form-data` body, which Wicket parses with `MultipartServletWebRequest` and its `FileItem`s, is read with
+`ResourceContext::multipart` ([`crates/bails/src/multipart.rs`](../crates/bails/src/multipart.rs)): its fields, and
+its files as their bytes come, kept by Bails as `UploadedFile`s or given to the application's `FileParts`. Where
+Wicket bounds the whole body (`setMaxSize`), each file (`setFileMaxSize`) and their number (`setFileCountMax`),
+`MultipartLimits` bounds those and the parts, each field and the fields together, the headers of a part and the names
+of the files: a file too large is refused alone, the others kept, and any other bound fails the body with no file
+kept.
 
 ### Downloads by Ajax
 

@@ -1,4 +1,0 @@
-{
-	"top": { "selected": "profile", "orientation": "horizontal", "design": "tabs", "all": "All tabs" },
-	"side": { "selected": "billing", "orientation": "vertical", "design": "sidebar", "all": "All tabs" }
-}

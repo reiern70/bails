@@ -679,8 +679,15 @@ async fn a_quiet_socket_pings_and_ends_once_the_store_lost_its_session() {
 
     let id = page.tester.session_id().unwrap();
     store.remove(&id).await.unwrap();
-    assert_eq!(beat(&mut socket).await, Some(Outgoing::Ping));
-    assert_eq!(frame(&mut socket).await, json!({ "push": { "v": 1, "end": true } }));
+    // The next check finds it gone, within an interval: before the next heartbeat, or after it (#297).
+    let ended = loop {
+        match beat(&mut socket).await {
+            Some(Outgoing::Ping) => {}
+            Some(Outgoing::Text(text)) => break serde_json::from_str::<Value>(&text).unwrap(),
+            None => panic!("the socket closed before its end"),
+        }
+    };
+    assert_eq!(ended, json!({ "push": { "v": 1, "end": true } }));
     assert_eq!(next(&mut socket).await, None);
 }
 

@@ -12,6 +12,7 @@ use http::header::{HOST, ORIGIN};
 use http::request::Parts;
 use sha2::{Digest, Sha256};
 
+use super::routes::MountId;
 use crate::push::{PageKey, Topic};
 use crate::session::{HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
 use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, cookie, random_bytes};
@@ -138,18 +139,43 @@ pub(crate) fn page_key(secret: &[u8; 32], session: &SessionKey, instance: Instan
     PageKey::new(short_mac(secret, "bails page key", &[session.as_str(), &page]))
 }
 
-/// The token of the page `instance`'s subscription to `topic` (#13), `<topic>~<page>~<mac>`, signed for the session of
-/// key `session`, so a token copied to another browser subscribes nothing; `kept` when the store keeps the session.
+/// The most bytes the parameters' part of a push token takes (#297): a page whose parameters write a longer one gets
+/// no push token.
+pub(crate) const MAX_PUSH_PARAMS: usize = 2048;
+
+/// The parameters' part of a page's push tokens (#297): `n` when the page gives none for its state, otherwise `p` and
+/// `params`, the URL-encoded pairs of those it gives, in URL-safe base64; `None` when that is longer than
+/// [`MAX_PUSH_PARAMS`].
+pub(crate) fn push_params(params: Option<&str>) -> Option<String> {
+    let part = match params {
+        None => "n".to_owned(),
+        Some(params) => format!("p{}", URL_SAFE_NO_PAD.encode(params)),
+    };
+    (part.len() <= MAX_PUSH_PARAMS).then_some(part)
+}
+
+/// The token of the page `instance`'s subscription to `topic` (#13), `<topic>~<page>~<mount>~<params>~<mac>`, signed
+/// for the session of key `session`, so a token copied to another browser subscribes nothing; `kept` when the store
+/// keeps the session. `<mount>` names the page's mount, as 16 hexadecimal digits, and `<params>`, which
+/// [`push_params`] wrote, the parameters the page gave for the state it rendered (#297): which page the connection is
+/// for, and with which parameters the page's access and the access rule are asked about it.
 pub(crate) fn push_token(
     secret: &[u8; 32],
     session: &SessionKey,
     instance: InstanceId,
     kept: bool,
+    mount: MountId,
+    params: &str,
     topic: &Topic,
 ) -> String {
     let page = push_page(instance, kept);
-    let mac = short_mac(secret, "bails push token", &[session.as_str(), &page, topic.as_str()]);
-    format!("{topic}~{page}~{mac}")
+    let mount = format!("{:016x}", mount.0);
+    let mac = short_mac(
+        secret,
+        "bails push token",
+        &[session.as_str(), &page, &mount, params, topic.as_str()],
+    );
+    format!("{topic}~{page}~{mount}~{params}~{mac}")
 }
 
 /// The keys of the links of the page `instance` of the session of key `session` (#131).
@@ -463,16 +489,40 @@ pub(crate) fn is_prefetch(parts: &Parts) -> bool {
     })
 }
 
-/// A push token's topic, page instance and whether the store kept the session, when the token is one of the session of
-/// key `session`; `None` otherwise. The signatures are compared in constant time.
-pub(crate) fn read_push_token(
-    secret: &[u8; 32],
-    session: &SessionKey,
-    token: &str,
-) -> Option<(Topic, InstanceId, bool)> {
+/// What a push token names (#13, #297).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PushToken {
+    pub(crate) topic: Topic,
+    /// The page instance.
+    pub(crate) instance: InstanceId,
+    /// Whether the store kept the session when the page rendered.
+    pub(crate) kept: bool,
+    /// The page's mount (#297).
+    pub(crate) mount: MountId,
+    /// The URL-encoded parameters the page gave for the state it rendered, `None` when it gave none (#297).
+    pub(crate) params: Option<String>,
+}
+
+/// Whether `hex` is 16 lowercase hexadecimal digits.
+fn is_hex16(hex: &str) -> bool {
+    hex.len() == 16
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+/// What a push token names, when it is one of the session of key `session`; `None` otherwise, as for a token of
+/// another session, secret or format. The signatures are compared in constant time.
+pub(crate) fn read_push_token(secret: &[u8; 32], session: &SessionKey, token: &str) -> Option<PushToken> {
     let mut parts = token.split('~');
-    let (topic, page, tag) = (parts.next()?, parts.next()?, parts.next()?);
-    if parts.next().is_some() {
+    let (topic, page, mount, params, tag) = (
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+        parts.next()?,
+    );
+    if parts.next().is_some() || params.len() > MAX_PUSH_PARAMS {
         return None;
     }
     let topic = Topic::parse(topic).ok()?;
@@ -480,23 +530,34 @@ pub(crate) fn read_push_token(
         Some(hex) => (hex, true),
         None => (page, false),
     };
-    if hex.len() != 16
-        || !hex
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-    {
+    if !is_hex16(hex) || !is_hex16(mount) {
         return None;
     }
     let instance = InstanceId(u64::from_str_radix(hex, 16).ok()?);
+    let mount_id = MountId(u64::from_str_radix(mount, 16).ok()?);
     let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
     let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
     mac.update(b"bails push token");
-    for part in [session.as_str(), page, topic.as_str()] {
+    for part in [session.as_str(), page, mount, params, topic.as_str()] {
         mac.update(b"\0");
         mac.update(part.as_bytes());
     }
     mac.verify_truncated_left(&tag).ok()?;
-    (tag.len() == 16).then_some((topic, instance, kept))
+    if tag.len() != 16 {
+        return None;
+    }
+    let params = match params.split_at_checked(1)? {
+        ("n", "") => None,
+        ("p", encoded) => Some(String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?),
+        _ => return None,
+    };
+    Some(PushToken {
+        topic,
+        instance,
+        kept,
+        mount: mount_id,
+        params,
+    })
 }
 
 /// The keyed hash of a page's push mark (#139): of the session's key, the page instance and the mark, each framed by
@@ -855,21 +916,49 @@ mod tests {
     #[test]
     fn a_push_token_names_its_topic_and_page_for_its_session_alone() {
         let (secret, instance) = ([1; 32], InstanceId(0x0123_4567_89ab_cdef));
+        let mount = MountId(0x0fed_cba9_8765_4321);
         let session = SessionKey::new(session_key(&secret, &SessionId::generate()));
         let other = SessionKey::new(session_key(&secret, &SessionId::generate()));
         let topic = Topic::new("user:42/orders");
+        let named = |kept, params: Option<&str>| PushToken {
+            topic: topic.clone(),
+            instance,
+            kept,
+            mount,
+            params: params.map(str::to_owned),
+        };
+        let none = push_params(None).unwrap();
+        assert_eq!(none, "n");
 
-        let token = push_token(&secret, &session, instance, false, &topic);
-        assert!(token.starts_with("user:42/orders~0123456789abcdef~"), "{token}");
-        assert_eq!(
-            read_push_token(&secret, &session, &token),
-            Some((topic.clone(), instance, false))
+        let token = push_token(&secret, &session, instance, false, mount, &none, &topic);
+        assert!(
+            token.starts_with("user:42/orders~0123456789abcdef~0fedcba987654321~n~"),
+            "{token}"
         );
-        let kept = push_token(&secret, &session, instance, true, &topic);
+        assert_eq!(read_push_token(&secret, &session, &token), Some(named(false, None)));
+        let kept = push_token(&secret, &session, instance, true, mount, &none, &topic);
         assert!(kept.contains("~0123456789abcdefk~"), "{kept}");
+        assert_eq!(read_push_token(&secret, &session, &kept), Some(named(true, None)));
+        // The parameters the page gave, whatever characters they hold; none is not the same as empty ones.
+        for params in ["id=7&tab=lines", "q=a%7Eb%26c%3Dd+e&tab=%2F", ""] {
+            let part = push_params(Some(params)).unwrap();
+            assert!(
+                part.starts_with('p') && !part.contains(['~', '=', '&', '%', '+', '/']),
+                "{part}"
+            );
+            let token = push_token(&secret, &session, instance, false, mount, &part, &topic);
+            assert_eq!(
+                read_push_token(&secret, &session, &token),
+                Some(named(false, Some(params)))
+            );
+        }
+        // At most 2 KiB of them.
+        let long = "q=".to_owned() + &"x".repeat(1600);
+        assert_eq!(push_params(Some(&long)), None);
+        let longest = "q=".to_owned() + &"x".repeat(1533);
         assert_eq!(
-            read_push_token(&secret, &session, &kept),
-            Some((topic.clone(), instance, true))
+            push_params(Some(&longest)).map(|part| part.len()),
+            Some(MAX_PUSH_PARAMS)
         );
 
         assert_eq!(read_push_token(&secret, &other, &token), None, "another session's");
@@ -882,12 +971,39 @@ mod tests {
             None,
             "the session's flag changed"
         );
-        let mac = token.rsplit('~').next().unwrap();
+        let moved = token.replacen("~0fedcba987654321~", "~0fedcba987654322~", 1);
+        assert_eq!(read_push_token(&secret, &session, &moved), None, "another page's mount");
+        let with = push_token(
+            &secret,
+            &session,
+            instance,
+            false,
+            mount,
+            &push_params(Some("id=7")).unwrap(),
+            &topic,
+        );
+        let other_params = with.replacen(&URL_SAFE_NO_PAD.encode("id=7"), &URL_SAFE_NO_PAD.encode("id=8"), 1);
+        assert_ne!(other_params, with);
+        assert_eq!(
+            read_push_token(&secret, &session, &other_params),
+            None,
+            "other parameters"
+        );
+        let (head, mac) = token.rsplit_once('~').unwrap();
+        let without_params = head.rsplit_once('~').unwrap().0;
+        let without_mount = without_params.rsplit_once('~').unwrap().0;
         for bad in [
             "",
             "people",
             "people~0123456789abcdef",
-            &format!("people~0123~{mac}"),
+            &format!("people~0123~0fedcba987654321~n~{mac}"),
+            &format!("people~0123456789abcdef~0fed~n~{mac}"),
+            &format!("people~0123456789abcdef~0FEDCBA987654321~n~{mac}"),
+            &format!("people~0123456789abcdef~0fedcba987654321~x~{mac}"),
+            &format!("people~0123456789abcdef~0fedcba987654321~~{mac}"),
+            // The formats before the mount and before the parameters (#297).
+            &format!("{without_mount}~{mac}"),
+            &format!("{without_params}~{mac}"),
             &format!("{token}~x"),
             &format!("{}~", &token[..token.len() - 2]),
         ] {

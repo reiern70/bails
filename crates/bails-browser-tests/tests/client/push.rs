@@ -2,17 +2,21 @@
 //! messages to the page's scripts, the topics it fires run the handlers of the components subscribed to them, by Ajax,
 //! and the page connects anew for its new session after a logout. A page that loads again gets what was pushed while
 //! it loaded, or loads again when the server no longer keeps it (#139). A push that comes while a click is on its way
-//! sends its topic's event after the click's answer, from the version the click made, with its render (#176).
+//! sends its topic's event after the click's answer, from the version the click made, with its render (#176). A page
+//! the access rule no longer allows reloads within a heartbeat, and one whose connection `end_session` closed connects
+//! again, or reloads when the rule refuses it then (#297).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::Request;
+use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn};
+use bails::access::{Access, AccessContext, AccessRule};
 use bails::push::{Audience, PUSH_PATH, Push};
-use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, SessionKey, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
@@ -275,5 +279,112 @@ async fn a_page_reloads_when_the_server_no_longer_keeps_what_was_pushed_while_it
     tab.wait_for("window.Bails !== undefined && window.before === undefined")
         .await;
     server.wait_for_connections(3).await;
+    browser.close().await;
+}
+
+/// The keys of the sessions that opened a page, in order.
+#[derive(Clone, Default)]
+struct Keys(Arc<Mutex<Vec<SessionKey>>>);
+
+/// The notes, under a rule, whose sessions' keys are kept.
+struct RuledNotesPage;
+
+impl Page for RuledNotesPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Notes> {
+        let keys = cx.extension::<Keys>().expect("the keys");
+        keys.0.lock().unwrap().push(cx.session_key().expect("a page's session"));
+        Ok(Notes::default())
+    }
+
+    fn build(notes: &Notes) -> Box<dyn bails::Component<Notes>> {
+        NotesPage::build(notes)
+    }
+}
+
+/// The application's rule: it allows every page until the test takes the right away.
+#[derive(Clone, Default)]
+struct Right(Arc<AtomicBool>);
+
+impl AccessRule for Right {
+    type Need = ();
+
+    fn page(&self, _cx: &AccessContext<'_>) -> Access {
+        if self.0.load(Ordering::SeqCst) {
+            Access::Deny
+        } else {
+            Access::Allow
+        }
+    }
+}
+
+/// The application under its rule, whose connections are checked each `heartbeat`, and a browser.
+async fn ruled(heartbeat: Duration) -> (App, Server, Browser, Right, Keys) {
+    let (right, keys) = (Right::default(), Keys::default());
+    let app = App::builder()
+        .mount::<RuledNotesPage>("/notes")
+        .mode(Mode::Production)
+        .access_rule(right.clone())
+        .extension(keys.clone())
+        .push_heartbeat(heartbeat)
+        .build();
+    let server = Server::start(Router::new().bails(app.clone())).await;
+    let browser = Browser::launch().await;
+    (app, server, browser, right, keys)
+}
+
+/// Whether `server` answered a request for the page with `403`, as the reload of a page the rule refused.
+fn refused_reloads(server: &Server) -> usize {
+    server
+        .exchanges()
+        .iter()
+        .filter(|exchange| {
+            exchange.method == Method::GET
+                && exchange.uri.starts_with("/notes")
+                && exchange.status == Some(StatusCode::FORBIDDEN)
+        })
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_the_rule_no_longer_allows_reloads_within_a_heartbeat() {
+    let (_app, server, browser, right, _keys) = ruled(Duration::from_secs(1)).await;
+    let tab = page(&browser, &server).await;
+    server.wait_for_connections(1).await;
+    tab.run("window.before = true").await;
+
+    right.0.store(true, Ordering::SeqCst);
+
+    tab.wait_for("window.before === undefined && document.body.textContent.includes('not allowed')")
+        .await;
+    assert_eq!(refused_reloads(&server), 1, "{:#?}", server.exchanges());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_whose_session_end_session_closed_connects_again_and_reloads_when_refused() {
+    // No check comes while the test runs: what it sees is the connection opened again.
+    let (app, server, browser, right, keys) = ruled(Duration::from_secs(3600)).await;
+    let tab = page(&browser, &server).await;
+    server.wait_for_connections(1).await;
+    tab.run("window.before = true").await;
+    let key = keys.0.lock().unwrap().last().cloned().expect("a page");
+
+    app.pusher().end_session(&key);
+    server.wait_for_connections(2).await;
+    app.pusher()
+        .send(Audience::topic("notes"), Push::new().message(json!("again")));
+    tab.wait_for("window.got.length === 1 && window.got[0] === 'again' && window.before === true")
+        .await;
+
+    right.0.store(true, Ordering::SeqCst);
+    app.pusher().end_session(&key);
+    tab.wait_for("window.before === undefined && document.body.textContent.includes('not allowed')")
+        .await;
+    assert_eq!(refused_reloads(&server), 1, "{:#?}", server.exchanges());
     browser.close().await;
 }

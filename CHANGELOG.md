@@ -186,7 +186,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   going as an intercept does, and a resource's navigation there, remembering nothing, while it refuses a resource's
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
-  its render panics in a debug build). The pushes' connection is not asked yet (#297).
+  its render panics in a debug build). A page's connection for pushes is asked too (#297), `Requested::Push`: as it
+  opens, as it opens again, and at a check each heartbeat interval whatever was pushed meanwhile, the first at a random
+  moment within it; the page's own access, with the parameters `DataPage::params` gave for the state rendered, as for
+  an event, then the rule, with the session as the store keeps it then, and the headers and extensions of the request
+  that opened it. A refusal is the `403` of a forged token as it opens; later, a push that reloads the page and ends
+  the connection, dropping what waited. A store that fails, or a rule that panics, closes it, and the page opens it
+  again. `Pusher::end_session` closes a session's connections on every server at once, and each opens again, asked
+  anew. The subscription tokens name the page's mount and carry those parameters now,
+  `<topic>~<page>~<mount>~<params>~<signature>`: the tokens of pages rendered before are refused, and their pages
+  reload once. A page whose parameters take more than 2 KiB in a token gets no token, and so no pushes. `Pushed`, the
+  bus' envelope of a push, carries the mark of `end_session`, a field of Bails' own: one is made with `Pushed::new`.
+  The client asks why its connection failed to open again after it had opened, as for a page's first failure, so a
+  page whose connection `end_session` closed reloads when the rule refuses it as it opens again.
 - **HTTPS only** (#184), as Wicket's `HttpsConfig`, `HttpsMapper` and `@RequireHttps`:
   `AppBuilder::https(Https::host("example.com"))` with `.require_https::<P>()`, or `Https::everywhere()`, answers a
   `GET` or `HEAD` over plain HTTP with a `308` to the configured host and port, never the request's `Host`, and any
@@ -296,6 +308,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Bails decodes nothing. The body of a `GET` is no longer read. New error kinds: `TooLarge` (413), `TimedOut` (408)
   and `Unsupported` (415). The tester posts bodies to resources, whole or in pieces, and breaks them off
   (`Tester::post_resource`, `Tester::post_component_resource`).
+- **Multipart bodies of resources** (#178): `ResourceContext::multipart` reads a `multipart/form-data` body as it
+  comes, its fields and its files, which Bails keeps (`Files::Kept`, as `UploadedFile`s deleted with the request) or
+  gives to the application's `FileParts` (`Files::Parts`), within `MultipartLimits`: the parts, each field and the
+  fields together, the files and each file, the headers of a part and the names of the files; past one, `413`, or
+  `400` for a name too long, with no file kept, while a file too large or refused is dropped alone. The parser takes
+  the body 8 KiB at a time, one piece once it handled the last, and the headers of a part, or the bytes before the
+  first boundary, past their bound fail the body as they come: this holds for forms' submits with files too, which
+  get the idle timeout and the early `413` of a `Content-Length` past their limits as well. A boundary longer than
+  RFC 2046's 70 characters, and a part that is a `multipart/mixed` body of its own, are refused with `400`. The tester
+  sends fields and files to resources (`ResourcePost::field`, `ResourcePost::attach`).
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
@@ -387,7 +409,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `Notifications` is no longer a `Widget`: `NotificationsOptions` and `Titles` are gone, `Position::name` gives a
   position's name, and the page no longer loads Advanced Widgets' `notifications.js`. `cx.notify` is unchanged and
   needs JavaScript; messages that follow the browser to the next page and render on the server wait for #278. The
-  icons are Material Design's, under the Apache License, Version 2.0 (`NOTICE`).
+  icons are Material Design's, under the Apache License, Version 2.0 (`NOTICE`). The tabs are the second: `Tabs` also
+  writes the menu of all tabs, `hidden`, its entries links to the page at each tab as the tabs are, so a page without
+  JavaScript follows them. Their module shows a tab's panel at once and sends `select`, a lazy panel `aria-busy` until
+  the answer; a select the server refuses, a tab it no longer shows, chooses the tab shown before again, its panel
+  shown and the focus back on it. The arrow keys of the tabs' orientation, Home and End choose the tab the focus goes
+  to; the menu's button shows while the tabs overflow their list, after an update of them too, and the menu opens by
+  the pointer or the keys, Escape, a click outside, a scroll or a resize closing it, its entry choosing its tab, which
+  comes into view. They take their look as the other parts the server writes (`Tabs::look`), and give it to the
+  widgets in their panels. `TabsOptions` is gone, the tabs' element is no longer a widget's (`data-antilia`,
+  `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced Widgets' `tabs.js`.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -397,12 +428,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
   aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
   its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
-  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the CRUD panel's, the wizard's,
-  the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest component
-  around it in one, which gives it to those inside it (`Component::provide`), else the application's, from the request
-  (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the element around
-  them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax update of a widget
-  alone, and a component whose look changed by Ajax renders again with every widget inside it in the new one (#104).
+  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the tabs', the CRUD panel's, the
+  wizard's, the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest
+  component around it in one, which gives it to those inside it (`Component::provide`), else the application's, from
+  the request (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the
+  element around them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax
+  update of a widget alone, and a component whose look changed by Ajax renders again with every widget inside it in
+  the new one (#104).
   The examples' site bar gives the look of its cookie, read only from the fixed list of looks, Antilia's for any other
   value. Without a look anywhere, the parts are written as before. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads
@@ -443,6 +475,8 @@ Changes to interfaces that were on `main` before this release, for applications 
   its body.
 - A request's body past a limit is an error of kind `ErrorKind::TooLarge`, no longer `BadRequest`; its status is
   still `413` (#178).
+- `FilePart::session_key` gives an `Option<&SessionKey>` (#178): a resource that takes files from anyone may have no
+  session; a form's submit always has one.
 
 ### Known limitations
 

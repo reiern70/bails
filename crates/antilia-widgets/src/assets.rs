@@ -32,7 +32,6 @@ assets! {
     script MENU_JS "menu.js";
     style NOTIFICATIONS_CSS "notifications.css";
     style TABS_CSS "tabs.css";
-    script TABS_JS "tabs.js";
     style THEMES_CSS "themes.css";
     style UPLOADER_CSS "uploader.css";
     script UPLOADER_JS "uploader.js";

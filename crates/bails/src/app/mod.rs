@@ -766,14 +766,20 @@ impl AppBuilder {
         self
     }
 
-    /// Where Bails keeps the files of its file fields ([`FileField`](crate::form::FileField), #177) while their
-    /// requests are handled, when they are larger than the [memory limit](Self::upload_memory_limit); the system's
-    /// temporary directory by default. Bails makes a directory of its own inside it at the first file, readable by the
-    /// server's user alone, named `bails-uploads-` and random letters, and deletes it with the application; then it
+    /// Where Bails keeps the files of its file fields ([`FileField`](crate::form::FileField), #177) and of resources'
+    /// multipart bodies ([`Files::Kept`](crate::multipart::Files::Kept), #178) while their requests are handled, when
+    /// they are larger than the [memory limit](Self::upload_memory_limit); the system's temporary directory by default.
+    /// Bails makes a directory of its own inside it at the first file, readable by the server's user alone on Unix
+    /// (`0700`, its files `0600`; elsewhere what the system gives a new file there, as the access list Windows inherits),
+    /// named `bails-uploads-` and random letters, and deletes it with the application; then it
     /// deletes the directories of that name an application of the same user left behind more than a day ago, and
     /// nothing else. Another application, or another server of this one, sharing the directory deletes this one too
     /// when it took no file for a day: the next file then makes a new one. Each file is deleted when its request ends,
     /// unless a handler persists it.
+    ///
+    /// Many uploads at once can fill it: each keeps its file until its request ends, up to its body's limit. Bound them
+    /// with the limits and the server's number of connections, and give it a file system with room to spare; a full
+    /// disk refuses the file (`file-no-room`), not the application.
     pub fn upload_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.upload_dir = Some(dir.into());
         self
@@ -961,10 +967,19 @@ impl AppBuilder {
     }
 
     /// How often a page's connection gets a heartbeat when nothing is pushed (#13), so proxies keep it open and the
-    /// server finds those that broke; at each, the server checks that the page's session lives still. 30 seconds by
-    /// default. The heartbeats need the runtime's [`Timer`](crate::push::Timer), which the server's adapter puts into
-    /// the requests' extensions, as `bails-axum` does.
+    /// server finds those that broke; and how often, whatever was pushed, the server checks that the page's session
+    /// lives still and asks the [access rule](crate::access#pushes) about the connection (#297), each connection's
+    /// first check at a random moment within the first interval. 30 seconds by default: a right taken away stops the
+    /// pushes within it. Each check reads the session from the store once, so 10 000 connections at 30 seconds read
+    /// about 330 sessions a second. The heartbeats and the checks need the runtime's [`Timer`](crate::push::Timer),
+    /// which the server's adapter puts into the requests' extensions, as `bails-axum` does: without it, a connection
+    /// is asked as it opens alone.
+    ///
+    /// # Panics
+    ///
+    /// When `interval` is zero.
     pub fn push_heartbeat(mut self, interval: Duration) -> Self {
+        assert!(!interval.is_zero(), "a heartbeat needs an interval");
         self.push.heartbeat = interval;
         self
     }
@@ -1567,6 +1582,24 @@ impl Exchange {
             ajax: false,
             language: Language::parse("en").expect("a language"),
             texts: Arc::new(Texts::default()),
+            resource: false,
+            instance: None,
+            unsaved: std::sync::Mutex::new(None),
+            detached: std::sync::Mutex::new(None),
+            tracked: None,
+        }
+    }
+
+    /// The request of a page's connection for pushes (#297), whose `session` the store keeps as `parts` bring it, as
+    /// its check gives it to the access rule: never answered, so it holds nothing of an answer.
+    pub(crate) fn for_connection(parts: Parts, session: SessionCell, language: Language, texts: Arc<Texts>) -> Self {
+        Self {
+            base: String::new(),
+            parts,
+            session: Arc::new(session),
+            ajax: false,
+            language,
+            texts,
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -2358,7 +2391,7 @@ impl Inner {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
         let (target, name) = parse_target(event, "event")?;
-        let submitted = match multipart::boundary(&exchange.parts) {
+        let submitted = match multipart::boundary(&exchange.parts)? {
             Some(boundary) => self.read_multipart(exchange, body, boundary).await?,
             None => multipart::Submitted::form(self.read_form(&exchange.parts, body).await?),
         };

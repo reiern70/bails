@@ -18,17 +18,12 @@ async fn account(tab: Option<&str>) -> Tester {
     tester
 }
 
-/// The tab chosen on the current page, as the tabs' options say.
+/// The tab chosen on the current page, as the list of tabs says: the key of the tab whose link is selected.
 fn chosen(tester: &Tester) -> String {
-    let options = tester
-        .element("tabs")
-        .and_then(|tabs| tabs.attribute("data-antilia-options").map(str::to_owned))
-        .expect("the tabs have their options");
-    let start = options
-        .find("\"selected\":\"")
-        .expect("the options name the tab chosen")
-        + "\"selected\":\"".len();
-    options[start..start + options[start..].find('"').unwrap()].to_owned()
+    let html = tester.element("tabs").expect("the page has its tabs").html().to_owned();
+    let at = html.find("aria-selected=\"true\"").expect("the tabs have a tab chosen");
+    let start = html[..at].rfind("data-tab=\"").expect("the tab has its key") + "data-tab=\"".len();
+    html[start..start + html[start..].find('"').unwrap()].to_owned()
 }
 
 #[tokio::test]
