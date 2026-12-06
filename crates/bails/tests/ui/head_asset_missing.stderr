@@ -1,0 +1,5 @@
+error: head_asset_missing.html:1:36: cannot find the asset; looked for $DIR/tests/ui/nowhere.css
+ --> tests/ui/head_asset_missing.rs:1:19
+  |
+1 | #[bails::template("head_asset_missing.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^

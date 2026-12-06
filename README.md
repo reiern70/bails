@@ -58,7 +58,9 @@ Dropped:
 - The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
 - Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, in a SQL
   database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis, with an optional cache in the server's memory in front
-  that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy.
+  that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy, and
+  what is stored has a format, so servers of two versions share it while one is deployed
+  ([docs/hosting.md](docs/hosting.md)).
 - No page lock: each render's events count once, by a signed render id the server spends before the handler runs, so
   a double submit goes where the first went, and the versions that two tabs make never overwrite each other.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the

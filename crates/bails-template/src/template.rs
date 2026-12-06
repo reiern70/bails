@@ -2,6 +2,7 @@
 //! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), its
 //! `<bails:fragment>`s (#157) and its enclosures (#158).
 
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use crate::html::{self, Attribute, Element, Error, Node};
@@ -38,6 +39,18 @@ pub enum HeadPiece {
     Style(String),
     /// A plain `<script type="module" src="…"></script>`: the module's URL.
     Script(String),
+    /// A `<link rel="stylesheet" bails:asset="…">` or a `<script type="module" bails:asset="…"></script>` (#255): the
+    /// style sheet or module of a file next to the template, which the macro compiles into the binary as an asset.
+    Asset {
+        /// A style sheet or a module.
+        kind: AssetKind,
+        /// The file's path, relative to the folder of the template.
+        path: String,
+        /// The template's file, which the merge with the layouts sets: `None` as the template is read.
+        template: Option<PathBuf>,
+        /// The offset of the attribute, for the errors about the file.
+        offset: usize,
+    },
     /// The rest: static chunks and `<bails:message>`s, starting at `line` and `column` of the template `label`.
     Markup {
         /// The pieces.
@@ -49,6 +62,15 @@ pub enum HeadPiece {
         /// The column it starts at.
         column: usize,
     },
+}
+
+/// What a `bails:asset` of a `<bails:head>` asks for (#255).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetKind {
+    /// A style sheet: `<link rel="stylesheet" bails:asset="…">`.
+    Style,
+    /// An ES module: `<script type="module" bails:asset="…"></script>`.
+    Script,
 }
 
 /// The markup of one `bails:id`, or of the whole template (with an empty id and no element).
@@ -189,6 +211,7 @@ const CHILD: &str = "bails:child";
 const HEAD: &str = "bails:head";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
+const ASSET: &str = "bails:asset";
 
 /// The elements of a file that say what its template is.
 #[derive(Default)]
@@ -884,7 +907,7 @@ impl Reader<'_> {
                     }
                 }
                 Node::Element(child) => {
-                    if let Some(item) = item(child) {
+                    if let Some(item) = item(child)? {
                         self.end_head_markup(&mut markup, start, out);
                         out.push(item);
                         continue;
@@ -993,28 +1016,54 @@ fn refuse_nonce(element: &Element) -> Result<(), Error> {
 }
 
 /// The style sheet or module an element of a `<bails:head>` asks for, when it is a plain one, as a component asks:
-/// `<link rel="stylesheet" href="…">` or `<script type="module" src="…"></script>`, with no other attributes.
-fn item(element: &Element) -> Option<HeadPiece> {
-    let value = |name: &str| {
+/// `<link rel="stylesheet" href="…">` or `<script type="module" src="…"></script>`, with no other attributes; or, with
+/// `bails:asset="…"` in the place of `href` or `src`, the file next to the template (#255).
+fn item(element: &Element) -> Result<Option<HeadPiece>, Error> {
+    let attribute = |name: &str| {
         element
             .attributes
             .iter()
             .find(|attribute| attribute.name.eq_ignore_ascii_case(name))
-            .and_then(|attribute| attribute.value.as_deref())
     };
-    if element.attributes.len() != 2 {
-        return None;
-    }
-    if element.is("link") && value("rel").is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet")) {
-        return value("href").and_then(unescape).map(HeadPiece::Style);
-    }
-    if element.is("script")
+    let value = |name: &str| attribute(name).and_then(|attribute| attribute.value.as_deref());
+    let style = element.is("link") && value("rel").is_some_and(|rel| rel.eq_ignore_ascii_case("stylesheet"));
+    let script = element.is("script")
         && element.children.is_empty()
-        && value("type").is_some_and(|kind| kind.eq_ignore_ascii_case("module"))
-    {
-        return value("src").and_then(unescape).map(HeadPiece::Script);
+        && value("type").is_some_and(|kind| kind.eq_ignore_ascii_case("module"));
+    if let Some(asset) = attribute(ASSET) {
+        if element.attributes.len() != 2 || !(style || script) {
+            return Err(Error {
+                offset: asset.offset,
+                message: format!(
+                    "`{ASSET}` goes on a plain <link rel=\"stylesheet\"> or <script type=\"module\"></script>, with \
+                     no other attribute"
+                ),
+            });
+        }
+        let path = asset.value.as_deref().unwrap_or("");
+        if let Some(problem) = crate::assets::path_problem(path) {
+            return Err(Error {
+                offset: asset.offset,
+                message: problem,
+            });
+        }
+        return Ok(Some(HeadPiece::Asset {
+            kind: if style { AssetKind::Style } else { AssetKind::Script },
+            path: path.to_owned(),
+            template: None,
+            offset: asset.offset,
+        }));
     }
-    None
+    if element.attributes.len() != 2 {
+        return Ok(None);
+    }
+    if style {
+        return Ok(value("href").and_then(unescape).map(HeadPiece::Style));
+    }
+    if script {
+        return Ok(value("src").and_then(unescape).map(HeadPiece::Script));
+    }
+    Ok(None)
 }
 
 /// The URL an attribute's value writes, its character references replaced; `None` when it is empty or holds one this
@@ -1172,6 +1221,7 @@ mod tests {
             .map(|piece| match piece {
                 HeadPiece::Style(url) => format!("style {url}"),
                 HeadPiece::Script(url) => format!("script {url}"),
+                HeadPiece::Asset { kind, path, .. } => format!("{kind:?} asset {path}"),
                 HeadPiece::Markup { body, line, column, .. } => format!("{line}:{column} {}", pieces(body).join("|")),
             })
             .collect()
@@ -1519,6 +1569,36 @@ mod tests {
         assert!(
             refused("<bails:message key=\"a\"><bails:head></bails:head></bails:message>")
                 .starts_with("a <bails:head> cannot be inside a <bails:message>")
+        );
+    }
+
+    #[test]
+    fn a_head_asks_for_the_files_next_to_the_template_with_bails_asset() {
+        assert_eq!(
+            head(
+                "<bails:head><link rel=\"stylesheet\" bails:asset=\"cart.css\">\n\
+                 <script type=\"module\" bails:asset=\"js/cart.js\"></script></bails:head>"
+            ),
+            ["Style asset cart.css", "Script asset js/cart.js"]
+        );
+    }
+
+    #[test]
+    fn bad_head_assets_are_refused() {
+        let misplaced = "`bails:asset` goes on a plain <link rel=\"stylesheet\"> or <script type=\"module\"></script>, \
+                         with no other attribute";
+        for source in [
+            "<bails:head><link rel=\"stylesheet\" media=\"print\" bails:asset=\"a.css\"></bails:head>",
+            "<bails:head><link rel=\"stylesheet\" href=\"/a.css\" bails:asset=\"a.css\"></bails:head>",
+            "<bails:head><link rel=\"icon\" bails:asset=\"a.svg\"></bails:head>",
+            "<bails:head><script bails:asset=\"a.js\"></script></bails:head>",
+            "<bails:head><img bails:asset=\"a.png\"></bails:head>",
+        ] {
+            assert_eq!(refused(source), misplaced, "{source}");
+        }
+        assert!(
+            refused("<bails:head><link rel=\"stylesheet\" bails:asset=\"../a.css\"></bails:head>")
+                .starts_with("`../a.css` is not a path below the folder of this file")
         );
     }
 

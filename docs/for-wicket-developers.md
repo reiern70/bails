@@ -23,7 +23,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
-| Markup read again in development, `ResourceSettings.setResourcePollFrequency` | Templates read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
+| Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
@@ -34,6 +34,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `getResponse().addCookie(…)`, `CookieUtils` | `cx.set_cookie(Cookie::new(…))`, `cx.cookie(name)`, safe by default (#239) |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
+| `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
@@ -145,6 +146,23 @@ asset's URL is then that of its file as it is now, `/_bails/shop/cart/cart-<hash
 as any asset's since the URL names its content. The URL of an older version of the asset gets the file as it is now
 too, with `Cache-Control: no-cache`, and any other path under `/_bails/` is still not found. Files are read up to 16 MiB. `Asset::bytes` and the bundles, written in production,
 stay those compiled; an `Asset::new` of bytes knows no file.
+
+The texts of a directory, `TextsBuilder::dir`, are read again too, as Wicket reads a changed `.properties`: a request
+that starts looks at their `.ftl` files once per poll interval at most, and when one was added, removed or changed
+the texts are read again, so a translator's change shows at the next request without a restart. Each request
+answers with the texts it started with to its end. New texts that cannot be read, or in which `Texts::check` finds a
+problem the texts before did not have, such as a key added in one language only, are not taken: the texts stay as
+they were and the problem is logged, until the files are mended. A file of texts is read, in every mode, only inside
+its directory, symbolic links resolved, and up to 4 MiB. Texts added to the builder from memory, such as
+`include_str!`, are compiled in and never change. In any mode, `App::reload_texts` reads the texts again on demand,
+with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
+would read the `.properties` again.
+
+Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reload(true)` has Bails' pages reload by
+themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
+the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
+asset or a file of the texts changed, the application pushes a reload to its pages. It needs the runtime's timer,
+which `bails-axum` gives; an error page does not reload by itself yet (#291), and production never does.
 
 ## Pages and `PageParameters`
 
@@ -412,6 +430,42 @@ let app = App::builder().session::<Visit>().build();
 
 From the documentation of [`crates/bails/src/session.rs`](../crates/bails/src/session.rs).
 
+A page the visitor may not see sends them to sign in and back, as Wicket's `RestartResponseAtInterceptPageException`
+and `continueToOriginalDestination()` do (#270). A refusal, by a page listener's guard or by the page itself, is mapped
+to an intercept, and the login form's handler sends the browser on once it renewed the session:
+
+```rust
+/// A refused request goes to sign in, and the session remembers where it was going.
+struct SignIn;
+
+impl RequestListener for SignIn {
+    fn map_failure(&self, request: &RequestInfo<'_>, failure: &FailureInfo<'_>) -> Option<Mapped> {
+        match failure.kind() {
+            ErrorKind::Forbidden => request.intercept::<LoginPage>(&()).ok(),
+            _ => None,
+        }
+    }
+}
+
+/// The login form's handler, once the password is checked: a new id, the user, then where they were going.
+fn signed_in(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+    cx.renew_session();
+    cx.session::<Visit>()?.user = Some(user.to_owned());
+    if !cx.continue_to_destination() {
+        cx.redirect::<HomePage>(())?;
+    }
+    Ok(())
+}
+```
+
+Where Wicket keeps the URL in the session as it is, Bails keeps what it made of the request: the page's URL without
+its own parameters, never the state token, and for an event, Ajax or not, the URL of its page, never the event's. A
+resource remembers nothing. The destination is a path of the application's, checked when it is remembered and when it
+is followed, at most 2 KiB, and is never read from a query parameter, so it is no open redirect. A handler intercepts
+too, `cx.intercept::<LoginPage>(())`; a login page's `init` sends a user who signed in already on,
+`cx.continue_to_destination()?` on its `PageContext`; and `cx.clear_destination()` forgets it, for a login page the
+user left. See [`lifecycle`](../crates/bails/src/lifecycle.rs), intercepts.
+
 Where a servlet container keeps a session for every visitor of a stateful page, Bails keeps one only once there is
 something in it; until then the visitor's id, which its pages' states are kept under, lives in its cookie alone. The
 cookie is signed with the application's secret, and says whether the store keeps a record of the session, so an id the
@@ -557,6 +611,7 @@ let app = App::builder().request_listener(Transactions).build();
 | None | `completing`: once the request's work succeeded, before Bails writes the page's new version, the session and the pushes; its error fails the request |
 | `onException` | `failed`, with the failure's kind and status, and its details only in development |
 | `IExceptionMapper` | `map_failure`: `Mapped::Redirect(url)`, a `303` or, by Ajax, the client's redirect, or `Mapped::Answer(answer)` with its own status |
+| `RestartResponseAtInterceptPageException` in a mapper | `map_failure`: `request.intercept::<LoginPage>(&())`, a redirect that remembers where the browser was going (#270) |
 | `onEndRequest`, `onDetach` | `ended`, with the status, the time it took and its `Outcome`: `Kept`, `Refused`, `Failed` or `Panicked` |
 | `IRequestMapper.mapHandler` for a page | `UrlListener`, which sees each URL of a page or a mounted resource Bails writes, and may change its query |
 
@@ -564,7 +619,8 @@ let app = App::builder().request_listener(Transactions).build();
   fails as if its handler had, nothing it did is kept, and an event that spent its page's render (#176) leaves the
   page as it was, so the next click runs again. A page's state is written before the page renders, so `completing`
   runs before the render of a new page or version.
-- A request that failed keeps nothing, also when `map_failure` answers it with a redirect or a page of its own. The
+- A request that failed keeps nothing, also when `map_failure` answers it with a redirect or a page of its own, but
+  the destination an intercept remembers. The
   failure's details, the error's message or the panic's, are given only in `Mode::Development`, so a mapped answer
   never shows internals in production. `map_failure` runs inside the catch of panics (#156): a mapper that panics is
   answered with the error page.
@@ -1091,7 +1147,10 @@ Bails rewrites the relative `url()`s of the joined sheets, as Wicket's `CssUrlRe
 and never joins scripts itself: ES modules cannot be glued. `AppBuilder::asset_integrity` gives the assets' items their
 `integrity`. See [`crates/bails/src/asset/bundle.rs`](../crates/bails/src/asset/bundle.rs).
 
-`<wicket:head>` in a template is `<bails:head>`. Inline items, as `OnDomReadyHeaderItem` and
+`<wicket:head>` in a template is `<bails:head>`, where `<link rel="stylesheet" bails:asset="cart.css">` and
+`<script type="module" bails:asset="cart.js"></script>` ask for the files next to the template, as a
+`PackageResourceReference` of the panel's class: assets the macro compiles in, which every application serves and
+development reads again (#255, see [Layouts](layouts.md)). Inline items, as `OnDomReadyHeaderItem` and
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
 
@@ -1392,7 +1451,8 @@ From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/e
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
 Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
-keys one language has and another lacks. Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
+keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
+and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
 writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
 (#252). A tool that converts `.properties` into `.ftl` is part of
 [#35](https://github.com/reiern70/bails/issues/35).

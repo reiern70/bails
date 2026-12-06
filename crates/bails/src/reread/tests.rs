@@ -536,3 +536,21 @@ fn a_source_shows_no_path_in_its_debug_form() {
     let debug = format!("{source:?}");
     assert!(!debug.contains('/'), "{debug}");
 }
+
+#[test]
+fn a_head_asset_the_build_did_not_compile_is_an_error() {
+    use bails_template::template::AssetKind;
+
+    let piece = HeadPiece::Asset {
+        kind: AssetKind::Style,
+        path: "new.css".into(),
+        template: None,
+        offset: 0,
+    };
+    let error = head(&[piece], &[], "home.html").unwrap_err();
+    assert_eq!(
+        error,
+        "home.html asks for the asset `new.css` in its head, which it did not when the application was built; rebuild \
+         the application to use it"
+    );
+}

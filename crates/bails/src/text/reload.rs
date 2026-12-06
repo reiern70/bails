@@ -1,0 +1,125 @@
+//! Texts read again while the application runs (#246, #255): on demand, with
+//! [`App::reload_texts`](crate::App::reload_texts), and in [`Mode::Development`](crate::Mode::Development) when a
+//! file of their directories changes, as Wicket's resource poll reads a changed `.properties` again.
+//!
+//! The application keeps its texts on a [`Shelf`]. Each request takes the texts on it when it starts, an `Arc`, and
+//! answers with them to its end, so new texts are taken at once, by the requests that start after, and a request never
+//! mixes the two. The texts read again are taken unless they cannot be read, as
+//! [`TextsBuilder::build`](super::TextsBuilder::build) reports, or [`Texts::check`] finds a problem in them that the
+//! texts on the shelf did not have: then they stay as they were, and, in development, the problem is logged.
+
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::time::{Duration, Instant};
+
+use super::{Files, Texts};
+use crate::Result;
+
+/// The application's texts, which can be read again while it runs.
+pub(crate) struct Shelf {
+    current: RwLock<Arc<Texts>>,
+    /// What development looked at last; also held while texts are read again, so that one request reads them.
+    watch: Mutex<Watch>,
+}
+
+/// The files of the texts' directories as development looked at them last, and when.
+struct Watch {
+    seen: Files,
+    looked: Option<Instant>,
+}
+
+impl Shelf {
+    /// A shelf with `texts`.
+    pub(crate) fn new(texts: Texts) -> Self {
+        let seen = texts.files.clone();
+        Self {
+            current: RwLock::new(Arc::new(texts)),
+            watch: Mutex::new(Watch { seen, looked: None }),
+        }
+    }
+
+    /// The texts a request starting now answers with. In development (`poll`), the files of the texts' directories are
+    /// looked at first, at most once per `poll`, and the texts are read again when one was added, removed or changed;
+    /// while another request does so, this one takes the texts as they are.
+    pub(crate) fn current(&self, poll: Option<Duration>) -> Arc<Texts> {
+        if let Some(poll) = poll {
+            self.look(poll);
+        }
+        self.texts()
+    }
+
+    /// The texts on the shelf.
+    pub(crate) fn texts(&self) -> Arc<Texts> {
+        Arc::clone(&self.current.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Reads the texts again from their sources, and takes them unless they cannot be read or have a problem the
+    /// texts on the shelf did not have.
+    pub(crate) fn reload(&self) -> Result<()> {
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        self.take(&mut watch)
+    }
+
+    /// The files of the texts' directories as they are now, and as development looked at them last; `None` for texts
+    /// without directories. What the pages' live reload looks at (#255).
+    pub(crate) fn watched(&self) -> Option<(Files, Files)> {
+        let texts = self.texts();
+        let recipe = texts.recipe.as_ref().filter(|recipe| recipe.reads_dirs())?;
+        let now = recipe.files();
+        let seen = self.watch.lock().unwrap_or_else(PoisonError::into_inner).seen.clone();
+        Some((now, seen))
+    }
+
+    /// Has the next request look at the files of the texts' directories, however recently one did: one of them changed.
+    pub(crate) fn look_again(&self) {
+        self.watch.lock().unwrap_or_else(PoisonError::into_inner).looked = None;
+    }
+
+    /// Looks at the files of the texts' directories, unless another request is, or it looked less than `poll` ago, and
+    /// reads the texts again when they changed since it looked last.
+    fn look(&self, poll: Duration) {
+        let Ok(mut watch) = self.watch.try_lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if watch
+            .looked
+            .is_some_and(|looked| now.saturating_duration_since(looked) < poll)
+        {
+            return;
+        }
+        watch.looked = Some(now);
+        let texts = self.texts();
+        let Some(recipe) = texts.recipe.as_ref().filter(|recipe| recipe.reads_dirs()) else {
+            return;
+        };
+        let files = recipe.files();
+        if files == watch.seen {
+            return;
+        }
+        // Seen, so that texts that cannot be taken are not read again until a file changes again.
+        watch.seen = files;
+        match self.take(&mut watch) {
+            Ok(()) => tracing::info!("the texts were read again, since a file of theirs changed"),
+            Err(error) => tracing::warn!("a file of the texts changed, but they stay as they were: {error}"),
+        }
+    }
+
+    /// Reads the texts again, and takes them unless they cannot be read or have a problem the texts on the shelf did
+    /// not have; `watch` gets the files they were read from.
+    fn take(&self, watch: &mut Watch) -> Result<()> {
+        let texts = self.texts();
+        let Some(recipe) = &texts.recipe else {
+            return Ok(());
+        };
+        let read = Arc::clone(recipe).read()?;
+        watch.seen.clone_from(&read.files);
+        read.problems()
+            .since(&texts.problems())
+            .into_result("the texts read again have problems the texts before did not:\n")?;
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(read);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

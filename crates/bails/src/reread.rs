@@ -38,7 +38,7 @@ use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{HeadPiece, Kind, Piece, Slot};
+use bails_template::template::{AssetKind, HeadPiece, Kind, Piece, Slot};
 
 use crate::markup::{Attribute, Element, ElementKind, Enclosure, HeadPart, Message, Node, TemplateInfo};
 use crate::{Error, ErrorKind, Markup, Mode, Result};
@@ -129,6 +129,8 @@ static WARNED_NO_SOURCE: AtomicBool = AtomicBool::new(false);
 
 /// What is known of a source's files.
 struct Seen {
+    /// The template's files, then its layouts'.
+    files: &'static [&'static str],
     /// When they were looked at last.
     looked: Option<Instant>,
     /// The time and size of each, when they were last read.
@@ -142,7 +144,7 @@ struct Seen {
 }
 
 /// A file's time and size.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
@@ -201,6 +203,7 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
     let label = compiled.template_file();
     let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
     let seen = sources.entry(address(source)).or_insert_with(|| Seen {
+        files: source.files,
         looked: None,
         stamps: vec![None; source.files.len()],
         built: source.hashes.to_vec(),
@@ -221,7 +224,7 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
 /// Looks at the files of `source`, labelled `label` and `layouts`, and builds the template anew when what they hold
 /// changed.
 fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen) {
-    let stamps: Vec<Option<Stamp>> = source.files.iter().map(|file| stamp(file)).collect();
+    let stamps: Vec<Option<Stamp>> = source.files.iter().map(stamp).collect();
     if stamps == seen.stamps {
         return;
     }
@@ -282,8 +285,27 @@ fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen)
     }
 }
 
+/// The files of the templates development rendered, which it may read again, each with its time and size when it was
+/// read last: what the pages' live reload looks at (#255).
+pub(crate) fn watched() -> Vec<(&'static str, Option<Stamp>)> {
+    let sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    sources
+        .values()
+        .filter(|seen| !seen.outside)
+        .flat_map(|seen| seen.files.iter().copied().zip(seen.stamps.iter().copied()))
+        .collect()
+}
+
+/// Has the next render of each template look at its files, however recently it did: one of them changed.
+pub(crate) fn look_again() {
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    for seen in sources.values_mut() {
+        seen.looked = None;
+    }
+}
+
 /// The time and size of `file`, when it can be looked at.
-pub(crate) fn stamp(file: &str) -> Option<Stamp> {
+pub(crate) fn stamp(file: impl AsRef<std::path::Path>) -> Option<Stamp> {
     let metadata = std::fs::metadata(file).ok()?;
     Some(Stamp {
         modified: metadata.modified().ok(),
@@ -334,8 +356,16 @@ pub(crate) enum Refused {
 }
 
 /// What `file` holds, when its canonical path is inside `dir`'s and it is a file of at most `limit` bytes; else why
-/// not, without a path. The canonical path checked is the one opened.
+/// not, without a path. The canonical path checked is the one opened. Counted in [`files_read`].
 pub(crate) fn read_confined(file: &Path, dir: &Path, limit: u64) -> std::result::Result<Vec<u8>, Refused> {
+    let bytes = confined(file, dir, limit)?;
+    FILES_READ.fetch_add(1, Ordering::Relaxed);
+    Ok(bytes)
+}
+
+/// What `file` holds, as [`read_confined`] reads it, but not counted: for the files of the texts, which every mode
+/// reads (#255).
+pub(crate) fn confined(file: &Path, dir: &Path, limit: u64) -> std::result::Result<Vec<u8>, Refused> {
     let failed = |error: std::io::Error| Refused::Because(error.kind().to_string());
     let dir = dir.canonicalize().map_err(|_| Refused::Outside)?;
     let file = file.canonicalize().map_err(failed)?;
@@ -356,7 +386,6 @@ pub(crate) fn read_confined(file: &Path, dir: &Path, limit: u64) -> std::result:
     if bytes.len() as u64 > limit {
         return Err(too_large());
     }
-    FILES_READ.fetch_add(1, Ordering::Relaxed);
     Ok(bytes)
 }
 
@@ -409,7 +438,12 @@ fn build(
         ));
     }
     let layouts: &'static [&'static str] = leak_slice(merged.layouts.iter().map(|layout| leak_str(layout)).collect());
-    let head = head(&merged.head);
+    let compiled = source
+        .roots()
+        .first()
+        .and_then(|root| root.template())
+        .map_or(&[][..], TemplateInfo::head);
+    let head = head(&merged.head, compiled, label)?;
     let label = leak_str(label);
     let info: &'static TemplateInfo = Box::leak(Box::new(TemplateInfo::new(label, layouts, head).read_from(source, 0)));
     let mut roots = vec![Builder::new(info, false).markup(&merged.root)];
@@ -537,44 +571,71 @@ impl Builder {
     }
 }
 
-/// The parts of a template's `<bails:head>`s, which hold no ids.
-fn head(head: &[HeadPiece]) -> &'static [HeadPart] {
-    leak_slice(
-        head.iter()
-            .map(|piece| match piece {
-                HeadPiece::Style(url) => HeadPart::Style(leak_str(url)),
-                HeadPiece::Script(url) => HeadPart::Script(leak_str(url)),
-                HeadPiece::Markup {
-                    body,
-                    label,
-                    line,
-                    column,
-                } => {
-                    let nodes = body
-                        .iter()
-                        .filter_map(|piece| match piece {
-                            Piece::Text(text) => Some(Node::Text(leak_str(text))),
-                            Piece::Message {
-                                key,
-                                label,
-                                line,
-                                column,
-                            } => Some(Node::Message(Message::new(
-                                leak_str(key),
-                                leak_str(&format!("{label}:{line}:{column}")),
-                            ))),
-                            Piece::Nonce => Some(Node::Nonce),
-                            Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
-                        })
-                        .collect();
-                    HeadPart::Markup {
-                        body: leak_slice(nodes),
-                        location: leak_str(&format!("{label}:{line}:{column}")),
+/// The parts of a template's `<bails:head>`s, which hold no ids; their assets are those `compiled`, the head the macro
+/// wrote for the template `label`, since an asset is compiled into the binary.
+fn head(head: &[HeadPiece], compiled: &[HeadPart], label: &str) -> std::result::Result<&'static [HeadPart], String> {
+    let mut parts = Vec::with_capacity(head.len());
+    for piece in head {
+        let part = match piece {
+            HeadPiece::Asset { kind, path, .. } => {
+                let found = compiled.iter().find_map(|part| match (part, kind) {
+                    (HeadPart::StyleAsset(asset), AssetKind::Style)
+                    | (HeadPart::ScriptAsset(asset), AssetKind::Script)
+                        if asset.file() == path =>
+                    {
+                        Some(*part)
                     }
-                }
-            })
-            .collect(),
-    )
+                    _ => None,
+                });
+                found.ok_or_else(|| {
+                    format!(
+                        "{label} asks for the asset `{path}` in its head, which it did not when the application was \
+                         built; rebuild the application to use it"
+                    )
+                })?
+            }
+            piece => plain_head(piece),
+        };
+        parts.push(part);
+    }
+    Ok(leak_slice(parts))
+}
+
+/// A part of a `<bails:head>` that is no asset.
+fn plain_head(piece: &HeadPiece) -> HeadPart {
+    match piece {
+        HeadPiece::Style(url) => HeadPart::Style(leak_str(url)),
+        HeadPiece::Script(url) => HeadPart::Script(leak_str(url)),
+        HeadPiece::Asset { .. } => unreachable!("an asset is the compiled one"),
+        HeadPiece::Markup {
+            body,
+            label,
+            line,
+            column,
+        } => {
+            let nodes = body
+                .iter()
+                .filter_map(|piece| match piece {
+                    Piece::Text(text) => Some(Node::Text(leak_str(text))),
+                    Piece::Message {
+                        key,
+                        label,
+                        line,
+                        column,
+                    } => Some(Node::Message(Message::new(
+                        leak_str(key),
+                        leak_str(&format!("{label}:{line}:{column}")),
+                    ))),
+                    Piece::Nonce => Some(Node::Nonce),
+                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
+                })
+                .collect();
+            HeadPart::Markup {
+                body: leak_slice(nodes),
+                location: leak_str(&format!("{label}:{line}:{column}")),
+            }
+        }
+    }
 }
 
 /// The `Element` of a slot's element.

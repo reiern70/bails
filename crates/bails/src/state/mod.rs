@@ -18,6 +18,11 @@
 //! Each render of a version has an id, and the first event of a render spends it (#176): a store on the server does it
 //! in one atomic step with [`StateStore::spend`], which also gives the number of the version the event makes, higher
 //! than every version of the page instance before it, so a version never replaces another. See [`RenderKey`].
+//!
+//! Each version Bails stores starts with the number of its format, [`PAGE_STATE_FORMAT`] (#233), so servers of two
+//! versions of Bails share a store in a rolling deploy: see [rolling deploys](crate::session#rolling-deploys). The
+//! spent renders are kept in the stores' own structures, columns in SQL and sorted sets in Redis, with nothing encoded
+//! in them, and need no format: a change to them is one of the tables or the keys, which the changelog says.
 
 mod cached;
 mod memory;
@@ -221,9 +226,24 @@ pub trait StateStore: Send + Sync {
     }
 }
 
+/// The newest format of the versions of the pages' states (#233): the one Bails writes, unless the application pins an
+/// older one with [`AppBuilder::page_state_format`](crate::AppBuilder::page_state_format), and the newest it reads. A
+/// version starts with the number of its format, one byte, before the bytes of the page's route, its state, its
+/// feedback and what else the event that made it did, each encoded with `postcard`; a version of a format newer than
+/// this version of Bails reads has expired for it. See [rolling deploys](crate::session#rolling-deploys).
+///
+/// - 1: the page's route, its state, its feedback, and what the event that made it did besides (#176), when it did.
+pub const PAGE_STATE_FORMAT: u8 = 1;
+
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {
-    let bytes = postcard::to_allocvec(state).map_err(|error| Error::internal("cannot encode the page state", error))?;
+    encode_after(Vec::new(), state, limit)
+}
+
+/// Encodes `state` after the bytes of `start`, as [`encode`] does, with them in `limit`.
+pub(crate) fn encode_after<T: Serialize + ?Sized>(start: Vec<u8>, state: &T, limit: usize) -> Result<Bytes> {
+    let bytes =
+        postcard::to_extend(state, start).map_err(|error| Error::internal("cannot encode the page state", error))?;
     if bytes.len() > limit {
         return Err(Error::new(
             ErrorKind::Internal,

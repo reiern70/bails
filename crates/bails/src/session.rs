@@ -91,6 +91,12 @@
 //! [`EventContext::end_session`](crate::EventContext::end_session): its data, its language and its pages' states go,
 //! and the browser gets a new id.
 //!
+//! A page the visitor may not see before they sign in sends them to the login page with an
+//! [intercept](crate::lifecycle#intercepts) (#270), which remembers in the session where they were going; the login
+//! form's handler, once it renewed the session, sends them on there with
+//! [`EventContext::continue_to_destination`](crate::EventContext::continue_to_destination). The renewal keeps the
+//! destination, and the logout drops it.
+//!
 //! # Timeouts
 //!
 //! A session whose time is up is gone, as if it had never been kept: when it was idle longer than its idle timeout,
@@ -107,6 +113,38 @@
 //! The language the user chose with [`EventContext::set_language`](crate::EventContext::set_language) is kept in the
 //! session. Each request is answered in it when the application speaks it, and else in the one its `Accept-Language`
 //! asks for (#11).
+//!
+//! # Rolling deploys
+//!
+//! While a deploy replaces the servers behind a load balancer one by one, servers of two versions share the stores. A
+//! session's record and each version of a page's state start with the number of their format, one byte (#233):
+//! [`SESSION_FORMAT`] and [`PAGE_STATE_FORMAT`](crate::state::PAGE_STATE_FORMAT) are the newest, a release changes
+//! them only when it changes what it stores, and the changelog says which ones each release writes. A server reads
+//! every format up to its own:
+//!
+//! - A record of an older format is read, with the defaults of what came after it, and written again at once in the
+//!   format the server writes.
+//! - A record of a newer format, which a server of a newer version wrote, is left alone: it is not read, nor written,
+//!   taken or renewed, so it expires on its own when the newer server let it, unless that server writes it again
+//!   first; the states of its pages stay too. The request gets a new session, under a new id, and a warning is logged,
+//!   the first time.
+//! - A version of a page's state of a newer format has expired for the server: the page starts again. A version is
+//!   never written over, so the newer servers lose nothing.
+//!
+//! So an older server never misreads what a newer one wrote, nor writes over it; but a user whose requests reach both
+//! kinds loses the session on the older ones. When a release changes a format, deploy it in two steps, and nobody
+//! does:
+//!
+//! 1. Deploy the new version with [`AppBuilder::session_format`](crate::AppBuilder::session_format) and
+//!    [`AppBuilder::page_state_format`](crate::AppBuilder::page_state_format) pinned to the formats of the version
+//!    before: the new servers read every format, and write those the old ones read.
+//! 2. Once every server runs it, remove the pins and deploy again.
+//!
+//! Sticky sessions, which keep each user on one server for the deploy, are the other way; a release that changes no
+//! format needs neither. The application's own types, its [`SessionData`] and its pages' states, are encoded with
+//! `postcard`, which has no formats: once one changes, what the other version wrote no longer reads, so the session's
+//! data starts from its default and the page expires. Change them in two releases as well: one that reads both, then
+//! one that writes the new. The repository's `docs/hosting.md` says more of running Bails on several servers.
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::{HashMap, VecDeque};
@@ -114,6 +152,7 @@ use std::fmt;
 use std::future::ready;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -578,10 +617,12 @@ impl SessionType {
 }
 
 /// The language and the encoded data of the session's record `saved`, as the store keeps it, for the session
-/// listeners (#181); `None` when it does not read.
+/// listeners (#181); `None` when it does not read, or is of a newer format than this version reads (#233).
 pub(crate) fn saved_parts(saved: &[u8]) -> Option<(Option<Language>, Option<Vec<u8>>)> {
-    let record = postcard::from_bytes::<Record>(saved).ok()?;
-    Some((record.language.as_deref().and_then(Language::parse), record.data))
+    match Record::decode(saved, SESSION_FORMAT) {
+        Read::Known(record, _) => Some((record.language.as_deref().and_then(Language::parse), record.data)),
+        Read::Newer(_) | Read::Unreadable(_) => None,
+    }
 }
 
 /// The session's data, of type `S`, from `encoded` as [`saved_parts`] gives it: the default for `None`; `None` when it
@@ -621,8 +662,25 @@ impl<S: SessionData> AnyData for S {
     }
 }
 
-/// A session as its store keeps it.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+/// The newest format of a session's record (#233): the one Bails writes, unless the application pins an older one
+/// with [`AppBuilder::session_format`](crate::AppBuilder::session_format), and the newest it reads. A record starts
+/// with the number of its format, one byte; see [rolling deploys](self#rolling-deploys).
+///
+/// - 1: when the session was first kept and last written, the language the user chose, the application's data, the
+///   calls kept for the next page (#63) and the download tickets the session spent (#179).
+/// - 2: what the browser told of itself (#186), besides.
+/// - 3: the destination remembered for the browser to go on to (#270), besides.
+///
+/// A release that brings a new format is deployed in two steps on several servers (see
+/// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
+/// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
+/// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
+/// to their page, and the page it was going to is forgotten.
+pub const SESSION_FORMAT: u8 = 3;
+
+/// A session as its store keeps it: its fields, each with the format it came in, are written and read by
+/// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
+#[derive(Clone, Debug, PartialEq)]
 struct Record {
     /// When it was first kept, in milliseconds since the Unix epoch: for its absolute timeout.
     created: u64,
@@ -639,6 +697,106 @@ struct Record {
     spent: Vec<(u64, [u8; 16])>,
     /// What the browser told of itself (#186), when a page asked.
     client: Option<ClientInfo>,
+    /// Where the browser goes on to once the page it was sent to is done with it (#270): a path of the application's
+    /// with its query.
+    destination: Option<String>,
+}
+
+impl Record {
+    /// The record as a store keeps it (#233): the number of `format`, one byte, then the fields of that format, in the
+    /// order they came, each encoded with `postcard`. A field newer than `format` is left out.
+    fn encode(&self, format: u8) -> Result<Bytes> {
+        debug_assert!((1..=SESSION_FORMAT).contains(&format), "format {format}");
+        let mut fields = Writer {
+            format,
+            bytes: vec![format],
+        };
+        fields.write(1, &self.created)?;
+        fields.write(1, &self.seen)?;
+        fields.write(1, &self.language)?;
+        fields.write(1, &self.data)?;
+        fields.write(1, &self.calls)?;
+        fields.write(1, &self.spent)?;
+        fields.write(2, &self.client)?;
+        fields.write(3, &self.destination)?;
+        Ok(Bytes::from(fields.bytes))
+    }
+
+    /// The record `bytes` holds, as a version of Bails whose newest format is `newest` reads it (#233). A record of a
+    /// newer format is not read at all, whatever follows its first byte; the fields that came after a record's format
+    /// take their defaults.
+    fn decode(bytes: &[u8], newest: u8) -> Read {
+        let (format, rest) = match bytes.split_first() {
+            None | Some((0, _)) => return Read::Unreadable("it names no format".into()),
+            Some((&format, _)) if format > newest => return Read::Newer(format),
+            Some((&format, rest)) => (format, rest),
+        };
+        let mut fields = Reader { format, rest };
+        match Self::read(&mut fields) {
+            Ok(record) if fields.rest.is_empty() => Read::Known(Box::new(record), format),
+            Ok(_) => Read::Unreadable(format!("bytes are left after the fields of format {format}")),
+            Err(error) => Read::Unreadable(format!("its fields do not fit format {format}: {error}")),
+        }
+    }
+
+    fn read(fields: &mut Reader<'_>) -> postcard::Result<Self> {
+        Ok(Self {
+            created: fields.read(1)?,
+            seen: fields.read(1)?,
+            language: fields.read(1)?,
+            data: fields.read(1)?,
+            calls: fields.read(1)?,
+            spent: fields.read(1)?,
+            client: fields.read(2)?,
+            destination: fields.read(3)?,
+        })
+    }
+}
+
+/// What a session's record, as a store keeps it, reads as (#233).
+#[derive(Debug)]
+enum Read {
+    /// A record of a format this version knows: the record, and the format it was written in.
+    Known(Box<Record>, u8),
+    /// A record of a newer format than this version knows, which it leaves alone.
+    Newer(u8),
+    /// A record that does not read: one that names no format, or whose fields do not fit the format it names.
+    Unreadable(String),
+}
+
+/// Writes the fields of a record of `format` (#233).
+struct Writer {
+    format: u8,
+    bytes: Vec<u8>,
+}
+
+impl Writer {
+    /// Writes `value`, a field that came in the format `since`; nothing for an older format.
+    fn write<T: Serialize>(&mut self, since: u8, value: &T) -> Result<()> {
+        if self.format >= since {
+            self.bytes = postcard::to_extend(value, std::mem::take(&mut self.bytes))
+                .map_err(|error| Error::internal("cannot encode the session", error))?;
+        }
+        Ok(())
+    }
+}
+
+/// Reads the fields of a record of `format` (#233).
+struct Reader<'a> {
+    format: u8,
+    rest: &'a [u8],
+}
+
+impl Reader<'_> {
+    /// The next field, which came in the format `since`: its default in a record of an older format.
+    fn read<T: DeserializeOwned + Default>(&mut self, since: u8) -> postcard::Result<T> {
+        if self.format < since {
+            return Ok(T::default());
+        }
+        let (value, rest) = postcard::take_from_bytes(self.rest)?;
+        self.rest = rest;
+        Ok(value)
+    }
 }
 
 /// How many spent download tickets a session keeps at most (#179).
@@ -661,6 +819,11 @@ pub(crate) struct RequestSession {
     id: SessionId,
     /// What the store keeps for the id sent.
     stored: Option<Record>,
+    /// The format the record the store keeps was written in (#233); 0 for none.
+    stored_format: u8,
+    /// Whether the store keeps a record of the id sent of a newer format than this version reads (#233): the request
+    /// leaves it alone, and the old id's pages too, under a new id.
+    left_alone: bool,
     /// Whether the request brought the session's cookie, of a store in the browser.
     carried: bool,
     /// The data, once a context asked for it.
@@ -684,6 +847,11 @@ pub(crate) struct RequestSession {
     spends: bool,
     /// What the browser told of itself (#186).
     client: Option<ClientInfo>,
+    /// Where the browser goes on to once the page it was sent to is done with it (#270).
+    destination: Option<String>,
+    /// Whether the request remembered the destination as it failed, as a refusal mapped to an intercept does: the
+    /// session keeps it whatever the answer, as the session was before with the destination besides.
+    remembers: bool,
 }
 
 impl RequestSession {
@@ -697,6 +865,8 @@ impl RequestSession {
             sent_kept: false,
             resign: false,
             stored: None,
+            stored_format: 0,
+            left_alone: false,
             carried,
             data: None,
             language: None,
@@ -708,6 +878,8 @@ impl RequestSession {
             spent: Vec::new(),
             spends: false,
             client: None,
+            destination: None,
+            remembers: false,
         }
     }
 
@@ -765,6 +937,8 @@ impl RequestSession {
         self.language = None;
         self.calls.clear();
         self.client = None;
+        self.destination = None;
+        self.remembers = false;
     }
 
     /// The id whose record the request found ended, and took from the store, and why (#181), once.
@@ -790,6 +964,37 @@ impl RequestSession {
     /// The calls kept for the next page the browser shows, which this answer makes: none are kept any longer.
     pub(crate) fn take_calls(&mut self) -> Vec<Call> {
         std::mem::take(&mut self.calls)
+    }
+
+    /// Remembers `destination` as where the browser goes on to (#270), in place of the one remembered before, the
+    /// newest standing, when it is a path of the application's (see
+    /// [`is_local_destination`](security::is_local_destination)): `false`, and nothing remembered, when it is not.
+    /// `whatever` keeps it whatever the request's answer, as for a refusal mapped to an intercept.
+    pub(crate) fn remember(&mut self, destination: String, whatever: bool) -> bool {
+        if !security::is_local_destination(&destination) {
+            tracing::debug!("a destination that is not a path of the application's is not remembered");
+            return false;
+        }
+        self.destination = Some(destination);
+        self.remembers |= whatever;
+        true
+    }
+
+    /// Takes the destination remembered (#270), when it is a path of the application's still: none is remembered any
+    /// longer, whatever it was.
+    pub(crate) fn take_destination(&mut self) -> Option<String> {
+        let destination = self.destination.take()?;
+        if security::is_local_destination(&destination) {
+            Some(destination)
+        } else {
+            tracing::debug!("the destination the session kept is not a path of the application's, so it is dropped");
+            None
+        }
+    }
+
+    /// Forgets the destination remembered (#270).
+    pub(crate) fn clear_destination(&mut self) {
+        self.destination = None;
     }
 
     /// Spends the download ticket `id`, which expires at `expires`, at `now`, both in milliseconds since the Unix epoch
@@ -1001,6 +1206,10 @@ pub(crate) struct Sessions {
     pub(crate) secrets: Vec<[u8; 32]>,
     /// Whether the cookies' names have the `__Host-` prefix, as in production (#236).
     pub(crate) host_cookies: bool,
+    /// The format the records are written in (#233): [`SESSION_FORMAT`], unless the application pinned an older one.
+    pub(crate) format: u8,
+    /// Whether a record of a newer format was found, which is logged once (#233).
+    pub(crate) newer_found: AtomicBool,
 }
 
 /// What the end of a request does with its session, worked out while the session is held.
@@ -1109,15 +1318,22 @@ impl Sessions {
                 return (session, Err(error));
             }
         };
-        let record = match postcard::from_bytes::<Record>(&bytes) {
-            Ok(record) if !self.expired(&record, now_millis()) => record,
+        let (record, format) = match Record::decode(&bytes, SESSION_FORMAT) {
+            Read::Known(record, format) if !self.expired(&record, now_millis()) => (*record, format),
+            Read::Newer(format) => {
+                // A server of a newer version wrote it, as in a rolling deploy (#233): it is not read, written, taken
+                // nor renewed, and neither are its pages' states; the request gets a new session, under a new id.
+                self.found_newer(format);
+                session.left_alone = true;
+                return (session, Ok(()));
+            }
             other => {
                 let end = match &other {
-                    Ok(_) => SessionEnd::Expired,
-                    Err(error) => {
+                    Read::Unreadable(error) => {
                         tracing::debug!("the session no longer fits its record, so it starts anew: {error}");
                         SessionEnd::Unreadable
                     }
+                    _ => SessionEnd::Expired,
                 };
                 // Its time ran out by the application's clock, or it no longer reads: it ends, and the session starts
                 // anew under a new id. The request that takes it tells the session listeners (#181).
@@ -1139,8 +1355,24 @@ impl Sessions {
             .unwrap_or_default();
         session.spent.clone_from(&record.spent);
         session.client.clone_from(&record.client);
+        session.destination.clone_from(&record.destination);
         session.stored = Some(record);
+        session.stored_format = format;
         (session, Ok(()))
+    }
+
+    /// Logs, the first time alone, that the store keeps a session's record of `format`, newer than this version reads
+    /// (#233); whether it logged.
+    fn found_newer(&self, format: u8) -> bool {
+        let first = !self.newer_found.swap(true, Ordering::Relaxed);
+        if first {
+            tracing::warn!(
+                "the store keeps a session's record of format {format}, newer than {SESSION_FORMAT}, the newest this \
+                 version of Bails reads: a server of a newer version wrote it, as in a rolling deploy. It is left as \
+                 it is, and the request gets a new session; see `bails::session`, rolling deploys. Logged once"
+            );
+        }
+        first
     }
 
     fn expired(&self, record: &Record, now: u64) -> bool {
@@ -1155,7 +1387,8 @@ impl Sessions {
     }
 
     /// Works out what the end of a request does with `session`. Only an answer that is `kept`, a success or a
-    /// redirect, keeps what the request did to it; but the download ticket it spent, whatever its answer (#179).
+    /// redirect, keeps what the request did to it; but the download ticket it spent (#179), and the destination it
+    /// remembered as it was refused (#270), whatever its answer.
     pub(crate) fn closing(&self, session: &RequestSession, kept: bool) -> Result<Closing> {
         self.closing_at(session, kept, now_millis())
     }
@@ -1165,17 +1398,17 @@ impl Sessions {
             id: session.id.clone(),
             write: Write::Nothing,
             ended: None,
-            dropped: session.sent.clone().filter(|_| !session.adopted),
+            dropped: session.sent.clone().filter(|_| !session.adopted && !session.left_alone),
             send_id: false,
             kept: false,
-            drop_carried: session.carried && session.stored.is_none(),
+            drop_carried: session.carried && session.stored.is_none() && !session.left_alone,
             told: Told::default(),
         };
-        if !kept && (!session.spends || session.moved()) {
+        if !kept && (!(session.spends || session.remembers) || session.moved()) {
             return Ok(closing);
         }
         let stored = session.stored.as_ref();
-        let (data, language, calls, client) = if kept {
+        let (data, language, calls, client, destination) = if kept {
             let data = match &session.data {
                 Some(data) => data.kept()?,
                 None => stored.and_then(|record| record.data.clone()),
@@ -1189,16 +1422,30 @@ impl Sessions {
                         .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
                 )
             };
-            (data, language, calls, session.client.clone())
+            (
+                data,
+                language,
+                calls,
+                session.client.clone(),
+                session.destination.clone(),
+            )
         } else {
-            // A failed answer keeps the session as it was, with the ticket it spent.
+            // A failed answer keeps the session as it was, with the ticket it spent and the destination it remembered:
+            // the one the request remembered, never the older one stored.
+            let destination = match session.remembers {
+                true => session.destination.clone(),
+                false => stored.and_then(|record| record.destination.clone()),
+            };
             (
                 stored.and_then(|record| record.data.clone()),
                 stored.and_then(|record| record.language.clone()),
                 stored.and_then(|record| record.calls.clone()),
                 stored.and_then(|record| record.client.clone()),
+                destination,
             )
         };
+        // A record of a format before 3, as an application pins for a rolling deploy (#233), keeps no destination.
+        let destination = destination.filter(|_| self.format >= 3);
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -1207,8 +1454,13 @@ impl Sessions {
             .collect();
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
-        closing.drop_carried = session.carried && kept_now.is_none();
-        let nothing = data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() && client.is_none();
+        closing.drop_carried = session.carried && kept_now.is_none() && !session.left_alone;
+        let nothing = data.is_none()
+            && language.is_none()
+            && calls.is_none()
+            && spent.is_empty()
+            && client.is_none()
+            && destination.is_none();
         // Whether the session goes on from a record the store kept, under its id or the new one of a login.
         let continuing = session.found && !session.logged_out;
         // A record, once kept, is kept with nothing in it rather than removed, as the id's cookie says the store keeps
@@ -1225,6 +1477,7 @@ impl Sessions {
                 calls,
                 spent,
                 client,
+                destination,
             };
             let changed = kept_now.is_none_or(|kept| {
                 kept.data != record.data
@@ -1232,15 +1485,16 @@ impl Sessions {
                     || kept.calls != record.calls
                     || kept.spent != record.spent
                     || kept.client != record.client
+                    // A format before 3 writes no destination, whatever the record kept.
+                    || kept.destination.as_ref().filter(|_| self.format >= 3) != record.destination.as_ref()
                     || now.saturating_sub(kept.seen) >= self.renew_every()
+                    // A record of an older format is written again in the one the application writes (#233).
+                    || session.stored_format < self.format
             });
             if changed {
                 let left = millis(self.absolute).saturating_sub(now.saturating_sub(created));
                 let ttl = self.idle.min(Duration::from_millis(left));
-                let bytes = Bytes::from(
-                    postcard::to_allocvec(&record)
-                        .map_err(|error| Error::internal("cannot encode the session", error))?,
-                );
+                let bytes = record.encode(self.format)?;
                 closing.told.saved = Some((session.id.clone(), bytes.clone()));
                 closing.told.created = !continuing;
                 if continuing && session.moved() {
@@ -1595,6 +1849,19 @@ mod tests {
             absolute: HOUR * 12,
             secrets: vec![[7; 32]],
             host_cookies: false,
+            format: SESSION_FORMAT,
+            newer_found: AtomicBool::new(false),
+        }
+    }
+
+    /// The record `bytes` holds, which must be of the newest format.
+    fn known(bytes: &[u8]) -> Record {
+        match Record::decode(bytes, SESSION_FORMAT) {
+            Read::Known(record, format) => {
+                assert_eq!(format, SESSION_FORMAT);
+                *record
+            }
+            other => panic!("{other:?}"),
         }
     }
 
@@ -1629,9 +1896,11 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
+        session.stored_format = SESSION_FORMAT;
 
         session.stored = Some(record(now_millis()));
         assert!(matches!(
@@ -1658,6 +1927,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
@@ -1707,6 +1977,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         });
         assert!(matches!(
             sessions.closing_at(&session, false, 1_000).unwrap().write,
@@ -1717,7 +1988,7 @@ mod tests {
         let Write::Save(bytes, _) = sessions.closing_at(&session, false, 1_000).unwrap().write else {
             panic!("a spent ticket is kept after an error too");
         };
-        let record: Record = postcard::from_bytes(&bytes).unwrap();
+        let record = known(&bytes);
         assert_eq!(record.spent, [(61_000, [7; 16])]);
         assert_eq!(
             record.language.as_deref(),
@@ -1736,9 +2007,140 @@ mod tests {
         let Write::Save(bytes, _) = closing.write else {
             panic!("a record kept is kept empty");
         };
-        let record: Record = postcard::from_bytes(&bytes).unwrap();
+        let record = known(&bytes);
         assert!(record.spent.is_empty() && record.language.is_none() && record.data.is_none());
         assert!(closing.kept && !closing.send_id);
+    }
+
+    /// A record kept for a session whose id the request brought, with `destination`.
+    fn with_destination(destination: Option<&str>) -> Record {
+        Record {
+            created: 0,
+            seen: now_millis(),
+            language: Some("en".into()),
+            data: None,
+            calls: None,
+            spent: Vec::new(),
+            client: None,
+            destination: destination.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_destination_refused_as_it_fails_is_kept_and_the_newest_stands() {
+        let sessions = sessions();
+        let mut session = brought(sessions.ty, true);
+        session.found = true;
+        session.stored_format = SESSION_FORMAT;
+        session.stored = Some(with_destination(Some("/older")));
+        session.destination = Some("/older".into());
+        session.language = Language::parse("es");
+
+        // A failed request that remembered nothing keeps nothing.
+        assert!(matches!(
+            sessions.closing(&session, false).unwrap().write,
+            Write::Nothing
+        ));
+
+        // One that remembered as it failed keeps the destination, the newest, and nothing else it did.
+        assert!(session.remember("/orders/7?tab=lines".into(), true));
+        assert!(session.remember("/orders/8".into(), true));
+        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+            panic!("the destination is kept after a refusal");
+        };
+        let record = known(&bytes);
+        assert_eq!(record.destination.as_deref(), Some("/orders/8"), "the newest stands");
+        assert_eq!(
+            record.language.as_deref(),
+            Some("en"),
+            "what the failed request changed is not kept"
+        );
+
+        // A destination that is not a path of the application's is not remembered, and leaves the one before.
+        assert!(!session.remember("//evil.example/".into(), true));
+        assert_eq!(session.destination.as_deref(), Some("/orders/8"));
+    }
+
+    #[test]
+    fn a_failed_request_that_remembered_for_a_kept_answer_keeps_the_older_destination() {
+        let sessions = sessions();
+        let mut session = brought(sessions.ty, true);
+        session.found = true;
+        session.stored_format = SESSION_FORMAT;
+        session.stored = Some(with_destination(Some("/older")));
+        session.destination = Some("/older".into());
+
+        // A handler's intercept, then the request failed after all.
+        assert!(session.remember("/shop".into(), false));
+        session.spend([7; 16], u64::MAX, 0);
+        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+            panic!("the spent ticket is kept");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/older"));
+
+        // Kept, the request keeps its own.
+        let Write::Save(bytes, _) = sessions.closing(&session, true).unwrap().write else {
+            panic!("written");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/shop"));
+    }
+
+    #[test]
+    fn a_destination_is_taken_once_kept_by_a_renewal_and_dropped_by_a_logout() {
+        let mut session = brought(Some(SessionType::of::<Visit>()), true);
+        assert_eq!(session.take_destination(), None);
+
+        session.remember("/orders/7".into(), false);
+        session.renew();
+        assert_eq!(session.take_destination().as_deref(), Some("/orders/7"));
+        assert_eq!(session.take_destination(), None, "taken once");
+
+        session.remember("/orders/7".into(), true);
+        session.end();
+        assert_eq!(session.take_destination(), None);
+        assert!(!session.remembers);
+
+        session.remember("/orders/7".into(), false);
+        session.clear_destination();
+        assert_eq!(session.take_destination(), None);
+
+        // One the store kept that is not a path of the application's, as a forged record holds, is dropped.
+        session.destination = Some("/orders\r\nSet-Cookie: x=1".into());
+        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.destination, None);
+    }
+
+    #[test]
+    fn a_session_pinned_to_format_2_keeps_no_destination() {
+        let pinned = Sessions {
+            format: 2,
+            ..sessions()
+        };
+        let mut session = brought(pinned.ty, false);
+        session.remember("/orders/7".into(), true);
+
+        assert!(matches!(pinned.closing(&session, false).unwrap().write, Write::Nothing));
+        assert!(matches!(pinned.closing(&session, true).unwrap().write, Write::Nothing));
+
+        // The newest format keeps it, for a session that kept nothing else too.
+        let newest = sessions();
+        let Write::Save(bytes, _) = newest.closing(&session, false).unwrap().write else {
+            panic!("kept for the destination alone");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/orders/7"));
+    }
+
+    #[test]
+    fn a_record_with_a_destination_does_not_read_on_a_server_that_knows_format_2_alone() {
+        let record = with_destination(Some("/orders/7?tab=lines"));
+        let bytes = record.encode(3).unwrap();
+
+        assert!(matches!(Record::decode(&bytes, 2), Read::Newer(3)));
+        // Pinned to 2, the server writes what the older ones read, without the destination.
+        match Record::decode(&record.encode(2).unwrap(), 2) {
+            Read::Known(read, 2) => assert_eq!(read.destination, None),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -1805,12 +2207,16 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
-        let bytes = Bytes::from(postcard::to_allocvec(&old).unwrap());
-        store.save(&expired, bytes, HOUR).await.unwrap();
         store
-            .save(&unreadable, Bytes::from_static(&[0xff; 3]), HOUR)
+            .save(&expired, old.encode(SESSION_FORMAT).unwrap(), HOUR)
+            .await
+            .unwrap();
+        // Of the newest format, with fields that do not fit it.
+        store
+            .save(&unreadable, Bytes::from_static(&[SESSION_FORMAT, 0xff, 0xff]), HOUR)
             .await
             .unwrap();
 
@@ -1842,9 +2248,10 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         store
-            .save(&kept, Bytes::from(postcard::to_allocvec(&record).unwrap()), HOUR)
+            .save(&kept, record.encode(SESSION_FORMAT).unwrap(), HOUR)
             .await
             .unwrap();
 
@@ -1876,5 +2283,225 @@ mod tests {
         assert!(matches!(closing.write, Write::Nothing));
         assert!(!closing.send_id && closing.ended.is_none());
         assert!(closing.drop_carried, "a session's cookie that opened to nothing goes");
+    }
+
+    // The formats of the records (#233).
+
+    /// The record of the fixtures, as a record of `format` keeps it: what came in a later format is left out.
+    fn fixture(format: u8) -> Record {
+        let client: ClientInfo = serde_json::from_value(serde_json::json!({
+            "time_zone": "Europe/Madrid",
+            "utc_offset": 60,
+            "languages": ["es-ES", "en"],
+            "screen": {"width": 1920, "height": 1080},
+            "window": {"width": 1280, "height": 800},
+            "pixel_ratio": 2.0,
+            "dark": true,
+            "reduced_motion": false,
+            "touch": false,
+        }))
+        .unwrap();
+        Record {
+            created: 1_764_892_800_000,
+            seen: 1_764_892_860_000,
+            language: Some("es".into()),
+            data: Some(
+                postcard::to_allocvec(&Visit {
+                    user: Some("ana".into()),
+                    visits: 3,
+                })
+                .unwrap(),
+            ),
+            calls: Some(r#"[{"focus":"name"}]"#.into()),
+            spent: vec![(1_764_892_920_000, [7; 16])],
+            client: (format >= 2).then_some(client),
+            destination: (format >= 3).then(|| "/orders/7?tab=lines".to_owned()),
+        }
+    }
+
+    #[test]
+    fn a_record_of_every_format_reads_and_is_written_again_as_it_was() {
+        for format in 1..=SESSION_FORMAT {
+            let written = fixture(SESSION_FORMAT).encode(format).unwrap();
+            let kept = crate::fixtures::kept(&format!("session-record-{format}.bin"), &written);
+
+            assert_eq!(kept[0], format);
+            match Record::decode(&kept, SESSION_FORMAT) {
+                Read::Known(record, read) => {
+                    assert_eq!(read, format);
+                    assert_eq!(
+                        *record,
+                        fixture(format),
+                        "format {format}: what came later has its default"
+                    );
+                }
+                other => panic!("format {format}: {other:?}"),
+            }
+            assert_eq!(
+                written, kept,
+                "format {format}: an application that pins it writes it as it was; a change to the record needs a \
+                 new format, and a fixture of its own"
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_of_a_newer_format_is_not_read_and_one_of_no_format_does_not_read() {
+        let newest = fixture(SESSION_FORMAT).encode(SESSION_FORMAT).unwrap();
+
+        // As a server of the version before reads it.
+        assert!(matches!(
+            Record::decode(&newest, SESSION_FORMAT - 1),
+            Read::Newer(SESSION_FORMAT)
+        ));
+        assert!(matches!(
+            Record::decode(&[SESSION_FORMAT + 1, 0xff], SESSION_FORMAT),
+            Read::Newer(format) if format == SESSION_FORMAT + 1
+        ));
+        assert!(matches!(Record::decode(&[0xff], SESSION_FORMAT), Read::Newer(0xff)));
+        for unreadable in [
+            &[][..],
+            &[0],
+            &[0, 1, 2],
+            &newest[..newest.len() - 1],
+            &[&newest[..], &[0]].concat(),
+        ] {
+            assert!(
+                matches!(Record::decode(unreadable, SESSION_FORMAT), Read::Unreadable(_)),
+                "{unreadable:?}"
+            );
+        }
+    }
+
+    /// A record of `format` that lives, with nothing a request would change, in `store` under a new id.
+    async fn kept_record(store: &MemorySessionStore, format: u8) -> (SessionId, Bytes) {
+        let id = SessionId::generate();
+        let record = Record {
+            created: now_millis(),
+            seen: now_millis(),
+            calls: None,
+            spent: Vec::new(),
+            ..fixture(SESSION_FORMAT)
+        };
+        let bytes = record.encode(format).unwrap();
+        store.save(&id, bytes.clone(), HOUR).await.unwrap();
+        (id, bytes)
+    }
+
+    #[tokio::test]
+    async fn a_record_of_an_older_format_is_written_again_in_the_one_the_application_writes() {
+        let store = Arc::new(MemorySessionStore::new());
+        let newest = Sessions {
+            store: Box::new(Arc::clone(&store)),
+            ..sessions()
+        };
+        let (id, _) = kept_record(&store, 1).await;
+
+        let (session, _) = newest.open(&bringing(&newest, &id, true)).await;
+        assert!(session.brought() && session.stored_format == 1);
+        assert_eq!(session.stored.as_ref().unwrap().client, None, "format 1 has none");
+        let closing = newest.closing(&session, true).unwrap();
+        let Write::Save(bytes, _) = closing.write else {
+            panic!("written again, though nothing changed");
+        };
+        assert_eq!(bytes[0], SESSION_FORMAT);
+        assert!(matches!(
+            Record::decode(&bytes, SESSION_FORMAT),
+            Read::Known(_, SESSION_FORMAT)
+        ));
+
+        // An application that pins format 1 reads the newest, and writes format 1 again only when something changed.
+        let pinned = Sessions {
+            store: Box::new(Arc::clone(&store)),
+            format: 1,
+            ..sessions()
+        };
+        let (id, _) = kept_record(&store, SESSION_FORMAT).await;
+        let (session, _) = pinned.open(&bringing(&pinned, &id, true)).await;
+        assert!(session.brought() && session.client.is_some());
+        assert!(matches!(pinned.closing(&session, true).unwrap().write, Write::Nothing));
+
+        let cell = SessionCell::new(session);
+        cell.data::<Visit>().unwrap().visits += 1;
+        let Write::Save(bytes, _) = pinned.closing(&cell.lock(), true).unwrap().write else {
+            panic!("written, as it changed");
+        };
+        assert_eq!(bytes[0], 1, "in the format pinned");
+        let Read::Known(record, 1) = Record::decode(&bytes, 1) else {
+            panic!("a server that reads format 1 alone reads it");
+        };
+        assert!(record.client.is_none(), "what came later is not written");
+    }
+
+    #[tokio::test]
+    async fn a_record_of_a_newer_format_is_left_alone_and_the_request_gets_a_new_session() {
+        let store = Arc::new(MemorySessionStore::new());
+        let sessions = Sessions {
+            store: Box::new(Arc::clone(&store)),
+            ..sessions()
+        };
+        let states = crate::MemoryStore::new();
+        let id = SessionId::generate();
+        let newer = Bytes::from_static(&[SESSION_FORMAT + 1, 0xff, 0xff]);
+        store.save(&id, newer.clone(), HOUR).await.unwrap();
+        let key = StateKey {
+            session: id.clone(),
+            instance: InstanceId(1),
+            version: 0,
+        };
+        let token = states.save(&key, bytes("page"), HOUR).await.unwrap();
+
+        for write in [false, true] {
+            let (session, opened) = sessions.open(&bringing(&sessions, &id, true)).await;
+            opened.unwrap();
+            assert!(!session.brought() && session.id() != &id && session.stored.is_none() && session.left_alone);
+            let cell = SessionCell::new(session);
+            if write {
+                cell.data::<Visit>().unwrap().visits = 1;
+            }
+
+            let closing = sessions.closing(&cell.lock(), true).unwrap();
+            assert!(closing.dropped.is_none() && closing.ended.is_none() && closing.send_id);
+            assert_eq!(matches!(closing.write, Write::Save(..)), write);
+            let new_id = closing.id.clone();
+            let closed = sessions.close(closing, &states).await.unwrap();
+            assert!(closed.told.logged_out.is_none());
+
+            assert_eq!(
+                store.load(&id, None).await.unwrap(),
+                Some(newer.clone()),
+                "left as it was"
+            );
+            assert!(states.load(&id, &token).await.unwrap().is_some(), "its pages too");
+            assert_eq!(store.load(&new_id, None).await.unwrap().is_some(), write);
+        }
+        assert!(!sessions.found_newer(SESSION_FORMAT + 1), "logged once, the first time");
+    }
+
+    #[tokio::test]
+    async fn a_session_kept_in_the_browser_of_a_newer_format_is_left_in_its_cookie() {
+        let key = SealingKey::new(1, [7; 32]);
+        let store = SealedSessionStore::signed(vec![key]);
+        let sessions = Sessions {
+            store: Box::new(SealedSessionStore::signed(vec![SealingKey::new(1, [7; 32])])),
+            ..sessions()
+        };
+        let id = SessionId::generate();
+        let cookie = store
+            .save(&id, Bytes::from_static(&[SESSION_FORMAT + 1, 1]), HOUR)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut headers = bringing(&sessions, &id, true);
+        let both = format!(
+            "{}; {SESSION_DATA_COOKIE}={cookie}",
+            headers[http::header::COOKIE].to_str().unwrap()
+        );
+        headers.insert(http::header::COOKIE, HeaderValue::from_str(&both).unwrap());
+
+        let (session, _) = sessions.open(&headers).await;
+        assert!(session.left_alone && !session.brought());
+        let closing = sessions.closing(&session, true).unwrap();
+        assert!(!closing.drop_carried, "its cookie is not removed");
     }
 }

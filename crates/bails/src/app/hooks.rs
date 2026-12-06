@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use http::request::Parts;
-use http::{Response, StatusCode};
+use http::{Method, Response, StatusCode};
 
 use super::routes::Route;
-use super::{Exchange, Failure, Inner, describe};
+use super::{Exchange, Failure, Inner, describe, security};
 use crate::current::Answering;
 use crate::lifecycle::{FailureInfo, Mapped, RequestBegun, RequestInfo, Resolved, Tracked};
 use crate::{Body, Mode, Result};
@@ -89,6 +89,13 @@ impl Inner {
             .find_map(|listener| listener.map_failure(&request, &info))?;
         let answered = match mapped {
             Mapped::Redirect(url) => self.redirect(exchange, &url),
+            Mapped::Intercept(url) => {
+                // The session keeps where the browser was going, whatever the failure (#270).
+                if let Some(destination) = refused_destination(exchange, &tracked.resolved, &url) {
+                    exchange.session.lock().remember(destination, true);
+                }
+                self.redirect(exchange, &url)
+            }
             Mapped::Answer(answer) => answer.into_response(&exchange.parts),
         };
         match answered {
@@ -111,6 +118,22 @@ impl Inner {
             listener.ended(&request, &end).await;
         }
     }
+}
+
+/// Where the browser of the request of `exchange`, which was refused and is sent to `intercept`, was going (#270): the
+/// URL of the page it asked for, by `GET` or `HEAD`, or of the page its event was sent to, without Bails' own
+/// parameters; nothing for a resource, a download, nothing mounted, a page asked with another method or a prefetch,
+/// and nothing when it is the intercept's own page.
+pub(super) fn refused_destination(exchange: &Exchange, resolved: &Resolved, intercept: &str) -> Option<String> {
+    let page = match resolved {
+        Resolved::Page { .. } => matches!(exchange.parts.method, Method::GET | Method::HEAD),
+        Resolved::Event { .. } => true,
+        _ => false,
+    };
+    if !page || exchange.resource || security::is_prefetch(&exchange.parts) {
+        return None;
+    }
+    security::destination(&exchange.base, intercept)
 }
 
 /// What a request for the page or resource at `route`, which reaches what `answering` names, is for; `route` is none

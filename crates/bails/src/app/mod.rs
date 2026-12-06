@@ -125,6 +125,7 @@ mod development;
 mod downloads;
 mod errors;
 mod hooks;
+pub(crate) mod live_reload;
 mod multipart;
 mod pages;
 pub(crate) mod panics;
@@ -141,7 +142,7 @@ use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -174,14 +175,17 @@ use crate::lifecycle::{
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
-use crate::session::{RequestSession, SessionCell, SessionType, Sessions};
+use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
+use crate::state::PAGE_STATE_FORMAT;
+use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
     SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 use csp_reports::CspReports;
+use live_reload::LiveReload;
 use push::Hub;
 
 /// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
@@ -244,6 +248,27 @@ impl App {
     pub fn pusher(&self) -> Pusher {
         self.inner.pusher.clone()
     }
+
+    /// The application's texts as they are now (#11): those [`AppBuilder::texts`] gave it, or those
+    /// [`reload_texts`](Self::reload_texts) read since.
+    pub fn texts(&self) -> Arc<Texts> {
+        self.inner.texts.texts()
+    }
+
+    /// Reads the application's texts again from their sources (#246, #255): the directories of
+    /// [`TextsBuilder::dir`](crate::TextsBuilder::dir) as they are now, and the sources added to the builder as they
+    /// were. A request answers with the texts it started with to its end; those that start after get the new ones.
+    ///
+    /// In [`Mode::Development`], a request reads them again by itself when a `.ftl` file of their directories was added,
+    /// removed or changed since it looked last, once per [`AppBuilder::poll_interval`] at most.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal), and the texts stay as they were, when the new ones cannot be
+    /// read, as [`TextsBuilder::build`](crate::TextsBuilder::build) reports, or when [`Texts::check`] finds a problem
+    /// in them that the texts before did not have: a key one language lacks, or a text a template uses that is
+    /// missing. An application whose texts are not complete yet still takes changes that make nothing worse.
+    pub fn reload_texts(&self) -> Result<()> {
+        self.inner.texts.reload()
+    }
 }
 
 impl fmt::Debug for App {
@@ -262,10 +287,12 @@ pub struct AppBuilder {
     mode: Mode,
     development_from_anywhere: bool,
     poll_interval: Duration,
+    live_reload: bool,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
     state_limit: usize,
+    page_state_format: u8,
     stale_wait: Duration,
     detached_events: usize,
     body_limit: usize,
@@ -278,6 +305,7 @@ pub struct AppBuilder {
     session_type: Option<SessionType>,
     session_idle: Duration,
     session_absolute: Duration,
+    session_format: u8,
     assets: Assets,
     extensions: Vec<AddExtension>,
     file_parts: Option<Box<dyn FileParts>>,
@@ -337,10 +365,12 @@ impl Default for AppBuilder {
             mode: Mode::default(),
             development_from_anywhere: false,
             poll_interval: crate::reread::POLL_INTERVAL,
+            live_reload: false,
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
             state_limit: 64 * 1024,
+            page_state_format: PAGE_STATE_FORMAT,
             stale_wait: Duration::from_secs(10),
             detached_events: 256,
             body_limit: 1024 * 1024,
@@ -353,6 +383,7 @@ impl Default for AppBuilder {
             session_type: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
+            session_format: SESSION_FORMAT,
             assets: Assets::new(),
             extensions: Vec::new(),
             file_parts: None,
@@ -478,12 +509,27 @@ impl AppBuilder {
         self
     }
 
-    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, or
-    /// of an [`asset!`](crate::asset!) a page or a browser asks for, to read it again when they changed (#255); 250
-    /// milliseconds by default, and every time with [`Duration::ZERO`]. As Wicket's resource poll frequency. In
-    /// [`Mode::Production`] the files are never looked at.
+    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, of an
+    /// [`asset!`](crate::asset!) a page or a browser asks for, or of its texts' [directories](crate::TextsBuilder::dir)
+    /// when a request starts, to read them again when they changed (#255); 250 milliseconds by default, and every time
+    /// with [`Duration::ZERO`]. As Wicket's resource poll frequency. In [`Mode::Production`] the files are never looked
+    /// at.
     pub fn poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval;
+        self
+    }
+
+    /// Whether the pages of an application in [`Mode::Development`] reload by themselves when a file development reads
+    /// again changes (#255): a template a page rendered, an asset a page or a browser asked for, or a `.ftl` file of
+    /// the texts' [directories](crate::TextsBuilder::dir). Off by default; [`Mode::Production`] never reloads its pages.
+    ///
+    /// Each page subscribes to the application's own topic of development, and its connection, as any page's that
+    /// subscribes to topics (#13), looks at the files at the [poll interval](Self::poll_interval), at least 100 ms
+    /// apart; when one changed, the application pushes a reload to its pages. So it needs the runtime's
+    /// [`Timer`](crate::push::Timer) in the requests' extensions, which `bails-axum` gives, and a page with an
+    /// `<html>`. An error page does not reload by itself yet (#291): reload it once the file is mended.
+    pub fn live_reload(mut self, live: bool) -> Self {
+        self.live_reload = live;
         self
     }
 
@@ -513,6 +559,16 @@ impl AppBuilder {
     /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error.
     pub fn state_limit(mut self, bytes: usize) -> Self {
         self.state_limit = bytes;
+        self
+    }
+
+    /// Writes the versions of the pages' states in `format` (#233), an older one than
+    /// [`PAGE_STATE_FORMAT`], the newest, which is written by default: for the first
+    /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
+    /// the servers of the version before read what the new ones write. The application reads every format it knows,
+    /// whatever it writes. [`build`](Self::build) refuses a format Bails does not know.
+    pub fn page_state_format(mut self, format: u8) -> Self {
+        self.page_state_format = format;
         self
     }
 
@@ -656,6 +712,9 @@ impl AppBuilder {
 
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
+    ///
+    /// The texts can be read again while the application runs, [`App::reload_texts`], and in [`Mode::Development`]
+    /// those of a [directory](crate::TextsBuilder::dir) are when one of its files changes (#255).
     pub fn texts(mut self, texts: Texts) -> Self {
         self.texts = texts;
         self
@@ -685,6 +744,17 @@ impl AppBuilder {
     /// How long a session lives at most, however often requests renew it; 12 hours by default.
     pub fn session_absolute_timeout(mut self, timeout: Duration) -> Self {
         self.session_absolute = timeout;
+        self
+    }
+
+    /// Writes the sessions' records in `format` (#233), an older one than
+    /// [`SESSION_FORMAT`], the newest, which is written by default: for the first
+    /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
+    /// the servers of the version before read what the new ones write. What came in a newer format is not written,
+    /// and a session that kept it loses it. The application reads every format it knows, whatever it writes.
+    /// [`build`](Self::build) refuses a format Bails does not know.
+    pub fn session_format(mut self, format: u8) -> Self {
+        self.session_format = format;
         self
     }
 
@@ -942,7 +1012,22 @@ impl AppBuilder {
     }
 
     /// The application.
+    ///
+    /// # Panics
+    ///
+    /// When the [session format](Self::session_format) or the [page state format](Self::page_state_format) it is
+    /// given is one Bails does not know (#233).
     pub fn build(mut self) -> App {
+        assert!(
+            (1..=SESSION_FORMAT).contains(&self.session_format),
+            "Bails writes the session formats 1 to {SESSION_FORMAT}, not {}",
+            self.session_format
+        );
+        assert!(
+            (1..=PAGE_STATE_FORMAT).contains(&self.page_state_format),
+            "Bails writes the page state formats 1 to {PAGE_STATE_FORMAT}, not {}",
+            self.page_state_format
+        );
         panics::install();
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
@@ -985,9 +1070,12 @@ impl AppBuilder {
                 mode: self.mode,
                 development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
                 poll_interval: self.poll_interval,
+                live_reload: (self.mode == Mode::Development && self.live_reload).then(LiveReload::new),
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
+                page_state_format: self.page_state_format,
+                newer_page_found: AtomicBool::new(false),
                 stale_wait: self.stale_wait,
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
@@ -996,7 +1084,7 @@ impl AppBuilder {
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
-                texts: self.texts,
+                texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
                 file_parts: self.file_parts,
@@ -1027,6 +1115,8 @@ impl AppBuilder {
                     absolute: self.session_absolute,
                     secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
                     host_cookies: self.mode == Mode::Production,
+                    format: self.session_format,
+                    newer_found: AtomicBool::new(false),
                 },
             }),
         };
@@ -1082,9 +1172,15 @@ pub(crate) struct Inner {
     development: development::Guard,
     /// How often, at most, the files of a template are looked at in development mode (#255).
     pub(crate) poll_interval: Duration,
+    /// The pages' live reload, in development mode when asked for (#255).
+    pub(crate) live_reload: Option<LiveReload>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
+    /// The format the versions of the pages' states are written in (#233).
+    pub(crate) page_state_format: u8,
+    /// Whether a version of a page's state of a newer format was found, which is logged once (#233).
+    pub(crate) newer_page_found: AtomicBool,
     stale_wait: Duration,
     /// How many events may run detached from their connections at once (#176).
     detached_events: usize,
@@ -1097,7 +1193,9 @@ pub(crate) struct Inner {
     /// The cookie the language a user chose is kept in, besides the session (#224).
     language_cookie: Option<Arc<LanguageCookie>>,
     error_pages: Box<dyn ErrorPages>,
-    pub(crate) texts: Texts,
+    /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
+    /// start, [`Exchange::texts`].
+    texts: Shelf,
     sessions: Sessions,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
@@ -1153,6 +1251,9 @@ pub(crate) struct Exchange {
     /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
     /// (#11, #28).
     pub(crate) language: Language,
+    /// The application's texts as they were when the request started, which it answers with to its end, should they be
+    /// read again meanwhile (#255).
+    pub(crate) texts: Arc<Texts>,
     /// The page instance a download's ticket names (#179), whose state alone the component's resource it reads may be
     /// of.
     instance: Option<InstanceId>,
@@ -1175,6 +1276,7 @@ impl Exchange {
             session: Arc::new(crate::session::for_tests::<S>()),
             ajax: false,
             language: Language::parse("en").expect("a language"),
+            texts: Arc::new(Texts::default()),
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -1328,8 +1430,21 @@ impl Asks {
 
 impl Inner {
     /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
-    fn development_poll(&self) -> Option<Duration> {
+    pub(crate) fn development_poll(&self) -> Option<Duration> {
         (self.mode == Mode::Development).then_some(self.poll_interval)
+    }
+
+    /// Pushes a reload to the application's pages when a file development reads again changed since the live reload
+    /// looked last (#255); what each page's connection does at the poll interval.
+    pub(crate) fn look_for_changes(&self) {
+        let Some(live) = &self.live_reload else {
+            return;
+        };
+        if live.changed(&self.texts, self.poll_interval) {
+            live_reload::look_again(&self.texts);
+            self.pusher.send(live.topic.clone(), Push::reload());
+            tracing::info!("a file the pages use changed: they reload");
+        }
     }
 
     /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
@@ -1490,7 +1605,8 @@ impl Inner {
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
-        let (language, cookies) = self.language_and_cookies(&parts, &session);
+        let texts = self.texts.current(self.development_poll());
+        let (language, cookies) = self.language_and_cookies(&parts, &session, &texts);
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         let (tracked, opened) = match begun {
             Some(begun) => {
@@ -1518,6 +1634,7 @@ impl Inner {
             ajax,
             base,
             language,
+            texts,
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -1618,17 +1735,20 @@ impl Inner {
         self.finish(exchange, response, kept).await
     }
 
-    /// The language the request of `parts`, whose session is `session`, is answered in, and the cookies its answer
-    /// will set: the language the application's language cookie holds, when it is one of the application's (#224); else
+    /// The language the request of `parts`, whose session is `session`, is answered in with `texts`, and the cookies its
+    /// answer will set: the language the application's language cookie holds, when it is one of the application's (#224); else
     /// the session's choice (#28); else the one its `Accept-Language` asks for (#11).
-    pub(crate) fn language_and_cookies(&self, parts: &Parts, session: &RequestSession) -> (Language, AnswerCookies) {
+    pub(crate) fn language_and_cookies(
+        &self,
+        parts: &Parts,
+        session: &RequestSession,
+        texts: &Texts,
+    ) -> (Language, AnswerCookies) {
         let chosen = self
             .language_cookie
             .as_ref()
-            .and_then(|cookie| cookie.read(&parts.headers, self.texts.languages()));
-        let language = self
-            .texts
-            .choose(chosen.as_ref().or(session.language()), accept_language(parts));
+            .and_then(|cookie| cookie.read(&parts.headers, texts.languages()));
+        let language = texts.choose(chosen.as_ref().or(session.language()), accept_language(parts));
         let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
             .with_language(self.language_cookie.clone(), chosen);
         (language, cookies)

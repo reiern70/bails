@@ -141,6 +141,29 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   cookies of a secret used before, and signs them again. `SessionId::from_cookies` and `SessionId::set_cookie` are
   gone, `Tester::session_id` reads the id, and `bails-test`'s `SessionIdSuite` checks all this with a store on the
   server, which the memory, SQL and Redis stores pass. The cookie's form changed, so sessions made before start anew.
+- **Formats of what is stored** (#233): a session's record and each version of a page's state start with the number
+  of their format, one byte, within what is signed or encrypted when the store keeps them in the browser, so servers
+  of two versions share a store in a rolling deploy. A server reads every format up to its own, a record of an older
+  one with the defaults of what came after it, written again at once in the format it writes; it leaves a record of
+  a newer format alone, neither read, written, taken nor renewed, gives the request a new session and logs a warning
+  once; and a version of a page's state of a newer format has expired for it. `AppBuilder::session_format` and
+  `AppBuilder::page_state_format` pin the formats written to older ones, for the first step of a deploy that changes
+  them; `build` refuses a format Bails does not know. Fixtures of each format, in `crates/bails/tests/fixtures`, must
+  read in every later version. [docs/hosting.md](docs/hosting.md) says how a deploy goes. 0.1.0 writes the session
+  format 3 (`SESSION_FORMAT`), which keeps the destination of an intercept (#270), and the page state format 1
+  (`PAGE_STATE_FORMAT`), and reads the session formats 1 to 3; sessions and pages' states stored before it start anew.
+  Servers that write format 2 do not read a record of format 3: pin `session_format(2)` until every server reads 3.
+- **Intercepts** (#270): send the browser to a page and back to where it was going, as Wicket's
+  `RestartResponseAtInterceptPageException` and `continueToOriginalDestination`: a refusal mapped with
+  `RequestInfo::intercept::<P>(&params)` (`Mapped::Intercept`), or a handler's `EventContext::intercept::<P>(params)`,
+  sends the browser to `P`, and the session remembers where it was going: a page's URL without Bails' own parameters,
+  that of the event's page for an event, by Ajax, without the client, over the socket or by a timer, and nothing for a
+  resource, a page asked by another method than `GET` or `HEAD`, or a prefetch. `EventContext::continue_to_destination`
+  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a fresh visit's `init`;
+  `clear_destination` forgets it. It is a path of the application's alone, of printable ASCII without a backslash or a
+  control character, encoded or not, and at most 2 KiB, checked when it is remembered and when it is followed, never
+  read from a query parameter; never the intercept's own page, nor followed to the page that follows it. A refused
+  request keeps it, and nothing else; a login that renews the session keeps it, a logout drops it.
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those
@@ -213,6 +236,29 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **Pages that reload by themselves in development** (#255): with `AppBuilder::live_reload(true)`, the pages of an
+  application in `Mode::Development` reload when a file development reads again changes: a template a page rendered,
+  an asset, or a `.ftl` file of the texts' directories. Each page subscribes, in its `<html>`, to the application's own
+  topic of development with a signed token, and its connection looks at the files at the poll interval, at least 100 ms
+  apart, by their time and size; on a change the application pushes a reload to that topic, so to its own pages only.
+  It needs the runtime's `Timer`, which `bails-axum` gives. Off by default, and never in production.
+- **Texts read again while the application runs** (#246, #255): `App::reload_texts` reads the application's texts
+  again from their sources, the directories of `TextsBuilder::dir` as they are now and the sources added as they
+  were, and in `Mode::Development` a request does when a `.ftl` file of those directories was added, removed or
+  changed, looked at once per `AppBuilder::poll_interval`. Each request answers with the texts it started with to its
+  end, and `App::texts` gives those of now. New texts that cannot be read, or in which `Texts::check` finds a problem
+  the texts before did not have, are not taken: the texts stay as they were, and development logs why.
+  `TextsBuilder::dir` now reads its directory when the texts are built, and reports there, as before, what it cannot
+  read; it reads a file only when it is inside the directory, symbolic links resolved, and holds at most 4 MiB, so a
+  link out of it, or a file too large, is a problem.
+- **`bails:asset` in a template's `<bails:head>`** (#255): `<link rel="stylesheet" bails:asset="cart.css">` and
+  `<script type="module" bails:asset="cart.js"></script>` ask for the file next to the template, or to the layout
+  whose head holds them, compiled in as an asset as by `asset!`: named below the path of the template's module, read
+  again in development, and served by every application without `AppBuilder::asset`, since the macro registers it
+  with `inventory`. That works where `inventory` does (Linux, macOS, iOS, FreeBSD, Android, Windows, and WebAssembly
+  when the module's constructors run); elsewhere nothing is registered. A missing file, a path out of the folder, the
+  attribute on another element, or two files with one path in a template's chain do not compile. A template read
+  again in development may not ask for an asset it did not ask for when it was built.
 - **`asset!`, assets next to their code, read again in development** (#255): `asset!("cart.css")` makes an `Asset` of
   the file next to the code that calls it, as Wicket's package resources, named below the path of its module
   (`shop/cart/cart.css`), with the content type of its extension, or the one given. In `Mode::Development` such an
@@ -319,8 +365,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), authorization in one place (#160), fields bound to a getter and
   a setter (#69).
-- A session's record is encoded by position, without a version: what the browser tells of itself (#186) added a
-  field to it, so a session written before no longer reads, and starts anew. Before 0.1 no application has sessions to
-  keep; the record gets a version, for servers that run two versions at once while one is deployed, in #233.
+- The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
+  versions read them in a rolling deploy (#281).
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

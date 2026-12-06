@@ -5,6 +5,7 @@ use http::request::Parts;
 use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
 use crate::app::routes::Routes;
+use crate::app::security;
 use crate::app::{Exchange, accept_language};
 use crate::client_info::ClientInfo;
 use crate::cookie::Cookie;
@@ -243,7 +244,11 @@ pub struct EventContext<'r> {
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
     ajax: bool,
+    /// The URL of the page the event is sent to, without Bails' own parameters: what an intercept remembers (#270).
+    page_url: &'r str,
     redirect: Option<String>,
+    /// Where the browser was going, which the session remembers when the handler intercepts (#270).
+    destination: Option<String>,
     keep: bool,
     updates: Vec<String>,
     focus: Option<String>,
@@ -304,7 +309,9 @@ impl<'r> EventContext<'r> {
             session: &exchange.session,
             scope: Scope::default(),
             ajax: exchange.ajax,
+            page_url: &exchange.base,
             redirect: None,
+            destination: None,
             keep: false,
             updates: Vec::new(),
             focus: None,
@@ -716,7 +723,69 @@ impl<'r> EventContext<'r> {
     /// path.
     pub fn redirect<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
         self.redirect = Some(self.routes.url_of::<P>(&params)?);
+        self.destination = None;
         Ok(())
+    }
+
+    /// Sends the browser to page `P` with `params`, as [`redirect`](Self::redirect) does, and remembers in the session
+    /// that it was going to this page, so `P` sends it back once it is done with it, with
+    /// [`continue_to_destination`](Self::continue_to_destination) (#270): a handler that finds the user must sign in
+    /// first. What is remembered is this page's URL, without Bails' own parameters, never the event's; nothing when
+    /// `P` is this page. See [intercepts](crate::lifecycle#intercepts).
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// # #[derive(Default, serde::Serialize, serde::Deserialize)]
+    /// # struct Visit { user: Option<String> }
+    /// # struct LoginPage;
+    /// # impl bails::Page for LoginPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// fn order(cx: &mut EventContext<'_>) -> Result<()> {
+    ///     if cx.session::<Visit>()?.user.is_none() {
+    ///         return cx.intercept::<LoginPage>(());
+    ///     }
+    ///     // …
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `P` is not mounted or `params` do not fit its
+    /// path.
+    pub fn intercept<P: DataPage>(&mut self, params: P::Params) -> Result<()> {
+        let url = self.routes.url_of::<P>(&params)?;
+        self.destination = security::destination(self.page_url, &url);
+        self.redirect = Some(url);
+        Ok(())
+    }
+
+    /// Sends the browser on to where it was going when an intercept sent it to this page (#270), once the event is
+    /// handled, as [`redirect`](Self::redirect) does, and forgets it: `false`, with nothing done, when nothing is
+    /// remembered, so the handler sends the browser to a page of its own. A login form's handler calls it once the
+    /// user signed in, after [`renew_session`](Self::renew_session). See [intercepts](crate::lifecycle#intercepts).
+    ///
+    /// What the session remembers is checked again before it is followed, and dropped when it is not a path of the
+    /// application's; it is dropped too when it is this page, so a page never sends the browser on to itself.
+    pub fn continue_to_destination(&mut self) -> bool {
+        let Some(destination) = self.session.lock().take_destination() else {
+            return false;
+        };
+        if security::path_of(&destination) == security::path_of(self.page_url) {
+            tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
+            return false;
+        }
+        self.redirect = Some(destination);
+        self.destination = None;
+        true
+    }
+
+    /// Forgets where the browser was going when an intercept sent it here (#270), as a login page does when the user
+    /// leaves it. See [intercepts](crate::lifecycle#intercepts).
+    pub fn clear_destination(&mut self) {
+        self.session.lock().clear_destination();
     }
 
     /// Pushes `push` to the pages of `to` that have a connection open, on every server, once the event is handled (#13):
@@ -872,6 +941,12 @@ impl<'r> EventContext<'r> {
     /// Where [`redirect`](Self::redirect) sends the browser, if it was called.
     pub(crate) fn take_redirect(&mut self) -> Option<String> {
         self.redirect.take()
+    }
+
+    /// Where the browser was going, which the session remembers once the handler's [`intercept`](Self::intercept)
+    /// sends it on (#270).
+    pub(crate) fn take_destination(&mut self) -> Option<String> {
+        self.destination.take()
     }
 
     /// What the Ajax answer is to hold, when the handler keeps the page.
