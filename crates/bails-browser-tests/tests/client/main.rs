@@ -14,13 +14,15 @@
 //! channel, a child selector, parameters and an indicator, timers, and a form that checks its input as the user types
 //! (#186), with groups of radio buttons and check boxes (#211), what the browser tells of itself, and the calls an
 //! answer makes before its updates (#186), the looks of a framework of CSS, whose style sheet the page loads only
-//! while its look needs it (#223), bundles (#182), the notifications rendered on the server (#229), and the intercepts that send a visitor to sign in
-//! and back to where they were going (#270).
+//! while its look needs it (#223), bundles (#182), the notifications rendered on the server (#229), the intercepts that send a visitor to sign in
+//! and back to where they were going (#270), and the access rule that does it, and hides what a right taken away
+//! showed (#160).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
 
 mod attributes;
+mod authorization;
 mod board;
 mod bundles;
 mod calls;

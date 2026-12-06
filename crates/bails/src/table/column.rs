@@ -510,4 +510,8 @@ impl<S> Component<S> for Attributed<'_, S> {
     fn type_name(&self) -> &'static str {
         self.inner.type_name()
     }
+
+    fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
+        self.inner.provide(state, given);
+    }
 }

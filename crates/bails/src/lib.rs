@@ -111,6 +111,7 @@
 //!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
+pub mod access;
 pub mod ajax;
 pub mod announce;
 pub mod app;
@@ -128,6 +129,7 @@ pub mod event;
 #[cfg(test)]
 mod fixtures;
 pub mod form;
+pub mod given;
 pub mod head;
 pub mod headers;
 pub mod html;
@@ -167,6 +169,7 @@ pub use form::{
     Button, CheckBox, CheckBoxMultipleChoice, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, RadioChoice,
     TextArea, TextField, UploadProgress, UploadedFile,
 };
+pub use given::Given;
 pub use head::{Head, HeadItem, HeadKind};
 pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};

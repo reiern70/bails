@@ -267,6 +267,10 @@ where
         self.inner.form_part()
     }
 
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.inner.provide(state, given);
+    }
+
     fn type_name(&self) -> &'static str {
         self.inner.type_name()
     }

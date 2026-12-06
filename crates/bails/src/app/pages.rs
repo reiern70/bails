@@ -23,6 +23,7 @@ use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param,
 use super::security::LinkKeys;
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
+use crate::access::{AccessContext, Requested, Target};
 use crate::ajax::{
     AjaxResponse, CALLS_META, Call, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT, client_url,
 };
@@ -172,6 +173,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
             let mark = app.hub.mark();
             let params = route.params::<P::Params>(path, query)?;
+            // The page and the application's rule may refuse it, or send the browser to sign in, before anything of it
+            // runs (#160).
+            if let Some(answer) = admit::<P>(app, route, exchange, Some(&params), Requested::Visit)? {
+                return Ok(answer);
+            }
             // The page listeners may refuse the page before anything of it runs (#181).
             if listening(app) {
                 let start = PageStart::new(
@@ -245,6 +251,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             let mark = app.hub.mark();
             let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            // The page and the application's rule are asked again, with the parameters of the stored state (#160).
+            if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Version)? {
+                return Ok(answer);
+            }
             let at = (stored.key.instance, stored.key.version);
             // The page listeners may refuse to show a stored version again, before its data load (#266).
             if listening(app) {
@@ -270,6 +280,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
+            let (state, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
+            // The page and the application's rule are asked before the page's data loads and before its component is
+            // looked for, so a refused request learns nothing of them, and before the render is spent (#160).
+            if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Event)? {
+                // A submit with files spent its render as they came (#177): it ran nothing, as one that failed.
+                app.save_unsaved(exchange).await;
+                return Ok(answer);
+            }
             if let EventRender::Spent(Spent::Again(again)) = &render {
                 // A submit with files that stopped before them cannot run again, even when the first failed.
                 return match stale::<P>(app, route, exchange, &stored, again, false).await? {
@@ -277,7 +295,6 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
                 };
             }
-            let (state, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
@@ -344,6 +361,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
             if let Some(error) = cx.take_failure() {
                 return Err(error);
+            }
+            // The handler may have changed what the access rule's answers for the components hang on (#160).
+            if let Some(scope) = crate::current::answered() {
+                scope.answers().forget();
             }
             let redirect = cx.take_redirect();
             let destination = cx.take_destination();
@@ -533,6 +554,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
             let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            // The page and the application's rule are asked before the page's data loads (#160).
+            let own = P::params(&state);
+            if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
+                return Ok(answer);
+            }
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
@@ -598,6 +624,31 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             Ok(response)
         })
+    }
+}
+
+/// Asks page `P`'s own access, with `params`, then the application's rule (#160), about the request of `exchange`, of
+/// the kind `requested`, before anything of the page runs: nothing when it may go on; else its answer, the way to the
+/// sign-in page, or the error of its refusal.
+fn admit<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    params: Option<&P::Params>,
+    requested: Requested,
+) -> Result<Option<Response<Body>>> {
+    let (name, type_id) = page_type::<P>();
+    let target = Target {
+        name,
+        type_id,
+        resource: false,
+    };
+    let sign_in = app.access.is_sign_in_page(type_id);
+    let cx = AccessContext::new(exchange, Some(target), route.pattern(), requested, sign_in);
+    let access = app.access.page(P::access(params, &cx), &cx);
+    match requested {
+        Requested::ComponentResource => app.access.answer_resource(app, exchange, access, &cx),
+        _ => app.access.answer_page(app, exchange, access, &cx),
     }
 }
 

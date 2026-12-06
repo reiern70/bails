@@ -159,6 +159,38 @@ fn check_segment(segment: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Whether `value` shows as `segment`: `value.to_string() == segment` without the string (#237), how a list or a
+/// table finds the row of a path's segment among its keys.
+///
+/// The value's `Display` writes into a [`fmt::Write`] that checks each piece against what is left of the segment and
+/// fails at the first piece that differs from it or runs past its end, which ends the `Display`, as `write!` passes
+/// the error on. A value that shows as less than the segment is no match either.
+pub(crate) fn shows_as(value: &impl fmt::Display, segment: &str) -> bool {
+    use fmt::Write as _;
+
+    // What is left of the segment to match; `None` once a piece did not, so that a `Display` that goes on writing
+    // after an error cannot match with its later pieces.
+    struct Rest<'a>(Option<&'a [u8]>);
+
+    impl fmt::Write for Rest<'_> {
+        fn write_str(&mut self, piece: &str) -> fmt::Result {
+            match self.0.and_then(|rest| rest.strip_prefix(piece.as_bytes())) {
+                Some(rest) => {
+                    self.0 = Some(rest);
+                    Ok(())
+                }
+                None => {
+                    self.0 = None;
+                    Err(fmt::Error)
+                }
+            }
+        }
+    }
+
+    let mut rest = Rest(Some(segment.as_bytes()));
+    write!(rest, "{value}").is_ok() && rest.0.is_some_and(<[u8]>::is_empty)
+}
+
 impl fmt::Display for ComponentPath {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.text)
@@ -319,5 +351,104 @@ mod tests {
     fn the_markup_id_is_the_path_with_a_prefix() {
         assert_eq!(path("form:name").markup_id(), "bails-form:name");
         assert_eq!(path("rows:7:name").markup_id(), path("rows:7:name").markup_id());
+    }
+
+    /// A value whose `Display` writes `pieces` one after the other and counts them in `written`; with `ignore`, it
+    /// goes on after a piece fails and answers `Ok`, as a careless `Display` may.
+    struct Pieces<'a> {
+        pieces: &'a [&'a str],
+        written: std::cell::Cell<usize>,
+        ignore: bool,
+    }
+
+    impl<'a> Pieces<'a> {
+        fn new(pieces: &'a [&'a str]) -> Self {
+            Self {
+                pieces,
+                written: std::cell::Cell::new(0),
+                ignore: false,
+            }
+        }
+
+        fn ignoring_errors(pieces: &'a [&'a str]) -> Self {
+            Self {
+                ignore: true,
+                ..Self::new(pieces)
+            }
+        }
+    }
+
+    impl fmt::Display for Pieces<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            for piece in self.pieces {
+                self.written.set(self.written.get() + 1);
+                let result = f.write_str(piece);
+                if !self.ignore {
+                    result?;
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_value_shows_as_a_segment_when_its_text_is_the_segment() {
+        assert!(shows_as(&42, "42"));
+        assert!(shows_as(&"row-7", "row-7"));
+        assert!(shows_as(&-3_i64, "-3"));
+        assert!(shows_as(&"", ""));
+        assert!(!shows_as(&42, "43"));
+        assert!(!shows_as(&42, "24"));
+        assert!(!shows_as(&"Row", "row"));
+    }
+
+    #[test]
+    fn a_value_that_shows_as_a_prefix_of_the_segment_or_as_more_is_no_match() {
+        assert!(!shows_as(&4, "42"));
+        assert!(!shows_as(&"", "42"));
+        assert!(!shows_as(&421, "42"));
+        assert!(!shows_as(&42, ""));
+        assert!(!shows_as(&"row-7-", "row-7"));
+    }
+
+    #[test]
+    fn a_value_written_in_pieces_is_matched_piece_by_piece() {
+        assert!(shows_as(&Pieces::new(&["row", "-", "7"]), "row-7"));
+        assert!(shows_as(&Pieces::new(&["row", "", "-7"]), "row-7"));
+        assert!(shows_as(&format_args!("{}-{}", "row", 7), "row-7"));
+        assert!(!shows_as(&Pieces::new(&["row", "-", "7"]), "row-"));
+        assert!(!shows_as(&Pieces::new(&["row", "-", "7"]), "row-78"));
+        assert!(!shows_as(&Pieces::new(&["row", "-7"]), "row_7"));
+    }
+
+    #[test]
+    fn the_match_stops_at_the_first_piece_that_differs_or_runs_past_the_end() {
+        let differs = Pieces::new(&["row", "_", "7", "8"]);
+        assert!(!shows_as(&differs, "row-78"));
+        assert_eq!(differs.written.get(), 2);
+
+        let longer = Pieces::new(&["row", "-78", "9"]);
+        assert!(!shows_as(&longer, "row-7"));
+        assert_eq!(longer.written.get(), 2);
+    }
+
+    #[test]
+    fn a_display_that_goes_on_after_a_failed_piece_cannot_match_with_its_later_pieces() {
+        let careless = Pieces::ignoring_errors(&["x", "row"]);
+        assert!(!shows_as(&careless, "row"));
+        assert_eq!(careless.written.get(), 2);
+
+        assert!(shows_as(&Pieces::ignoring_errors(&["ro", "w"]), "row"));
+    }
+
+    #[test]
+    fn non_ascii_text_is_compared_byte_for_byte() {
+        assert!(shows_as(&"año", "año"));
+        assert!(shows_as(&Pieces::new(&["a", "ñ", "o"]), "año"));
+        assert!(!shows_as(&"año", "ano"));
+        assert!(!shows_as(&"ano", "año"));
+        assert!(!shows_as(&"añ", "año"));
+        // The same letter, composed and decomposed, is not the same text: no Unicode normalization.
+        assert!(!shows_as(&"e\u{301}", "\u{e9}"));
     }
 }

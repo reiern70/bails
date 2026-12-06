@@ -183,6 +183,11 @@ impl Routes {
         self.url(self.mounted::<P>(false)?, params)
     }
 
+    /// The URL of page `P` with its parameters written already as `pairs`, as the URL listeners map it (#181).
+    pub(crate) fn url_of_pairs<P: 'static>(&self, pairs: &[(String, String)]) -> Result<String> {
+        self.url(self.mounted::<P>(false)?, &pairs)
+    }
+
     /// The URL of resource `R` with `params` (#26), as the URL listeners map it (#181).
     pub(crate) fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.url(self.mounted::<R>(true)?, params)

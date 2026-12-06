@@ -20,6 +20,7 @@ use http::request::Parts;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::client_info::ClientInfo;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
@@ -95,6 +96,12 @@ pub trait Page: Send + Sync + 'static {
     fn params(state: &Self::State) -> Option<Self::Params> {
         let _ = state;
         None
+    }
+
+    /// Whether the request may reach the page (#160), as [`DataPage::access`]: [`Allow`](Access::Allow) by default.
+    fn access(params: Option<&Self::Params>, cx: &AccessContext<'_>) -> Access {
+        let _ = (params, cx);
+        Access::Allow
     }
 }
 
@@ -196,6 +203,67 @@ pub trait DataPage: Send + Sync + 'static {
         let _ = state;
         None
     }
+
+    /// Whether the request may reach the page (#160): what the page needs, asked on every request for it before
+    /// anything of it runs, and before the application's [rule](crate::access::AccessRule::page), which a
+    /// [`Deny`](Access::Deny) here keeps from being asked. [`Allow`](Access::Allow) by default. See
+    /// [`access`](crate::access) for what the answers mean and do.
+    ///
+    /// It is given the page's parameters when Bails has them: on a fresh visit, the URL's, before
+    /// [`init`](Self::init); on a version shown again, an event or a component's resource, those
+    /// [`params`](Self::params) gives for the stored state, before [`load`](Self::load), and `None` when it gives none.
+    /// Never the URL's there, which the browser can change while it keeps the state token: a page that does not give
+    /// its parameters checks its object in `load`, which runs on every request for it, with an error of kind
+    /// [`Forbidden`](crate::ErrorKind::Forbidden).
+    ///
+    /// ```
+    /// # use bails::access::{Access, AccessContext};
+    /// # use bails::{Component, DataPage, Loaded, PageContext, Result};
+    /// # use serde::{Deserialize, Serialize};
+    /// # #[derive(Default, Serialize, Deserialize)]
+    /// # struct Visit { user: Option<u64> }
+    /// # fn owner_of(_order: u64) -> u64 { 1 }
+    /// #[derive(Serialize, Deserialize)]
+    /// struct Id {
+    ///     id: u64,
+    /// }
+    ///
+    /// struct OrderPage;
+    ///
+    /// impl DataPage for OrderPage {
+    ///     type Params = Id;
+    ///     type State = u64;
+    ///     type Data = ();
+    ///
+    ///     // The order is its owner's alone: asked on every request, with the order the stored state is on.
+    ///     fn access(params: Option<&Id>, cx: &AccessContext<'_>) -> Access {
+    ///         let Ok(visit) = cx.session::<Visit>() else {
+    ///             return Access::Deny;
+    ///         };
+    ///         let Some(id) = params else {
+    ///             return Access::Deny;
+    ///         };
+    ///         Access::for_user(visit.user.is_some(), || visit.user == Some(owner_of(id.id)))
+    ///     }
+    ///
+    ///     fn params(order: &u64) -> Option<Id> {
+    ///         Some(Id { id: *order })
+    ///     }
+    ///
+    ///     async fn init(params: Id, _cx: &PageContext<'_>) -> Result<u64> {
+    ///         Ok(params.id)
+    ///     }
+    ///
+    ///     async fn load(_order: &u64, _cx: &PageContext<'_>) -> Result<()> {
+    ///         Ok(())
+    ///     }
+    ///     # fn build(_: &Loaded<u64, ()>) -> Box<dyn Component<Loaded<u64, ()>>> { unimplemented!() }
+    /// }
+    /// ```
+    fn access(params: Option<&Self::Params>, cx: &AccessContext<'_>) -> Access {
+        let _ = (params, cx);
+        Access::Allow
+    }
 }
 
 /// A [`Page`] is a [`DataPage`] that loads nothing, whose tree reads the state alone.
@@ -218,6 +286,10 @@ impl<P: Page> DataPage for P {
 
     fn params(state: &P::State) -> Option<P::Params> {
         P::params(state)
+    }
+
+    fn access(params: Option<&P::Params>, cx: &AccessContext<'_>) -> Access {
+        P::access(params, cx)
     }
 }
 
@@ -372,6 +444,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     fn type_name(&self) -> &'static str {
         self.0.type_name()
     }
+
+    fn provide(&self, page: &Loaded<S, D>, given: &mut crate::Given<'_>) {
+        self.0.provide(&page.state, given);
+    }
 }
 
 /// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
@@ -510,6 +586,10 @@ impl<S> Component<S> for Held<'_, S> {
     }
     fn type_name(&self) -> &'static str {
         self.0.component().type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
+        self.0.component().provide(state, given);
     }
 }
 

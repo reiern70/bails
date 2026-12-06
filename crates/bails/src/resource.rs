@@ -78,6 +78,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
 use crate::session::SessionCell;
 use crate::text::Scope;
@@ -133,6 +134,16 @@ pub trait Resource: Send + Sync + 'static {
     /// The answer to a request with `params`. An error of kind [`NotFound`](ErrorKind::NotFound) when they point at
     /// nothing, as for a page; every error is answered with its status.
     fn respond(params: Self::Params, cx: &ResourceContext<'_>) -> impl Future<Output = Result<Answer>> + Send;
+
+    /// Whether the request with `params` may reach the resource (#160): asked once its method is taken, before its body
+    /// is read, and before the application's [rule](crate::access::AccessRule::resource), which a
+    /// [`Deny`](Access::Deny) here keeps from being asked. [`Allow`](Access::Allow) by default. See
+    /// [`access`](crate::access): a [`SignIn`](Access::SignIn) sends the browser's navigation to the sign-in page,
+    /// and refuses any other request with `403`.
+    fn access(params: &Self::Params, cx: &AccessContext<'_>) -> Access {
+        let _ = (params, cx);
+        Access::Allow
+    }
 }
 
 /// Who may send a [`Resource`] the requests of other methods than `GET` and `HEAD`.

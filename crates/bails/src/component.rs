@@ -21,6 +21,7 @@ use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
+use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
@@ -166,6 +167,20 @@ pub trait Component<S>: Send + Sync {
     /// [`Decorated`](crate::Decorated) does, give the wrapped one's.
     fn type_name(&self) -> &'static str {
         std::any::type_name::<Self>()
+    }
+
+    /// Gives values to the component and to the components inside it, which read them with
+    /// [`RenderContext::given`] while they render (#287): each of a type of its own, `given.give(Unit("cm"))`. See the
+    /// [`given`] module. The default gives nothing.
+    ///
+    /// It is asked before the component renders, when it is visible, and by an Ajax update (#10) of a component inside
+    /// it, on the way down to it, once, from the page's root down; what it gives holds until the component has
+    /// rendered. So it must be pure: what it gives comes from `state` alone, and it changes nothing. The values live
+    /// for one render, and are never stored.
+    ///
+    /// A component that wraps another, as [`Decorated`](crate::Decorated) does, gives what the wrapped one gives.
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        let _ = (state, given);
     }
 }
 
@@ -397,6 +412,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn type_name(&self) -> &'static str {
         (**self).type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        (**self).provide(state, given);
     }
 }
 
@@ -674,6 +693,8 @@ pub struct RenderContext<'r> {
     /// The paths of the components on the way to the child of each enclosure being rendered (#158): it found them
     /// visible, so they render without being asked again, and the enclosure shows exactly when they do.
     enclosed: Vec<ComponentPath>,
+    /// The values the components around the one being rendered give it (#287), the nearest last.
+    given: Gifts,
     /// The attributes the components give the page's `<html>` (#262), when a whole page renders; `None` in an Ajax
     /// update and outside an application.
     html: Option<HtmlAttributes>,
@@ -758,6 +779,7 @@ impl<'r> RenderContext<'r> {
             component: "",
             refused: None,
             enclosed: Vec::new(),
+            given: Gifts::new(),
             html: None,
             poll: crate::reread::POLL_INTERVAL,
         }
@@ -893,6 +915,19 @@ impl<'r> RenderContext<'r> {
         self
     }
 
+    /// The component renders with the values `given` by the components around it (#287): for an Ajax update (#10),
+    /// which renders without them, and asked them for their values on the way down.
+    pub(crate) fn with_given(mut self, given: Gifts) -> Self {
+        self.given = given;
+        self
+    }
+
+    /// The value of type `T` the nearest component around the one being rendered gives it, or the component itself
+    /// gives, in [`Component::provide`] (#287): see the [`given`] module. `None` when none does.
+    pub fn given<T: std::any::Any>(&self) -> Option<&T> {
+        given::nearest(&self.given)
+    }
+
     /// Renders the child `id` alone, for an Ajax update (#10): as [`render_child`](Self::render_child) does, but a
     /// hidden child renders its placeholder even when it does not ask for one, since the page may show it. Gives the
     /// HTML, the `id` of the child's own element, `None` when the child writes no element of its own, as a
@@ -917,7 +952,11 @@ impl<'r> RenderContext<'r> {
     /// asks each child, and renders it into the empty markup.
     pub(crate) fn render_root<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
         root.head(state, &mut self.head)?;
-        root.render(Markup::empty(), state, self)?;
+        let around = self.given.len();
+        root.provide(state, &mut Given::new(&mut self.given));
+        let rendered = root.render(Markup::empty(), state, self);
+        self.given.truncate(around);
+        rendered?;
         // A start tag a component listener changed outside any component's render (#181).
         self.refused.take().map_or(Ok(()), Err)
     }
@@ -1255,6 +1294,9 @@ impl<'r> RenderContext<'r> {
             {
                 self.set_bails_attribute("formaction", &action);
             }
+            // What it gives holds while it renders (#287); nothing is kept when it gives nothing.
+            let around = self.given.len();
+            component.provide(state, &mut Given::new(&mut self.given));
             let result = if self.components.is_empty() {
                 component
                     .head(state, &mut self.head)
@@ -1262,6 +1304,7 @@ impl<'r> RenderContext<'r> {
             } else {
                 self.render_heard(component, markup, state)
             };
+            self.given.truncate(around);
             self.enabled = enabled;
             result
         } else {
