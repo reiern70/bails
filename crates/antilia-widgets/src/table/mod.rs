@@ -413,8 +413,8 @@ impl<S, P: DataProvider, C> AntiliaTable<S, P, C> {
 
     /// The same table, whose parts the server writes, as the table itself, its navigation, its checkboxes and its
     /// footer, take the classes of the look `look` gives from the page's state: `table table-hover` for the table in
-    /// Bootstrap's. They are Antilia's without it. The browser draws the rows in the look of the element around the
-    /// table, a [`Styled`](crate::Styled) one's.
+    /// Bootstrap's. They take [the look around it](Look::around) without it (#301). The browser draws the rows in the
+    /// look of the element around the table, a [`Styled`](crate::Styled) one's.
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
         self
@@ -566,7 +566,7 @@ where
         }
         let table = kept.table();
         let cells = self.cells(markup, cx)?;
-        let look = self.look.get(state);
+        let look = self.look.get(state, cx);
         let options = self.options(id, &cells, extras, &look, cx)?;
         // The content is written apart first, as the version of the element is a hash of it too.
         let page = std::mem::take(cx.out());
@@ -1153,6 +1153,11 @@ where
             return Box::pin(ready(Err(error)));
         }
         Box::pin(self.rows(params, state, cx))
+    }
+
+    /// Gives the widgets inside it its own look, if it has one (#301).
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.look.provide(state, given);
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {

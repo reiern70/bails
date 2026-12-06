@@ -327,8 +327,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
   aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
   its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
-  `LookChoice` changes it by Ajax. The parts the server writes take theirs from the CRUD panel's, the wizard's, the
-  dialog's and the data table's own `.look(model)`, and are written as before without one. `Styled::brings` asks for
+  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the CRUD panel's, the wizard's,
+  the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest component
+  around it in one, which gives it to those inside it (`Component::provide`), else the application's, from the request
+  (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the element around
+  them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax update of a widget
+  alone, and a component whose look changed by Ajax renders again with every widget inside it in the new one (#104).
+  The examples' site bar gives the look of its cookie, read only from the fixed list of looks, Antilia's for any other
+  value. Without a look anywhere, the parts are written as before. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads
   Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
   `antilia_widgets::bootstrap_mode` gives the `data-bs-theme` a theme and a look call for, for a component that writes

@@ -361,7 +361,8 @@ impl<S> Notifications<S> {
 
     /// The same, whose notifications take the classes of the look `look` gives from the page's state, as those of
     /// the widgets inside the element of a [`Styled`](crate::Styled) one: `alert alert-success` in Bootstrap's. They
-    /// are Antilia's without it.
+    /// take [the look around it](Look::around) without it (#301): a [`Styled`](crate::Styled) component's, else the
+    /// application's ([`WidgetsExt::default_look`](crate::WidgetsExt::default_look)), else Antilia's.
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = Arc::new(WidgetLook::of(look));
         self
@@ -560,7 +561,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
                 ),
             ));
         }
-        let look = self.look.get(state);
+        let look = self.look.get(state, cx);
         let texts = Texts::read(cx);
         let messages = self.messages(cx, markup)?;
         // The newest, as many as a stack shows, the newest first at the top and last at the bottom.

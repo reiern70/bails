@@ -269,8 +269,8 @@ impl<S, L, C> Dialog<S, L, C> {
     }
 
     /// The same dialog, whose backdrop, dialog and content take the classes of the look `look` gives from the page's
-    /// state, as those of the widgets inside the element of a [`Styled`](crate::Styled) one; [`Look::ANTILIA`] without
-    /// it.
+    /// state, as those of the widgets inside the element of a [`Styled`](crate::Styled) one, and gives it to the
+    /// widgets inside it. Without it, they take [the look around it](Look::around) (#301).
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
         self
@@ -330,7 +330,7 @@ where
         crate::mark_versioned::<Modal>(cx, &options, &dialog.opened.to_string())?;
         cx.open_tag(markup);
         if dialog.open {
-            let look = self.look.get(state);
+            let look = self.look.get(state, cx);
             let out = cx.out();
             out.markup("<div");
             out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
@@ -393,6 +393,11 @@ where
             Ok(())
         };
         Box::pin(std::future::ready(result))
+    }
+
+    /// Gives the widgets inside it its own look, if it has one (#301).
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.look.provide(state, given);
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {

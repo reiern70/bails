@@ -159,7 +159,7 @@
 //! Once it wrote a record, the panel announces it to the whole page (#185, [`bails::announce`]): a [`Changed`] of its
 //! records' type, the record added or saved with its key, or the key of the one deleted. The components next to it that show what
 //! the records hold, a count, a summary, another list, hear it with
-//! [`ComponentExt::on_announce`] and update themselves, without the panel knowing
+//! [`ComponentExt::on_announce`](bails::ComponentExt::on_announce) and update themselves, without the panel knowing
 //! them, nor they the panel; the page's [`load`](bails::DataPage::load) reads their data again before they render.
 //! A panel of `Product`s announces `Changed<Product>`, so the panels of other records are told apart. Nothing is
 //! announced when nothing was written: input refused, or a record changed or gone since it was read.
@@ -218,15 +218,15 @@ use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
 use bails::table::{self as core, TableRows, TableState};
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Container, EachChild,
-    Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext,
-    Params, RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
+    ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext, Params,
+    RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::dialog::{Dialog, DialogSize, DialogState};
-use crate::look::{Look, Part, WidgetLook};
+use crate::look::{self, Look, Part, WidgetLook};
 use crate::table::{self, AntiliaTable, Column, Extras};
 use crate::{NotifyExt, assets};
 
@@ -589,14 +589,14 @@ impl<T, P: Records, K> Crud<T, P, K> {
 
     /// The same panel, whose parts take the classes of the look `look` gives from the page's state, as those of the
     /// widgets inside the element of a [`Styled`](crate::Styled) one: its buttons, its table, the plain one too, and
-    /// its dialogs' frames ([`AntiliaTable::look`], [`Dialog::look`]); `btn btn-primary` for «New» in Bootstrap's. They
-    /// are Antilia's without it. The headers, bodies and footers of its dialogs keep Antilia's classes.
+    /// its dialogs' frames, to which it gives it; `btn btn-primary` for «New» in Bootstrap's. They take [the look
+    /// around it](Look::around) without it (#301). The headers, bodies and footers of its dialogs keep Antilia's
+    /// classes.
     pub fn look(mut self, look: impl Model<T, Value = Look> + 'static) -> Self
     where
         T: 'static,
     {
         self.look = Arc::new(WidgetLook::of(look));
-        self.table = self.table.look(self.look.model());
         self
     }
 
@@ -920,11 +920,7 @@ where
                     |crud| Some(&crud.search),
                     |crud| Some(&mut crud.search),
                 )),
-                find: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
-                    "class",
-                    self.look.added(&[Part::BUTTON]),
-                    " ",
-                ),
+                find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
             })
             // A form around the panel leaves the search alone (#163).
             .independent()
@@ -937,18 +933,20 @@ where
                 let crud = ancestor(cx.path(), 2);
                 refresh(cx, &crud);
             }),
-            new: Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
-                let crud = ancestor(cx.path(), 2);
-                if let Some(panel) = new.get_mut(state) {
-                    panel.editing = Some(Editing {
-                        key: None,
-                        version: 0,
-                        draft: P::Row::default(),
-                    });
-                    panel.edit.open(cx, below(&crud, &[EDIT]));
-                }
-            })
-            .append_attribute("class", self.look.added(&[Part::BUTTON, Part::BUTTON_PRIMARY]), " "),
+            new: look::dressed(
+                Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
+                    let crud = ancestor(cx.path(), 2);
+                    if let Some(panel) = new.get_mut(state) {
+                        panel.editing = Some(Editing {
+                            key: None,
+                            version: 0,
+                            draft: P::Row::default(),
+                        });
+                        panel.edit.open(cx, below(&crud, &[EDIT]));
+                    }
+                }),
+                &[Part::BUTTON, Part::BUTTON_PRIMARY],
+            ),
         })
     }
 
@@ -1012,7 +1010,7 @@ where
                 Some(Links {
                     urls,
                     texts: [cx.text(EDIT_ACTION)?, cx.text(DELETE_ACTION)?],
-                    button: self.look.get(state).classes(&ROW_BUTTON),
+                    button: self.look.get(state, cx).classes(&ROW_BUTTON),
                 })
             }
             None => None,
@@ -1029,7 +1027,6 @@ where
             |crud| Some(&mut crud.edit),
         ))
         .size(self.size)
-        .look(self.look.model())
         .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.editing = None;
@@ -1050,7 +1047,6 @@ where
             |crud| Some(&mut crud.delete),
         ))
         .size(DialogSize::Small)
-        .look(self.look.model())
         .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.deleting = None;
@@ -1070,11 +1066,7 @@ where
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => Some(Child::owned(Box::new(Listed(self)), columns)),
             PLAIN => Some(Child::owned(
-                Box::new(self.plain(columns, state, None)?.append_attribute(
-                    "class",
-                    self.look.added(&[Part::TABLE]),
-                    " ",
-                )),
+                Box::new(look::dressed(self.plain(columns, state, None)?, &[Part::TABLE])),
                 part_markup(PLAIN),
             )),
             EDIT => Some(Child::owned(Box::new(self.edit_dialog(&parts)), part_markup(EDIT))),
@@ -1114,9 +1106,7 @@ where
                 ),
             ));
         }
-        let plain =
-            self.plain(columns, state, Some(cx))?
-                .append_attribute("class", self.look.added(&[Part::TABLE]), " ");
+        let plain = look::dressed(self.plain(columns, state, Some(cx))?, &[Part::TABLE]);
         cx.append_attribute("class", CLASS, " ");
         cx.open_tag(markup);
         cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
@@ -1170,6 +1160,11 @@ where
                 None => gone(cx, &crud),
             }
         })
+    }
+
+    /// Gives its parts, its table and its dialogs its own look, if it has one (#301).
+    fn provide(&self, state: &T, given: &mut bails::Given<'_>) {
+        self.look.provide(state, given);
     }
 
     fn head(&self, _state: &T, head: &mut Head<'_>) -> Result<()> {
@@ -1274,7 +1269,7 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        let button = self.0.look.get(state).classes(&ROW_BUTTON);
+        let button = self.0.look.get(state, cx).classes(&ROW_BUTTON);
         let mut buttons = HtmlWriter::new();
         for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().enumerate() {
             if index > 0 {
@@ -1600,19 +1595,20 @@ where
                 panel: fields,
                 markup,
             },
-            save: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
-                "class",
-                crud.look.added(&[Part::BUTTON, Part::BUTTON_PRIMARY]),
-                " ",
+            save: look::dressed(
+                Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+                &[Part::BUTTON, Part::BUTTON_PRIMARY],
             ),
-            cancel: Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
-                // `<panel>:edit:form:cancel`
-                let crud = ancestor(cx.path(), 3);
-                if let Some(panel) = state.get_mut(state_) {
-                    close_edit(panel, cx, &crud);
-                }
-            })
-            .append_attribute("class", crud.look.added(&[Part::BUTTON]), " "),
+            cancel: look::dressed(
+                Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
+                    // `<panel>:edit:form:cancel`
+                    let crud = ancestor(cx.path(), 3);
+                    if let Some(panel) = state.get_mut(state_) {
+                        close_edit(panel, cx, &crud);
+                    }
+                }),
+                &[Part::BUTTON],
+            ),
         });
         Self {
             crud,
@@ -1999,20 +1995,21 @@ where
         let state = Arc::clone(&crud.state);
         let form = Form::new(crud_view::delete::Confirm {
             question: Question(crud),
-            yes: Button::new(|_: &mut T, _: &mut EventContext<'_>| {}).append_attribute(
-                "class",
-                crud.look.added(&[Part::BUTTON, Part::BUTTON_DANGER]),
-                " ",
+            yes: look::dressed(
+                Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+                &[Part::BUTTON, Part::BUTTON_DANGER],
             ),
-            no: Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
-                // `<panel>:delete:confirm:no`
-                let crud = ancestor(cx.path(), 3);
-                if let Some(panel) = state.get_mut(state_) {
-                    panel.deleting = None;
-                    panel.delete.close(cx, below(&crud, &[DELETE]));
-                }
-            })
-            .append_attribute("class", crud.look.added(&[Part::BUTTON]), " "),
+            no: look::dressed(
+                Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
+                    // `<panel>:delete:confirm:no`
+                    let crud = ancestor(cx.path(), 3);
+                    if let Some(panel) = state.get_mut(state_) {
+                        panel.deleting = None;
+                        panel.delete.close(cx, below(&crud, &[DELETE]));
+                    }
+                }),
+                &[Part::BUTTON],
+            ),
         });
         Self {
             crud,

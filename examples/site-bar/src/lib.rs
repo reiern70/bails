@@ -259,13 +259,17 @@ pub static BAR_CSS: Asset = Asset::new("site-bar/bar.css", "text/css; charset=ut
 pub trait SiteBarExt {
     /// The application, serving the bar's style sheet, the widgets' (the themes' and the looks') and the frameworks'
     /// ([`FrameworksExt::frameworks`]), and writing the frameworks' sheets first in every page's `<head>`, so the
-    /// widgets' and the page's win over them, whatever asked for them first.
+    /// widgets' and the page's win over them, whatever asked for them first. The widgets' parts the server writes take
+    /// the look of the cookie ([`WidgetsExt::default_look`]), as those the browser draws take it from the `<html>` the
+    /// bar writes it on (#301): only one of [`SiteLook::looks`], through [`SiteLook::parse`], and Antilia's for any
+    /// other value.
     fn site_bar(self) -> Self;
 }
 
 impl SiteBarExt for AppBuilder {
     fn site_bar(self) -> Self {
         self.widgets()
+            .default_look(|page| SiteLook::of(page).look)
             .frameworks()
             .asset(&BAR_CSS)
             .head_decorator(frameworks_first)

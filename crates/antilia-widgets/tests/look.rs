@@ -1,12 +1,13 @@
 //! The look of the parts the widgets' server side writes (#223): the CRUD panel's buttons, its two tables and its
 //! dialogs' frames, and the wizard's buttons. Without a look, and in Antilia's, the page is written as before, byte
-//! for byte; in Bootstrap's, those parts take Bootstrap's classes too. Driven with the tester, without the client, so
-//! each step loads the page whole.
+//! for byte; in Bootstrap's, those parts take Bootstrap's classes too, whether the widgets' own `look` gives it, a
+//! component around them in it, or the application's (#301), and the widgets' own wins over the application's. Driven
+//! with the tester, without the client, so each step loads the page whole.
 
 use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, row_event};
 use antilia_widgets::table::Column;
 use antilia_widgets::wizard::WizardState;
-use antilia_widgets::{Look, WidgetTextsExt, WidgetsExt, Wizard, fields};
+use antilia_widgets::{Look, LookExt, WidgetTextsExt, WidgetsExt, Wizard, fields};
 use bails::data::{InRequest, MemoryRecords};
 use bails::table::{TableRows, TableTextsExt};
 use bails::{
@@ -74,6 +75,12 @@ const NONE: u8 = 0;
 const ANTILIA: u8 = 1;
 /// In the look of the page's state, Bootstrap's.
 const BOOTSTRAP: u8 = 2;
+/// Without a look, in an application whose look is Bootstrap's (#301).
+const APP: u8 = 3;
+/// In the look of the page's state, Antilia's, in an application whose look is Bootstrap's.
+const ANTILIA_IN_APP: u8 = 4;
+/// Without a look, each in a component in the look of the page's state, Bootstrap's ([`LookExt::look`]).
+const AROUND: u8 = 5;
 
 /// The desk: a CRUD panel and a wizard, built as `LOOK` says.
 struct DeskPage<const LOOK: u8>;
@@ -85,7 +92,7 @@ impl<const LOOK: u8> DataPage for DeskPage<LOOK> {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Desk> {
         Ok(Desk {
-            look: if LOOK == BOOTSTRAP {
+            look: if LOOK == BOOTSTRAP || LOOK == AROUND {
                 Look::BOOTSTRAP
             } else {
                 Look::ANTILIA
@@ -106,7 +113,7 @@ impl<const LOOK: u8> DataPage for DeskPage<LOOK> {
         })
         .rows_per_page(PER_PAGE);
         let wizard = Wizard::new(InState(lens!(Desk => wizard)));
-        let (products, wizard) = if LOOK == NONE {
+        let (products, wizard) = if matches!(LOOK, NONE | APP | AROUND) {
             (products, wizard)
         } else {
             (
@@ -114,24 +121,29 @@ impl<const LOOK: u8> DataPage for DeskPage<LOOK> {
                 wizard.look(|page: &View| page.look),
             )
         };
-        Box::new(DeskView {
-            products: products.with_children(desk_view::Products {
-                columns: Columns::new(desk_view::products::Columns {
-                    name: Column::new(fields!(Product: name)).sortable("name"),
-                }),
-                form: Container::new(desk_view::products::Form {
-                    name: TextField::new(lens!(Product => name)),
-                }),
+        let products = products.with_children(desk_view::Products {
+            columns: Columns::new(desk_view::products::Columns {
+                name: Column::new(fields!(Product: name)).sortable("name"),
             }),
-            wizard: wizard.with_children(desk_view::Wizard {
-                first: Container::new(desk_view::wizard::First {
-                    name: TextField::new(InState(lens!(Desk => name))),
-                }),
-                second: Container::new(desk_view::wizard::Second {
-                    end: Label::new(|_: &View| "The end."),
-                }),
+            form: Container::new(desk_view::products::Form {
+                name: TextField::new(lens!(Product => name)),
             }),
-        })
+        });
+        let wizard = wizard.with_children(desk_view::Wizard {
+            first: Container::new(desk_view::wizard::First {
+                name: TextField::new(InState(lens!(Desk => name))),
+            }),
+            second: Container::new(desk_view::wizard::Second {
+                end: Label::new(|_: &View| "The end."),
+            }),
+        });
+        if LOOK == AROUND {
+            return Box::new(DeskView {
+                products: LookExt::look(products, |page: &View| page.look),
+                wizard: LookExt::look(wizard, |page: &View| page.look),
+            });
+        }
+        Box::new(DeskView { products, wizard })
     }
 }
 
@@ -143,12 +155,16 @@ fn app<const LOOK: u8>() -> App {
         .table_texts(&["en"])
         .build()
         .expect("the texts read");
-    App::builder()
+    let app = App::builder()
         .mount::<DeskPage<LOOK>>("/desk")
         .texts(texts)
         .widgets()
-        .mode(Mode::Development)
-        .build()
+        .mode(Mode::Development);
+    if matches!(LOOK, APP | ANTILIA_IN_APP) {
+        app.default_look(|_| Look::BOOTSTRAP).build()
+    } else {
+        app.build()
+    }
 }
 
 /// A tester of the desk built as `LOOK` says, without the client.
@@ -283,8 +299,41 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
 }
 
 #[tokio::test]
+async fn the_widgets_own_look_wins_over_the_applications() {
+    let antilia_button = "ant-button ant-button--small";
+    let before = steps::<NONE>(antilia_button).await;
+    let own = steps::<ANTILIA_IN_APP>(antilia_button).await;
+    assert_eq!(before.len(), own.len());
+    for (step, (before, own)) in before.iter().zip(&own).enumerate() {
+        assert_eq!(before, own, "step {step} is written in Antilia's look");
+    }
+}
+
+#[tokio::test]
+async fn in_the_applications_look_the_page_is_written_as_in_the_widgets_own() {
+    let button = "ant-button btn ant-button--small btn-sm";
+    let own = steps::<BOOTSTRAP>(button).await;
+    let app = steps::<APP>(button).await;
+    assert_eq!(own.len(), app.len());
+    for (step, (own, app)) in own.iter().zip(&app).enumerate() {
+        assert_eq!(own, app, "step {step} is written as in the widgets' own Bootstrap look");
+    }
+}
+
+#[tokio::test]
 async fn in_bootstraps_look_the_parts_take_bootstraps_classes_too() {
-    let mut tester = desk::<BOOTSTRAP>().await;
+    bootstraps::<BOOTSTRAP>().await;
+}
+
+#[tokio::test]
+async fn in_a_component_in_bootstraps_look_the_parts_take_bootstraps_classes_too() {
+    let tester = bootstraps::<AROUND>().await;
+    tester.assert_attribute("wizard", "data-antilia-look", "bootstrap");
+}
+
+/// Goes through the desk built as `LOOK` says, in Bootstrap's look, and checks the parts take Bootstrap's classes.
+async fn bootstraps<const LOOK: u8>() -> Tester {
+    let mut tester = desk::<LOOK>().await;
     tester
         .assert_attribute(
             "products:toolbar:new",
@@ -341,4 +390,5 @@ async fn in_bootstraps_look_the_parts_take_bootstraps_classes_too() {
         "class",
         "ant-button antilia-wizard-previous btn",
     );
+    tester
 }

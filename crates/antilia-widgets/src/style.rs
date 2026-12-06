@@ -74,9 +74,11 @@ impl<S, C: Component<S>> ThemeExt<S> for C {}
 /// Puts a look on any component's element, from the page's state, with [`look`](LookExt::look).
 pub trait LookExt<S>: Component<S> + Sized {
     /// The component, whose element gets the classes of the look `look` gives ([`Look::element_classes`]) and the
-    /// attribute [`LOOK_ATTRIBUTE`], by which the widgets inside it draw their parts in the look, read at each render,
-    /// so an Ajax update of the element switches them; it asks for the style sheets that bridge the look's framework to
-    /// the widgets ([`Look::styles`]). [`Styled::theme`] puts it under a theme too.
+    /// attribute [`LOOK_ATTRIBUTE`], by which the widgets the browser draws inside it draw their parts in the look; it
+    /// gives the look to the components inside it, so the parts of the widgets the server writes take it too
+    /// ([`Look::around`], #301). It is read at each render, so an Ajax update of the element switches them all (#104);
+    /// it asks for the style sheets that bridge the look's framework to the widgets ([`Look::styles`]).
+    /// [`Styled::theme`] puts it under a theme too.
     ///
     /// ```
     /// use antilia_widgets::{Look, LookExt, Theme};
@@ -267,7 +269,12 @@ where
         self.inner.form_part()
     }
 
+    /// Gives the components inside it the look of its element, if it has one (#301): the widgets' parts the server
+    /// writes take it, as those the browser draws take it from [`LOOK_ATTRIBUTE`].
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        if let Some(look) = self.look.read(state) {
+            given.give(look);
+        }
         self.inner.provide(state, given);
     }
 

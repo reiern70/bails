@@ -1,9 +1,13 @@
 //! The bar on top of every example (#222): the theme and the look the cookie names, on the page's `<html>`, with their
-//! style sheets; a choice keeps the cookie and loads the page anew; a page that keeps its own theme and look keeps
-//! them. And the choice of a language (#224), kept in a cookie of its own on the site's domain.
+//! style sheets, and the look of the widgets' parts the server writes (#301); a choice keeps the cookie and loads the
+//! page anew; a page that keeps its own theme and look keeps them. And the choice of a language (#224), kept in a
+//! cookie of its own on the site's domain.
 
 use antilia_widgets::{Look, Theme};
-use bails::{App, AppBuilder, Component, Label, Mode, Page, PageContext, Result, Template, Texts, lens, template};
+use bails::{
+    App, AppBuilder, Component, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Template, Texts, lens,
+    template,
+};
 use bails_test::{HOST_NAME, Tester};
 use frameworks::{BOOTSTRAP, DAISYUI};
 use http::StatusCode;
@@ -18,6 +22,40 @@ struct PlainView;
 
 #[template("templates/kept.html")]
 struct KeptView;
+
+#[template("templates/around.html")]
+struct AroundView;
+
+/// Shows the look of the parts a widget there would write ([`Look::around`]).
+struct AroundLook;
+
+impl<S> Component<S> for AroundLook {
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let look = Look::around(cx).name();
+        cx.open_tag(markup);
+        cx.out().text(&look);
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+struct AroundPage;
+
+impl Page for AroundPage {
+    type Params = ();
+    type State = Plain;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Plain> {
+        Ok(Plain)
+    }
+
+    fn build(_plain: &Plain) -> Box<dyn Component<Plain>> {
+        Box::new(AroundView {
+            site_bar: SiteBar::new(),
+            around: AroundLook,
+        })
+    }
+}
 
 /// A page that keeps nothing of its own.
 #[derive(Default, Serialize, Deserialize)]
@@ -73,6 +111,7 @@ fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<PlainPage>("/")
         .mount::<KeptPage>("/kept")
+        .mount::<AroundPage>("/around")
         .mode(mode)
         .site_bar()
 }
@@ -303,4 +342,38 @@ async fn an_application_without_the_bars_texts_offers_no_language() {
     tester.start::<PlainPage>(()).await;
     tester.assert_not_contains("name=\"lang\"");
     tester.assert_text("site_bar:bar:language", "");
+}
+
+#[tokio::test]
+async fn the_widgets_the_server_writes_take_the_cookies_look_and_antilias_for_any_other_value() {
+    for (value, look) in [
+        ("dark.bootstrap", "bootstrap"),
+        ("navy.daisyui", "daisyui"),
+        ("browser.antilia", "antilia"),
+    ] {
+        let mut tester = on_the_site();
+        tester.set_cookie(COOKIE, value);
+        tester.start::<AroundPage>(()).await;
+        tester.assert_status(StatusCode::OK).assert_text("around", look);
+    }
+    let mut tester = on_the_site();
+    tester.start::<AroundPage>(()).await;
+    tester.assert_text("around", "antilia");
+
+    // Only a value of the fixed lists names a look: anything else a request brings is Antilia's, and written nowhere.
+    for forged in [
+        "dark.Bootstrap",
+        "bootstrap",
+        "dark.bootstrap color:antilia",
+        "dark.bootstrap.daisyui",
+        "navy.daisyui\"><script>alert(1)</script>",
+        "dark.%64aisyui",
+        "",
+    ] {
+        let mut tester = on_the_site();
+        tester.set_header(http::header::COOKIE, &format!("{COOKIE}={forged}"));
+        tester.start::<AroundPage>(()).await;
+        tester.assert_status(StatusCode::OK).assert_text("around", "antilia");
+        tester.assert_not_contains("<script>alert");
+    }
 }
