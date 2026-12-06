@@ -263,8 +263,7 @@ impl DataPage for TasksPage {
                 form: Form::new(page_view::page::Form {
                     text: TextField::new(InState(lens!(Desk => draft)))
                         .required()
-                        .validator(Length::max(TASK_LENGTH))
-                        .set_attribute("placeholder", |_: &View| text("what-to-do", &Args::new())),
+                        .validator(Length::max(TASK_LENGTH)),
                     add: Button::new(|page: &mut View, cx| {
                         let text = std::mem::take(&mut page.draft);
                         if let Some(board) = cx.extension::<Board>().cloned() {
