@@ -18,7 +18,8 @@
 //! server (#229), the intercepts that send a visitor to sign in and back to where they were going (#270), and the
 //! access rule that does it, and hides what a right taken away showed (#160), the links that write their event's URL
 //! once, in their `href` (#140), applications under base paths, two on one host (#199), and the handlers that send
-//! the browser to another site the application allows (#372).
+//! the browser to another site the application allows (#372), and the size of a form's input: what a field's
+//! `maxlength` stops, and what a refused form keeps of longer input (#379).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -48,6 +49,7 @@ mod fixtures;
 mod framework_looks;
 mod head;
 mod init_redirect;
+mod input_size;
 mod inputs;
 mod intercept;
 mod links;

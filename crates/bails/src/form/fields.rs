@@ -59,24 +59,46 @@ pub(crate) fn mark(cx: &mut RenderContext<'_>, required: bool) {
     }
 }
 
+/// The most characters a [`TextField`] takes unless it [says another number](TextField::max_length) (#379).
+pub const TEXT_FIELD_MAX_LENGTH: usize = 4096;
+
+/// The most characters a [`TextArea`] takes unless it [says another number](TextArea::max_length) (#379).
+pub const TEXT_AREA_MAX_LENGTH: usize = 16_384;
+
+/// The types of `<input>` that take `maxlength`: those of text (#379).
+const LIMITED_INPUTS: [&str; 6] = ["text", "search", "url", "tel", "email", "password"];
+
+/// Writes the `maxlength` of the next element, `max`, unless its template has a smaller one, which stays (#379).
+fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
+    let written = markup
+        .element()
+        .and_then(|element| element.attribute("maxlength"))
+        .and_then(|written| written.trim().parse::<usize>().ok());
+    if written.is_none_or(|written| written > max) {
+        cx.set_attribute("maxlength", &max.to_string());
+    }
+}
+
 /// What a text field and a text area share: their lens, whether they are required, their validators, whether they
-/// trim their input, and whether they read and write it in the request's locale.
+/// trim their input, whether they read and write it in the request's locale, and the most characters they take.
 struct TextInput<L, T> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
     trim: bool,
     localized: bool,
+    max_length: usize,
 }
 
 impl<L, T> TextInput<L, T> {
-    fn new(lens: L, trim: bool) -> Self {
+    fn new(lens: L, trim: bool, max_length: usize) -> Self {
         Self {
             lens,
             required: false,
             validators: Vec::new(),
             trim,
             localized: false,
+            max_length,
         }
     }
 
@@ -132,6 +154,12 @@ impl<L, T> TextInput<L, T> {
 /// `disabled` when it is disabled. Its input is trimmed. Empty input is missing when the field is required, and else
 /// the type's [empty value](Convert::empty): the empty text, `None`; the validators check only input that is there.
 ///
+/// It takes at most [`TEXT_FIELD_MAX_LENGTH`] characters, 4 096, unless [`max_length`](Self::max_length) says
+/// another number: longer input is refused with `too-long` before it is converted, and is not kept, so the field shows
+/// empty with its message (#379). It writes the number as the element's `maxlength`, so the browser stops the user
+/// first, on an `<input>` of text (no `type`, or `text`, `search`, `url`, `tel`, `email` or `password`); a smaller
+/// `maxlength` in the template stays.
+///
 /// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
 /// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
 /// `31/12/2026` in Spain.
@@ -153,8 +181,24 @@ impl<L, T> TextField<L, T> {
     /// A text field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, true),
+            input: TextInput::new(lens, true, TEXT_FIELD_MAX_LENGTH),
         }
+    }
+
+    /// The same field, which takes at most `max` characters, in place of [`TEXT_FIELD_MAX_LENGTH`] (#379): a
+    /// [`Length`](super::Length) validator checks a text's length as a rule of the application; this guards what the
+    /// server takes at all, before conversion, of any type. A line break sent as CRLF counts as one character.
+    ///
+    /// ```
+    /// # use bails::{TextField, lens};
+    /// # #[derive(Default)] struct Key { pem: String }
+    /// let pem = TextField::new(lens!(Key => pem)).max_length(8 * 1024);
+    /// # fn of<C: bails::Component<Key>>(_: C) {}
+    /// # of(pem);
+    /// ```
+    pub fn max_length(mut self, max: usize) -> Self {
+        self.input.max_length = max;
+        self
     }
 
     /// The same field, which must not be left empty: `required`.
@@ -219,6 +263,10 @@ where
         let text = self.input.text(state, cx);
         cx.set_bails_attribute("name", &name);
         cx.set_attribute("value", &text);
+        let kind = markup.element().and_then(|element| element.attribute("type"));
+        if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
+            limit_length(markup, cx, self.input.max_length);
+        }
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -243,10 +291,18 @@ where
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         Box::pin(ready(self.input.update(input, state, cx.locale())))
     }
+
+    fn max_length(&self) -> Option<usize> {
+        Some(self.input.max_length)
+    }
 }
 
 /// A text area: a `<textarea>` whose text is a `T` in the state, through a lens, as a [`TextField`]'s is; its input
 /// is not trimmed.
+///
+/// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
+/// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
+/// larger [`state_limit`](crate::AppBuilder::state_limit) too, when its text goes into the page's state.
 pub struct TextArea<L, T> {
     input: TextInput<L, T>,
 }
@@ -255,8 +311,15 @@ impl<L, T> TextArea<L, T> {
     /// A text area of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
-            input: TextInput::new(lens, false),
+            input: TextInput::new(lens, false, TEXT_AREA_MAX_LENGTH),
         }
+    }
+
+    /// The same text area, which takes at most `max` characters, in place of [`TEXT_AREA_MAX_LENGTH`] (#379), a line
+    /// break counting as one.
+    pub fn max_length(mut self, max: usize) -> Self {
+        self.input.max_length = max;
+        self
     }
 
     /// The same text area, which must not be left empty, nor hold only spaces.
@@ -282,6 +345,7 @@ where
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
         cx.set_bails_attribute("name", &name);
+        limit_length(markup, cx, self.input.max_length);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         // The browser drops a line break right after the start tag, so a text that starts with one gets another.
@@ -310,6 +374,10 @@ where
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         Box::pin(ready(self.input.update(input, state, cx.locale())))
+    }
+
+    fn max_length(&self) -> Option<usize> {
+        Some(self.input.max_length)
     }
 }
 

@@ -1109,6 +1109,12 @@ a `DataPage`'s `Loaded`.
   HTML's inputs, `1234.5` and `2026-12-31`, whatever the language; `TextField::localized()` reads and writes it in the
   request's locale, as Wicket's converters do in the session's ([below](#converters-in-the-locale)).
 - The validators are `Length`, `Range` and `Pattern`, and any closure that checks a value.
+- A Wicket field takes input of any length unless a validator says otherwise; a Bails `TextField` takes at most 4 096
+  characters and a `TextArea` 16 384, unless `.max_length(n)` says another number, refuses longer input with
+  `too-long` before converting it, and writes the number as the element's `maxlength`. A refused form keeps its
+  fields' input in the page's state, whose size has a limit, so it keeps only as much as fits, and the fields that
+  drop theirs show empty with a message (#379): see Input size in the [`form`](../crates/bails/src/form/mod.rs)
+  module.
 - `AjaxFormComponentUpdatingBehavior` is `on_update`: the field converts, checks and writes its input before the
   handler runs, and `on_update_error` is its `onError`:
 

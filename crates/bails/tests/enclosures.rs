@@ -219,8 +219,9 @@ fn an_enclosure_renders_while_its_child_is_visible_and_the_ids_inside_it_are_of_
     );
     assert!(
         lines[5].contains(
-            "<p id=\"bails-form:mobile~enclosure\"><input name=\"mobile\" value=\"\" id=\"bails-form:mobile\"> \
-             <input name=\"extension\" value=\"\" id=\"bails-form:extension\"></p>"
+            "<p id=\"bails-form:mobile~enclosure\"><input name=\"mobile\" value=\"\" maxlength=\"4096\" \
+             id=\"bails-form:mobile\"> <input name=\"extension\" value=\"\" maxlength=\"4096\" \
+             id=\"bails-form:extension\"></p>"
         ),
         "the ids below a component: {}",
         lines[5]
@@ -243,7 +244,7 @@ fn a_hidden_enclosure_writes_nothing_or_its_element_s_placeholder() {
     );
     assert!(
         lines[5].contains(
-            "<input name=\"name\" value=\"\" id=\"bails-form:name\">\
+            "<input name=\"name\" value=\"\" maxlength=\"4096\" id=\"bails-form:name\">\
              <template id=\"bails-form:mobile~enclosure\" data-bails-placeholder></template><button"
         ),
         "{}",

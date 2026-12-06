@@ -40,7 +40,7 @@ use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
-use crate::state::{PAGE_STATE_FORMAT, encode_after, try_random_bytes};
+use crate::state::{PAGE_STATE_FORMAT, encode_after, encoded_len, try_random_bytes};
 use crate::{
     AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
     Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
@@ -268,7 +268,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             );
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
-            let sealed = seal::<P>(app, route, &page.state, &Feedback::new(), None)?;
+            let sealed = seal::<P>(app, route, &page.state, &mut Feedback::new(), None)?;
             let size = sealed.len();
             let token = app.save(&key, sealed).await?;
             tell::<P>(
@@ -434,8 +434,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version
                 }
             };
+            // A form that refuses its input puts the stored state back: the version it makes is the stored one with
+            // other feedback, which may take what the limit leaves (#379).
+            let room = feedback_room(
+                app.state_limit,
+                stored.state.len(),
+                &before_feedback,
+                before_outcome.as_ref(),
+            );
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
-                .for_page(stored.key.instance);
+                .for_page(stored.key.instance)
+                .with_room(room);
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
@@ -465,7 +474,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let requested = cx.take_requested().filter(|_| exchange.ajax);
             let language = cx.language().clone();
             let rejected = cx.is_rejected();
-            let feedback = cx.take_feedback();
+            let mut feedback = cx.take_feedback();
             let pushes = cx.take_pushes();
             let download = cx.take_download();
             drop(cx);
@@ -497,7 +506,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version,
                 };
                 let went = Outcome::Went(url.clone());
-                let sealed = seal::<P>(app, route, &page.state, &feedback, Some(&went))?;
+                let sealed = seal::<P>(app, route, &page.state, &mut feedback, Some(&went))?;
                 let made = (key.instance, version);
                 if listening(app) {
                     let changed = changed(
@@ -534,7 +543,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 instance: stored.key.instance,
                 version,
             };
-            let sealed = seal::<P>(app, route, &page.state, &feedback, None)?;
+            let sealed = seal::<P>(app, route, &page.state, &mut feedback, None)?;
             let size = sealed.len();
             // An event that left the page's state as it was and told nothing, on a page that shows no message, makes
             // no new version (#218): the store keeps the one it came from, as if it had just been saved, and the page
@@ -686,7 +695,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
-            let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, mut feedback, _) = open::<P>(app, route, &stored.state)?;
             // The page and the application's rule are asked before the page's data loads (#160).
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
@@ -740,7 +749,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version: app.next_version(&stored.key).await?,
                 };
                 let token = app
-                    .save(&key, seal::<P>(app, route, &page.state, &feedback, None)?)
+                    .save(&key, seal::<P>(app, route, &page.state, &mut feedback, None)?)
                     .await?;
                 tell::<P>(
                     app,
@@ -935,7 +944,9 @@ async fn stale<P: DataPage>(
                 instance: stored.key.instance,
                 version: app.next_version(&stored.key).await?,
             };
-            let token = app.save(&key, seal::<P>(app, route, &state, &feedback, None)?).await?;
+            let token = app
+                .save(&key, seal::<P>(app, route, &state, &mut feedback, None)?)
+                .await?;
             (state, token)
         }
     };
@@ -1064,25 +1075,48 @@ fn changed(
 
 /// A version of the page's state, as its store keeps it, in the format the application writes (#233): see
 /// [`PAGE_STATE_FORMAT`].
+///
+/// A form keeps its refused input within the room the state leaves (#379); should what it keeps still not fit, as when
+/// a form's error handler added long messages, the input is dropped, in `feedback` too, so the fields show empty, and
+/// the page answers with its messages. Only a state that passes the limit by itself is an error.
 fn seal<P: DataPage>(
     app: &Inner,
     route: &Route,
     state: &P::State,
-    feedback: &Feedback,
+    feedback: &mut Feedback,
     outcome: Option<&Outcome>,
 ) -> Result<Bytes> {
-    let sealed = seal_state(
-        app.page_state_format,
-        route.pattern(),
-        state,
-        (feedback, outcome),
-        app.state_limit,
-    )?;
+    let seal = |feedback: &Feedback| {
+        seal_state(
+            app.page_state_format,
+            route.pattern(),
+            state,
+            (feedback, outcome),
+            app.state_limit,
+        )
+    };
+    let sealed = match seal(feedback) {
+        Err(error) if feedback.drop_input() => {
+            tracing::debug!(%error, "the input a form refused does not fit in the page's state, so it is dropped");
+            seal(feedback)?
+        }
+        sealed => sealed?,
+    };
     // The statistics keep the largest states, by their pages' routes (#184).
     if let Some(stats) = &app.request_stats {
         stats.state(route.shared_pattern(), sealed.len());
     }
     Ok(sealed)
+}
+
+/// The bytes the feedback of a version of `limit` bytes at most may take, when the version is the stored one of
+/// `stored` bytes, whose feedback is `feedback` and whose outcome is `outcome`, with other feedback and no outcome
+/// (#379): format 1 writes the feedback and the outcome last, each as `postcard` encodes it alone.
+fn feedback_room(limit: usize, stored: usize, feedback: &Feedback, outcome: Option<&Outcome>) -> usize {
+    let used = stored
+        .saturating_sub(encoded_len(feedback))
+        .saturating_sub(outcome.map_or(0, encoded_len));
+    limit.saturating_sub(used)
 }
 
 /// The version of the page of route `pattern` whose state is `state`, in `format`, at most `limit` bytes long.

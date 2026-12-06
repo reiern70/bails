@@ -349,6 +349,11 @@ pub(crate) fn encode_after<T: Serialize + ?Sized>(start: Vec<u8>, state: &T, lim
     Ok(Bytes::from(bytes))
 }
 
+/// The bytes `value` takes encoded as [`encode`] encodes it, counted without encoding it (#379).
+pub(crate) fn encoded_len<T: Serialize + ?Sized>(value: &T) -> usize {
+    postcard::serialize_with_flavor(value, postcard::ser_flavors::Size::default()).unwrap_or(usize::MAX)
+}
+
 /// Decodes a page's state that [`encode`] wrote. State that no longer fits the type, as after a release that changed
 /// it, is an error of kind [`Expired`](crate::ErrorKind::Expired): the page starts again.
 pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
