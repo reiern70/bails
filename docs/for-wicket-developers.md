@@ -38,6 +38,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `WebSession` | `SessionData`, a `serde` struct of the application's |
 | `getResponse().addCookie(…)`, `CookieUtils` | `cx.set_cookie(Cookie::new(…))`, `cx.cookie(name)`, safe by default (#239) |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
+| The locale in the URL's first segment, as the `LocaleFirstMapper` of Wicket's examples | `AppBuilder::language_prefix(true)`: `/es/orders/7` for the texts' languages (#184) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
 | `IAuthorizationStrategy`, `@AuthorizeInstantiation`, `@AuthorizeAction`, `getSignInPageClass()` | `DataPage::access`, `AppBuilder::access_rule`, `ComponentExt::needs`, `AppBuilder::sign_in_page` (#160) |
@@ -541,7 +542,15 @@ in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. A 
 the choice longer, or across the hosts of one domain, the builder keeps it in a cookie as well
 (`App::builder().language_cookie(LanguageCookie::new("lang").domain("example.com"))`, #224), where a Wicket
 application would write and read its own cookie: the cookie's language, when it is one the application speaks, comes
-before the session's and the browser's `Accept-Language`. Who may see what is the access rule's, with a sign-in page
+before the session's and the browser's `Accept-Language`. Where a Wicket application puts the locale in the URL with
+a request mapper of its own, as the `LocaleFirstMapper` of Wicket's examples, `AppBuilder::language_prefix(true)` lets
+a path begin with one of the texts' languages, as they are written (#184): `/es/orders/7` is the page at `/orders/7`,
+in Spanish before anything else, and every URL of a page or a resource Bails writes in answer begins with `/es` too,
+or with the language an event chooses with `cx.set_language(…)`. Another segment is a path as any other, and Bails'
+own paths never carry a language. The path's language becomes the user's choice, in the session and in the language
+cookie, only when the browser navigates to it from the application's own pages or the user types it
+(`Sec-Fetch-Site: same-origin` or `none`), so another site's link to `/es/…` shows the page in Spanish but changes
+nothing the user chose. Who may see what is the access rule's, with a sign-in page
 that returns the user where they were going: see [Authorization](#authorization-iauthorizationstrategy-wicket-auth-roles-and-the-sign-in-page).
 
 ## Cookies: `addCookie` and `CookieUtils`

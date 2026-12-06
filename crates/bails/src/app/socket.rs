@@ -256,7 +256,7 @@ impl Socket {
         if !event_param || resource_param {
             return Err(StatusCode::BAD_REQUEST);
         }
-        match inner.routes.find(uri.path()) {
+        match inner.find(uri.path()) {
             Some((route, _)) if !route.is_resource() => {}
             Some(_) => return Err(StatusCode::BAD_REQUEST),
             None => return Err(StatusCode::NOT_FOUND),
