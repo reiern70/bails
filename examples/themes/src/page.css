@@ -1,0 +1,139 @@
+/* The page of the theme editor, its colors those of the theme its <html> is under, or the theme being edited on its
+   <body> (antilia_widgets::theme_editor), and the preview's widgets that are plain markup. */
+.themes-main {
+	max-width: 72em;
+	margin: 1.5em auto;
+	padding: 0 1em;
+	font-family: system-ui, sans-serif;
+}
+
+/* the headings and paragraphs, sized the same in every look, daisyUI's resetting them */
+.themes-main h1 {
+	margin: 0.4em 0;
+	font-size: 2em;
+	font-weight: 600;
+}
+
+.themes-main h2 {
+	margin: 0.5em 0;
+	font-size: 1.5em;
+	font-weight: 600;
+}
+
+.themes-main p {
+	margin: 0.6em 0;
+}
+
+.themes-main a {
+	color: var(--antilia-theme-accent, #2f5bd3);
+}
+
+.themes-main a:hover {
+	color: var(--antilia-theme-accent-hover, var(--antilia-theme-accent, #2f5bd3));
+}
+
+.themes-muted {
+	color: var(--antilia-theme-muted, #6b7280);
+}
+
+.themes-buttons,
+.themes-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.6em 1em;
+}
+
+.themes-form label {
+	display: flex;
+	align-items: center;
+	gap: 0.4em;
+}
+
+/* the note, in the theme's colors, its focus ring the theme's too */
+.themes-form input[type="text"] {
+	padding: 0.35em 0.5em;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: var(--antilia-look-radius, 0.3em);
+	background: var(--antilia-theme-surface);
+	color: var(--antilia-theme-text);
+	font: inherit;
+}
+
+.themes-form input[type="text"]:focus-visible {
+	outline: none;
+	border-color: var(--antilia-theme-accent);
+	box-shadow: 0 0 0 0.2em var(--antilia-theme-focus);
+}
+
+.themes-table {
+	border-collapse: collapse;
+	min-width: 24em;
+	background: var(--antilia-theme-surface);
+	border: 1px solid var(--antilia-theme-border);
+}
+
+.themes-table th {
+	background: var(--antilia-theme-toolbar);
+	text-align: left;
+}
+
+.themes-table th,
+.themes-table td {
+	padding: 0.4em 0.8em;
+	border-bottom: 1px solid var(--antilia-theme-border);
+}
+
+.themes-table tbody tr:nth-child(even) {
+	background: var(--antilia-theme-surface-alt);
+}
+
+.themes-table tbody tr:hover {
+	background: var(--antilia-theme-hover);
+}
+
+.themes-table tbody tr.themes-selected {
+	background: var(--antilia-theme-selected);
+}
+
+.themes-table tbody tr.themes-highlight {
+	background: var(--antilia-theme-highlight);
+}
+
+.themes-notice {
+	margin: 0.5em 0;
+	padding: 0.5em 0.8em;
+	border-left: 4px solid currentColor;
+	background: var(--antilia-theme-surface);
+	box-shadow: var(--antilia-theme-shadow);
+}
+
+.themes-notice-success {
+	border-left-color: var(--antilia-theme-success);
+}
+
+.themes-notice-info {
+	border-left-color: var(--antilia-theme-info);
+}
+
+.themes-notice-warning {
+	border-left-color: var(--antilia-theme-warning);
+}
+
+.themes-notice-error {
+	border-left-color: var(--antilia-theme-error);
+}
+
+.themes-progress {
+	height: 0.8em;
+	max-width: 24em;
+	border-radius: 0.4em;
+	background: var(--antilia-theme-track);
+	overflow: hidden;
+}
+
+.themes-progress-bar {
+	width: 60%;
+	height: 100%;
+	background: linear-gradient(to right, var(--antilia-theme-progress), var(--antilia-theme-progress-dark));
+}

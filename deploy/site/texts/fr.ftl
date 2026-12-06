@@ -44,6 +44,7 @@ example-claims = Une demande de réparation avec une photo et des pièces jointe
 example-contacts = Un carnet d’adresses dont les contacts s’ajoutent dans des boîtes de dialogue que le serveur ouvre et ferme.
 example-account = Les réglages d’un compte dans des onglets rendus par Ajax, et un assistant qui invite quelqu’un.
 example-notes = Un carnet avec une barre de menus et un menu latéral dont les éléments mettent la page à jour.
+example-themes = Un thème fait à partir d’un thème intégré, ses couleurs vérifiées sur le serveur, ses widgets en aperçu, et son CSS et son Rust à emporter.
 example-counter = Un nombre et les liens qui le changent, par simple POST et par Ajax.
 example-tasks = Une liste de tâches propre à chaque visiteur, que le serveur pousse vers chaque onglet ouvert dessus, avec une notification de ce qui a changé.
 

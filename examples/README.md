@@ -71,6 +71,14 @@ rest of the workspace's.
   another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
   showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
   rest. In English, Spanish, French and German.
+- [`themes`](themes/): the theme editor of `antilia-widgets` (#231): a theme made from a built-in one, light or dark,
+  by changing its colors, each with a color picker and its value as text, which the server reads through a strict
+  grammar of colors and refuses with a message when it reads none. The widgets of a preview, its tabs, a drop-down,
+  buttons, a table and notices, show the theme as it is edited, from a style sheet the editor serves with the page's
+  nonce, and «Use it on the whole page» puts the page under it too; text whose contrast is too low is warned of; and
+  the theme's style sheet and the Rust of its `Theme::custom` are there to read and to download. The theme stays in
+  the page's state, never in a cookie. Without JavaScript, «Apply» posts the colors. In English, Spanish, French and
+  German.
 - [`workshop`](workshop/): a workshop's two sessions, each with its seats and a link that reserves one by Ajax, with
   the attributes of its calls (#186): while a reservation waits or is on its way, the link's own indicator shows in
   place of the veil over the page, and the call sends the visitor's time zone, which a function of the page's script

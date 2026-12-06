@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="title">Theme editor</bails:message></title></bails:head>
+</head>
+<bails:extend layout="../../layout.html">
+<body bails:id="page">
+<div bails:id="site_bar"></div>
+<main class="themes-main">
+<h1><bails:message key="title">Theme editor</bails:message></h1>
+<p><bails:message key="intro">Start from a theme, change its colors, and take it away as a style sheet and the Rust that makes it.</bails:message></p>
+<p class="themes-whole"><a href="#" bails:id="whole"><bails:message key="whole">Use it on the whole page</bails:message></a><a href="#" bails:id="preview_only"><bails:message key="preview-only">Use it in the preview only</bails:message></a></p>
+<div bails:id="editor"></div>
+</main>
+</body>
+</bails:extend>
+</html>

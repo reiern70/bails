@@ -51,7 +51,7 @@ use visitors::{Visitors, visit};
 
 /// Each example the site serves: the first label of its host, and its category on the index, which says what it
 /// shows in its texts (`texts/en.ftl`, `example-crud`).
-pub const EXAMPLES: [(&str, Category); 12] = [
+pub const EXAMPLES: [(&str, Category); 13] = [
     ("crud", Category::Data),
     ("people", Category::Data),
     ("guestbook", Category::Forms),
@@ -62,6 +62,7 @@ pub const EXAMPLES: [(&str, Category); 12] = [
     ("contacts", Category::Layout),
     ("account", Category::Layout),
     ("notes", Category::Layout),
+    ("themes", Category::Layout),
     ("counter", Category::Ajax),
     ("tasks", Category::Ajax),
 ];
@@ -273,6 +274,10 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
     hosts.insert(
         "notes",
         example(Router::new().bails(bounded(notes::builder(Mode::Production)))),
+    );
+    hosts.insert(
+        "themes",
+        example(Router::new().bails(bounded(themes::builder(Mode::Production)))),
     );
 
     let guestbooks = Arc::new(Visitors::new(settings.visitors, Arc::clone(&limits), || async {

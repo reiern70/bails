@@ -44,6 +44,7 @@ example-claims = Eine Reparaturmeldung mit Foto und Anhängen in Bails' eigenen 
 example-contacts = Ein Adressbuch, dessen Kontakte in Dialogen hinzukommen, die der Server öffnet und schließt.
 example-account = Die Einstellungen eines Kontos in Tabs, per Ajax gerendert, und ein Assistent, der jemanden einlädt.
 example-notes = Ein Notizbuch mit einer Menüleiste und einem Seitenmenü, dessen Einträge die Seite aktualisieren.
+example-themes = Ein Farbschema aus einem eingebauten, seine Farben auf dem Server geprüft, seine Widgets in der Vorschau, und sein CSS und Rust zum Mitnehmen.
 example-counter = Eine Zahl und die Links, die sie ändern, per einfachem POST und per Ajax.
 example-tasks = Eine Aufgabenliste für jeden Besucher, die der Server an jeden darauf geöffneten Tab sendet, mit einer Benachrichtigung über das Geänderte.
 

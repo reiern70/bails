@@ -44,6 +44,7 @@ guestbook = { path = "../../examples/guestbook" }
 notes = { path = "../../examples/notes" }
 people = { path = "../../examples/people" }
 tasks = { path = "../../examples/tasks" }
+themes = { path = "../../examples/themes" }
 
 [dev-dependencies]
 # The bodies of the tests' forms with files that come in pieces, or break off (#200).
