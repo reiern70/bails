@@ -69,6 +69,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
 | A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over `Records` |
+| Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
 | `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |

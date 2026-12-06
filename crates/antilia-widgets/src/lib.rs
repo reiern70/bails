@@ -90,6 +90,11 @@
 //! - [`crud`]: the CRUD panel, [`Crud`](crud::Crud), the records of one type listed in the data table, searched,
 //!   sorted and paged, created and edited in a dialog with the application's own form, and deleted after a question,
 //!   each at the version it was read at; Bails' own table shows them without JavaScript (#155).
+//! - [`theme_editor`]: the theme editor, [`ThemeEditor`](theme_editor::ThemeEditor), a theme made from a built-in one
+//!   by changing its colors, each with a picker and its text read through a strict grammar of colors, its contrast
+//!   checked against WCAG, the application's own widgets previewed in it from a style sheet the editor serves, and
+//!   its CSS and its Rust to download; rendered on the server, with no script of its own (#231):
+//!   `ThemeEditor::new(lens!(Studio => theme))`.
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
 //! post with or without the client; each is drawn over the form control the server writes and the form sends, by
@@ -245,6 +250,7 @@ pub mod notifications;
 pub mod style;
 mod tables;
 pub mod theme;
+pub mod theme_editor;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -450,14 +456,14 @@ impl<W: Widget, M, C> fmt::Debug for WidgetComponent<W, M, C> {
 
 /// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks';
 /// the widgets' own modules, Bails' browser side of the widgets the server renders (#229); and the style sheets of
-/// this crate's own, the CRUD panel's (#155).
+/// this crate's own, the CRUD panel's (#155) and the theme editor's (#231).
 pub fn assets() -> &'static [&'static Asset] {
     static ALL: LazyLock<Vec<&'static Asset>> = LazyLock::new(|| {
         assets::ALL
             .iter()
             .chain(modules::ALL)
             .copied()
-            .chain([&crud::CRUD_CSS])
+            .chain([&crud::CRUD_CSS, &theme_editor::THEME_EDITOR_CSS])
             .collect()
     });
     &ALL

@@ -1,0 +1,21 @@
+<link bails:id="sheet" rel="stylesheet" href="theme.css">
+<form bails:id="form" class="theme-editor-properties antilia-theme-editor-form">
+<div class="antilia-theme-editor-settings">
+<form bails:id="restart" class="antilia-theme-editor-restart"><label class="antilia-theme-editor-setting"><span class="antilia-theme-editor-label"><bails:message key="antilia-theme-editor-start">Start from</bails:message></span> <select bails:id="start"></select></label> <button bails:id="again" type="submit" class="ant-button"><bails:message key="antilia-theme-editor-again">Start again</bails:message></button></form>
+<label class="antilia-theme-editor-setting"><span class="antilia-theme-editor-label"><bails:message key="antilia-theme-editor-scheme">Colors</bails:message></span> <select bails:id="scheme"></select></label>
+<div class="antilia-theme-editor-setting"><label><span class="antilia-theme-editor-label"><bails:message key="antilia-theme-editor-name">Name</bails:message></span> <input bails:id="name" type="text" class="theme-editor-class" spellcheck="false" autocomplete="off"></label><div bails:id="name_error" class="antilia-theme-editor-error"></div></div>
+<div class="antilia-theme-editor-setting"><label><span class="antilia-theme-editor-label"><bails:message key="antilia-theme-editor-class">Class</bails:message></span> <input bails:id="class" type="text" class="theme-editor-class" spellcheck="false" autocomplete="off"></label><div bails:id="class_error" class="antilia-theme-editor-error"></div></div>
+</div>
+<div class="theme-editor-grid">
+<div bails:id="properties" class="theme-editor-property"><span class="theme-editor-property-text"><code bails:id="variable">--antilia-theme-primary</code><small bails:id="description">headers</small></span><span class="theme-editor-property-input"><input bails:id="picker" type="color"> <input bails:id="value" type="text" spellcheck="false" autocomplete="off"></span><div bails:id="error" class="antilia-theme-editor-error"></div></div>
+</div>
+<div class="antilia-theme-editor-buttons"><button bails:id="apply" type="submit" class="ant-button ant-button--primary"><bails:message key="antilia-theme-editor-apply">Apply</bails:message></button></div>
+</form>
+<div bails:id="contrast" class="antilia-theme-editor-contrast" role="status"></div>
+<div bails:id="sample" class="antilia-theme-editor-sample"></div>
+<div bails:id="export" class="theme-editor-output">
+<div class="antilia-theme-editor-file"><label class="theme-editor-output-css"><span><bails:message key="antilia-theme-editor-css">Your theme's style sheet</bails:message></span><textarea bails:id="css" class="theme-editor-css" readonly rows="10" spellcheck="false"></textarea></label>
+<a bails:id="css_file" href="theme.css" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-css">Download the CSS</bails:message></a></div>
+<div class="antilia-theme-editor-file"><label class="theme-editor-output-css"><span><bails:message key="antilia-theme-editor-rust">Your theme in Rust</bails:message></span><textarea bails:id="rust" class="theme-editor-css" readonly rows="10" spellcheck="false"></textarea></label>
+<a bails:id="rust_file" href="theme.rs" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-rust">Download the Rust</bails:message></a></div>
+</div>
