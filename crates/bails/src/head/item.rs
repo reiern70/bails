@@ -301,6 +301,22 @@ impl HeadItem {
             || self.classic != other.classic
     }
 
+    /// The item without its URL, its integrity and its place: what a bundle's part's item must agree on with the
+    /// bundle's to be written as the bundle (#182).
+    pub(crate) fn shape(&self) -> HeadItem {
+        HeadItem {
+            url: String::new(),
+            integrity: None,
+            body: false,
+            ..self.clone()
+        }
+    }
+
+    /// Gives the item `integrity`, in place of any it had.
+    pub(crate) fn set_integrity(&mut self, integrity: String) {
+        self.integrity = Some(integrity);
+    }
+
     /// Checks what the page writes of the item: its URL, of no scheme or `http` and `https` only, without user name,
     /// backslash, space or control character; its integrity's form; a preload link's `as`; a `<meta>`'s name. Gives
     /// what is wrong.

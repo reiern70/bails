@@ -37,7 +37,7 @@ use std::str::FromStr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::ajax::{AjaxAttributes, Timer};
-use bails::asset::Asset;
+use bails::asset::{Asset, Bundle};
 use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{ChoiceRenderer, FeedbackPanel, Length};
@@ -64,6 +64,13 @@ pub static STYLE: Asset = Asset::new(
     "workshop/page.css",
     "text/css; charset=utf-8",
     include_bytes!("page.css"),
+);
+
+/// The sign-up form's style sheet, which production serves with the page's as one, `workshop/site.css` (#182).
+pub static FORM_STYLE: Asset = Asset::new(
+    "workshop/form.css",
+    "text/css; charset=utf-8",
+    include_bytes!("form.css"),
 );
 
 /// The seats of a session.
@@ -431,7 +438,7 @@ impl<C: Children<Workshop>> Component<Workshop> for Body<C> {
     }
 
     fn head(&self, _workshop: &Workshop, head: &mut Head<'_>) -> Result<()> {
-        head.script(SCRIPT.url()).style(STYLE.url());
+        head.script(SCRIPT.url()).style(STYLE.url()).style(FORM_STYLE.url());
         Ok(())
     }
 }
@@ -472,7 +479,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<WorkshopPage>("/")
         .asset(&SCRIPT)
-        .asset(&STYLE)
+        .bundle(Bundle::styles("workshop/site.css", [&STYLE, &FORM_STYLE]))
         .texts(texts())
         .head(HeadItem::meta("description", DESCRIPTION))
         .head(HeadItem::meta("theme-color", THEME_COLOR))

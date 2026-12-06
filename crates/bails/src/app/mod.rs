@@ -160,7 +160,7 @@ use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
 
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
-use crate::asset::{Asset, Assets};
+use crate::asset::{Asset, Assets, Bundle};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::{FileParts, TempStore};
@@ -294,6 +294,8 @@ pub struct AppBuilder {
     forward_panics: bool,
     security_headers: SecurityHeaders,
     head: PageHead,
+    bundling: Option<bool>,
+    asset_integrity: bool,
 }
 
 /// How the application pushes to pages (#13).
@@ -365,6 +367,8 @@ impl Default for AppBuilder {
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
             head: PageHead::default(),
+            bundling: None,
+            asset_integrity: false,
         }
     }
 }
@@ -831,6 +835,43 @@ impl AppBuilder {
         self
     }
 
+    /// Serves `bundle`, several assets as one file, and writes it for each head item that asks for one of its parts, once
+    /// (#182), as Wicket's resource bundles: in [`Mode::Production`], unless [`bundling`](Self::bundling) says
+    /// otherwise. Its parts are served too. See [`Bundle`].
+    ///
+    /// A bundle of style sheets is joined here, once, and each sheet reads as on its own: its relative `url()`s, and
+    /// the strings of its `image-set()`s, become paths from the site's root, without `.` and `..` segments; a leading
+    /// `@charset "utf-8"` and the comments that name a source map go.
+    ///
+    /// # Panics
+    ///
+    /// When the bundle has no parts, a part is the bundle itself, another bundle or a part of another, a part is not of
+    /// the bundle's content type, or a name is malformed; and for a style sheet with an `@import`, an `@namespace`
+    /// past the first sheet, another `@charset` than UTF-8, a URL that climbs above `/_bails/` or holds a backslash or
+    /// a control character, a function or at-rule named with an escape, or a comment, string, block or parenthesis it
+    /// does not close: mistakes of the code, found at startup.
+    pub fn bundle(mut self, bundle: Bundle) -> Self {
+        self.head.bundles.add(bundle, &mut self.assets);
+        self
+    }
+
+    /// Writes the [bundles](Self::bundle) for their parts' head items when `bundling`, and the parts themselves when
+    /// not: by default in [`Mode::Production`] and not in [`Mode::Development`], where each part keeps its own name,
+    /// content and source map.
+    pub fn bundling(mut self, bundling: bool) -> Self {
+        self.bundling = Some(bundling);
+        self
+    }
+
+    /// Gives every head item of one of the application's [assets](crate::asset) or bundles that has no `integrity` the
+    /// hash of the file it asks for (#182, [`Asset::integrity`]): its scripts, style sheets and preload links, which the
+    /// browser then refuses if what it fetched differs, as a proxy that changed it. Off by default; the assets are of
+    /// the site's own origin, so the items need no `crossorigin`.
+    pub fn asset_integrity(mut self, give: bool) -> Self {
+        self.asset_integrity = give;
+        self
+    }
+
     /// Runs `handler` when a component of any page announces a payload of type `T` to the whole page, or to the
     /// components around it, as Wicket's `Application.onEvent` (#185, [`announce`](crate::announce)): after those
     /// added before, and, for an announcement to the whole page, before its components hear it. The context acts for
@@ -875,8 +916,11 @@ impl AppBuilder {
     }
 
     /// The application.
-    pub fn build(self) -> App {
+    pub fn build(mut self) -> App {
         panics::install();
+        let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
+        let integrity = self.asset_integrity.then(|| self.assets.integrities());
+        self.head.bundles.finish(bundling, integrity);
         let secret = self.secret.unwrap_or_else(|| {
             let mut secret = [0; 32];
             getrandom::fill(&mut secret).expect("the operating system gives random bytes");

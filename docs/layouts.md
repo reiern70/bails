@@ -115,7 +115,9 @@ What every page needs, whatever its layout, or without one, such as a style shee
 analytics script or a `<meta>`, the application adds itself (#182), with `AppBuilder::head`, and a `HeadDecorator` set
 with `AppBuilder::head_decorator` sees and changes the items of every page, the layouts' among them, before they are
 written; see [`crates/bails/src/head/mod.rs`](../crates/bails/src/head/mod.rs). The decorator moves the items around
-the markup of the `<bails:head>`s, which stays where it is and which it does not see.
+the markup of the `<bails:head>`s, which stays where it is and which it does not see. In production, the items of
+assets that are parts of a bundle become the bundle's, once (`AppBuilder::bundle`), the `<bails:head>`s' style sheets
+and modules among them.
 
 ### What does not compile
 

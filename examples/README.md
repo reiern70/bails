@@ -73,9 +73,10 @@ rest of the workspace's.
   timer, and under it the page says what the visitor's browser told of itself as the page loaded, which the session
   keeps. Its sign-up form checks its input as the visitor types, once they stopped, without taking it, with a group
   of radio buttons and one of check boxes, and counts down what the note has left. The application gives every page
-  its description and theme color, and its decorator moves the page's script to the end of the `<body>` (#182).
-  Without JavaScript the links reserve as links, and the form checks its input when it is sent. In English, Spanish,
-  French and German, with the plurals each asks for, and the page's description in the request's language.
+  its description and theme color, and its decorator moves the page's script to the end of the `<body>` (#182); in
+  production (`BAILS_MODE=production`) its two style sheets come as one bundle. Without JavaScript the links reserve as
+  links, and the form checks its input when it is sent. In English, Spanish, French and German, with the plurals each
+  asks for, and the page's description in the request's language.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages

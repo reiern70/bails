@@ -9,10 +9,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use bails::Mode;
 use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
 use bails::client_info::CLIENT_INFO_EVENT;
-use bails::head::HeadItem;
+use bails::head::{HeadItem, HeadKind};
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
-use workshop::{SCRIPT, SEATS, STYLE, THEME_COLOR, WorkshopPage, clock, texts};
+use workshop::{FORM_STYLE, SCRIPT, SEATS, STYLE, THEME_COLOR, WorkshopPage, clock, texts};
 
 async fn started() -> Tester {
     let mut tester = Tester::new(workshop::app(Mode::Development));
@@ -64,6 +64,7 @@ async fn the_application_gives_the_page_its_metas_and_moves_its_script_to_the_en
             ),
             HeadItem::meta("theme-color", THEME_COLOR),
             HeadItem::style(STYLE.url()),
+            HeadItem::style(FORM_STYLE.url()),
             HeadItem::script(SCRIPT.url()).at_body_end(),
         ]
     );
@@ -80,6 +81,26 @@ async fn the_application_gives_the_page_its_metas_and_moves_its_script_to_the_en
         "an answer brings the application's items, which the page has"
     );
     assert_eq!(tester.head(), head);
+}
+
+#[tokio::test]
+async fn in_production_the_page_writes_its_two_style_sheets_as_one() {
+    let mut tester = Tester::new(workshop::app(Mode::Production));
+    tester.start::<WorkshopPage>(()).await;
+
+    let styles: Vec<HeadItem> = tester
+        .head()
+        .into_iter()
+        .filter(|item| item.kind == HeadKind::Style)
+        .collect();
+    assert_eq!(styles.len(), 1, "{styles:?}");
+    assert!(styles[0].url.starts_with("/_bails/workshop/site-"), "{styles:?}");
+    let sheet = tester.fetch_url(styles[0].url.clone()).await;
+    assert_eq!(sheet.status(), StatusCode::OK);
+    assert_eq!(
+        sheet.bytes(),
+        [STYLE.bytes(), b"\n", FORM_STYLE.bytes(), b"\n"].concat()
+    );
 }
 
 #[tokio::test]

@@ -33,6 +33,10 @@
 //! else the first, and logs a warning once for the key (for the first 256 keys: a URL can come from a component's
 //! state, so the keys remembered are capped).
 //!
+//! After the decorators, so that they see the same items in development and in production, the item of an asset that
+//! is a part of a [`Bundle`](crate::asset::Bundle) becomes the bundle's, with its `integrity`, when the application
+//! bundles (#182): once, where the first part was asked for, on pages and in Ajax answers alike.
+//!
 //! A template adds to the head too, with `<bails:head>` (#36): its style sheets and modules are items as these, and the
 //! rest, such as the page's `<title>`, is markup the page writes among the items, in the order first asked, once per
 //! template however many times it renders. An Ajax answer brings only the items.

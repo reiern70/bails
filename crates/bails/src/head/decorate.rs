@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use super::CrossOrigin;
 use super::{Head, HeadItem, HeadMarkup};
 use crate::app::routes::{Route, parse_prefix};
+use crate::asset::Bundles;
 use crate::{DataPage, Error, ErrorKind, HtmlWriter, Mode, Result};
 
 /// A head item the application adds to every page, or to some, and to their Ajax answers
@@ -322,7 +323,18 @@ impl HeadItems {
 
     /// Keeps one item of each key, the first, or the application's when they conflict; then checks each, so that none
     /// is written that is not a web URL or a typed value. See [`HeadItems`].
-    fn settle(&mut self, mode: Mode, warned: &Mutex<HashSet<String>>) -> Result<()> {
+    fn settle(&mut self, mode: Mode, warned: &Mutex<HashSet<String>>, bundles: &Bundles) -> Result<()> {
+        if !bundles.is_empty() {
+            for entry in &mut self.entries {
+                if let Entry::Item(item, _) = entry
+                    && let Some(problem) = bundles.apply(item)
+                    && mode == Mode::Development
+                    && first_warning(warned, &item.html())
+                {
+                    tracing::warn!("{problem}");
+                }
+            }
+        }
         let mut kept: Vec<Entry> = Vec::with_capacity(self.entries.len());
         for entry in std::mem::take(&mut self.entries) {
             let Entry::Item(item, origin) = entry else {
@@ -400,6 +412,8 @@ pub(crate) struct PageHead {
     decorators: Vec<Box<dyn HeadDecorator>>,
     /// The keys of the conflicts warned about, so each is logged once.
     warned: Mutex<HashSet<String>>,
+    /// The application's bundles (#182).
+    pub(crate) bundles: Bundles,
 }
 
 /// A [`GlobalHeadItem`], checked, with its paths read.
@@ -478,7 +492,7 @@ impl PageHead {
         for decorator in &self.decorators {
             decorator.decorate(&cx, &mut items);
         }
-        items.settle(mode, &self.warned)?;
+        items.settle(mode, &self.warned, &self.bundles)?;
         Ok(items)
     }
 
@@ -513,7 +527,7 @@ impl PageHead {
     /// An error as for [`page`](Self::page).
     pub(crate) fn ajax(&self, items: Vec<crate::HeadItem>, route: &Route, mode: Mode) -> Result<Vec<HeadItem>> {
         if self.globals.is_empty() && self.decorators.is_empty() {
-            return settled(items, mode, &self.warned);
+            return settled(items, mode, &self.warned, &self.bundles);
         }
         let head = Head { items, ..Head::new() };
         let items = self.items(head, route, true, mode)?;
@@ -522,12 +536,17 @@ impl PageHead {
 
     /// Checks `items`, which the application's Ajax listeners (#152) may have changed, as [`page`](Self::page) does.
     pub(crate) fn check(&self, items: Vec<HeadItem>, mode: Mode) -> Result<Vec<HeadItem>> {
-        settled(items, mode, &self.warned)
+        settled(items, mode, &self.warned, &self.bundles)
     }
 }
 
 /// `items`, settled: see [`HeadItems`].
-fn settled(items: Vec<HeadItem>, mode: Mode, warned: &Mutex<HashSet<String>>) -> Result<Vec<HeadItem>> {
+fn settled(
+    items: Vec<HeadItem>,
+    mode: Mode,
+    warned: &Mutex<HashSet<String>>,
+    bundles: &Bundles,
+) -> Result<Vec<HeadItem>> {
     if items.is_empty() {
         return Ok(items);
     }
@@ -537,7 +556,7 @@ fn settled(items: Vec<HeadItem>, mode: Mode, warned: &Mutex<HashSet<String>>) ->
             .map(|item| Entry::Item(item, Origin::Components))
             .collect(),
     };
-    items.settle(mode, warned)?;
+    items.settle(mode, warned, bundles)?;
     Ok(into_items(items))
 }
 
@@ -723,6 +742,29 @@ mod tests {
         assert_eq!(app.warned.lock().unwrap().len(), 2, "a warning for each key");
         app.ajax(components(), &route(), Mode::Production).unwrap();
         assert_eq!(app.warned.lock().unwrap().len(), 2, "once");
+    }
+
+    #[test]
+    fn a_part_asked_for_otherwise_than_its_bundle_is_warned_about_once_in_development() {
+        use crate::asset::{Asset, Bundle};
+        static LOOK: Asset = Asset::new("shop/look.css", "text/css", b"a {}");
+        static MORE: Asset = Asset::new("shop/more.css", "text/css", b"b {}");
+        let mut app = PageHead::default();
+        app.bundles.add(
+            Bundle::styles("shop/all.css", [&LOOK, &MORE]),
+            &mut crate::asset::Assets::new(),
+        );
+        app.bundles.finish(true, None);
+        let asked = || vec![HeadItem::style(LOOK.url()).media("print"), HeadItem::style(MORE.url())];
+
+        let items = app.ajax(asked(), &route(), Mode::Production).unwrap();
+        assert_eq!(items[0], HeadItem::style(LOOK.url()).media("print"));
+        assert!(items[1].url.starts_with("/_bails/shop/all-"), "{items:?}");
+        assert!(app.warned.lock().unwrap().is_empty(), "production does not warn");
+
+        app.ajax(asked(), &route(), Mode::Development).unwrap();
+        app.ajax(asked(), &route(), Mode::Development).unwrap();
+        assert_eq!(app.warned.lock().unwrap().len(), 1, "once");
     }
 
     #[test]

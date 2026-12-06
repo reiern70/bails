@@ -49,6 +49,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
+| `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
@@ -1008,7 +1009,22 @@ hash of its content, which browsers keep for a year:
 static STYLE: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".cart { display: grid }");
 ```
 
-From the documentation of [`crates/bails/src/asset.rs`](../crates/bails/src/asset.rs).
+From the documentation of [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs).
+
+Wicket's `ResourceBundles`, several files served as one, are a `Bundle`, added with `AppBuilder::bundle`: style sheets
+Bails joins at startup, or a file the application's bundler made of its scripts, which stands for them. A component
+that asks for any part gets the bundle, once; in development, the parts:
+
+```rust
+let app = App::builder()
+    .bundle(Bundle::styles("shop/all.css", [&LOOK, &CART]))
+    .bundle(Bundle::covering(&SHOP_JS, [&CART_JS, &CHECKOUT_JS]))
+    .build();
+```
+
+Bails rewrites the relative `url()`s of the joined sheets, as Wicket's `CssUrlReplacer` does, refuses an `@import`,
+and never joins scripts itself: ES modules cannot be glued. `AppBuilder::asset_integrity` gives the assets' items their
+`integrity`. See [`crates/bails/src/asset/bundle.rs`](../crates/bails/src/asset/bundle.rs).
 
 `<wicket:head>` in a template is `<bails:head>`. Inline items, as `OnDomReadyHeaderItem` and
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
