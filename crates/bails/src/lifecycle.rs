@@ -281,12 +281,25 @@
 //! gets the allowed origins, so a form posted without the client whose answer sends the browser there is not held:
 //! see [`headers`](crate::headers#content-security-policy).
 //!
-//! Every redirect Bails answers with is checked too, a request listener's [`Mapped::Redirect`], a resource's
-//! [`Answer::redirect`](crate::Answer::redirect) and a [push](crate::push::Push::redirect)'s: never to a URL a browser
-//! takes for another host's without a scheme (#339), nor to what is not a page, `javascript:` or `data:` (#372); one to
-//! another site sends it no `Referer` either. They take another site's URL as the application writes it, so a value of
-//! the request passed to them is the application's to check; that they too send the browser only to an allowed origin
-//! is [#374](https://github.com/reiern70/bails/issues/374).
+//! Every redirect Bails answers with is checked so (#374), whichever code wrote it and however it wrote it, at the last
+//! moment, as it becomes the answer: a request listener's [`Mapped::Redirect`], [`Mapped::Intercept`] and
+//! [`Mapped::Answer`], the [fallback](crate::AppBuilder::fallback)'s, a resource's or a component's resource's
+//! [`Answer`], a `3xx` whose `Location` it set with [`header`](crate::Answer::header) too, what an Ajax listener put
+//! into an answer ([`on_after_respond`](crate::AjaxRequestListener::on_after_respond)), the URL a double submit goes to
+//! again, and a push's, [`Push::redirect`](crate::push::Push::redirect) or one written by hand. A path of the
+//! application's goes as it is, never one a browser takes for another host's without a scheme (#339), nor one of what
+//! is not a page, `javascript:` or `data:` (#372); another site's goes only to an allowed origin, as it was parsed, and
+//! without a `Referer`. So Bails never sends the browser to an origin the application did not list, but for the HTTPS
+//! host it is configured to move plain requests to ([`https`](crate::https)), and a value of the request passed to any
+//! of them is no open redirect.
+//!
+//! What is refused never reaches the browser, and the error, of kind [`Internal`](crate::ErrorKind::Internal), is
+//! logged with the URL's origin alone, never its path or query, which may hold a key: a request listener's mapping is
+//! logged and the failure's own answer goes; the fallback's, a resource's and an Ajax listener's answer is the error's;
+//! a push is dropped whole, on each server it reaches, before any page gets it or it is kept for one that connects
+//! again. A push goes through the bus to every server, each of which checks it against its own origins: while a
+//! [rolling deploy](crate::session#rolling-deploys) adds an origin, the servers that do not list it yet drop the pushes
+//! to it, so a page connected to one of them stays where it is.
 //!
 //! # URLs
 //!
@@ -867,17 +880,22 @@ impl FailureInfo<'_> {
 #[non_exhaustive]
 pub enum Mapped {
     /// Sends the browser to this URL: with a `303`, or, to an Ajax request, with its answer. A page's URL is
-    /// [`RequestInfo::url_of`]; another site's is written whole, `https://other.example/`. A URL a browser takes for
-    /// another host's without naming a scheme, `//other.example/` or `/\other.example/` (#339), or one of what is not a
-    /// page, `javascript:` or `data:` (#372), is refused, as an error of kind [`Internal`](crate::ErrorKind::Internal)
-    /// that is logged, and the failure's own answer goes. Another site gets no `Referer` (#372).
+    /// [`RequestInfo::url_of`]; another site's is written whole, `https://other.example/`, of an origin the application
+    /// lists with [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins) (#374), and goes as it was
+    /// parsed, without a `Referer` (#372). A URL a browser takes for another host's without naming a scheme,
+    /// `//other.example/` or `/\other.example/` (#339), one of what is not a page, `javascript:` or `data:` (#372), and
+    /// another site's of an origin the application does not list (#374), are refused, as an error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) that is logged, and the failure's own answer goes. See
+    /// [another site](self#another-site).
     Redirect(String),
     /// Sends the browser to this URL, a page of the application's, as [`Redirect`](Self::Redirect) does, and
     /// remembers in the session where it was going, so the page sends it on there once it is done with it, as a login
     /// page does once the user signed in (#270). Made with [`RequestInfo::intercept`]. See
     /// [intercepts](self#intercepts).
     Intercept(String),
-    /// Answers with this, with its own status, which [`Answer::with_status`] sets.
+    /// Answers with this, with its own status, which [`Answer::with_status`] sets. A redirect it makes, a `3xx` with a
+    /// `Location`, is checked as [`Redirect`](Self::Redirect)'s URL is (#374): refused, it is logged, and the failure's
+    /// own answer goes.
     Answer(Answer),
 }
 

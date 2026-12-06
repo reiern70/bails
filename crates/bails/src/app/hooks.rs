@@ -100,7 +100,7 @@ impl Inner {
                 }
                 self.redirect(exchange, &url)
             }
-            Mapped::Answer(answer) => answer.into_response(&exchange.parts),
+            Mapped::Answer(answer) => answer.into_response(&exchange.parts, self.routes.sites()),
         };
         match answered {
             Ok(response) => Some(response),

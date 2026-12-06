@@ -342,9 +342,16 @@ impl Push {
     }
 
     /// A push that sends the browser to `url`: a page of the application's, or another site's, written whole,
-    /// `https://other.example/`. The client goes nowhere for a URL a browser takes for another host's without naming a
-    /// scheme, `//other.example/` or `/\other.example/` (#339), nor for one whose scheme is not `https:` or `http:`,
-    /// `javascript:` (#372), and says so in the browser's console; to another origin, it goes without a `Referer`.
+    /// `https://other.example/`, of an origin the application lists with
+    /// [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins) (#374), which goes as it was parsed and
+    /// without a `Referer`.
+    ///
+    /// Each server checks the push as the bus brings it, before any page gets it, as it does any push with a
+    /// [`redirect`](AjaxResponse::redirect), however it was made: one to another site's URL of an origin the server
+    /// does not list, one a browser takes for another host's without naming a scheme, `//other.example/` or
+    /// `/\other.example/` (#339), and one of what is not a page, `javascript:` (#372), are dropped whole, and an error
+    /// is logged with the push's id and the URL's origin alone. The client goes nowhere for such a URL either, and says
+    /// so in the browser's console.
     pub fn redirect(url: impl Into<String>) -> Self {
         Self::answer(AjaxResponse {
             redirect: Some(url.into()),

@@ -666,8 +666,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 for listener in &app.ajax_listeners {
                     listener.on_after_respond(&listened, &mut answer);
                 }
-                // What the listeners added is checked as the rest (#182).
+                // What the listeners added is checked as the rest (#182), and where they send the browser as any
+                // redirect (#374).
                 answer.head = app.head.check(std::mem::take(&mut answer.head), app.mode)?;
+                if let Some(url) = answer.redirect.take() {
+                    answer.redirect = Some(app.routes.sites().fit(&url)?);
+                }
             }
             Ok(json_response(&answer))
         })
@@ -730,7 +734,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             drop(cx);
             drop(root);
 
-            let mut response = answer.into_response(&exchange.parts)?;
+            let mut response = answer.into_response(&exchange.parts, app.routes.sites())?;
             if exchange.parts.method == Method::POST {
                 app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.

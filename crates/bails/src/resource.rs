@@ -92,6 +92,7 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
+use crate::app::sites::Sites;
 use crate::form::TempStore;
 use crate::given::{self, Gifts};
 use crate::multipart::{Files, Multipart, MultipartLimits};
@@ -551,20 +552,19 @@ impl Answer {
     }
 
     /// Sends the browser to `url` with a `303 See Other`, as after a form's `POST`: a page of the application's, or
-    /// another site's, written whole, `https://other.example/`, which then gets no `Referer` (#372). An error of kind
-    /// [`Internal`](ErrorKind::Internal) when the answer is made, for a URL a browser takes for another host's without
-    /// naming a scheme, `//other.example/` or `/\other.example/` (#339), and for one of what is not a page,
-    /// `javascript:` or `data:` (#372).
+    /// another site's, written whole, `https://other.example/`, of an origin the application allows with
+    /// [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins) (#374), which then gets no `Referer`
+    /// (#372) and the URL as it was parsed. An error of kind [`Internal`](ErrorKind::Internal) when the answer is made,
+    /// for a URL a browser takes for another host's without naming a scheme, `//other.example/` or `/\other.example/`
+    /// (#339), for one of what is not a page, `javascript:` or `data:` (#372), and for another site's of an origin the
+    /// application does not allow (#374).
+    ///
+    /// The same holds for any answer of a status `3xx` with a `Location`, whichever way it was set, with
+    /// [`header`](Self::header) or [`with_status`](Self::with_status): its `Location` is checked when the answer is
+    /// made, so Bails never sends the browser to an origin the application did not list.
     pub fn redirect(url: &str) -> Self {
         let mut answer = Self::with_body(StatusCode::SEE_OTHER, Bytes::new());
-        if let Some(problem) = crate::app::sites::unfit(url) {
-            answer.fault = Some(format!("cannot redirect to `{}`: {problem}", url.escape_debug()));
-            return answer;
-        }
         answer.set(LOCATION, "redirect URL", url);
-        if crate::app::sites::is_absolute(url) {
-            answer.set(REFERRER_POLICY, "referrer policy", "no-referrer");
-        }
         answer
     }
 
@@ -658,12 +658,17 @@ impl Answer {
 
     /// The response to the request of `parts`: `304 Not Modified`, without the body, when it is a conditional `GET`
     /// that names this version. An error of kind [`Internal`](ErrorKind::Internal) when a builder method was given what
-    /// cannot be a header's value.
-    pub(crate) fn into_response(self, parts: &Parts) -> Result<Response<Body>> {
+    /// cannot be a header's value, and when the answer is a redirect, a `3xx` with a `Location`, that `sites` does not
+    /// let go (#374): see [`Sites::fit`]. Another site's `Location` goes as it was parsed, with
+    /// `Referrer-Policy: no-referrer` (#372).
+    pub(crate) fn into_response(self, parts: &Parts, sites: &Sites) -> Result<Response<Body>> {
         if let Some(fault) = self.fault {
             return Err(Error::new(ErrorKind::Internal, fault));
         }
         let mut headers = self.headers;
+        if self.status.is_redirection() {
+            redirect_to_sites(&mut headers, sites)?;
+        }
         if let Some(etag) = &self.etag {
             headers.insert(ETAG, HeaderValue::from_str(etag).expect("an entity tag was checked"));
         }
@@ -694,6 +699,32 @@ impl Answer {
         *response.headers_mut() = headers;
         Ok(response)
     }
+}
+
+/// Checks the `Location` of a redirect's `headers`, if it has one, against `sites` (#374), whichever way the answer set
+/// it, and writes it as it was parsed; another site's gets `Referrer-Policy: no-referrer` (#372), whatever the answer
+/// set. An error of kind [`Internal`](ErrorKind::Internal) for one `sites` does not let go, and for one that is not
+/// text.
+fn redirect_to_sites(headers: &mut HeaderMap, sites: &Sites) -> Result<()> {
+    let Some(location) = headers.get(LOCATION) else {
+        return Ok(());
+    };
+    let Ok(url) = location.to_str() else {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            "cannot redirect to a `Location` that is not text",
+        ));
+    };
+    let sent = sites.fit(url)?;
+    if sent != url {
+        let value = HeaderValue::from_str(&sent)
+            .map_err(|error| Error::internal(format!("cannot redirect to `{}`", sent.escape_debug()), error))?;
+        headers.insert(LOCATION, value);
+    }
+    if crate::app::sites::is_absolute(&sent) {
+        headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    }
+    Ok(())
 }
 
 /// Whether the browser's copy, which the request's conditional headers describe, is the version of `etag` and
@@ -816,6 +847,7 @@ mod tests {
     use http::Request;
 
     use super::*;
+    use crate::app::sites::{self, NONE};
 
     fn get(headers: &[(&str, &str)]) -> Parts {
         let mut request = Request::get("/logo");
@@ -927,7 +959,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_kept_as_its_validators_say() {
-        let headers = |answer: Answer| answer.into_response(&get(&[])).unwrap().headers().clone();
+        let headers = |answer: Answer| answer.into_response(&get(&[]), &NONE).unwrap().headers().clone();
 
         let plain = headers(Answer::text("hi"));
         assert_eq!(plain[CACHE_CONTROL], "no-store");
@@ -946,18 +978,83 @@ mod tests {
         );
     }
 
+    fn sites(origins: &[&str]) -> Sites {
+        let origins = origins.iter().map(|text| sites::origin(text).unwrap()).collect();
+        Sites::new(origins, crate::Mode::Production)
+    }
+
     #[test]
-    fn a_redirect_to_another_site_sends_it_no_referer() {
-        let away = Answer::redirect("https://other.example/a")
-            .into_response(&get(&[]))
+    fn a_redirect_to_an_allowed_site_goes_as_it_was_parsed_and_sends_it_no_referer() {
+        let sites = sites(&["https://other.example"]);
+        let away = Answer::redirect("HTTPS://Other.Example:443/a b")
+            .into_response(&get(&[]), &sites)
             .unwrap();
         assert_eq!(away.status(), StatusCode::SEE_OTHER);
-        assert_eq!(away.headers()[LOCATION], "https://other.example/a");
+        assert_eq!(away.headers()[LOCATION], "https://other.example/a%20b");
         assert_eq!(away.headers()[REFERRER_POLICY], "no-referrer");
 
-        let own = Answer::redirect("/orders").into_response(&get(&[])).unwrap();
+        let own = Answer::redirect("/orders").into_response(&get(&[]), &sites).unwrap();
         assert_eq!(own.headers()[LOCATION], "/orders");
         assert!(own.headers().get(REFERRER_POLICY).is_none());
+
+        // Whichever way the `Location` was set, and whatever policy the answer set (#374).
+        let allowed = HeaderValue::from_static("https://other.example/b");
+        for answer in [
+            Answer::redirect("/orders").header(LOCATION, allowed.clone()),
+            Answer::text("")
+                .with_status(StatusCode::FOUND)
+                .header(LOCATION, allowed.clone()),
+            Answer::redirect("https://other.example/b").header(REFERRER_POLICY, HeaderValue::from_static("unsafe-url")),
+        ] {
+            let response = answer.into_response(&get(&[]), &sites).unwrap();
+            assert_eq!(response.headers()[LOCATION], "https://other.example/b");
+            assert_eq!(response.headers()[REFERRER_POLICY], "no-referrer");
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_an_origin_not_allowed_is_an_internal_error_whichever_way_it_was_set() {
+        let sites = sites(&["https://other.example"]);
+        let evil = HeaderValue::from_static("https://evil.example/a?key=secret");
+        for (answer, sites) in [
+            (Answer::redirect("https://evil.example/a?key=secret"), &sites),
+            (Answer::redirect("https://other.example/a"), &NONE),
+            (Answer::redirect("/orders").header(LOCATION, evil.clone()), &sites),
+            (
+                Answer::text("")
+                    .with_status(StatusCode::FOUND)
+                    .header(LOCATION, evil.clone()),
+                &sites,
+            ),
+            (
+                Answer::text("")
+                    .with_status(StatusCode::TEMPORARY_REDIRECT)
+                    .header(LOCATION, HeaderValue::from_static("//evil.example/")),
+                &sites,
+            ),
+            (
+                Answer::text("")
+                    .with_status(StatusCode::MOVED_PERMANENTLY)
+                    .header(LOCATION, HeaderValue::from_static("javascript:alert(1)")),
+                &sites,
+            ),
+            (
+                Answer::redirect("/orders").header(LOCATION, HeaderValue::from_bytes(b"/caf\xe9").unwrap()),
+                &sites,
+            ),
+        ] {
+            let error = answer.into_response(&get(&[]), sites).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Internal, "{error}");
+            assert!(!error.to_string().contains("secret"), "{error}");
+        }
+
+        // A `Location` that is not a redirect's, as a `201 Created`'s, sends the browser nowhere.
+        let created = Answer::text("")
+            .with_status(StatusCode::CREATED)
+            .header(LOCATION, evil)
+            .into_response(&get(&[]), &sites)
+            .unwrap();
+        assert_eq!(created.headers()[LOCATION], "https://evil.example/a?key=secret");
     }
 
     #[test]
@@ -972,7 +1069,7 @@ mod tests {
             Answer::redirect("data:text/html,x"),
             Answer::text("hi").cache_control("max-age=1\r\n"),
         ] {
-            let error = answer.into_response(&get(&[])).unwrap_err();
+            let error = answer.into_response(&get(&[]), &NONE).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Internal, "{error}");
         }
     }

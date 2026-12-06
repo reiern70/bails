@@ -2,7 +2,8 @@
 //! host's (#339): a request's path that begins with `/\`, as `/\evil.example` does for a page mounted at `/{slug}`,
 //! comes back in the page's links, its redirects and the error page's link with the backslash written `%5C`, with a
 //! base path or without; and a request listener's redirect to `//host` is refused, as one to `javascript:` is (#372),
-//! while one to `https://host` is written as it is, and sends the host no `Referer`.
+//! while one to `https://host`, of an origin the application lists (#374), is written as it is, and sends the host no
+//! `Referer`.
 
 use std::time::Duration;
 
@@ -67,6 +68,7 @@ fn builder() -> AppBuilder {
     App::builder()
         .mount::<PostPage>("/{slug}")
         .request_listener(Away)
+        .redirect_origins(["https://other.example"])
         .mode(Mode::Development)
 }
 
@@ -197,7 +199,8 @@ async fn under_a_base_path_the_backslash_is_written_so_too() {
 async fn a_request_listener_s_redirect_to_another_host_goes_only_whole() {
     let app = builder().build();
 
-    // Another site's URL, written whole on purpose; the site gets no `Referer` (#372).
+    // Another site's URL, written whole on purpose, of an origin the application lists (#374); the site gets no
+    // `Referer` (#372).
     let (response, _) = call(&app, away("https://other.example/", false)).await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers()[LOCATION], "https://other.example/");

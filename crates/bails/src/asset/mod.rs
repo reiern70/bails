@@ -481,7 +481,7 @@ fn respond(parts: &Parts, answer: Answer) -> Response<Body> {
         return response;
     }
     answer
-        .into_response(parts)
+        .into_response(parts, &crate::app::sites::NONE)
         .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
 }
 

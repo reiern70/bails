@@ -167,7 +167,7 @@ impl Inner {
             &self.uploads,
         );
         let answer = resource.respond(route, path, query, &cx).await?;
-        Ok(answer.into_response(parts)?)
+        Ok(answer.into_response(parts, self.routes.sites())?)
     }
 }
 

@@ -78,8 +78,9 @@ pub(crate) struct Routes {
     /// The base path the application is served under (#199), which the URLs written outside a request begin with: set
     /// at build, once the URLs kept as paths within the application, the sign-in page's, are made.
     base: Option<BasePath>,
-    /// The other sites the browser may be sent to (#372), set at build.
-    sites: Sites,
+    /// The other sites the browser may be sent to (#372), set at build, which every redirect is checked against
+    /// (#374).
+    sites: Arc<Sites>,
 }
 
 /// The application's home page (#184): the page and its URL before the URL listeners map it, which they do each time it
@@ -285,7 +286,12 @@ impl Routes {
 
     /// Lets the browser be sent to `sites` (#372).
     pub(crate) fn set_sites(&mut self, sites: Sites) {
-        self.sites = sites;
+        self.sites = Arc::new(sites);
+    }
+
+    /// The other sites the browser may be sent to (#372), which every redirect is checked against (#374).
+    pub(crate) fn sites(&self) -> &Arc<Sites> {
+        &self.sites
     }
 
     /// `url`, another site's, as Bails sends the browser to it (#372): parsed and written anew, when its origin is one
@@ -952,7 +958,7 @@ mod tests {
             url_listeners: Vec::new(),
             home: None,
             base: None,
-            sites: Sites::default(),
+            sites: Arc::default(),
         };
 
         let (found, params) = routes.find("/customers/new").unwrap();
@@ -979,7 +985,7 @@ mod tests {
             url_listeners: Vec::new(),
             home: None,
             base: None,
-            sites: Sites::default(),
+            sites: Arc::default(),
         };
 
         assert!(routes.find("/_bails").is_none());

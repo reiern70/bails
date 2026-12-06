@@ -23,6 +23,7 @@ use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, Status
 use http_body::Frame;
 
 use super::routes::{MountId, Target};
+use super::sites::Sites;
 use super::{Exchange, Inner, panics, security};
 use crate::access::{self, Access, AccessContext, Requested};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
@@ -39,6 +40,36 @@ const MAX_TOKENS: usize = 64;
 /// How many of the last pushes the hub remembers whom they were for, besides those it keeps whole: so a page that
 /// catches up knows whether it lost one of its own, and reloads only then (#139).
 const LOGGED: usize = 4096;
+
+/// `pushed` as the hub may take it, checked against the other sites of `sites` (#374): itself when it sends the browser
+/// nowhere, or to a path of the application's; with the URL as it was parsed when it sends it to another site of an
+/// allowed origin; and `None` for any other redirect, a URL a browser takes for another host's, `//…`, one of what is
+/// not a page, `javascript:`, or another site's of an origin the application does not allow. Such a push is dropped
+/// whole, never kept and never sent to a page, and the error is logged with the push's id and the URL's origin alone.
+///
+/// The bus brings here every push, whoever made it: [`Push::redirect`], a [`Push`] written by hand, a handler's, a
+/// [`Pusher`](crate::push::Pusher)'s, one published on the bus by the application, or one another server sent, which
+/// is checked against this server's sites.
+pub(crate) fn sent_to_sites(pushed: Arc<Pushed>, sites: &Sites) -> Option<Arc<Pushed>> {
+    let Some(url) = pushed.push.answer.redirect.as_deref() else {
+        return Some(pushed);
+    };
+    match sites.fit(url) {
+        Ok(sent) if sent == url => Some(pushed),
+        Ok(sent) => {
+            let mut parsed = Pushed::clone(&pushed);
+            parsed.push.answer.redirect = Some(sent);
+            Some(Arc::new(parsed))
+        }
+        Err(error) => {
+            tracing::error!(
+                id = %pushed.id,
+                "a push that sends the browser elsewhere is dropped, and reaches no page: {error}"
+            );
+            None
+        }
+    }
+}
 
 /// A push as the hub keeps it: what it is, and its JSON, written once for every connection.
 pub(crate) struct Entry {
@@ -1025,6 +1056,36 @@ mod tests {
     use std::task::Wake;
 
     use super::*;
+
+    #[test]
+    fn a_push_reaches_the_hub_only_when_its_redirect_goes_to_a_path_or_an_allowed_origin() {
+        let origin = crate::app::sites::origin("https://pay.example").unwrap();
+        let sites = Sites::new(vec![origin], crate::Mode::Production);
+        let pushed = |push: Push| Arc::new(Pushed::new(Audience::topic("orders"), push));
+
+        // A push that sends the browser nowhere, or to a path of the application's, is the same.
+        for push in [
+            Push::new().message(serde_json::json!("hi")),
+            Push::redirect("/shop?s=1"),
+        ] {
+            let push = pushed(push);
+            assert!(Arc::ptr_eq(&sent_to_sites(Arc::clone(&push), &sites).unwrap(), &push));
+        }
+
+        // Another site's of an allowed origin, as it was parsed.
+        let away = sent_to_sites(pushed(Push::redirect("HTTPS://Pay.Example:443/a b")), &sites).unwrap();
+        assert_eq!(away.push.answer.redirect.as_deref(), Some("https://pay.example/a%20b"));
+
+        for url in [
+            "https://evil.example/",
+            "https://pay.example.evil/",
+            "http://pay.example/",
+            "//pay.example/",
+            "javascript:alert(1)",
+        ] {
+            assert!(sent_to_sites(pushed(Push::redirect(url)), &sites).is_none(), "{url}");
+        }
+    }
 
     struct Woken(Mutex<u32>);
 

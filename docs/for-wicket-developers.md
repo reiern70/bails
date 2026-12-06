@@ -43,7 +43,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
 | `RestartResponseException(P.class, parameters)`, `setResponsePage` in a page's constructor or `onConfigure` | `cx.redirect::<P>(params)?` or `cx.redirect_home()?` in the page's `init`, or in its `load` when it is shown (#296) |
-| `RedirectToUrlException(url)` in a page's constructor, `onConfigure` or an event's handler | `cx.redirect_to_site(url)?` in the page's `init` or `load`, or in the handler, to an origin of `AppBuilder::redirect_origins` alone: no open redirect (#372) |
+| `RedirectToUrlException(url)` in a page's constructor, `onConfigure` or an event's handler | `cx.redirect_to_site(url)?` in the page's `init` or `load`, or in the handler, to an origin of `AppBuilder::redirect_origins` alone: no open redirect (#372), as for every other redirect (#374) |
 | `IAuthorizationStrategy`, `@AuthorizeInstantiation`, `@AuthorizeAction`, `getSignInPageClass()` | `DataPage::access`, `AppBuilder::access_rule`, `ComponentExt::needs`, `AppBuilder::sign_in_page` (#160) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
@@ -368,6 +368,16 @@ it is given, so an application that passes it a `?return=` parameter has an open
 only to an origin the application lists with `AppBuilder::redirect_origins(["https://pay.example"])`, parses the URL as
 the browser does and sends it as it parsed it, and refuses any other, a relative one, `//…`, `javascript:` or one of
 another origin, with an error of kind `Internal`. The other site gets no `Referer`.
+
+The rule holds for every way Bails sends the browser elsewhere (#374), not only for `redirect_to_site`: Bails never
+sends the browser to an origin the application did not list, but for the HTTPS host `AppBuilder::https` names, which
+plain requests are moved to. A request listener's `Mapped::Redirect`, as an `IExceptionMapper` that answers with a
+`RedirectRequestHandler`, the fallback's, a resource's `Answer::redirect`, a `302` whose `Location` a resource set by
+hand, what an Ajax listener puts into an answer and a push's `redirect` go to a path of the application's, or to
+another site of a listed origin, as the URL was parsed. Any other is refused at the last moment and logged with its
+origin alone: the failure's own answer goes, the answer is an error, or the push is dropped before any page gets it.
+A redirect to the application's own origin written whole, `https://shop.example/orders`, is one to another site too,
+which goes once the origin is listed; Bails writes its own URLs as paths.
 
 ## Panels and templates
 
@@ -763,7 +773,7 @@ let app = App::builder().request_listener(Transactions).build();
 | `onRequestHandlerResolved` | `resolved`, with a `Resolved`: the page and its route, the component and the event, a resource, an asset, the pushes or the socket |
 | None | `completing`: once the request's work succeeded, before Bails writes the page's new version, the session and the pushes; its error fails the request |
 | `onException` | `failed`, with the failure's kind and status, and its details only in development |
-| `IExceptionMapper` | `map_failure`: `Mapped::Redirect(url)`, a `303` or, by Ajax, the client's redirect, or `Mapped::Answer(answer)` with its own status |
+| `IExceptionMapper` | `map_failure`: `Mapped::Redirect(url)`, a `303` or, by Ajax, the client's redirect, to a path of the application's or an origin of `AppBuilder::redirect_origins` (#374), or `Mapped::Answer(answer)` with its own status |
 | `RestartResponseAtInterceptPageException` in a mapper | `map_failure`: `request.intercept::<LoginPage>(&())`, a redirect that remembers where the browser was going (#270) |
 | `onEndRequest`, `onDetach` | `ended`, with the status, the time it took and its `Outcome`: `Kept`, `Refused`, `Failed` or `Panicked` |
 | `IRequestMapper.mapHandler` for a page | `UrlListener`, which sees each URL of a page or a mounted resource Bails writes, and may change its query |
@@ -1926,7 +1936,9 @@ let app = App::builder()
 Each is changed, or turned off with `None`. `SecurityHeaders::none()` leaves them all to a proxy. A header the
 application sets itself wins: on a resource's answer, with `Answer::header`, or in a `tower` layer in front. The keys
 in the URLs of links followed without JavaScript stay on the site. The browser never keeps such a URL in its address
-bar, and the `Referrer-Policy` sends other sites only the origin.
+bar, and the `Referrer-Policy` sends other sites only the origin. A redirect to another site sends it nothing at all,
+`Referrer-Policy: no-referrer`, whatever the policy, and goes only to an origin of `AppBuilder::redirect_origins`
+(#372, #374): see [Pages and `PageParameters`](#pages-and-pageparameters).
 
 The Content-Security-Policy, Wicket's `getCspSettings()`, is `SecurityHeaders::csp` (#183). Wicket's
 `blocking()` is Bails' default, `Csp::strict()`: scripts and style sheets of the application's own origin, or with the

@@ -10,10 +10,13 @@
 //! whole: no suffix, no subdomain and no wildcard, so a host that only looks like an allowed one, `pay.example.evil`,
 //! `xn--py-8cd.example` for a Cyrillic `а`, or `pay.example.` with a dot at its end, is another.
 //!
-//! Every redirect Bails answers with, to another site or not, is checked too (#339, #372): never one that a browser takes
-//! for another host's without a scheme, `//…` or `/\…`, and never one to what is not a page, `javascript:`, `data:`.
-//! The `303` to another site carries `Referrer-Policy: no-referrer`, so the page's URL, with its state token, never
-//! reaches it; the client leaves the page the same way, without a `Referer`.
+//! Every redirect Bails answers with, to another site or not, is checked too (#339, #372, #374), with [`Sites::fit`],
+//! at the last moment, wherever its URL came from: never one that a browser takes for another host's without a scheme,
+//! `//…` or `/\…`, never one to what is not a page, `javascript:`, `data:`, and one written whole only to an allowed
+//! origin, as it was parsed. So Bails never sends the browser to an origin the application did not list, but for the
+//! HTTPS host it is configured to move plain requests to ([`Https`](crate::https::Https)). The `303` to another site
+//! carries `Referrer-Policy: no-referrer`, so the page's URL, with its state token, never reaches it; the client leaves
+//! the page the same way, without a `Referer`.
 
 use url::{Origin, Url};
 
@@ -67,7 +70,7 @@ impl Sites {
     pub(crate) fn check(&self, url: &str) -> Result<String> {
         if url.len() > MAX_URL_LENGTH {
             return Err(refused(
-                &shown(url),
+                &named(url),
                 format_args!("it is longer than {MAX_URL_LENGTH} bytes"),
             ));
         }
@@ -75,34 +78,34 @@ impl Sites {
             Ok(parsed) => parsed,
             Err(url::ParseError::RelativeUrlWithoutBase) => {
                 return Err(refused(
-                    &shown(url),
+                    &named(url),
                     "it is not written whole, `https://…`; a page of the application's own is sent to with `redirect`",
                 ));
             }
-            Err(error) => return Err(refused(&shown(url), format_args!("it is not a URL: {error}"))),
+            Err(error) => return Err(refused(&named(url), format_args!("it is not a URL: {error}"))),
         };
         let origin = parsed.origin();
         // The origin alone, never the rest: the path and the query of a payment page may hold its key.
-        let named = format!("{}/…", origin.ascii_serialization());
+        let site = format!("{}/…", origin.ascii_serialization());
         match parsed.scheme() {
             "https" => {}
             "http" if self.plain => {}
             "http" => {
                 return Err(refused(
-                    &named,
+                    &site,
                     "`http://` goes only in development; another site is sent to over `https://`",
                 ));
             }
             scheme => {
                 return Err(refused(
-                    &shown(url),
+                    &named(url),
                     format_args!("its scheme is `{scheme}`, and another site's URL is `https://`"),
                 ));
             }
         }
         if !self.origins.contains(&origin) {
             return Err(refused(
-                &named,
+                &site,
                 format_args!(
                     "its origin, `{}`, is not one the application allows with `AppBuilder::redirect_origins`",
                     origin.ascii_serialization()
@@ -110,18 +113,43 @@ impl Sites {
             ));
         }
         if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(refused(&named, "it holds credentials, `user:password@`"));
+            return Err(refused(&site, "it holds credentials, `user:password@`"));
         }
         let written = String::from(parsed);
         if written.len() > MAX_URL_LENGTH {
             return Err(refused(
-                &named,
+                &site,
                 format_args!("it is longer than {MAX_URL_LENGTH} bytes once written"),
             ));
         }
         Ok(written)
     }
+
+    /// `url` as any redirect of Bails' sends the browser to it (#374): a path or a query, the application's own, as it
+    /// is; another site's URL, written whole, as [`check`](Self::check) gives it, parsed and written anew, when its
+    /// origin is allowed. An error of kind [`Internal`](ErrorKind::Internal) for one that a browser takes for another
+    /// host's, `//…`, one of what is not a page, `javascript:` (#339, #372), and one that `check` refuses.
+    pub(crate) fn fit(&self, url: &str) -> Result<String> {
+        if let Some(problem) = unfit(url) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("cannot redirect to `{}`: {problem}", named(url).escape_debug()),
+            ));
+        }
+        if is_absolute(url) {
+            self.check(url)
+        } else {
+            Ok(url.to_owned())
+        }
+    }
 }
+
+/// The sites of an application that allows none: what a redirect of an answer Bails makes outside any application, as
+/// an asset's, is checked against.
+pub(crate) static NONE: Sites = Sites {
+    origins: Vec::new(),
+    plain: false,
+};
 
 /// `text` as an origin of another site the application sends the browser to (#372), or what is wrong with it: it is a
 /// URL of `https://` or `http://` written whole, with a host and maybe a port and nothing else, no credentials, no
@@ -174,6 +202,43 @@ fn is_web(url: &Url) -> bool {
 
 fn is_plain(origin: &Origin) -> bool {
     matches!(origin, Origin::Tuple(scheme, _, _) if scheme == "http")
+}
+
+/// What an error names of `url` (#374): the origin of a page's URL written whole, the scheme of one of what is not a
+/// page, the host of one a browser takes for another host's, `//host/…`, and the path of any other, at most its start;
+/// never a query or a fragment, nor another site's path, which may hold a key.
+fn named(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(parsed) if is_web(&parsed) => format!("{}/…", parsed.origin().ascii_serialization()),
+        Ok(parsed) => format!("{}:…", parsed.scheme()),
+        Err(_) => {
+            let kept: String = url.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+            let kept = kept.trim_start_matches(|c: char| c <= ' ');
+            let end = |c: &char| matches!(c, '?' | '#');
+            if crate::app::base::is_protocol_relative(kept) {
+                let host: String = kept
+                    .trim_start_matches(['/', '\\'])
+                    .chars()
+                    .take_while(|c| !end(c) && !matches!(c, '/' | '\\'))
+                    .collect();
+                format!("//{}/…", shown(&host).trim_end_matches('…'))
+            } else if let Some((scheme, rest)) = kept.split_once("://") {
+                // Written whole, though no URL: its authority alone.
+                let authority: String = rest
+                    .chars()
+                    .take_while(|c| !end(c) && !matches!(c, '/' | '\\'))
+                    .collect();
+                format!("{}://{}/…", shown(scheme), shown(&authority).trim_end_matches('…'))
+            } else {
+                let path: String = kept.chars().take_while(|c| !end(c)).collect();
+                let mut named = shown(&path);
+                if path.len() < kept.len() && !named.ends_with('…') {
+                    named.push('…');
+                }
+                named
+            }
+        }
+    }
 }
 
 /// The start of `url`, as an error names it.
@@ -284,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn a_url_too_long_is_refused_and_named_by_its_start() {
+    fn a_url_too_long_is_refused_and_named_by_its_origin() {
         let sites = production();
         let start = "https://pay.example/?k=";
         let longest = format!("{start}{}", "a".repeat(MAX_URL_LENGTH - start.len()));
@@ -352,6 +417,60 @@ mod tests {
         ] {
             let error = origin(text).unwrap_err();
             assert!(error.contains(why), "{text}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_error_names_no_query_and_no_path_of_another_site() {
+        for (url, named) in [
+            ("https://evil.example/a/key?key=k#k", "https://evil.example/…"),
+            ("https://user:pass@evil.example:8443/k", "https://evil.example:8443/…"),
+            ("javascript:alert(document.cookie)", "javascript:…"),
+            ("data:text/html,key", "data:…"),
+            ("//evil.example/key?k", "//evil.example/…"),
+            (" /\\evil.example\\key", "//evil.example/…"),
+            ("/reset?token=key", "/reset…"),
+            ("/orders/7", "/orders/7"),
+            ("https://evil.example:99999/key?k", "https://evil.example:99999/…"),
+        ] {
+            assert_eq!(super::named(url), named, "{url}");
+        }
+    }
+
+    #[test]
+    fn any_redirect_goes_to_a_path_as_it_is_and_to_another_site_only_of_an_allowed_origin() {
+        let sites = production();
+        for url in ["/a", "/shop/a?s=1.2", "?s=1", "a b", ""] {
+            assert_eq!(sites.fit(url).unwrap(), url, "{url}");
+            assert_eq!(NONE.fit(url).unwrap(), url, "{url}");
+        }
+        assert_eq!(sites.fit("HTTPS://PAY.Example:443/a").unwrap(), "https://pay.example/a");
+        for (sites, url, why) in [
+            (
+                &sites,
+                "https://evil.example/a?key=secret",
+                "is not one the application allows",
+            ),
+            (
+                &sites,
+                "https://pay.example.evil/?key=secret",
+                "is not one the application allows",
+            ),
+            (
+                &NONE,
+                "https://pay.example/a?key=secret",
+                "is not one the application allows",
+            ),
+            (&sites, "http://pay.example/a?key=secret", "goes only in development"),
+            (&sites, "//pay.example/", "another host's URL"),
+            (&sites, "/\\pay.example/", "another host's URL"),
+            (&sites, "javascript:alert(1)", "`javascript`"),
+            (&sites, "data:text/html,x", "`data`"),
+        ] {
+            let error = sites.fit(url).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Internal, "{url}");
+            assert!(error.to_string().contains(why), "{url}: {error}");
+            assert!(!error.to_string().contains("secret"), "{url}: {error}");
         }
     }
 
