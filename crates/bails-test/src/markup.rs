@@ -79,6 +79,14 @@ pub(crate) fn head_end(html: &str) -> Option<usize> {
     Some(end)
 }
 
+/// Where the items at the end of the page's `<body>` go (#182): before its last `</body>`, or at the end of the page.
+pub(crate) fn body_end(html: &str) -> usize {
+    Tags::new(html)
+        .filter(|tag| tag.end && tag.name == "body")
+        .last()
+        .map_or(html.len(), |tag| tag.range.start)
+}
+
 /// Whether `html` holds an element whose attribute `name` has `value`.
 pub(crate) fn has_attribute(html: &str, name: &str, value: &str) -> bool {
     Tags::new(html).any(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))

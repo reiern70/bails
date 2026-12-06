@@ -662,6 +662,115 @@ describe('head items', () => {
 		expect(items()).toEqual([`link ${STYLE}`]);
 	});
 
+	test('links, metas, classic scripts and the end of the body: each as the page writes it, the nonce where it fetches', async () => {
+		stop();
+		client = new Client({ ...environment, nonce: 'n0' });
+		stop = client.listen();
+		page(COUNTER);
+		const SRI = 'sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC';
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'meta', name: 'theme-color', content: '#1f2a5c' },
+					{ kind: 'meta', property: 'og:title', content: 'Orders' },
+					{ kind: 'link', rel: 'icon', url: '/favicon.svg' },
+					{ kind: 'link', rel: 'preload', as: 'font', url: '/a.woff2', crossorigin: 'anonymous' },
+					{ kind: 'style', url: STYLE, media: 'print' },
+					{
+						kind: 'script',
+						url: 'https://cdn.example.com/stats.js',
+						classic: true,
+						async: true,
+						integrity: SRI,
+						crossorigin: 'anonymous',
+						body: true
+					}
+				]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual([
+			'meta name theme-color',
+			'meta property og:title',
+			'link icon /favicon.svg',
+			'link preload /a.woff2',
+			`link ${STYLE}`
+		]);
+		const theme = element('name theme-color') as HTMLMetaElement;
+		expect([theme.name, theme.content, theme.nonce ?? '']).toEqual(['theme-color', '#1f2a5c', '']);
+		expect(element('property og:title').getAttribute('property')).toBe('og:title');
+		const icon = element('icon /favicon.svg') as HTMLLinkElement;
+		expect([icon.rel, icon.getAttribute('href'), icon.nonce ?? '']).toEqual(['icon', '/favicon.svg', '']);
+		const font = element('preload /a.woff2') as HTMLLinkElement;
+		expect([font.rel, font.getAttribute('as'), font.getAttribute('crossorigin'), font.nonce]).toEqual([
+			'preload',
+			'font',
+			'anonymous',
+			'n0'
+		]);
+		expect(element(STYLE).getAttribute('media')).toBe('print');
+		const script = document.body.querySelector<HTMLScriptElement>('[data-bails-head="https://cdn.example.com/stats.js"]')!;
+		expect(script.parentElement).toBe(document.body);
+		expect([script.type, script.async, script.getAttribute('integrity'), script.getAttribute('crossorigin')]).toEqual([
+			'',
+			true,
+			SRI,
+			'anonymous'
+		]);
+		expect(script.nonce).toBe('n0');
+		element(STYLE).dispatchEvent(new Event('load'));
+		script.dispatchEvent(new Event('load'));
+		await settle();
+	});
+
+	test("an item whose key the page has never changes the page's element, as its integrity", async () => {
+		page(COUNTER);
+		const SRI = 'sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC';
+		document.head.insertAdjacentHTML(
+			'beforeend',
+			`<script type="module" src="${SCRIPT}" integrity="${SRI}" data-bails-head="${SCRIPT}"></script>`
+		);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, head: [{ kind: 'script', url: SCRIPT, classic: true }] }));
+		await settle();
+
+		expect(items()).toEqual([`script ${SCRIPT}`]);
+		expect([element(SCRIPT).getAttribute('integrity'), (element(SCRIPT) as HTMLScriptElement).type]).toEqual([
+			SRI,
+			'module'
+		]);
+	});
+
+	test('an item whose URL is not of the web is never added', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'script', url: 'data:text/javascript,alert(1)' },
+					{ kind: 'script', url: ' JavaScript:alert(1)' },
+					{ kind: 'style', url: 'blob:https://example.com/x' },
+					{ kind: 'link', rel: 'preload', as: 'script', url: 'javascript:alert(1)' }
+				],
+				updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual([]);
+		expect(document.querySelectorAll('[data-bails-head]')).toHaveLength(0);
+		expect(document.getElementById('bails-count')!.textContent).toBe('5');
+		expect(error).toHaveBeenCalledWith('Bails: the head item data:text/javascript,alert(1) is not of the web');
+	});
+
 	test('the next request waits until the items have loaded', async () => {
 		page(COUNTER);
 

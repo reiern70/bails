@@ -1540,17 +1540,21 @@ export class Client {
 		}
 		const loading: Array<Promise<void>> = [];
 		for (const item of items) {
-			const url = item?.url;
-			if (typeof url !== 'string' || url === '' || has.has(url)) {
+			const key = headKey(item);
+			// An element the page has stays as it is: an answer never changes its attributes, as its integrity (#182).
+			if (key === null || has.has(key)) {
 				continue;
 			}
-			const element = headElement(this.#document, item.kind, url, this.#nonce);
+			const element = headElement(this.#document, item, key, this.#nonce);
 			if (!element) {
 				continue;
 			}
-			has.add(url);
-			loading.push(loaded(element, url, signal));
-			(this.#document.head ?? this.#document.documentElement).append(element);
+			has.add(key);
+			if (item.kind === 'script' || item.kind === 'style') {
+				loading.push(loaded(element, item.url ?? '', signal));
+			}
+			const parent = item.body === true ? this.#document.body : this.#document.head;
+			(parent ?? this.#document.documentElement).append(element);
 		}
 		if (loading.length === 0) {
 			return;
@@ -1995,28 +1999,97 @@ function groupOf(input: HTMLInputElement): HTMLInputElement[] {
 }
 
 /**
- * The head's element of a script or a style sheet, as the page writes it, with the page's nonce (#183); `null` for a
- * kind the client does not know.
+ * The key of a head item, as the page writes it in `data-bails-head` (#182); `null` for an item the client does not
+ * know.
  */
-function headElement(document: Document, kind: unknown, url: string, nonce: string): HTMLElement | null {
-	let element: HTMLElement;
-	if (kind === 'script') {
-		const script = document.createElement('script');
-		script.type = 'module';
-		// Added scripts run in the order they were added, as the page's own do.
-		script.async = false;
-		script.src = url;
-		element = script;
-	} else if (kind === 'style') {
-		const link = document.createElement('link');
-		link.rel = 'stylesheet';
-		link.href = url;
-		element = link;
-	} else {
-		return null;
+function headKey(item: HeadItem): string | null {
+	const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
+	switch (item?.kind) {
+		case 'script':
+		case 'style':
+			return text(item.url) ? item.url : null;
+		case 'link':
+			return text(item.url) && text(item.rel) ? `${item.rel} ${item.url}` : null;
+		case 'meta':
+			if (text(item.name)) {
+				return `name ${item.name}`;
+			}
+			return text(item.property) ? `property ${item.property}` : null;
+		default:
+			return null;
 	}
-	element.setAttribute(HEAD_ATTRIBUTE, url);
-	if (nonce !== '') {
+}
+
+/**
+ * Whether `url` is of the web, `http:` or `https:`, as the page's base resolves it: the server sends no other, and the
+ * client does not add one, so no item is ever inline code, as a `data:` or `javascript:` URL is (#182).
+ */
+function isWebUrl(document: Document, url: string): boolean {
+	try {
+		const protocol = new URL(url, document.baseURI).protocol;
+		return protocol === 'https:' || protocol === 'http:';
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The element of a head item, as the page writes it, with its key and the page's nonce (#183) on a script, a style
+ * sheet or a preload link; `null` for a kind the client does not know, or a URL not of the web.
+ */
+function headElement(document: Document, item: HeadItem, key: string, nonce: string): HTMLElement | null {
+	let element: HTMLElement;
+	let fetches = true;
+	if (item.kind === 'meta') {
+		const meta = document.createElement('meta');
+		if (typeof item.name === 'string') {
+			meta.name = item.name;
+		} else {
+			meta.setAttribute('property', item.property ?? '');
+		}
+		meta.content = item.content ?? '';
+		element = meta;
+		fetches = false;
+	} else {
+		const url = item.url ?? '';
+		if (!isWebUrl(document, url)) {
+			console.error(`Bails: the head item ${url} is not of the web`);
+			return null;
+		}
+		if (item.kind === 'script') {
+			const script = document.createElement('script');
+			if (item.classic !== true) {
+				script.type = 'module';
+			}
+			// Added scripts run in the order they were added, as the page's own do, unless asked otherwise.
+			script.async = item.async === true;
+			script.defer = item.defer === true;
+			script.src = url;
+			element = script;
+		} else if (item.kind === 'style' || item.kind === 'link') {
+			const link = document.createElement('link');
+			link.rel = item.kind === 'style' ? 'stylesheet' : (item.rel ?? '');
+			link.href = url;
+			if (typeof item.as === 'string') {
+				link.setAttribute('as', item.as);
+			}
+			fetches = item.kind === 'style' || item.rel === 'preload' || item.rel === 'modulepreload';
+			element = link;
+		} else {
+			return null;
+		}
+	}
+	if (typeof item.media === 'string') {
+		element.setAttribute('media', item.media);
+	}
+	if (typeof item.integrity === 'string') {
+		element.setAttribute('integrity', item.integrity);
+	}
+	if (typeof item.crossorigin === 'string') {
+		element.setAttribute('crossorigin', item.crossorigin);
+	}
+	element.setAttribute(HEAD_ATTRIBUTE, key);
+	if (fetches && nonce !== '') {
 		// Set as the browser keeps it, not as an attribute, which a style sheet's selectors could read.
 		element.nonce = nonce;
 	}

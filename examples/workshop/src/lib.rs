@@ -21,6 +21,10 @@
 //! Without JavaScript the links reserve all the same, as links, and the reminder goes at the workshop's time; the
 //! clock shows the time the page loaded; the browser tells nothing; the form checks what was typed when it is sent.
 //!
+//! The application adds a `<meta>` description and the browser's theme color to every page's head (#182), which the
+//! page then does not write itself, and its decorator moves the scripts the page's components ask for, the page's
+//! own, to the end of the `<body>`, out of the way of the first paint, in its pages and in their Ajax answers.
+//!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
 use std::fmt;
@@ -32,6 +36,7 @@ use bails::asset::Asset;
 use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Length};
+use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
     App, AppBuilder, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container, EventContext,
     Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, TextArea, TextField,
@@ -381,5 +386,22 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .asset(&SCRIPT)
         .asset(&STYLE)
         .texts(texts)
+        .head(HeadItem::meta(
+            "description",
+            "Rust on the web: two sessions of a workshop, a seat reserved in a click",
+        ))
+        .head(HeadItem::meta("theme-color", THEME_COLOR))
+        .head_decorator(scripts_at_body_end)
         .mode(mode)
+}
+
+/// The browser's color for the workshop's pages, around them.
+pub const THEME_COLOR: &str = "#1f2a5c";
+
+/// Moves every script of the page to the end of its `<body>` (#182), where it no longer holds up the first paint: what
+/// Wicket's `JavaScriptFilteredIntoFooterHeaderResponse` does.
+fn scripts_at_body_end(_cx: &HeadContext<'_>, head: &mut HeadItems) {
+    for item in head.iter_mut().filter(|item| item.is_script()) {
+        item.set_body_end(true);
+    }
 }

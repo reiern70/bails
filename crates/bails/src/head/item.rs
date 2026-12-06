@@ -1,0 +1,850 @@
+//! The items of a page's `<head>`: what each is, how it is written, and the checks every item passes before it is
+//! written (#60, #182).
+
+use std::borrow::Cow;
+
+use serde::{Deserialize, Serialize};
+
+use crate::HtmlWriter;
+use crate::ajax::HEAD_ATTRIBUTE;
+
+/// An item of a page's `<head>`, and of an Ajax answer's `head`: a script, a style sheet, a `<meta>` or a `<link>`.
+///
+/// An item is always an element with a URL or a typed value, never code: no item holds an inline script or style, so a
+/// page keeps a strict Content Security Policy (#183) whatever its components, the application's items
+/// ([`AppBuilder::head`](crate::AppBuilder::head)) and its decorators ([`HeadDecorator`](crate::head::HeadDecorator))
+/// ask for. The nonce of the page's policy is no part of an item: the page sets it when it writes the item.
+///
+/// ```
+/// use bails::head::{CrossOrigin, HeadItem, Preload};
+///
+/// let chart = HeadItem::script("/assets/chart-9e107d9d.js");
+/// let analytics = HeadItem::script("https://cdn.example.com/stats.js")
+///     .classic()
+///     .asynchronous()
+///     .integrity("sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC")
+///     .crossorigin(CrossOrigin::Anonymous);
+/// let font = HeadItem::preload(Preload::Font, "/assets/inter-5d41402a.woff2");
+/// let color = HeadItem::meta("theme-color", "#1f2a5c");
+///
+/// assert_eq!(chart.key(), "/assets/chart-9e107d9d.js");
+/// assert_eq!(font.key(), "preload /assets/inter-5d41402a.woff2");
+/// assert_eq!(color.key(), "name theme-color");
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HeadItem {
+    /// What the item is.
+    pub kind: HeadKind,
+    /// The script's, the style sheet's or the link's URL; empty for a `<meta>`. A decorator may change it: the page
+    /// checks it again before it writes it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rel: Option<LinkRel>,
+    /// What a preload link fetches: its `as`.
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    preload: Option<Preload>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    property: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    /// A classic script, not an ES module.
+    #[serde(default, skip_serializing_if = "is_false")]
+    classic: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    defer: bool,
+    #[serde(default, rename = "async", skip_serializing_if = "is_false")]
+    asynchronous: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    media: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    integrity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crossorigin: Option<CrossOrigin>,
+    /// Written at the end of the `<body>`, not in the `<head>`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    body: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl HeadItem {
+    fn new(kind: HeadKind, url: String) -> Self {
+        Self {
+            kind,
+            url,
+            rel: None,
+            preload: None,
+            name: None,
+            property: None,
+            content: None,
+            classic: false,
+            defer: false,
+            asynchronous: false,
+            media: None,
+            integrity: None,
+            crossorigin: None,
+            body: false,
+        }
+    }
+
+    /// The ES module at `url`: `<script type="module" src="<url>">`.
+    pub fn script(url: impl Into<String>) -> Self {
+        Self::new(HeadKind::Script, url.into())
+    }
+
+    /// The style sheet at `url`: `<link rel="stylesheet" href="<url>">`.
+    pub fn style(url: impl Into<String>) -> Self {
+        Self::new(HeadKind::Style, url.into())
+    }
+
+    /// A `<link rel="<rel>" href="<url>">`: an icon, a manifest, a connection to open early. A preload link needs to
+    /// say what it fetches: [`preload`](Self::preload) makes one.
+    pub fn link(rel: LinkRel, url: impl Into<String>) -> Self {
+        let mut item = Self::new(HeadKind::Related, url.into());
+        item.rel = Some(rel);
+        item
+    }
+
+    /// A `<link rel="preload" as="<what>" href="<url>">`, which fetches `url` early. A font is always fetched with
+    /// CORS, so a font's link gets `crossorigin="anonymous"`, without which the browser fetches it twice.
+    pub fn preload(what: Preload, url: impl Into<String>) -> Self {
+        let mut item = Self::link(LinkRel::Preload, url);
+        item.preload = Some(what);
+        if what == Preload::Font {
+            item.crossorigin = Some(CrossOrigin::Anonymous);
+        }
+        item
+    }
+
+    /// A `<meta name="<name>" content="<content>">`, as `viewport`, `description` or `theme-color`. A `<meta>` with
+    /// `http-equiv` or `charset` has no item: the first would change what the answer's headers say, and the page writes
+    /// the second.
+    pub fn meta(name: impl Into<String>, content: impl Into<String>) -> Self {
+        let mut item = Self::new(HeadKind::Meta, String::new());
+        item.name = Some(name.into());
+        item.content = Some(content.into());
+        item
+    }
+
+    /// A `<meta property="<property>" content="<content>">`, as Open Graph's `og:title`.
+    pub fn meta_property(property: impl Into<String>, content: impl Into<String>) -> Self {
+        let mut item = Self::new(HeadKind::Meta, String::new());
+        item.property = Some(property.into());
+        item.content = Some(content.into());
+        item
+    }
+
+    /// A classic script instead of an ES module: `<script src="<url>">`, as an analytics library that is no module.
+    pub fn classic(mut self) -> Self {
+        self.classic = true;
+        self
+    }
+
+    /// With `defer`: a classic script runs once the page is read, in order. A module is deferred already.
+    pub fn defer(mut self) -> Self {
+        self.set_defer(true);
+        self
+    }
+
+    /// With `async`: the script runs as soon as it has loaded, in no given order.
+    pub fn asynchronous(mut self) -> Self {
+        self.set_async(true);
+        self
+    }
+
+    /// With `media="<media>"`: the style sheet, or the link, applies to that media only.
+    pub fn media(mut self, media: impl Into<String>) -> Self {
+        self.media = Some(media.into());
+        self
+    }
+
+    /// With `integrity="<hashes>"`, Subresource Integrity: the browser runs or applies what `url` serves only when it
+    /// has one of these hashes, one or more `sha256-`, `sha384-` or `sha512-` and the hash in base64, separated by
+    /// spaces. Best for an item of another origin, a CDN's, with [`crossorigin`](Self::crossorigin).
+    pub fn integrity(mut self, hashes: impl Into<String>) -> Self {
+        self.integrity = Some(hashes.into());
+        self
+    }
+
+    /// With `crossorigin`, or without it for `None`: how the browser fetches `url` from another origin.
+    pub fn crossorigin(mut self, crossorigin: impl Into<Option<CrossOrigin>>) -> Self {
+        self.crossorigin = crossorigin.into();
+        self
+    }
+
+    /// Written at the end of the page's `<body>`, before `</body>`, instead of in its `<head>`. An Ajax answer's item
+    /// goes there too.
+    pub fn at_body_end(mut self) -> Self {
+        self.set_body_end(true);
+        self
+    }
+
+    /// Gives a script `defer`, or takes it away.
+    pub fn set_defer(&mut self, defer: bool) {
+        self.defer = defer;
+    }
+
+    /// Gives a script `async`, or takes it away.
+    pub fn set_async(&mut self, asynchronous: bool) {
+        self.asynchronous = asynchronous;
+    }
+
+    /// Moves the item to the end of the page's `<body>`, or back to its `<head>`.
+    pub fn set_body_end(&mut self, body: bool) {
+        self.body = body;
+    }
+
+    /// A link's `rel`.
+    pub fn rel(&self) -> Option<LinkRel> {
+        self.rel
+    }
+
+    /// What a preload link fetches.
+    pub fn preloads(&self) -> Option<Preload> {
+        self.preload
+    }
+
+    /// A `<meta>`'s name.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// A `<meta>`'s property.
+    pub fn property(&self) -> Option<&str> {
+        self.property.as_deref()
+    }
+
+    /// A `<meta>`'s content.
+    pub fn content(&self) -> Option<&str> {
+        self.content.as_deref()
+    }
+
+    /// Whether it is a classic script, not an ES module.
+    pub fn is_classic(&self) -> bool {
+        self.classic
+    }
+
+    /// Whether the script has `defer`.
+    pub fn is_deferred(&self) -> bool {
+        self.defer
+    }
+
+    /// Whether the script has `async`.
+    pub fn is_async(&self) -> bool {
+        self.asynchronous
+    }
+
+    /// The `media` of a style sheet or a link.
+    pub fn media_query(&self) -> Option<&str> {
+        self.media.as_deref()
+    }
+
+    /// The hashes of its `integrity`.
+    pub fn integrity_hashes(&self) -> Option<&str> {
+        self.integrity.as_deref()
+    }
+
+    /// Its `crossorigin`.
+    pub fn cross_origin(&self) -> Option<CrossOrigin> {
+        self.crossorigin
+    }
+
+    /// Whether it is written at the end of the `<body>`.
+    pub fn is_at_body_end(&self) -> bool {
+        self.body
+    }
+
+    /// Whether it is a script.
+    pub fn is_script(&self) -> bool {
+        self.kind == HeadKind::Script
+    }
+
+    /// The item's key, which a page has once, the value of its element's `data-bails-head` ([`HEAD_ATTRIBUTE`]): the
+    /// URL of a script or a style sheet, `<rel> <url>` for a link, `name <name>` or `property <property>` for a
+    /// `<meta>`. A URL holds no space, so the keys of the kinds never meet.
+    pub fn key(&self) -> Cow<'_, str> {
+        match self.key_parts() {
+            (None, value) => Cow::Borrowed(value),
+            (Some(prefix), value) => Cow::Owned(format!("{prefix} {value}")),
+        }
+    }
+
+    /// The key in two parts, without making it.
+    fn key_parts(&self) -> (Option<&str>, &str) {
+        match self.kind {
+            HeadKind::Script | HeadKind::Style => (None, &self.url),
+            HeadKind::Related => (Some(self.rel.map_or("link", LinkRel::as_str)), &self.url),
+            HeadKind::Meta => match (&self.name, &self.property) {
+                (Some(name), _) => (Some("name"), name),
+                (None, Some(property)) => (Some("property"), property),
+                (None, None) => (Some("name"), ""),
+            },
+        }
+    }
+
+    /// Whether `other` has the item's key.
+    pub(crate) fn same_key(&self, other: &Self) -> bool {
+        self.key_parts() == other.key_parts()
+    }
+
+    /// Whether `other`, of the same key, differs in what keeps the page safe or the item working: its kind, its
+    /// integrity, its `crossorigin`, or module against classic. Neither may silently take the other's place (#182).
+    pub(crate) fn conflicts(&self, other: &Self) -> bool {
+        self.kind != other.kind
+            || self.integrity != other.integrity
+            || self.crossorigin != other.crossorigin
+            || self.classic != other.classic
+    }
+
+    /// Checks what the page writes of the item: its URL, of no scheme or `http` and `https` only, without user name,
+    /// backslash, space or control character; its integrity's form; a preload link's `as`; a `<meta>`'s name. Gives
+    /// what is wrong.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        match self.kind {
+            HeadKind::Script | HeadKind::Style | HeadKind::Related => check_url(&self.url)?,
+            HeadKind::Meta => {
+                let named = match (&self.name, &self.property) {
+                    (Some(name), None) | (None, Some(name)) => name,
+                    _ => return Err("a <meta> has a name or a property, not both".into()),
+                };
+                if named.is_empty()
+                    || !named
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'.' | b'_' | b'-'))
+                {
+                    return Err(format!(
+                        "the <meta>'s name `{named}` holds other characters than ASCII letters, digits, `:`, `.`, `_` \
+                         and `-`"
+                    ));
+                }
+                if named.eq_ignore_ascii_case("http-equiv") || named.eq_ignore_ascii_case("charset") {
+                    return Err(format!("a <meta> named `{named}` is not a head item"));
+                }
+            }
+        }
+        if self.kind == HeadKind::Related {
+            match self.rel {
+                Some(LinkRel::Preload) if self.preload.is_none() => {
+                    return Err("a preload link says what it fetches: make it with `HeadItem::preload`".into());
+                }
+                None => return Err("a link has a `rel`".into()),
+                _ => {}
+            }
+        }
+        if let Some(integrity) = &self.integrity {
+            check_integrity(integrity)?;
+        }
+        for text in [&self.media, &self.content].into_iter().flatten() {
+            if text.chars().any(char::is_control) {
+                return Err(format!("`{}` holds a control character", text.escape_debug()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The item's element, as the page writes it, without the nonce: for a test that adds the items of an Ajax answer to
+    /// its copy of the page, as the client does.
+    pub fn html(&self) -> String {
+        let mut out = HtmlWriter::new();
+        self.write(&mut out, None);
+        out.into_string()
+    }
+
+    /// Writes the item's element, as the page has it: its attributes, then its key, `data-bails-head="<key>"`, then
+    /// `nonce`, the answer's, on a script, a style sheet or a preload link when the page renders under a Content
+    /// Security Policy (#183).
+    pub(crate) fn write(&self, out: &mut HtmlWriter, nonce: Option<&str>) {
+        let fetches = match self.kind {
+            HeadKind::Script => {
+                out.markup(if self.classic {
+                    "<script"
+                } else {
+                    "<script type=\"module\""
+                });
+                out.attribute("src", &self.url);
+                if self.defer {
+                    out.markup(" defer");
+                }
+                if self.asynchronous {
+                    out.markup(" async");
+                }
+                true
+            }
+            HeadKind::Style => {
+                out.markup("<link rel=\"stylesheet\"");
+                out.attribute("href", &self.url);
+                true
+            }
+            HeadKind::Related => {
+                let rel = self.rel.unwrap_or(LinkRel::Preload);
+                out.markup("<link");
+                out.attribute("rel", rel.as_str());
+                out.attribute("href", &self.url);
+                if let Some(what) = self.preload {
+                    out.attribute("as", what.as_str());
+                }
+                matches!(rel, LinkRel::Preload | LinkRel::ModulePreload)
+            }
+            HeadKind::Meta => {
+                out.markup("<meta");
+                match (&self.name, &self.property) {
+                    (Some(name), _) => out.attribute("name", name),
+                    (None, Some(property)) => out.attribute("property", property),
+                    (None, None) => {}
+                }
+                out.attribute("content", self.content.as_deref().unwrap_or_default());
+                false
+            }
+        };
+        if let Some(media) = &self.media {
+            out.attribute("media", media);
+        }
+        if let Some(integrity) = &self.integrity {
+            out.attribute("integrity", integrity);
+        }
+        if let Some(crossorigin) = self.crossorigin {
+            out.attribute("crossorigin", crossorigin.as_str());
+        }
+        out.attribute(HEAD_ATTRIBUTE, &self.key());
+        if fetches && let Some(nonce) = nonce {
+            out.attribute("nonce", nonce);
+        }
+        out.markup(match self.kind {
+            HeadKind::Script => "></script>",
+            _ => ">",
+        });
+    }
+}
+
+/// What a [`HeadItem`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum HeadKind {
+    /// A script: `<script type="module" src="<url>">`, or `<script src="<url>">` for a classic one.
+    Script,
+    /// A style sheet: `<link rel="stylesheet" href="<url>">`.
+    Style,
+    /// A `<link rel="<rel>" href="<url>">` to a related resource, other than a style sheet: `"link"` in an Ajax
+    /// answer.
+    #[serde(rename = "link")]
+    Related,
+    /// A `<meta name="<name>" content="<content>">`, or with `property`.
+    Meta,
+}
+
+/// The `rel` of a [`HeadItem::link`]. A style sheet is a [`HeadItem::style`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum LinkRel {
+    /// `icon`: the page's icon.
+    Icon,
+    /// `apple-touch-icon`: the icon of the page on a phone's home screen.
+    #[serde(rename = "apple-touch-icon")]
+    AppleTouchIcon,
+    /// `manifest`: the web application's manifest.
+    Manifest,
+    /// `preconnect`: opens the connection to an origin early.
+    Preconnect,
+    /// `dns-prefetch`: looks an origin's name up early.
+    #[serde(rename = "dns-prefetch")]
+    DnsPrefetch,
+    /// `preload`: fetches what the page needs soon; made with [`HeadItem::preload`].
+    Preload,
+    /// `modulepreload`: fetches an ES module, and those it imports, early.
+    #[serde(rename = "modulepreload")]
+    ModulePreload,
+    /// `canonical`: the page's URL to index.
+    Canonical,
+}
+
+impl LinkRel {
+    /// The value of `rel`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Icon => "icon",
+            Self::AppleTouchIcon => "apple-touch-icon",
+            Self::Manifest => "manifest",
+            Self::Preconnect => "preconnect",
+            Self::DnsPrefetch => "dns-prefetch",
+            Self::Preload => "preload",
+            Self::ModulePreload => "modulepreload",
+            Self::Canonical => "canonical",
+        }
+    }
+
+    /// The `rel` of this value; `None` for another one, as `stylesheet`.
+    pub fn parse(rel: &str) -> Option<Self> {
+        [
+            Self::Icon,
+            Self::AppleTouchIcon,
+            Self::Manifest,
+            Self::Preconnect,
+            Self::DnsPrefetch,
+            Self::Preload,
+            Self::ModulePreload,
+            Self::Canonical,
+        ]
+        .into_iter()
+        .find(|known| known.as_str().eq_ignore_ascii_case(rel))
+    }
+}
+
+/// What a preload link fetches: its `as`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum Preload {
+    /// A classic script.
+    Script,
+    /// A style sheet.
+    Style,
+    /// A font, which the browser fetches with CORS.
+    Font,
+    /// An image.
+    Image,
+    /// What a script fetches.
+    Fetch,
+}
+
+impl Preload {
+    /// The value of `as`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Script => "script",
+            Self::Style => "style",
+            Self::Font => "font",
+            Self::Image => "image",
+            Self::Fetch => "fetch",
+        }
+    }
+
+    /// The `as` of this value; `None` for another one.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Script, Self::Style, Self::Font, Self::Image, Self::Fetch]
+            .into_iter()
+            .find(|known| known.as_str().eq_ignore_ascii_case(value))
+    }
+}
+
+/// The `crossorigin` of an item: how the browser fetches its URL from another origin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CrossOrigin {
+    /// `anonymous`: with CORS, without cookies.
+    Anonymous,
+    /// `use-credentials`: with CORS and cookies.
+    UseCredentials,
+}
+
+impl CrossOrigin {
+    /// The value of `crossorigin`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Anonymous => "anonymous",
+            Self::UseCredentials => "use-credentials",
+        }
+    }
+
+    /// The `crossorigin` of this value: an empty one, as the browser reads it, is `anonymous`; `None` for another one.
+    pub fn parse(value: &str) -> Option<Self> {
+        if value.is_empty() || value.eq_ignore_ascii_case("anonymous") {
+            Some(Self::Anonymous)
+        } else if value.eq_ignore_ascii_case("use-credentials") {
+            Some(Self::UseCredentials)
+        } else {
+            None
+        }
+    }
+}
+
+/// Checks an item's URL: no space, control character or backslash anywhere, which browsers drop or read as `/`; a
+/// scheme, read with its `%`-escapes decoded, of `http` or `https` only, followed by `//`; and a host, without a user
+/// name, after `//`, as in `//cdn.example.com/a.js`. So no `data:`, `blob:` or `javascript:` URL turns an item into
+/// inline code.
+pub(crate) fn check_url(url: &str) -> Result<(), String> {
+    if url.is_empty() {
+        return Err("an item's URL is empty".into());
+    }
+    if url.bytes().any(|byte| byte <= b' ' || byte == 0x7f || byte == b'\\') {
+        return Err(format!(
+            "the URL `{}` holds a space, a control character or a backslash",
+            url.escape_debug()
+        ));
+    }
+    let end = url.find(['/', '?', '#']).unwrap_or(url.len());
+    let start = decode(&url[..end]);
+    if let Some(colon) = start.iter().position(|byte| *byte == b':') {
+        let scheme = &start[..colon];
+        let web = scheme.eq_ignore_ascii_case(b"http") || scheme.eq_ignore_ascii_case(b"https");
+        if !web || url[..end].len() != colon + 1 || !url[end..].starts_with("//") {
+            return Err(format!(
+                "the URL `{url}` has another scheme than `http://` or `https://`: an item is never inline code"
+            ));
+        }
+        check_authority(url, &url[end + 2..])
+    } else if let Some(rest) = url.strip_prefix("//") {
+        check_authority(url, rest)
+    } else {
+        Ok(())
+    }
+}
+
+/// Checks the host of `url`, at the start of `rest`: there is one, without a user name.
+fn check_authority(url: &str, rest: &str) -> Result<(), String> {
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.is_empty() {
+        return Err(format!("the URL `{url}` has no host"));
+    }
+    if authority.contains('@') {
+        return Err(format!("the URL `{url}` has a user name"));
+    }
+    Ok(())
+}
+
+/// `text` with its `%`-escapes decoded, as bytes.
+fn decode(text: &str) -> Cow<'_, [u8]> {
+    if text.contains('%') {
+        Cow::Owned(percent_encoding::percent_decode_str(text).collect())
+    } else {
+        Cow::Borrowed(text.as_bytes())
+    }
+}
+
+/// Checks the form of an `integrity`: one or more `sha256-`, `sha384-` or `sha512-` and a hash in base64, separated by
+/// spaces.
+fn check_integrity(integrity: &str) -> Result<(), String> {
+    let wrong = || {
+        format!(
+            "the integrity `{}` is not one or more `sha256-`, `sha384-` or `sha512-` and a hash in base64, separated \
+             by spaces",
+            integrity.escape_debug()
+        )
+    };
+    let mut hashes = integrity.split(' ').filter(|hash| !hash.is_empty()).peekable();
+    if hashes.peek().is_none() {
+        return Err(wrong());
+    }
+    for hash in hashes {
+        let digest = ["sha256-", "sha384-", "sha512-"]
+            .iter()
+            .find_map(|prefix| hash.strip_prefix(prefix))
+            .ok_or_else(wrong)?;
+        let bare = digest.trim_end_matches('=');
+        if bare.is_empty()
+            || digest.len() - bare.len() > 2
+            || !bare
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'-' | b'_'))
+        {
+            return Err(wrong());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRI: &str = "sha384-oqVuAfXRKap7fdgcCY5uykM6+R9GqQ8K/uxy9rx7HNQlGYl1kPzQho1wx4JwY8wC";
+
+    fn written(item: &HeadItem, nonce: Option<&str>) -> String {
+        let mut out = HtmlWriter::new();
+        item.write(&mut out, nonce);
+        out.into_string()
+    }
+
+    #[test]
+    fn the_elements_of_the_items_carry_their_keys() {
+        assert_eq!(
+            written(&HeadItem::style("/a.css?v=1&b=2"), None),
+            "<link rel=\"stylesheet\" href=\"/a.css?v=1&amp;b=2\" data-bails-head=\"/a.css?v=1&amp;b=2\">"
+        );
+        assert_eq!(
+            written(&HeadItem::script("/a.js"), Some("n0+/=")),
+            "<script type=\"module\" src=\"/a.js\" data-bails-head=\"/a.js\" nonce=\"n0+/=\"></script>"
+        );
+    }
+
+    #[test]
+    fn each_kind_is_written_with_its_attributes() {
+        let script = HeadItem::script("https://cdn.example.com/a.js")
+            .classic()
+            .defer()
+            .asynchronous()
+            .integrity(SRI)
+            .crossorigin(CrossOrigin::Anonymous);
+        assert_eq!(
+            written(&script, Some("n")),
+            format!(
+                "<script src=\"https://cdn.example.com/a.js\" defer async integrity=\"{SRI}\" \
+                 crossorigin=\"anonymous\" data-bails-head=\"https://cdn.example.com/a.js\" nonce=\"n\"></script>"
+            )
+        );
+        assert_eq!(
+            written(&HeadItem::style("/print.css").media("print"), Some("n")),
+            "<link rel=\"stylesheet\" href=\"/print.css\" media=\"print\" data-bails-head=\"/print.css\" nonce=\"n\">"
+        );
+        assert_eq!(
+            written(&HeadItem::preload(Preload::Font, "/a.woff2"), Some("n")),
+            "<link rel=\"preload\" href=\"/a.woff2\" as=\"font\" crossorigin=\"anonymous\" \
+             data-bails-head=\"preload /a.woff2\" nonce=\"n\">"
+        );
+        assert_eq!(
+            written(&HeadItem::link(LinkRel::Icon, "/favicon.svg"), Some("n")),
+            "<link rel=\"icon\" href=\"/favicon.svg\" data-bails-head=\"icon /favicon.svg\">",
+            "an icon fetches nothing a nonce allows"
+        );
+        assert_eq!(
+            written(&HeadItem::meta("description", "Fish & \"chips\""), Some("n")),
+            "<meta name=\"description\" content=\"Fish &amp; &quot;chips&quot;\" data-bails-head=\"name description\">"
+        );
+        assert_eq!(
+            written(&HeadItem::meta_property("og:title", "<b>"), None),
+            "<meta property=\"og:title\" content=\"&lt;b&gt;\" data-bails-head=\"property og:title\">"
+        );
+    }
+
+    #[test]
+    fn an_item_is_written_as_the_protocol_says() {
+        assert_eq!(
+            serde_json::to_value([HeadItem::script("/a.js"), HeadItem::style("/a.css")]).unwrap(),
+            serde_json::json!([{ "kind": "script", "url": "/a.js" }, { "kind": "style", "url": "/a.css" }])
+        );
+        let items = [
+            HeadItem::script("/b.js").classic().asynchronous().at_body_end(),
+            HeadItem::preload(Preload::Font, "/a.woff2"),
+            HeadItem::meta("theme-color", "#fff"),
+        ];
+        let json = serde_json::to_value(&items).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                { "kind": "script", "url": "/b.js", "classic": true, "async": true, "body": true },
+                { "kind": "link", "url": "/a.woff2", "rel": "preload", "as": "font", "crossorigin": "anonymous" },
+                { "kind": "meta", "name": "theme-color", "content": "#fff" }
+            ])
+        );
+        assert_eq!(serde_json::from_value::<Vec<HeadItem>>(json).unwrap(), items);
+    }
+
+    #[test]
+    fn the_kinds_keys_never_meet() {
+        assert!(HeadItem::script("/a").same_key(&HeadItem::style("/a")));
+        assert!(!HeadItem::style("/a").same_key(&HeadItem::preload(Preload::Style, "/a")));
+        assert!(!HeadItem::meta("a", "1").same_key(&HeadItem::meta_property("a", "1")));
+        assert!(HeadItem::meta("a", "1").same_key(&HeadItem::meta("a", "2")));
+    }
+
+    #[test]
+    fn what_keeps_the_page_safe_conflicts() {
+        let plain = HeadItem::script("/a.js");
+        assert!(!plain.conflicts(&plain.clone().defer().at_body_end()));
+        assert!(plain.conflicts(&plain.clone().integrity(SRI)));
+        assert!(plain.conflicts(&plain.clone().crossorigin(CrossOrigin::Anonymous)));
+        assert!(plain.conflicts(&plain.clone().classic()));
+        assert!(plain.conflicts(&HeadItem::style("/a.js")));
+        assert!(!HeadItem::meta("a", "1").conflicts(&HeadItem::meta("a", "2")));
+    }
+
+    #[test]
+    fn web_and_relative_urls_pass() {
+        for url in [
+            "/a.js",
+            "a.js",
+            "./a.js",
+            "../a/b.js?x=1#y",
+            "https://cdn.example.com/a.js",
+            "HTTP://cdn.example.com:8080/a.js",
+            "//cdn.example.com/a.js",
+            "/a:b.js",
+            "?a:b",
+        ] {
+            assert_eq!(check_url(url), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn urls_that_could_be_code_or_elsewhere_are_refused() {
+        for url in [
+            "",
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "java%73cript:alert(1)",
+            "%6Aavascript:alert(1)",
+            "data:text/javascript,alert(1)",
+            "blob:https://example.com/x",
+            "vbscript:x",
+            " /a.js",
+            "/a.js\n",
+            "java\tscript:alert(1)",
+            "/\\evil.com/a.js",
+            "\\\\evil.com/a.js",
+            "https://user@evil.com/a.js",
+            "//user:pw@evil.com/a.js",
+            "https:/evil.com/a.js",
+            "https:evil.com/a.js",
+            "ht%74ps://evil.com/a.js",
+            "https:///a.js",
+            "//",
+            "a:b",
+        ] {
+            assert!(check_url(url).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn integrity_has_its_form() {
+        for good in [
+            SRI,
+            "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=",
+            "sha512-z4PhNX7vuL3xVChQ1m2AB9Yg5AULVxXcg/SpIdNs6c5H0NE8XYXysP+DGNKHfuwvY7kxvUdBeoGlODJ6+SfaPg== sha384-abc",
+        ] {
+            assert_eq!(check_integrity(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            " ",
+            "md5-abc",
+            "sha384-",
+            "sha384-abc===",
+            "sha384-a\"b",
+            "sha384-abc?ct=application/javascript",
+            "sha384-abc\tsha256-def",
+        ] {
+            assert!(check_integrity(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn items_are_checked() {
+        assert_eq!(HeadItem::preload(Preload::Script, "/a.js").check(), Ok(()));
+        assert!(HeadItem::link(LinkRel::Preload, "/a.js").check().is_err(), "no `as`");
+        assert!(HeadItem::meta("http-equiv", "refresh").check().is_err());
+        assert!(HeadItem::meta("Charset", "utf-8").check().is_err());
+        assert!(HeadItem::meta("a b", "x").check().is_err());
+        assert!(HeadItem::meta("", "x").check().is_err());
+        assert!(HeadItem::meta("a", "x\u{0}").check().is_err());
+        assert!(HeadItem::style("/a.css").media("print\n").check().is_err());
+        assert!(HeadItem::script("/a.js").integrity("sha1-abc").check().is_err());
+        assert!(HeadItem::script("data:,x").check().is_err());
+        assert_eq!(HeadItem::meta("og:a.b_c-d", "x").check(), Ok(()));
+    }
+
+    #[test]
+    fn rels_and_preloads_and_crossorigins_read_their_values() {
+        assert_eq!(LinkRel::parse("ModulePreload"), Some(LinkRel::ModulePreload));
+        assert_eq!(LinkRel::parse("stylesheet"), None);
+        assert_eq!(Preload::parse("font"), Some(Preload::Font));
+        assert_eq!(CrossOrigin::parse(""), Some(CrossOrigin::Anonymous));
+        assert_eq!(CrossOrigin::parse("use-credentials"), Some(CrossOrigin::UseCredentials));
+        assert_eq!(CrossOrigin::parse("x"), None);
+    }
+}

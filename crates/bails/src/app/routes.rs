@@ -75,6 +75,8 @@ pub(crate) struct Route {
     pattern: Arc<str>,
     /// The type of the page or resource, for the log (#156).
     name: &'static str,
+    /// The same type, which the application's head items match (#182).
+    type_id: TypeId,
     segments: Vec<Segment>,
     pub(crate) target: Target,
     /// The size of the HTML its page answered with last, at most [`MAX_SIZE_HINT`]: what the buffer of its next
@@ -129,6 +131,7 @@ impl Routes {
         self.routes.push(Route {
             pattern: Arc::from(pattern),
             name: type_name::<T>(),
+            type_id: TypeId::of::<T>(),
             segments,
             target,
             rendered: AtomicUsize::new(0),
@@ -273,6 +276,35 @@ impl Route {
     /// The type of the page or resource: `shop::CustomerPage`.
     pub(crate) fn name(&self) -> &'static str {
         self.name
+    }
+
+    /// A route of page `T` at `pattern`, for the tests.
+    #[cfg(test)]
+    pub(crate) fn for_test<T: 'static>(pattern: &str) -> Self {
+        Self {
+            pattern: Arc::from(pattern),
+            name: type_name::<T>(),
+            type_id: TypeId::of::<T>(),
+            segments: parse_pattern(pattern).unwrap(),
+            target: Target::Page(Box::new(())),
+            rendered: AtomicUsize::new(0),
+        }
+    }
+
+    /// The type of the page or resource, as a [`TypeId`].
+    pub(crate) fn type_id(&self) -> TypeId {
+        self.type_id
+    }
+
+    /// Whether the pattern starts with the literal segments `prefix`, each whole, as [`parse_prefix`] reads them: the
+    /// pattern `/admin/{id}` is under `/admin`, but not under `/admin/users`, and `/administration` is not under
+    /// `/admin`.
+    pub(crate) fn is_under(&self, prefix: &[String]) -> bool {
+        prefix.len() <= self.segments.len()
+            && prefix
+                .iter()
+                .zip(&self.segments)
+                .all(|(wanted, segment)| matches!(segment, Segment::Literal(literal) if literal == wanted))
     }
 
     /// Whether a resource is mounted there, not a page.
@@ -454,6 +486,23 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, String> {
     Ok(segments)
 }
 
+/// The literal segments of `path`, a path the application's head items go under (#182): `/admin/users`, or `/` for
+/// all; a malformed path, or one with a `{…}` segment, gives what is wrong.
+pub(crate) fn parse_prefix(path: &str) -> Result<Vec<String>, String> {
+    if path == "/" {
+        return Ok(Vec::new());
+    }
+    parse_pattern(path)?
+        .into_iter()
+        .map(|segment| match segment {
+            Segment::Literal(literal) => Ok(literal),
+            Segment::Param(name) => Err(format!(
+                "`{{{name}}}` is a parameter, not a path a page is mounted under"
+            )),
+        })
+        .collect()
+}
+
 /// The URL of a page without Bails' own query parameters: the path and the query as the request has them.
 pub(crate) fn base_url(uri: &Uri) -> String {
     let path = uri.path();
@@ -578,12 +627,30 @@ mod tests {
     use super::*;
 
     fn route(pattern: &str) -> Route {
-        Route {
-            pattern: Arc::from(pattern),
-            name: "page",
-            segments: parse_pattern(pattern).unwrap(),
-            target: Target::Page(Box::new(())),
-            rendered: AtomicUsize::new(0),
+        Route::for_test::<()>(pattern)
+    }
+
+    #[test]
+    fn a_route_is_under_whole_literal_segments() {
+        let prefix = |path: &str| parse_prefix(path).unwrap();
+
+        assert!(route("/admin").is_under(&prefix("/admin")));
+        assert!(route("/admin/{id}").is_under(&prefix("/admin")));
+        assert!(route("/admin/users/{id}").is_under(&prefix("/admin/users")));
+        assert!(route("/shop").is_under(&prefix("/")));
+        assert!(!route("/administrator").is_under(&prefix("/admin")));
+        assert!(!route("/adm").is_under(&prefix("/admin")));
+        assert!(!route("/admin/{id}").is_under(&prefix("/admin/users")));
+        assert!(!route("/{section}/users").is_under(&prefix("/admin")));
+        assert!(!route("/").is_under(&prefix("/admin")));
+    }
+
+    #[test]
+    fn a_prefix_has_literal_segments_only() {
+        assert_eq!(parse_prefix("/").unwrap(), Vec::<String>::new());
+        assert_eq!(parse_prefix("/admin/users").unwrap(), ["admin", "users"]);
+        for path in ["admin", "/admin/", "/admin/{id}", "/a//b", "/_bails/x", "/a%20b"] {
+            assert!(parse_prefix(path).is_err(), "{path}");
         }
     }
 

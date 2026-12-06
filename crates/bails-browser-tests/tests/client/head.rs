@@ -5,14 +5,19 @@
 //!
 //! They run under Bails' strict Content Security Policy (#183), and under one that lets only what carries the page's
 //! nonce run, which the client then gives the scripts and style sheets it adds.
+//!
+//! The application's items (#182), a style sheet, a `<meta>`, an icon and a classic script with its hash at the end of
+//! the body, load on the page and come with Ajax answers once, under a policy of nonces alone, and a decorator's
+//! changes hold in the browser.
 
 use std::time::Duration;
 
 use axum::Router;
+use bails::head::{CrossOrigin, GlobalHeadItem, HeadContext, HeadItems, LinkRel};
 use bails::headers::{Csp, Directive, SecurityHeaders};
 use bails::{
-    Answer, App, Children, Component, ComponentExt, Head, Link, Markup, Mode, Page, PageContext, RenderContext,
-    Resource, ResourceContext, Result, template,
+    Answer, App, AppBuilder, Children, Component, ComponentExt, Head, HeadItem, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Resource, ResourceContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
@@ -51,6 +56,9 @@ impl Resource for Asset {
                 });",
             ),
             "map.css" => ("text/css", ".map { width: 321px; }"),
+            "site.css" => ("text/css", "body { margin-left: 17px; }"),
+            "site.js" => ("text/javascript", SITE_JS),
+            "icon.svg" => ("image/svg+xml", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
             _ => return Err(bails::Error::new(bails::ErrorKind::NotFound, "no such file")),
         };
         if params.file.starts_with("map") {
@@ -59,6 +67,10 @@ impl Resource for Asset {
         Ok(Answer::bytes(content_type, Bytes::from_static(content.as_bytes())))
     }
 }
+
+/// The application's classic script, and its hash for `integrity`.
+const SITE_JS: &str = "window.sites = (window.sites ?? 0) + 1;";
+const SITE_JS_SRI: &str = "sha384-ddMDHhROmc64C/D51RglkNSE5qc0hZ5Dl0BDFaSTqNEJI7Jm3WVK3FLfDMbG0Kd4";
 
 /// A component drawn by its files: `<name>.css` and `<name>.js`.
 struct Drawn(&'static str);
@@ -111,12 +123,18 @@ async fn open() -> (Server, Browser, Tab) {
 }
 
 async fn open_under(policy: Csp) -> (Server, Browser, Tab) {
-    let app = App::builder()
-        .mount::<BoardPage>("/board")
-        .mount_resource::<Asset>("/assets/{file}")
-        .mode(Mode::Production)
-        .security_headers(SecurityHeaders::default().csp(policy))
-        .build();
+    open_app(policy, |builder| builder).await
+}
+
+async fn open_app(policy: Csp, more: impl FnOnce(AppBuilder) -> AppBuilder) -> (Server, Browser, Tab) {
+    let app = more(
+        App::builder()
+            .mount::<BoardPage>("/board")
+            .mount_resource::<Asset>("/assets/{file}")
+            .mode(Mode::Production)
+            .security_headers(SecurityHeaders::default().csp(policy)),
+    )
+    .build();
     let server = Server::start(Router::new().bails(app)).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/board")).await;
@@ -211,5 +229,76 @@ async fn under_a_policy_of_nonces_alone_the_files_an_answer_brings_get_the_page_
         0,
         "the page shows no nonce to its own scripts"
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_applications_items_load_under_nonces_alone_and_come_with_answers_once() {
+    const NONCE_ALONE: [&str; 0] = [];
+    let policy = Csp::strict()
+        .set(Directive::ScriptSrc, NONCE_ALONE)
+        .set(Directive::StyleSrc, NONCE_ALONE);
+    let (_server, browser, tab) = open_app(policy, |builder| {
+        builder
+            .head(HeadItem::meta("theme-color", "#1f2a5c"))
+            .head(HeadItem::link(LinkRel::Icon, "/assets/icon.svg"))
+            .head(HeadItem::style("/assets/site.css"))
+            .head(
+                GlobalHeadItem::new(
+                    HeadItem::script("/assets/site.js")
+                        .classic()
+                        .integrity(SITE_JS_SRI)
+                        .crossorigin(CrossOrigin::Anonymous)
+                        .at_body_end(),
+                )
+                .after_components(),
+            )
+            .head_decorator(|_cx: &HeadContext<'_>, head: &mut HeadItems| {
+                // The chart's module goes to the end of the body too.
+                if let Some(chart) = head.get_mut("/assets/chart.js") {
+                    chart.set_body_end(true);
+                }
+            })
+    })
+    .await;
+    tab.wait_for("window.sites !== undefined").await;
+    let all = [
+        "name theme-color",
+        "icon /assets/icon.svg",
+        "/assets/site.css",
+        "/assets/chart.css",
+        "/assets/chart.js",
+        "/assets/site.js",
+    ];
+    assert_eq!(items(&tab).await, all);
+    assert_eq!(
+        tab.eval::<Vec<String>>(
+            "Array.from(document.body.querySelectorAll('[data-bails-head]'), (item) => item.dataset.bailsHead)"
+        )
+        .await,
+        ["/assets/chart.js", "/assets/site.js"]
+    );
+    assert_eq!(
+        tab.eval::<String>("getComputedStyle(document.body).marginLeft").await,
+        "17px"
+    );
+    assert_eq!(
+        tab.eval::<u32>("window.sites").await,
+        1,
+        "the script ran: its hash is its content's"
+    );
+
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for("window.drawn !== undefined").await;
+    let mut shown = all.to_vec();
+    shown.splice(4..4, ["/assets/map.css", "/assets/map.js"]);
+    assert_eq!(
+        items(&tab).await,
+        shown,
+        "the application's items once, the map's added"
+    );
+    assert_eq!(tab.eval::<u32>("window.sites").await, 1);
     browser.close().await;
 }
