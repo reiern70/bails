@@ -870,6 +870,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "favicon",
+ "http",
  "serde",
  "serde_json",
  "tokio",
@@ -906,6 +907,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "favicon",
+ "http",
  "serde",
  "tokio",
 ]
@@ -920,6 +922,7 @@ dependencies = [
  "bails-axum",
  "bails-test",
  "favicon",
+ "http",
  "serde",
  "tokio",
 ]

@@ -26,6 +26,9 @@ Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `B
 - Either way the page's URL names the version it shows: reloading shows the same numbers, and the back button the ones
   before. Without JavaScript, both counters work as the plain one.
 - A link enabled only while the state allows it (`enabled_when`).
+- Texts in English, Spanish, French and German, in [`texts/`](texts/): each template's in a bundle named after it,
+  `page.ftl` and `counter.ftl`, which its `<bails:message>`s look up in the language the browser's `Accept-Language`
+  chooses. Bails writes that language in the page's `<html lang>`.
 
 ## Tests
 

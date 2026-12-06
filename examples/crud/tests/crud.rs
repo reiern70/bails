@@ -439,6 +439,27 @@ async fn keys_not_of_the_rows_shown_get_the_same_answer() {
 // In Spanish.
 
 #[tokio::test]
+async fn the_page_speaks_french_and_german_once_chosen() {
+    for (language, title, added, new, new_title) in [
+        ("fr", "Produits", "Date d’ajout", "Nouveau", "Nouveau produit"),
+        ("de", "Produkte", "Hinzugefügt am", "Neu", "Neues Produkt"),
+    ] {
+        let (mut tester, _pool) = shop().await;
+
+        tester.click(&format!("languages:{language}")).await;
+        tester.reload().await;
+
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!(">{added}<"))
+            .assert_text("products:toolbar:new", new);
+        tester.click("products:toolbar:new").await;
+        tester.assert_text("products:edit:title", new_title);
+    }
+}
+
+#[tokio::test]
 async fn the_page_speaks_spanish_once_chosen() {
     let (mut tester, pool) = shop().await;
 

@@ -2,6 +2,11 @@
 ### `Texts::builder().widget_texts(&["de"])`. Each key starts with `antilia-` and the widget's name. They are worded
 ### as Advanced Widgets words them, and as Wicket does those Advanced Widgets takes from it.
 
+## The copy button (#61).
+
+# What screen readers read once the button copied its text.
+antilia-clipboard-copied = Kopiert
+
 ## The data table (#62).
 
 # The rows shown, among those the filter keeps: Wicket's NavigatorLabel.

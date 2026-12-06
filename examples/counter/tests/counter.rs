@@ -3,7 +3,8 @@
 
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
-use counter::{CounterPage, app};
+use counter::{CounterPage, app, texts};
+use http::header::ACCEPT_LANGUAGE;
 
 fn tester() -> Tester {
     Tester::new(app(Mode::Development))
@@ -173,4 +174,32 @@ async fn a_fresh_visit_starts_new_counters() {
     tester.start::<CounterPage>(()).await;
 
     tester.assert_text("plain:count", "0").assert_text("ajax:count", "0");
+}
+
+#[tokio::test]
+async fn the_counter_speaks_english_spanish_french_and_german() {
+    for (language, title, clicks, click, again) in [
+        ("en", "Counter", "Clicks:", "Click me", "Start again"),
+        ("es", "Contador", "Clics:", "Haga clic aquí", "Empezar de nuevo"),
+        ("fr", "Compteur", "Clics\u{a0}:", "Cliquez ici", "Recommencer"),
+        ("de", "Zähler", "Klicks:", "Hier klicken", "Von vorn"),
+    ] {
+        let mut tester = tester();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+
+        tester.start::<CounterPage>(()).await;
+
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!("<h1>{title}</h1>"))
+            .assert_contains(&format!("<p>{clicks} <strong "))
+            .assert_text("plain:increment", click)
+            .assert_text("ajax:reset", again);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

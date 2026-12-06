@@ -60,7 +60,7 @@ async fn a_dialog_opened_by_ajax_shows_its_form_refused_in_it_and_once_saved_a_n
     tab.wait_for("document.getElementById('contact-name').getAttribute('aria-invalid') === 'true'")
         .await;
     let errors = tab.text(&by_id("bails-page:edit:form:messages")).await;
-    assert!(errors.contains("name is required."), "{errors}");
+    assert!(errors.contains("Please write a name."), "{errors}");
     assert!(errors.contains("That is not an email address."), "{errors}");
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1);
     assert_eq!(
