@@ -46,6 +46,12 @@ impl Error {
         }
     }
 
+    /// An [`ErrorKind::Forbidden`] error: the request may not do what it asks, answered with a `403 Forbidden`, as a
+    /// [page listener](crate::lifecycle::PageListener) refuses a page or an event.
+    pub fn forbidden(message: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(ErrorKind::Forbidden, message)
+    }
+
     /// An [`ErrorKind::Internal`] error caused by `source`.
     pub fn internal(message: impl Into<Cow<'static, str>>, source: impl Into<BoxError>) -> Self {
         Self::new(ErrorKind::Internal, message).with_source(source)

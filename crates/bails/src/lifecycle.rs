@@ -1,11 +1,13 @@
-//! The application's hooks into the life of its requests, its sessions and itself (#181), as Wicket's
+//! The application's hooks into the life of its requests, its pages, its sessions and itself (#181), as Wicket's
 //! `IRequestCycleListener`s, `IExceptionMapper`, `ISessionListener`s and `IApplicationListener`s: what runs around
 //! every request Bails answers, with what Bails made of it, which a `tower` layer in front of the application cannot
-//! see, as the page, the event or the resource it reached, or a message over a page's socket (#14); what runs as a
-//! session starts and ends; and what runs as the application starts and stops.
+//! see, as the page, the event or the resource it reached, or a message over a page's socket (#14); what guards and
+//! hears the pages made, their events and their versions; what runs as a session starts and ends; and what runs as the
+//! application starts and stops.
 //!
 //! A [`RequestListener`] is added with [`AppBuilder::request_listener`](crate::AppBuilder::request_listener), a
-//! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`SessionListener`] with
+//! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`PageListener`] with
+//! [`AppBuilder::page_listener`](crate::AppBuilder::page_listener), a [`SessionListener`] with
 //! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener) and an [`ApplicationListener`] with
 //! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
 //! method, which does nothing; several may be added, and they run in the order they were added. An application that
@@ -128,6 +130,32 @@
 //! and the tickets of downloads (#179) are written onto the URL it mapped, and are never shown to it, as they cannot
 //! change once signed.
 //!
+//! # Pages
+//!
+//! A [`PageListener`] guards the pages and hears what is done with them, with a [`PageInfo`]: the page's type, its
+//! route, its instance and version, the request's extensions, and its state only to a listener that names the page's
+//! type ([`PageInfo::state`]).
+//!
+//! Its guards run before the work they guard, so a refusal leaves nothing done: [`making`](PageListener::making),
+//! before a fresh visit's `init`, with the URL's parameters to a listener that names the page's type; and
+//! [`handling`](PageListener::handling), before an event's handler or a component's resource runs, on every way an
+//! event comes: by Ajax, by a link without the client (#131), over the page's socket (#14), by a timer's tick, and a
+//! component's resource by `GET` and by `POST`. An error refuses the request as its kind says,
+//! [`Error::forbidden`](crate::Error::forbidden) as a rule, or [`NotFound`](crate::ErrorKind::NotFound) for what the
+//! user may not know is there: no `init`, handler or resource runs, nothing is kept, and an event spends no render, so
+//! the same click runs once the listener lets it (#176). A request listener's
+//! [`map_failure`](RequestListener::map_failure) may answer the refusal, as with a redirect to the login page. A panic
+//! in a guard fails the request, with a `500`, and keeps nothing.
+//!
+//! The rest hear, in this order, and cannot refuse: [`made`](PageListener::made), after a fresh visit's `init` and
+//! `load`; [`loaded`](PageListener::loaded), when a stored version is opened, for a reload, an event or a component's
+//! resource; [`event_handled`](PageListener::event_handled), after the handler and the listeners of what it announced
+//! (#185), with whether the state changed, before [`completing`](RequestListener::completing) and the save;
+//! [`saved`](PageListener::saved); [`render_started`](PageListener::render_started) and
+//! [`render_finished`](PageListener::render_finished), for the whole page or an Ajax answer; and
+//! [`expired`](PageListener::expired), when the version a request names is gone. A panic in one of them is caught and
+//! logged, and the listeners after it still hear.
+//!
 //! # Sessions
 //!
 //! A [`SessionListener`] hears what the store did with the application's [sessions](crate::session), each with a
@@ -175,7 +203,7 @@
 //!
 //! [`Answer`]: crate::Answer
 
-use std::any::type_name;
+use std::any::{Any, TypeId, type_name};
 use std::fmt;
 use std::future::ready;
 use std::sync::Arc;
@@ -191,8 +219,8 @@ use crate::app::routes::{Routes, is_reserved};
 use crate::current::is_credential;
 use crate::session::{self, SessionType};
 use crate::{
-    Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, Language, Resource, Result,
-    SessionData, SessionKey,
+    Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, InstanceId, Language, Resource,
+    Result, SessionData, SessionKey,
 };
 
 /// A listener of the application's requests: see [the module](self).
@@ -724,6 +752,265 @@ pub trait ApplicationListener: Send + Sync + 'static {
         let _ = app;
         Box::pin(ready(Ok(())))
     }
+}
+
+/// A listener of the application's pages: see [Pages](self#pages).
+///
+/// Its guards, [`making`](Self::making) and [`handling`](Self::handling), run before the work they guard, and may
+/// refuse it; the rest hear what was done, and cannot. Its methods are not `async`, and the request waits for them.
+pub trait PageListener: Send + Sync + 'static {
+    /// A fresh visit is about to make a page, before its [`init`](crate::DataPage::init) runs. An error refuses it,
+    /// answered as the error's kind, [`Error::forbidden`] as a rule: nothing runs, and nothing is kept.
+    fn making(&self, page: &PageStart<'_>) -> Result<()> {
+        let _ = page;
+        Ok(())
+    }
+
+    /// A fresh visit made a page: after its `init` and its `load`, before its first version is saved.
+    fn made(&self, page: &PageInfo<'_>) {
+        let _ = page;
+    }
+
+    /// A stored version of a page was opened, and its data loaded: shown again, as by a reload or the back button, or
+    /// for an event or a component's resource.
+    fn loaded(&self, page: &PageInfo<'_>) {
+        let _ = page;
+    }
+
+    /// An event is about to run its handler, or a component its resource, on `page`: once the component was found,
+    /// shown and enabled, before the event spends its render (#176). An error refuses it, answered as the error's
+    /// kind, [`Error::forbidden`] as a rule: no handler runs, nothing is kept, and a render the event had not spent
+    /// stays for the next.
+    fn handling(&self, page: &PageInfo<'_>, event: &EventInfo<'_>) -> Result<()> {
+        let _ = (page, event);
+        Ok(())
+    }
+
+    /// An event's handler ran, and the listeners of what it announced (#185), before its version is saved: `page` is
+    /// the version it made, and `changed` whether its state differs from the version it came from.
+    fn event_handled(&self, page: &PageInfo<'_>, event: &EventInfo<'_>, changed: bool) {
+        let _ = (page, event, changed);
+    }
+
+    /// A version of a page was saved: a fresh visit's, an event's, or a component resource's `POST`'s.
+    fn saved(&self, page: &PageInfo<'_>) {
+        let _ = page;
+    }
+
+    /// A page starts to render, whole or in an Ajax answer.
+    fn render_started(&self, page: &PageInfo<'_>, rendered: Rendered) {
+        let _ = (page, rendered);
+    }
+
+    /// A page rendered, whole or in an Ajax answer.
+    fn render_finished(&self, page: &PageInfo<'_>, rendered: Rendered) {
+        let _ = (page, rendered);
+    }
+
+    /// A request for a version of a page found it gone: expired, evicted, or of a session that ended. The browser gets
+    /// the "page expired" page, or reloads.
+    fn expired(&self, page: &PageStart<'_>) {
+        let _ = page;
+    }
+}
+
+/// What a page renders: see [`PageListener::render_started`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Rendered {
+    /// The whole page.
+    Page,
+    /// The components an Ajax answer updates.
+    Ajax,
+}
+
+/// A page that is not made yet, or whose state is gone, as a [`PageListener`] sees it: its type, its route and the
+/// request.
+pub struct PageStart<'a> {
+    page: &'static str,
+    type_id: TypeId,
+    route: &'a str,
+    params: Option<&'a (dyn Any + Send)>,
+    extensions: &'a Extensions,
+}
+
+impl<'a> PageStart<'a> {
+    pub(crate) fn new(
+        page: (&'static str, TypeId),
+        route: &'a str,
+        params: Option<&'a (dyn Any + Send)>,
+        extensions: &'a Extensions,
+    ) -> Self {
+        Self {
+            page: page.0,
+            type_id: page.1,
+            route,
+            params,
+            extensions,
+        }
+    }
+
+    /// The name of the page's type, for logs.
+    pub fn page(&self) -> &'static str {
+        self.page
+    }
+
+    /// Whether the page is a `P`.
+    pub fn is<P: DataPage>(&self) -> bool {
+        self.type_id == TypeId::of::<P>()
+    }
+
+    /// The path the page is mounted at, as written: `/customers/{id}`.
+    pub fn route(&self) -> &'a str {
+        self.route
+    }
+
+    /// The parameters of the URL of a page of type `P`, as its `init` gets them; `None` for a page of another type,
+    /// and for a page whose state is gone.
+    pub fn params<P: DataPage>(&self) -> Option<&'a P::Params> {
+        self.params.filter(|_| self.is::<P>())?.downcast_ref()
+    }
+
+    /// The value of type `T` in the request's extensions.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'a T> {
+        self.extensions.get()
+    }
+}
+
+impl fmt::Debug for PageStart<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PageStart")
+            .field("page", &self.page)
+            .field("route", &self.route)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A page as a [`PageListener`] sees it: its type, its route, its instance and version, the request, and its state
+/// only to a listener that names the page's type.
+pub struct PageInfo<'a> {
+    start: PageStart<'a>,
+    instance: InstanceId,
+    version: u32,
+    state: &'a (dyn Any + Send + Sync),
+}
+
+impl<'a> PageInfo<'a> {
+    pub(crate) fn new<P: DataPage>(
+        route: &'a str,
+        key: (InstanceId, u32),
+        state: &'a P::State,
+        extensions: &'a Extensions,
+    ) -> Self {
+        Self {
+            start: PageStart::new((type_name::<P>(), TypeId::of::<P>()), route, None, extensions),
+            instance: key.0,
+            version: key.1,
+            state,
+        }
+    }
+
+    /// The name of the page's type, for logs.
+    pub fn page(&self) -> &'static str {
+        self.start.page()
+    }
+
+    /// Whether the page is a `P`.
+    pub fn is<P: DataPage>(&self) -> bool {
+        self.start.is::<P>()
+    }
+
+    /// The path the page is mounted at, as written: `/customers/{id}`.
+    pub fn route(&self) -> &'a str {
+        self.start.route()
+    }
+
+    /// The page's instance: one for each fresh visit, kept by its versions.
+    pub fn instance(&self) -> InstanceId {
+        self.instance
+    }
+
+    /// The number of the version of the page's state: 0 for a fresh visit's.
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// The state of a page of type `P`; `None` for a page of another type, so a listener sees the state only of the
+    /// pages it knows.
+    pub fn state<P: DataPage>(&self) -> Option<&'a P::State> {
+        if !self.is::<P>() {
+            return None;
+        }
+        self.state.downcast_ref()
+    }
+
+    /// The value of type `T` in the request's extensions.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'a T> {
+        self.start.extension()
+    }
+}
+
+impl fmt::Debug for PageInfo<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PageInfo")
+            .field("page", &self.start.page)
+            .field("route", &self.start.route)
+            .field("instance", &self.instance)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An event, or a request for a component's resource, as a [`PageListener`] sees it.
+#[derive(Debug)]
+pub struct EventInfo<'a> {
+    component: &'a ComponentPath,
+    name: &'a str,
+    resource: bool,
+}
+
+impl<'a> EventInfo<'a> {
+    pub(crate) fn new(component: &'a ComponentPath, name: &'a str, resource: bool) -> Self {
+        Self {
+            component,
+            name,
+            resource,
+        }
+    }
+
+    /// The path of the component the event is for.
+    pub fn component(&self) -> &'a ComponentPath {
+        self.component
+    }
+
+    /// The event's name, `click`, or the resource's (#27).
+    pub fn name(&self) -> &'a str {
+        self.name
+    }
+
+    /// Whether it is a request for the component's resource rather than an event.
+    pub fn is_resource(&self) -> bool {
+        self.resource
+    }
+}
+
+/// Tells each of `listeners`, in order, with `tell`, which hears what was done: a panic is caught and logged, and the
+/// listeners after it still hear. `forward` when the application forwards panics to the hook before Bails' (#156).
+pub(crate) fn tell_pages(listeners: &[Named<dyn PageListener>], forward: bool, tell: impl Fn(&dyn PageListener)) {
+    for named in listeners {
+        if let Err(panic) = panics::catch_now(|| tell(&*named.listener), forward) {
+            tracing::error!(listener = named.name, "a page listener {panic}");
+        }
+    }
+}
+
+/// Asks each of `listeners`, in order, with `ask`, a guard: the first error refuses, and the listeners after it are not
+/// asked. A panic is the request's, answered with a `500`.
+pub(crate) fn ask_pages(
+    listeners: &[Named<dyn PageListener>],
+    ask: impl Fn(&dyn PageListener) -> Result<()>,
+) -> Result<()> {
+    listeners.iter().try_for_each(|named| ask(&*named.listener))
 }
 
 /// A listener, with the name of its type, which the logs of its panics give.
