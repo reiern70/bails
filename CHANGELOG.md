@@ -285,6 +285,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Bails decodes nothing. The body of a `GET` is no longer read. New error kinds: `TooLarge` (413), `TimedOut` (408)
   and `Unsupported` (415). The tester posts bodies to resources, whole or in pieces, and breaks them off
   (`Tester::post_resource`, `Tester::post_component_resource`).
+- **Multipart bodies of resources** (#178): `ResourceContext::multipart` reads a `multipart/form-data` body as it
+  comes, its fields and its files, which Bails keeps (`Files::Kept`, as `UploadedFile`s deleted with the request) or
+  gives to the application's `FileParts` (`Files::Parts`), within `MultipartLimits`: the parts, each field and the
+  fields together, the files and each file, the headers of a part and the names of the files; past one, `413`, or
+  `400` for a name too long, with no file kept, while a file too large or refused is dropped alone. The parser takes
+  the body 8 KiB at a time, one piece once it handled the last, and the headers of a part, or the bytes before the
+  first boundary, past their bound fail the body as they come: this holds for forms' submits with files too, which
+  get the idle timeout and the early `413` of a `Content-Length` past their limits as well. A boundary longer than
+  RFC 2046's 70 characters, and a part that is a `multipart/mixed` body of its own, are refused with `400`. The tester
+  sends fields and files to resources (`ResourcePost::field`, `ResourcePost::attach`).
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
@@ -432,6 +442,8 @@ Changes to interfaces that were on `main` before this release, for applications 
   its body.
 - A request's body past a limit is an error of kind `ErrorKind::TooLarge`, no longer `BadRequest`; its status is
   still `413` (#178).
+- `FilePart::session_key` gives an `Option<&SessionKey>` (#178): a resource that takes files from anyone may have no
+  session; a form's submit always has one.
 
 ### Known limitations
 

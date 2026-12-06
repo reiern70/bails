@@ -261,6 +261,20 @@ impl BodyStream {
         Ok(whole.freeze())
     }
 
+    /// A body read whole before, `bytes`, as a stream of its one piece.
+    pub(crate) fn of(bytes: Bytes) -> Self {
+        Self {
+            limit: bytes.len() as u64,
+            body: http_body_util::Full::new(bytes)
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+            read: 0,
+            idle: None,
+            waiting: None,
+            state: Flow::Open,
+        }
+    }
+
     /// An empty body, as a `GET` brings: it ends at once.
     pub(crate) fn empty() -> Self {
         Self {
@@ -481,6 +495,15 @@ impl Taken {
             whole: Bytes::new(),
             stream: Mutex::new(Some(stream)),
             streamed: true,
+        }
+    }
+
+    /// The stream, once; for a body read whole, a stream of its bytes.
+    pub(crate) fn any_stream(&self) -> Result<BodyStream> {
+        if self.streamed {
+            self.take_stream()
+        } else {
+            Ok(BodyStream::of(self.whole.clone()))
         }
     }
 

@@ -620,6 +620,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &exchange.language,
                 &app.routes,
                 &exchange.texts,
+                &app.uploads,
             )
             .at(target.clone())
             .arrived(body, app.body_limit as u64);

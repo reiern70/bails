@@ -111,7 +111,7 @@ impl FileParts for Files {
             before.join(",")
         ));
         assert_eq!(part.field("title"), Some("Trip"));
-        assert!(!part.session_key().as_str().is_empty());
+        assert!(part.session_key().is_some_and(|key| !key.as_str().is_empty()));
         if part.file_name() == "refused.png" {
             return Err(ValidationError::new("not-this-one"));
         }
@@ -331,10 +331,6 @@ fn tokens(tester: &Tester) -> (String, String) {
 /// offers; the answer's status, and when it sends the browser to the page's new version, that page becomes the current
 /// one.
 async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
-    let url = tester
-        .element("form")
-        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
-        .expect("the form takes a submit");
     let mut body = Vec::new();
     for part in parts {
         body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
@@ -357,6 +353,16 @@ async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    send(tester, &format!("multipart/form-data; boundary={BOUNDARY}"), body).await
+}
+
+/// Posts `body`, of `content_type`, as a submit of the form on the current page, which no page offers; the answer's
+/// status, and when it sends the browser to the page's new version, that page becomes the current one.
+async fn send(tester: &mut Tester, content_type: &str, body: Vec<u8>) -> StatusCode {
+    let url = tester
+        .element("form")
+        .and_then(|form| form.attribute("data-bails-on-submit").map(str::to_owned))
+        .expect("the form takes a submit");
     let request = Request::post(&url)
         .header(HOST, bails_test::HOST_NAME)
         .header(ORIGIN, "http://bails.test")
@@ -364,7 +370,7 @@ async fn post(tester: &mut Tester, parts: &[Part<'_>]) -> StatusCode {
             COOKIE,
             format!("bails-session={}", tester.cookie("bails-session").unwrap()),
         )
-        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+        .header(CONTENT_TYPE, content_type)
         .body(Full::new(Bytes::from(body)))
         .unwrap();
     let answer = tester.app().clone().call(request).await.unwrap();
@@ -406,6 +412,67 @@ async fn a_file_goes_nowhere_before_the_request_token_proved_the_request() {
     assert_eq!(after, StatusCode::FORBIDDEN);
     assert_eq!(wrong, StatusCode::FORBIDDEN);
     assert_eq!(logged(&log), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_body_that_breaks_the_bounds_of_its_parts_is_refused_before_any_file_goes_anywhere() {
+    let log = Log::default();
+    let mut tester = attach(app(Some(&log), 1024)).await;
+    let (state, token) = tokens(&tester);
+    // The page's tokens and a title, then a part with `headers` and `content`, in a body of `boundary`.
+    let body = |boundary: &str, headers: &str, content: &str| {
+        let field = |name: &str, value: &str| {
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+        };
+        format!(
+            "{}{}{}--{boundary}\r\n{headers}\r\n\r\n{content}\r\n--{boundary}--\r\n",
+            field("bails-state", &state),
+            field("bails-token", &token),
+            field("title", "Trip"),
+        )
+        .into_bytes()
+    };
+    let kind = format!("multipart/form-data; boundary={BOUNDARY}");
+
+    // The headers of a part larger than the parser takes.
+    let padded = format!(
+        "Content-Disposition: form-data; name=\"title\"\r\nX-Pad: {}",
+        "a".repeat(64 * 1024)
+    );
+    let large = send(&mut tester, &kind, body(BOUNDARY, &padded, "Trip")).await;
+    // A part that is a multipart body of its own, as RFC 7578 no longer has it.
+    let mixed = "Content-Disposition: form-data; name=\"photo\"\r\nContent-Type: multipart/mixed; boundary=inner";
+    let inner = "--inner\r\nContent-Disposition: file; filename=\"a.png\"\r\n\r\nPNG!\r\n--inner--";
+    let nested = send(&mut tester, &kind, body(BOUNDARY, mixed, inner)).await;
+    // A file's name longer than the parser takes.
+    let named = format!(
+        "Content-Disposition: form-data; name=\"photo\"; filename=\"{}.png\"\r\nContent-Type: image/png",
+        "a".repeat(2000)
+    );
+    let long_name = send(&mut tester, &kind, body(BOUNDARY, &named, "PNG!")).await;
+    // A boundary longer than the 70 characters of RFC 2046.
+    let long = "b".repeat(71);
+    let file = "Content-Disposition: form-data; name=\"photo\"; filename=\"a.png\"\r\nContent-Type: image/png";
+    let long_boundary = send(
+        &mut tester,
+        &format!("multipart/form-data; boundary={long}"),
+        body(&long, file, "PNG!"),
+    )
+    .await;
+
+    assert_eq!(large, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(nested, StatusCode::BAD_REQUEST);
+    assert_eq!(long_name, StatusCode::BAD_REQUEST);
+    assert_eq!(long_boundary, StatusCode::BAD_REQUEST);
+    assert_eq!(logged(&log), Vec::<String>::new());
+
+    // The same file within the bounds goes to the application.
+    let kept = send(&mut tester, &kind, body(BOUNDARY, file, "PNG!")).await;
+    assert_eq!(kept, StatusCode::SEE_OTHER);
+    assert_eq!(
+        logged(&log)[0],
+        "start photo a.png image/png after bails-state,bails-token,title"
+    );
 }
 
 #[tokio::test]

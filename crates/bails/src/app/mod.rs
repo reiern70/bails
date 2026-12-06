@@ -752,14 +752,20 @@ impl AppBuilder {
         self
     }
 
-    /// Where Bails keeps the files of its file fields ([`FileField`](crate::form::FileField), #177) while their
-    /// requests are handled, when they are larger than the [memory limit](Self::upload_memory_limit); the system's
-    /// temporary directory by default. Bails makes a directory of its own inside it at the first file, readable by the
-    /// server's user alone, named `bails-uploads-` and random letters, and deletes it with the application; then it
+    /// Where Bails keeps the files of its file fields ([`FileField`](crate::form::FileField), #177) and of resources'
+    /// multipart bodies ([`Files::Kept`](crate::multipart::Files::Kept), #178) while their requests are handled, when
+    /// they are larger than the [memory limit](Self::upload_memory_limit); the system's temporary directory by default.
+    /// Bails makes a directory of its own inside it at the first file, readable by the server's user alone on Unix
+    /// (`0700`, its files `0600`; elsewhere what the system gives a new file there, as the access list Windows inherits),
+    /// named `bails-uploads-` and random letters, and deletes it with the application; then it
     /// deletes the directories of that name an application of the same user left behind more than a day ago, and
     /// nothing else. Another application, or another server of this one, sharing the directory deletes this one too
     /// when it took no file for a day: the next file then makes a new one. Each file is deleted when its request ends,
     /// unless a handler persists it.
+    ///
+    /// Many uploads at once can fill it: each keeps its file until its request ends, up to its body's limit. Bound them
+    /// with the limits and the server's number of connections, and give it a file system with room to spare; a full
+    /// disk refuses the file (`file-no-room`), not the application.
     pub fn upload_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.upload_dir = Some(dir.into());
         self
@@ -2239,7 +2245,7 @@ impl Inner {
             return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
         }
         let (target, name) = parse_target(event, "event")?;
-        let submitted = match multipart::boundary(&exchange.parts) {
+        let submitted = match multipart::boundary(&exchange.parts)? {
             Some(boundary) => self.read_multipart(exchange, body, boundary).await?,
             None => multipart::Submitted::form(self.read_form(&exchange.parts, body).await?),
         };
