@@ -52,7 +52,9 @@ rest of the workspace's.
   server pushes to every other page open on it, over server-sent events, and each renders its list again, by Ajax, in
   its own session, and says who did what with a notification of Advanced Widgets; or, with `BAILS_WEBSOCKETS=1`, over
   one WebSocket each, which brings the pushes and takes the page's events. In English, Spanish, French and German,
-  each page in its own visitor's language: a push carries what happened, and each page says it in its own.
+  each page in its own visitor's language: a push carries what happened, and each page says it in its own. A board
+  apart pushes to a topic of its own, so the examples' site gives each visitor a list of its own, shared by that
+  visitor's tabs alone (#200).
 - [`notes`](notes/): a notebook with the menu of Advanced Widgets: a bar along the top whose drop-downs and submenus
   hold the note's commands, each with its icon, and a menu down the side whose notebooks open in place. The items are
   links to pages or events whose handlers update the page by Ajax, the menu too when its items change: «Save» is

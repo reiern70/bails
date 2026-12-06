@@ -43,5 +43,6 @@ example-contacts = Un carnet d’adresses dont les contacts s’ajoutent dans de
 example-account = Les réglages d’un compte dans des onglets rendus par Ajax, et un assistant qui invite quelqu’un.
 example-notes = Un carnet avec une barre de menus et un menu latéral dont les éléments mettent la page à jour.
 example-counter = Un nombre et les liens qui le changent, par simple POST et par Ajax.
+example-tasks = Une liste de tâches propre à chaque visiteur, que le serveur pousse vers chaque onglet ouvert dessus, avec une notification de ce qui a changé.
 
 footer = Bails est distribué sous la licence Apache, version 2.0.

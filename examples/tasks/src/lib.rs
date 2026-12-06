@@ -2,14 +2,20 @@
 //!
 //! The tasks live in a [`Board`], kept in memory, which stands for a database: the application puts it into every
 //! request's extensions. The page is a [`DataPage`]: its state keeps only who the visitor is and the task they are
-//! typing, and it loads the tasks for each request. Whoever adds a task, marks it done or removes it changes the board,
-//! and pushes to the topic `tasks` a push that fires it, with what happened.
+//! typing, and it loads the board's topic and tasks for each request. Whoever adds a task, marks it done or removes it
+//! changes the board, and pushes to the board's topic, `tasks`, a push that fires it, with what happened.
 //!
-//! Every page open on the list subscribes its `tasks` to the topic, with a handler: when the push comes, each page's
-//! client sends the event `push` to its own page, by Ajax, in its own session, and the handler adds the list, rendered
-//! from the board loaded again, and says with a notification of Advanced Widgets who did what. The page that did it
-//! needs neither: its own answer brought the list already. So no page renders the list for another, and what each
-//! shows is its own.
+//! Every page open on the list subscribes its `tasks` to the board's topic, with a handler: when the push comes, each
+//! page's client sends the event `push` to its own page, by Ajax, in its own session, and the handler adds the list,
+//! rendered from the board loaded again, and says with a notification of Advanced Widgets who did what. The page that
+//! did it needs neither: its own answer brought the list already. So no page renders the list for another, and what
+//! each shows is its own.
+//!
+//! A board made with [`Board::apart`] has a topic of its own, `tasks.<id>`: its pushes reach the pages of that board
+//! alone. The examples' site gives each visitor such a board (#200), so what one visitor does never reaches another's
+//! pages; the page reads the topic from the board of its request, and the server signs a page's subscription only to
+//! the topics its own components name. A board keeps a [limited](Board::with_limit) number of tasks, and a task is
+//! [`TASK_LENGTH`] characters at most.
 //!
 //! The application takes WebSockets when asked (#14): each page then gets its pushes, and sends its events, over one
 //! socket, rather than over server-sent events and Ajax; the page says which.
@@ -26,15 +32,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use antilia_widgets::{Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::Level;
-use bails::push::{Audience, Push};
+use bails::form::{Length, Level};
+use bails::push::{Audience, Push, Topic};
 use bails::{
-    App, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext, FeedbackPanel,
-    Form, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, TextField,
-    Texts, WithChildren, current, lens, template,
+    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext,
+    FeedbackPanel, Form, Head, InState, Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext,
+    Result, TextField, Texts, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 #[template("page.html")]
 struct PageView;
@@ -43,8 +50,15 @@ struct PageView;
 /// again in development (#255).
 pub static STYLE: Asset = bails::asset!("page.css");
 
-/// The topic every page of the list subscribes to.
+/// The topic every page of a [`Board::new`] subscribes to, and the start of the topic of a [`Board::apart`].
 pub const TOPIC: &str = "tasks";
+
+/// The most characters a task has.
+pub const TASK_LENGTH: usize = 100;
+
+/// The tasks a board starts with when it is not empty, as the one `main.rs` serves and the examples' site gives each
+/// visitor: what to do, and who added it.
+pub const FIRST_TASKS: [(&str, &str); 2] = [("Water the plants", "Ana"), ("Book the train", "Bea")];
 
 /// A task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,16 +73,58 @@ pub struct Task {
     pub done: bool,
 }
 
-/// The tasks, which every request of every visitor shares: a database, in an application of its own.
-#[derive(Clone, Default)]
+/// The tasks, which every request that brings the board shares, of every visitor of an application of its own: a
+/// database, in memory. Clones share the tasks.
+#[derive(Clone)]
 pub struct Board {
     tasks: Arc<Mutex<(u64, Vec<Task>)>>,
+    /// The topic its pages subscribe to, and its pushes go to.
+    topic: String,
+    /// The most tasks it keeps.
+    limit: Option<usize>,
+}
+
+impl Default for Board {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Board {
-    /// An empty board.
+    /// An empty board, whose pushes go to the topic [`TOPIC`], `tasks`.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            tasks: Arc::default(),
+            topic: TOPIC.to_owned(),
+            limit: None,
+        }
+    }
+
+    /// An empty board of its own, whose pushes go to the topic `tasks.<id>`, and so reach the pages of this board
+    /// alone, as the examples' site gives each visitor (#200). `id` is a key the server made, such as random
+    /// hexadecimal digits, never one a request brought.
+    ///
+    /// # Panics
+    ///
+    /// When `tasks.<id>` is no topic's name ([`Topic::new`]): a mistake of the code.
+    pub fn apart(id: &str) -> Self {
+        let topic = Topic::new(format!("{TOPIC}.{id}"));
+        Self {
+            topic: topic.as_str().to_owned(),
+            ..Self::new()
+        }
+    }
+
+    /// The same board, which keeps `tasks` tasks at most, at least one: a task added past it drops the oldest.
+    pub fn with_limit(mut self, tasks: usize) -> Self {
+        self.limit = Some(tasks.max(1));
+        self
+    }
+
+    /// The topic its pages subscribe to, and its pushes go to: `tasks`, or `tasks.<id>` for a board
+    /// [apart](Self::apart).
+    pub fn topic(&self) -> &str {
+        &self.topic
     }
 
     /// The tasks, in the order they were added.
@@ -76,7 +132,7 @@ impl Board {
         self.lock().1.clone()
     }
 
-    /// Adds a task to do, by `by`.
+    /// Adds a task to do, by `by`; past the board's limit, the oldest goes.
     pub fn add(&self, text: impl Into<String>, by: impl Into<String>) -> Task {
         let mut board = self.lock();
         board.0 += 1;
@@ -87,6 +143,10 @@ impl Board {
             done: false,
         };
         board.1.push(task.clone());
+        if let Some(limit) = self.limit {
+            let over = board.1.len().saturating_sub(limit);
+            board.1.drain(..over);
+        }
         task
     }
 
@@ -132,8 +192,17 @@ pub struct Desk {
 #[derive(Clone, Copy, Debug)]
 pub struct WebSockets;
 
-/// What the page's tree reads: its state, with the tasks loaded for it in this request.
-pub type View = Loaded<Desk, Vec<Task>>;
+/// What a request loads for the page: its board's topic, and the tasks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listed {
+    /// The topic of the request's board, which the page subscribes to.
+    pub topic: String,
+    /// The tasks, in the order they were added.
+    pub tasks: Vec<Task>,
+}
+
+/// What the page's tree reads: its state, with the board's topic and tasks loaded for it in this request.
+pub type View = Loaded<Desk, Listed>;
 
 /// The page, at `/`.
 pub struct TasksPage;
@@ -141,7 +210,7 @@ pub struct TasksPage;
 impl DataPage for TasksPage {
     type Params = Who;
     type State = Desk;
-    type Data = Vec<Task>;
+    type Data = Listed;
 
     async fn init(who: Who, cx: &PageContext<'_>) -> Result<Desk> {
         let name = who
@@ -156,15 +225,27 @@ impl DataPage for TasksPage {
         })
     }
 
-    async fn load(_desk: &Desk, cx: &PageContext<'_>) -> Result<Vec<Task>> {
-        Ok(cx.extension::<Board>().map(Board::tasks).unwrap_or_default())
+    async fn load(_desk: &Desk, cx: &PageContext<'_>) -> Result<Listed> {
+        Ok(cx
+            .extension::<Board>()
+            .map(|board| Listed {
+                topic: board.topic().to_owned(),
+                tasks: board.tasks(),
+            })
+            .unwrap_or_else(|| Listed {
+                topic: TOPIC.to_owned(),
+                tasks: Vec::new(),
+            }))
     }
 
-    fn build(_page: &View) -> Box<dyn Component<View>> {
+    fn build(page: &View) -> Box<dyn Component<View>> {
         use page_view::page::tasks;
 
+        // The topic of the request's board, and of none other: the server signs the page's subscription to it alone.
+        let topic = page.data().topic.clone();
         Box::new(PageView {
             page: Body(page_view::Page {
+                site_bar: SiteBar::new(),
                 notifications: Notifications::new(),
                 you: Label::new(|page: &View| text("you-are", &Args::new().with("name", page.name.clone()))),
                 other: Label::new(|page: &View| text("open-as", &Args::new().with("name", other(&page.name))))
@@ -182,12 +263,13 @@ impl DataPage for TasksPage {
                 form: Form::new(page_view::page::Form {
                     text: TextField::new(InState(lens!(Desk => draft)))
                         .required()
+                        .validator(Length::max(TASK_LENGTH))
                         .set_attribute("placeholder", |_: &View| text("what-to-do", &Args::new())),
                     add: Button::new(|page: &mut View, cx| {
                         let text = std::mem::take(&mut page.draft);
-                        if let Some(board) = cx.extension::<Board>() {
+                        if let Some(board) = cx.extension::<Board>().cloned() {
                             let task = board.add(text.trim(), page.name.clone());
-                            tell(cx, &page.name, "added", &task);
+                            tell(cx, &board, &page.name, "added", &task);
                         }
                         cx.add("page:form");
                         cx.add("page:tasks");
@@ -196,16 +278,18 @@ impl DataPage for TasksPage {
                 })
                 .on_error(|_: &mut View, cx| cx.add("page:form")),
                 tasks: Container::new(page_view::page::Tasks {
-                    summary: Label::new(|page: &View| summary(page.data())),
-                    empty: Container::empty().visible_when(|page: &View| page.data().is_empty()),
+                    summary: Label::new(|page: &View| summary(&page.data().tasks)),
+                    empty: Container::empty().visible_when(|page: &View| page.data().tasks.is_empty()),
                     rows: ListView::new(
-                        |page: &View| page.data().iter().map(|task| task.id).collect::<Vec<_>>(),
+                        |page: &View| page.data().tasks.iter().map(|task| task.id).collect::<Vec<_>>(),
                         |id: u64| tasks::Rows {
                             task: Container::new(tasks::rows::Task {
                                 toggle: Link::new(move |page: &mut View, cx| {
-                                    if let Some(task) = cx.extension::<Board>().and_then(|board| board.toggle(id)) {
+                                    if let Some(board) = cx.extension::<Board>().cloned()
+                                        && let Some(task) = board.toggle(id)
+                                    {
                                         let did = if task.done { "done" } else { "reopened" };
-                                        tell(cx, &page.name, did, &task);
+                                        tell(cx, &board, &page.name, did, &task);
                                     }
                                     cx.add("page:tasks");
                                 })
@@ -222,8 +306,10 @@ impl DataPage for TasksPage {
                                     task(page, id, |task| text("by", &Args::new().with("name", task.by.clone())))
                                 }),
                                 remove: Link::new(move |page: &mut View, cx| {
-                                    if let Some(task) = cx.extension::<Board>().and_then(|board| board.remove(id)) {
-                                        tell(cx, &page.name, "removed", &task);
+                                    if let Some(board) = cx.extension::<Board>().cloned()
+                                        && let Some(task) = board.remove(id)
+                                    {
+                                        tell(cx, &board, &page.name, "removed", &task);
                                     }
                                     cx.add("page:tasks");
                                 }),
@@ -232,6 +318,7 @@ impl DataPage for TasksPage {
                                 "class",
                                 move |page: &View| {
                                     page.data()
+                                        .tasks
                                         .iter()
                                         .any(|task| task.id == id && task.done)
                                         .then_some("done")
@@ -243,7 +330,7 @@ impl DataPage for TasksPage {
                 })
                 // Another page changed the board: this one renders its list again, from the board as it is now, and
                 // says who did what. The page that did it has its list already.
-                .on_push(TOPIC, |_page: &mut View, cx, data| {
+                .on_push(topic, |_page: &mut View, cx, data| {
                     if data["page"].as_str() == Some(cx.page_key().as_str()) {
                         return;
                     }
@@ -265,14 +352,14 @@ impl DataPage for TasksPage {
     }
 }
 
-/// Pushes to every page of the list that `name` did `did` to `task`, with the key of the page that did it, which
+/// Pushes to every page of `board` that `name` did `did` to `task`, with the key of the page that did it, which
 /// needs no telling.
-fn tell(cx: &mut EventContext<'_>, name: &str, did: &str, task: &Task) {
+fn tell(cx: &mut EventContext<'_>, board: &Board, name: &str, did: &str, task: &Task) {
     let page = cx.page_key();
     cx.push(
-        Audience::topic(TOPIC),
+        Audience::topic(board.topic().to_owned()),
         Push::new().fire(
-            TOPIC,
+            board.topic().to_owned(),
             json!({ "page": page.as_str(), "by": name, "did": did, "text": task.text }),
         ),
     );
@@ -318,6 +405,7 @@ fn summary(tasks: &[Task]) -> String {
 /// What `read` reads of the task `id`, or nothing when it is gone.
 fn task(page: &View, id: u64, read: impl Fn(&Task) -> String) -> String {
     page.data()
+        .tasks
         .iter()
         .find(|task| task.id == id)
         .map(read)
@@ -355,9 +443,11 @@ impl<C: Children<View>> Component<View> for Body<C> {
     }
 }
 
-/// The texts of the application and its page, and the widgets', in English, Spanish, French and German.
+/// The texts of the application and its page, the widgets' and the bar's on top of the page, in English, Spanish,
+/// French and German.
 pub fn texts() -> Texts {
     Texts::builder()
+        .site_bar_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))
@@ -377,16 +467,25 @@ pub fn texts() -> Texts {
 /// the page's. With `websockets`, its pages connect by WebSocket (#14), and keep to server-sent events and Ajax where a
 /// socket does not open.
 pub fn app(mode: Mode, board: Board, websockets: bool) -> App {
+    builder(mode, board, websockets).build()
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175), which puts a board of each visitor's own into each request (#200), found before
+/// `board`.
+pub fn builder(mode: Mode, board: Board, websockets: bool) -> AppBuilder {
     let builder = App::builder()
         .mount::<TasksPage>("/")
         .texts(texts())
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .extension(board)
         .mode(mode);
     if websockets {
-        builder.websockets().extension(WebSockets).build()
+        builder.websockets().extension(WebSockets)
     } else {
-        builder.build()
+        builder
     }
 }

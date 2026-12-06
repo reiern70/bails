@@ -23,7 +23,7 @@ const LANGUAGES: [&str; 4] = ["en", "es", "fr", "de"];
 
 /// The examples the site does not serve, which keep visitors' files or push to every visitor (#200), show what the
 /// browser tells of itself, or log every request.
-const OFF_SITE: [&str; 5] = ["album", "claims", "lifecycle", "tasks", "workshop"];
+const OFF_SITE: [&str; 4] = ["album", "claims", "lifecycle", "workshop"];
 
 /// The crates in `examples/` that are not applications: the favicon's files, the style sheets of the frameworks of
 /// CSS that the widgets' looks are made of (#223), and the bar the site puts on top of every example (#222).
@@ -150,7 +150,6 @@ fn off_site(name: &str, folder: &Path) -> Router {
         "album" => album::app(Mode::Production, &folder.join(name)).expect("the album starts"),
         "claims" => claims::app(Mode::Production, &folder.join(name)).expect("the claims start"),
         "lifecycle" => lifecycle::app(Mode::Production),
-        "tasks" => tasks::app(Mode::Production, tasks::Board::new(), false),
         "workshop" => workshop::app(Mode::Production),
         other => panic!("{other} is no example off the site"),
     };

@@ -7,7 +7,7 @@ through an internal Docker network. Advanced Widgets' `deploy/` (its issue #208)
 files and join that network; this folder deploys the rest.
 
 A host per example rather than a path: a Bails application writes its URLs from the root of its host, so two cannot
-share one until #199. Tasks, album and claims are left out until they keep visitors apart (#200).
+share one until #199. Album and claims are left out until they keep each visitor's files apart (#200).
 
 | File | What it does |
 |---|---|
@@ -54,7 +54,7 @@ Deploying is the owner's: nothing here was created or deployed. On the instance 
    The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`, and stops: fill in
    `BAILS_SITE_DOMAIN` in `/opt/bails/.env` with the index's host, `bails.<domain>` as in `bails.caddy`, and run it
    again. `start.sh` refuses to start while it is empty. An `.env` made before #222 lacks the line: add it.
-5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the ten hosts from Let's Encrypt within a minute
+5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the eleven hosts from Let's Encrypt within a minute
    of their first request, by itself.
 
 Each later deployment is step 4 again. Logs, which hold only the site's warnings and errors, never a request:
@@ -93,7 +93,7 @@ demo's websockets stay open).
 
 The block lists every host, as Caddy gets one certificate per host by the HTTP challenge, without access to the DNS:
 a wildcard certificate would need the DNS challenge. Let's Encrypt allows 50 certificates a week per domain; these are
-ten, renewed by Caddy every 60 days or so.
+eleven, renewed by Caddy every 60 days or so.
 
 ## Security
 
@@ -126,12 +126,20 @@ Everything below is in memory only, bounded, and gone when the container restart
 - **Requests.** Each address gets 600 requests at once and 10 more a second, then `429 Too Many Requests` with
   `Retry-After`. An IPv6 address counts by its `/64`. 10 000 addresses are remembered at most, each forgotten after 30
   minutes without a request.
-- **Visitors.** The guestbook and the CRUD example keep what visitors write, so each visitor gets a copy of its own:
-  a guestbook of at most 50 entries, and a database of the shop's products in SQLite, in memory, which cannot grow
-  past 512 KB. A visitor is a random number, 32 hexadecimal digits from the operating system's CSPRNG, in the cookie
-  `bails-visitor`: host-only, `HttpOnly`, `Secure`, `SameSite=Lax`, and gone when the browser closes. Each of the two
-  examples keeps 48 visitors' copies, the one idle longest going first, and one idle for 30 minutes; a visitor whose
-  copy went starts again from a fresh one. An address starts 20 new visitors in 10 minutes at most, then `429`.
+- **Visitors.** The guestbook, the CRUD example and the tasks keep what visitors write, so each visitor gets a copy
+  of its own: a guestbook of at most 50 entries, a database of the shop's products in SQLite, in memory, which cannot
+  grow past 512 KB, and a list of at most 50 tasks of 100 characters at most. A visitor is a random number, 32
+  hexadecimal digits from the operating system's CSPRNG, in the cookie `bails-visitor`: host-only, `HttpOnly`,
+  `Secure`, `SameSite=Lax`, and gone when the browser closes. Each of the three examples keeps 48 visitors' copies, the
+  one idle longest going first, and one idle for 30 minutes; a visitor whose copy went starts again from a fresh one.
+  An address starts 20 new visitors in 10 minutes at most, then `429`. One client that keeps making new visitors, up
+  to that, can so push other visitors' copies out early: a demonstration's data, which they then find fresh.
+- **Pushes** (#200). What a visitor does to the tasks is pushed to that visitor's other pages open on them, the tabs
+  of the same browser, and to no other visitor's: each visitor's list has a topic of its own, `tasks.` and 32
+  hexadecimal digits from the CSPRNG, not the visitor's number, and the server signs a page's subscription only to the
+  topic of the list its own request brought. A page keeps a connection open for them, server-sent events: 4 at once a
+  session, the oldest ending past them, and 256 in all, a new one past them answered `503` and tried again later. The
+  last 256 pushes are kept, for a page that connects again, each some hundred bytes.
 - **The theme and the look** a visitor chose in the bar on top of the examples or on the index, in the cookie
   `bails-look` (#222): `<theme>.<look>`, each from a fixed list, anything else read as the default; on the domain of
   `BAILS_SITE_DOMAIN`, never one a request names, so that it holds on the index and every example; `HttpOnly`,
@@ -162,8 +170,9 @@ instance leans on its swap for a while.
 
 Bails' container itself takes little: 3 MB idle, and at most 23 MB on the stand-in below, under 2000 requests a second
 for 30 seconds from robots without cookies, each making a session, a page's state and, for the guestbook and the CRUD
-example, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, and the visitors'
-databases 512 KB at most each. Past 128 MB, the kernel would end it and Docker start it again; it uses no swap.
+example, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, the visitors' databases
+512 KB at most each, their lists of tasks some 25 KB at most each, and the tasks' 256 connections and 256 pushes kept
+some kilobytes each. Past 128 MB, the kernel would end it and Docker start it again; it uses no swap.
 
 Before the first deployment, look at what the instance has (step 2): `free -m` should show some 300 MB `available`
 or more, and `docker stats` Jetty's real use. If it is tighter, lower Jetty's heap (`-Xmx768m` in Advanced Widgets'
