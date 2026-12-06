@@ -7,19 +7,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
-use std::time::Duration;
 
 use antilia_widgets::dialog::{DialogOptions, DialogSize};
 use antilia_widgets::menu::{self, MenuOptions};
-use antilia_widgets::notifications::{NotificationsOptions, Titles};
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::tabs::{Design, Orientation, TabsOptions};
 use antilia_widgets::upload::UploaderOptions;
 use antilia_widgets::{
     AutocompleteOptions, ChipsOptions, ChoiceItem, ClipboardOptions, CopyOn, DatePickerOptions, DropdownOptions,
-    Notification, Position,
 };
-use bails::form::Level;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -34,7 +30,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("dialog", include_str!("fixtures/dialog.json")),
     ("dropdown", include_str!("fixtures/dropdown.json")),
     ("menu", include_str!("fixtures/menu.json")),
-    ("notifications", include_str!("fixtures/notifications.json")),
     ("tabs", include_str!("fixtures/tabs.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
@@ -396,54 +391,6 @@ fn menu() {
                     inline: true,
                     open_on_hover: false,
                     label: "Sections".into(),
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn notifications() {
-    let titles = || Titles {
-        success: "Success".into(),
-        error: "Error".into(),
-        warning: "Warning".into(),
-        info: "Information".into(),
-    };
-    agrees(
-        "notifications",
-        &[
-            (
-                "quiet",
-                NotificationsOptions {
-                    position: Position::TopRight,
-                    timeout: 5000,
-                    error_timeout: 0,
-                    max: 5,
-                    pause_on_hover: true,
-                    close_label: "Close".into(),
-                    label: "Notifications".into(),
-                    titles: titles(),
-                    show: Vec::new(),
-                },
-            ),
-            (
-                "messages",
-                NotificationsOptions {
-                    position: Position::BottomCenter,
-                    timeout: 3000,
-                    error_timeout: 10_000,
-                    max: 3,
-                    pause_on_hover: false,
-                    close_label: "Close".into(),
-                    label: "Notifications".into(),
-                    titles: titles(),
-                    show: vec![
-                        Notification::new(Level::Success, "The order was saved."),
-                        Notification::new(Level::Error, "The mail server did not answer.")
-                            .title("Not sent")
-                            .timeout(Duration::ZERO),
-                    ],
                 },
             ),
         ],

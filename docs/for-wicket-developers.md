@@ -1624,6 +1624,10 @@ says how Bails names them, and how inheritance maps to Rust.
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:
+  until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
+  feedback messages are shown on the page that renders them,
+  [#278](https://github.com/reiern70/bails/issues/278).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).

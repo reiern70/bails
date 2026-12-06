@@ -1,0 +1,19 @@
+{
+	"name": "bails-widgets",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Bails' own browser side of the widgets of antilia-widgets that the server renders",
+	"license": "Apache-2.0",
+	"type": "module",
+	"engines": {
+		"node": ">=24"
+	},
+	"scripts": {
+		"build": "node --disable-warning=ExperimentalWarning scripts/build.mjs",
+		"check": "tsc --noEmit",
+		"test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

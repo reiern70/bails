@@ -1,13 +1,11 @@
-//! The dialog and the notifications of Advanced Widgets (#63): a dialog opened and closed by the server, its state in
-//! the page's, closed by the browser with the event `close`, a form in it refused by Ajax without closing it, two
-//! dialogs one over the other; and the notifications handlers send, which follow the browser to the next page it
-//! shows, with the page's feedback messages shown as notifications.
+//! The dialog of Advanced Widgets (#63): a dialog opened and closed by the server, its state in the page's, closed by
+//! the browser with the event `close`, a form in it refused by Ajax without closing it, two dialogs one over the other;
+//! and the notifications its handlers send, which follow the browser to the next page it shows. The notifications
+//! themselves are tested in `notifications.rs`.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, Widget, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::form::{FeedbackPanel, Level};
-use bails::{
-    App, Button, Component, Form, HeadItem, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
-};
+use bails::{App, Button, Component, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -324,71 +322,8 @@ async fn the_dialog_asks_for_its_script_and_style_sheets() {
     assert!(asks("/_bails/widgets/look-", ".css"), "{head:?}");
 }
 
-// The notifications.
-
 #[tokio::test]
-async fn the_notifications_are_an_empty_element_with_the_texts_of_their_buttons_and_levels() {
-    let tester = contacts().await;
-    tester.assert_attribute("notifications", "data-antilia", "notifications");
-    let element = tester.element("notifications").unwrap();
-    assert_eq!(element.name(), "div");
-    assert!(element.html().ends_with("></div>"), "{}", element.html());
-    assert_eq!(
-        options(&tester, "notifications"),
-        json!({
-            "position": "top-right",
-            "timeout": 5000,
-            "errorTimeout": 0,
-            "max": 5,
-            "pauseOnHover": true,
-            "closeLabel": "Close",
-            "label": "Notifications",
-            "titles": {"success": "Success", "error": "Error", "warning": "Warning", "info": "Information"},
-        })
-    );
-    let head = tester.head();
-    assert!(
-        head.contains(&HeadItem::script(<Notifications as Widget>::script().url())),
-        "{head:?}"
-    );
-}
-
-#[tokio::test]
-async fn the_feedback_messages_the_notifications_show_start_them_anew_once() {
-    let mut tester = contacts().await;
-    let quiet = version(&tester, "notifications");
-
-    tester.click("greet").await;
-    tester.assert_updated("notifications");
-    assert_eq!(
-        options(&tester, "notifications")["show"],
-        json!([{"type": "info", "body": "Hello."}])
-    );
-    let greeted = version(&tester, "notifications");
-    assert_ne!(
-        greeted, quiet,
-        "a new version, so the client starts them anew and they show it"
-    );
-
-    tester.click("greet").await;
-    assert_ne!(
-        version(&tester, "notifications"),
-        greeted,
-        "the same message of another event is shown again"
-    );
-
-    tester.click("add").await;
-    tester.assert_not_updated("notifications");
-    tester.reload().await;
-    assert_eq!(
-        options(&tester, "notifications").get("show"),
-        None,
-        "the messages are those of the event before"
-    );
-}
-
-#[tokio::test]
-async fn the_notifications_and_the_dialog_read_their_texts_in_the_page_language() {
+async fn the_dialog_reads_its_texts_in_the_page_language() {
     let app = App::builder()
         .mode(Mode::Development)
         .mount::<ContactsPage>("/contacts")
@@ -399,16 +334,6 @@ async fn the_notifications_and_the_dialog_read_their_texts_in_the_page_language(
     tester.set_header(http::header::ACCEPT_LANGUAGE, "es");
     tester.start::<ContactsPage>(()).await;
 
-    let notifications = options(&tester, "notifications");
-    assert_eq!(notifications["closeLabel"], "Cerrar");
-    assert_eq!(notifications["label"], "Notificaciones");
-    assert_eq!(notifications["titles"]["success"], "Éxito");
-    assert_eq!(notifications["titles"]["info"], "Información");
-
     tester.click("add").await;
-    assert_eq!(
-        options(&tester, "edit")["closeLabel"],
-        "Cerrar",
-        "and the dialog's close button"
-    );
+    assert_eq!(options(&tester, "edit")["closeLabel"], "Cerrar", "the close button's");
 }

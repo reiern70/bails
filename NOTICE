@@ -6,3 +6,8 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 The crate antilia-widgets includes the built JavaScript and style sheets of
 Antilia's Advanced Widgets (https://github.com/reiern70/advanced-widgets),
 also licensed under the Apache License, Version 2.0.
+
+The notifications of antilia-widgets draw four icons whose SVG paths are those
+of Google's Material Design Icons (https://github.com/google/material-design-icons):
+check_circle, info, warning and error, in crates/antilia-widgets/src/notifications.rs.
+They are licensed under the Apache License, Version 2.0, by Google LLC.

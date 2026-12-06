@@ -121,6 +121,8 @@ common interfaces with the trait each one is in Bails, or the issue that will br
    BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis --locked -- --include-ignored
    (cd client && npm ci && npm run check && npm test)              # npm run build after a change to its sources
    node widgets/scripts/assets.mjs --check
+   node widgets/scripts/build.mjs --check                           # node widgets/scripts/build.mjs after a change to widgets/src
+   (cd widgets && npm ci && npm run check && npm test)
    cargo test -p bails-browser-tests --locked -- --ignored          # needs Chrome or Chromium
    ```
 

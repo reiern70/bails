@@ -10,7 +10,12 @@ and a module per widget), its own style sheets and the looks in `frontend/core/s
 writes each widget's element and brings its script and style sheets into the page, is
 [`crates/antilia-widgets`](../crates/antilia-widgets/).
 
-This folder holds no code of the widgets:
+The widgets become plain Bails components one by one (#229): the server renders each, in the markup Advanced Widgets'
+style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
+the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
+[The widgets rendered on the server](#the-widgets-rendered-on-the-server). The notifications are the first.
+
+For the others, this folder holds no code of the widgets:
 
 - `vendor/`: `@antilia/core`, packed from a tag of Advanced Widgets, `antilia-core-<tag>.tgz`, the only tarball here.
 - `scripts/assets.mjs`: copies the tarball's `dist/bails` into the crate, as it is: the scripts of the widgets, the
@@ -20,7 +25,8 @@ This folder holds no code of the widgets:
   aspects, each part with its aspect and each look's classes for it, with the `Part` constants, from the build's
   `looks.json`, into `crates/antilia-widgets/src/tables.rs`; and the fixtures of the widgets' options into
   `crates/antilia-widgets/tests/fixtures/`. All are committed, so building Bails needs no Node. With `--check`, which CI
-  runs, it fails unless they are those of the tarball and the tarball is a tag's.
+  runs, it fails unless they are those of the tarball and the tarball is a tag's. It leaves out the widgets the server
+  renders, `RENDERED`: their scripts, the chunks only they use, and their fixtures.
 - `scripts/vendor.mjs <advanced-widgets checkout>`: installs, builds and packs the checkout's `@antilia/core` into
   `vendor/`, in place of the tarball there, and copies it as `scripts/assets.mjs` does: to try a change made in
   Advanced Widgets in the examples and the browser tests before it is released. Packed from a commit that no tag
@@ -33,6 +39,32 @@ node widgets/scripts/assets.mjs --check                      # the assets are th
 node widgets/scripts/assets.mjs                              # after the tarball changed
 node widgets/scripts/vendor.mjs ../advanced-widgets          # pack a checkout of Advanced Widgets
 ```
+
+## The widgets rendered on the server
+
+Each has its module in `src/<widget>.ts`, plain TypeScript with no import, no export and no dependency: it reads the
+elements the server writes, by their `data-antilia-*` attributes, and talks to the page through the Bails client's
+interface, `window.Bails` (`register`, `onNodeAdded`, `onNodeRemoving`; `src/bails.d.ts`). It writes no markup from
+text, only moves the server's elements, clones its `<template>`s and sets texts with `textContent`, so it runs under the
+pages' strict Content Security Policy (#183), and a page without JavaScript still shows what the server rendered.
+
+- `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`) and minified by
+  the client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so
+  building Bails needs no Node; the crate serves it as `/_bails/widgets/modules/<widget>-<hash>.js`. With `--check`,
+  which CI runs, it fails when a committed module is not the build of its source, as after a source changed without
+  building it again.
+- `test/`: the tests of the build, with Node's own runner.
+
+```sh
+cd widgets && npm ci && npm run check && npm test             # the modules' types, and the tests of their build
+node widgets/scripts/build.mjs                               # after a change to src/
+node widgets/scripts/build.mjs --check                       # the committed modules are the build of src/
+```
+
+A widget moves here in its own pull request: its module in `src/` and its name in `MODULES` of `scripts/build.mjs`; its
+name in `RENDERED` of `scripts/assets.mjs`, which then leaves its script of Advanced Widgets out; its component in the
+crate, which renders it and asks for the module; its case out of `tests/contract.rs`; and its tests, on the server and
+in a browser.
 
 ## The contract
 
@@ -63,4 +95,5 @@ fixture in Advanced Widgets; its Rust side here, whose `Widget::script` is the m
 The widgets' browser side, in `vendor/` and in `crates/antilia-widgets/assets/`, is part of
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets) and is licensed under the
 [Apache License, Version 2.0](../LICENSE); every built script and style sheet says so in its first line. The
-scripts of this folder are Bails', under the Apache License, Version 2.0, too.
+scripts and modules of this folder, and their build in `crates/antilia-widgets/modules/`, are Bails', under the Apache
+License, Version 2.0, too.

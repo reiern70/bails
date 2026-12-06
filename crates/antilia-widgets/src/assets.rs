@@ -31,7 +31,6 @@ assets! {
     style MENU_CSS "menu.css";
     script MENU_JS "menu.js";
     style NOTIFICATIONS_CSS "notifications.css";
-    script NOTIFICATIONS_JS "notifications.js";
     style TABS_CSS "tabs.css";
     script TABS_JS "tabs.js";
     style THEMES_CSS "themes.css";

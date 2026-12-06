@@ -8,8 +8,8 @@
 //! close button, «Cancel» or «Back», and the server follows. Closing the first without saving tells that nobody was
 //! added.
 //!
-//! The notifications show what the handlers send, `cx.notify`, kept across a redirect when the browser has no client,
-//! and the page's feedback messages about the list, such as a contact removed.
+//! The notifications show what the handlers send, `cx.notify`, kept across a redirect, and the page's feedback messages
+//! about the list, such as a contact removed, which the server renders and which show without JavaScript too (#229).
 //!
 //! «Show», next to a contact with an email, shows the email under the list, with its caption and a link that hides it
 //! again, in an enclosure (#158): the paragraph shows while its child, the email's link, is visible. The handlers
