@@ -642,6 +642,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &exchange.language,
                 &app.routes,
                 &exchange.texts,
+                &app.uploads,
             )
             .at(target.clone())
             .arrived(body, app.body_limit as u64);
@@ -990,13 +991,18 @@ fn seal<P: DataPage>(
     feedback: &Feedback,
     outcome: Option<&Outcome>,
 ) -> Result<Bytes> {
-    seal_state(
+    let sealed = seal_state(
         app.page_state_format,
         route.pattern(),
         state,
         (feedback, outcome),
         app.state_limit,
-    )
+    )?;
+    // The statistics keep the largest states, by their pages' routes (#184).
+    if let Some(stats) = &app.request_stats {
+        stats.state(route.shared_pattern(), sealed.len());
+    }
+    Ok(sealed)
 }
 
 /// The version of the page of route `pattern` whose state is `state`, in `format`, at most `limit` bytes long.

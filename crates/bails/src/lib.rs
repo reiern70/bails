@@ -75,6 +75,7 @@
 //!   run as each request begins, is resolved, completes, fails and ends, and map its failures to answers of their own,
 //!   and its [`UrlListener`](lifecycle::UrlListener)s, which map the URLs of its pages, as Wicket's
 //!   `IRequestCycleListener`, `IExceptionMapper` and request mappers (#181).
+//! - [`stats`]: the statistics of the application's requests on this server, as Wicket's request logger (#184).
 //! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
 //!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
@@ -138,6 +139,7 @@ pub mod lifecycle;
 pub mod listener;
 pub mod markup;
 pub mod model;
+pub mod multipart;
 pub mod page;
 pub mod path;
 pub mod push;
@@ -147,6 +149,7 @@ pub mod resource;
 pub mod session;
 pub mod socket;
 pub mod state;
+pub mod stats;
 pub mod table;
 pub mod text;
 
@@ -176,6 +179,7 @@ pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
 pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
+pub use multipart::{Files, Multipart, MultipartLimits};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};

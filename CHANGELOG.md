@@ -199,6 +199,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   bus' envelope of a push, carries the mark of `end_session`, a field of Bails' own: one is made with `Pushed::new`.
   The client asks why its connection failed to open again after it had opened, as for a page's first failure, so a
   page whose connection `end_session` closed reloads when the rule refuses it as it opens again.
+- **Request statistics** (#184), as Wicket's request logger: `AppBuilder::request_stats(RequestStats::new())` counts,
+  on this server and in any mode, the sessions it started that have not ended, the requests of each second of the last
+  minute, how long each route's requests of each kind took on average and at most, with those that failed on the
+  server, the ten slowest requests and the ten largest states of the pages (`bails::stats`). `App::request_stats()`, or
+  any clone of the `RequestStats`, reads them as a copy, a `StatsSnapshot`, with no lock held across an `.await`. They
+  name routes as they are mounted and kinds of requests, never a URL, a query, a session's id or a token, and their
+  memory is bounded by the routes. They count with a request and a session listener of Bails' own, so the server's
+  adapter sweeps the sessions that ended on their own.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
@@ -289,6 +297,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Bails decodes nothing. The body of a `GET` is no longer read. New error kinds: `TooLarge` (413), `TimedOut` (408)
   and `Unsupported` (415). The tester posts bodies to resources, whole or in pieces, and breaks them off
   (`Tester::post_resource`, `Tester::post_component_resource`).
+- **Multipart bodies of resources** (#178): `ResourceContext::multipart` reads a `multipart/form-data` body as it
+  comes, its fields and its files, which Bails keeps (`Files::Kept`, as `UploadedFile`s deleted with the request) or
+  gives to the application's `FileParts` (`Files::Parts`), within `MultipartLimits`: the parts, each field and the
+  fields together, the files and each file, the headers of a part and the names of the files; past one, `413`, or
+  `400` for a name too long, with no file kept, while a file too large or refused is dropped alone. The parser takes
+  the body 8 KiB at a time, one piece once it handled the last, and the headers of a part, or the bytes before the
+  first boundary, past their bound fail the body as they come: this holds for forms' submits with files too, which
+  get the idle timeout and the early `413` of a `Content-Length` past their limits as well. A boundary longer than
+  RFC 2046's 70 characters, and a part that is a `multipart/mixed` body of its own, are refused with `400`. The tester
+  sends fields and files to resources (`ResourcePost::field`, `ResourcePost::attach`).
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
@@ -436,6 +454,8 @@ Changes to interfaces that were on `main` before this release, for applications 
   its body.
 - A request's body past a limit is an error of kind `ErrorKind::TooLarge`, no longer `BadRequest`; its status is
   still `413` (#178).
+- `FilePart::session_key` gives an `Option<&SessionKey>` (#178): a resource that takes files from anyone may have no
+  session; a form's submit always has one.
 
 ### Known limitations
 

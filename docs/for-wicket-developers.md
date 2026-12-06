@@ -26,6 +26,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `DebugSettings.setAjaxDebugModeEnabled`, the Ajax debug window; `DebugBar` of `wicket-devutils` | `AppBuilder::client_log`, the calls in the browser's console; `AppBuilder::debug_bar`; in `Mode::Development` only (#184) |
+| `RequestLoggerSettings.setRequestLoggerEnabled`, `IRequestLogger`'s live sessions and requests | `AppBuilder::request_stats(RequestStats::new())`, read with `App::request_stats()` (#184) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
@@ -159,6 +160,16 @@ version, never an id, a token or what the session holds, so it has no inspector 
 a script and a style sheet of Bails' own, which only such an application serves, to the machines near it; they keep
 to the default Content Security Policy. `Mode::Production` never writes nor serves them, nor the components' paths,
 even when asked: the build logs a warning. The [Ajax protocol](ajax-protocol.md#development-aids) tells what they read.
+
+Wicket's request logger (`RequestLoggerSettings`, `IRequestLogger`) counts the live sessions and the requests, and
+keeps the last requests with their URLs and sessions. Bails' statistics (#184), in any mode, count on this server
+without keeping a request: `AppBuilder::request_stats(stats)` counts the sessions it started that have not ended, the
+requests of each second of the last minute, how long each route's requests of each kind took on average and at most,
+with those that failed on the server, the ten slowest requests and the ten largest states of the pages, which
+`App::request_stats()` and any clone of `stats` read as a copy, a `StatsSnapshot`. They name a route as it is mounted,
+`/customers/{id}`, and a kind of request, page, event, resource, asset, push or not found, never a URL, a query, a
+session's id or a token, and their memory is bounded by the routes. A page of the application's may show them to its
+administrators, behind an access rule.
 
 The assets of `asset!` are read again the same way, as Wicket serves a changed package resource with a new version in
 its URL. Their files are looked at once per poll interval at most, and hashed only when their time or length changed; an
@@ -1356,6 +1367,14 @@ client sends them, and asks for the next only once the resource took the last, s
 memory. Its limit counts the bytes as they come, and a `Content-Length` past it is refused before the body is read. As
 `setMaxSize` does, but before anything of the body was read: the method, the resource's access and the application's
 rule, and the request token in the `Bails-Token` header are checked first.
+
+A `multipart/form-data` body, which Wicket parses with `MultipartServletWebRequest` and its `FileItem`s, is read with
+`ResourceContext::multipart` ([`crates/bails/src/multipart.rs`](../crates/bails/src/multipart.rs)): its fields, and
+its files as their bytes come, kept by Bails as `UploadedFile`s or given to the application's `FileParts`. Where
+Wicket bounds the whole body (`setMaxSize`), each file (`setFileMaxSize`) and their number (`setFileCountMax`),
+`MultipartLimits` bounds those and the parts, each field and the fields together, the headers of a part and the names
+of the files: a file too large is refused alone, the others kept, and any other bound fails the body with no file
+kept.
 
 ### Downloads by Ajax
 

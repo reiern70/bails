@@ -39,7 +39,8 @@
 //!
 //! The body of a request is read whole, up to the application's [body limit](crate::AppBuilder::body_limit), and
 //! given as [`ResourceContext::body`]; a resource that takes uploads streams it instead, with a limit of its own
-//! ([`Resource::BODY`], #178): see [`request_body`]. Nothing of a body is read before the method,
+//! ([`Resource::BODY`], #178): see [`request_body`], and for a `multipart/form-data` body with files,
+//! [`ResourceContext::multipart`]. Nothing of a body is read before the method,
 //! the resource's [`access`](Resource::access), the application's rule and, for the application's pages, the request
 //! token in the [`TOKEN_HEADER`] header were checked; a token in a form's body is checked once the body was read. The
 //! body of a `GET` or a `HEAD` is never read.
@@ -90,6 +91,8 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
+use crate::form::TempStore;
+use crate::multipart::{Files, Multipart, MultipartLimits};
 use crate::request_body::{self, BodyStream, ResourceBody, Taken, Unread};
 use crate::session::SessionCell;
 use crate::text::Scope;
@@ -191,6 +194,8 @@ pub struct ResourceContext<'r> {
     language: &'r Language,
     routes: &'r Routes,
     texts: &'r Texts,
+    /// Where the files of a multipart body are kept (#178).
+    uploads: &'r TempStore,
     /// The component whose resource is asked for; the root for a mounted resource.
     path: ComponentPath,
     /// The templates the component sits in, found on the way down to it.
@@ -205,6 +210,7 @@ impl<'r> ResourceContext<'r> {
         language: &'r Language,
         routes: &'r Routes,
         texts: &'r Texts,
+        uploads: &'r TempStore,
     ) -> Self {
         let id = {
             let session = session.lock();
@@ -219,6 +225,7 @@ impl<'r> ResourceContext<'r> {
             language,
             routes,
             texts,
+            uploads,
             path: ComponentPath::root(),
             scope: Scope::default(),
         }
@@ -401,6 +408,34 @@ impl<'r> ResourceContext<'r> {
     /// taken already.
     pub fn body_stream(&self) -> Result<BodyStream> {
         self.body.take_stream()
+    }
+
+    /// The request's `multipart/form-data` body (#178): its fields, and its files, which Bails keeps or gives to the
+    /// application's [`FileParts`](crate::form::FileParts) as `files` says, as their bytes come, within `limits`; see
+    /// [`multipart`](crate::multipart). It reads the body's [stream](Self::body_stream) when the resource
+    /// [streams](ResourceBody::streamed) it, as one that takes files should, so its bytes are never held whole; else the
+    /// body read whole.
+    ///
+    /// An error of kind [`Unsupported`](ErrorKind::Unsupported) when the body is no `multipart/form-data`; of kind
+    /// [`TooLarge`](ErrorKind::TooLarge) past a bound, [`BadRequest`](ErrorKind::BadRequest) for a body that breaks
+    /// off or is no multipart body, and [`TimedOut`](ErrorKind::TimedOut) for one that stops coming, as
+    /// [`BodyStream`] says, with no file kept; of kind [`Internal`](ErrorKind::Internal) when the stream was taken
+    /// already, or a file could not be kept.
+    pub async fn multipart(&self, limits: &MultipartLimits, files: Files<'_>) -> Result<Multipart> {
+        let boundary = crate::multipart::boundary(&self.parts.headers)?
+            .ok_or_else(|| Error::new(ErrorKind::Unsupported, "the body is no `multipart/form-data`"))?;
+        let body = self.body.any_stream()?;
+        let session = self.session_key();
+        crate::multipart::read(
+            body,
+            boundary,
+            limits,
+            files,
+            self.uploads,
+            session.as_ref(),
+            &self.parts.extensions,
+        )
+        .await
     }
 
     /// The language the request is answered in: the one the user chose, kept in the session, or else the one its

@@ -184,7 +184,9 @@ the browser download without leaving the page (#179). The names are constants in
     goes to the application's `FileParts`, whose text is the field's input in place of the file; a file it refuses is
     the field's error. Its fields together are within the application's body limit, its files within its file limit,
     and their number within its file count limit (`413` past any), and a file before the request token is refused
-    (`403`). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
+    (`403`). The parser takes the body 8 KiB at a time; the headers of a part are within 8 KiB (`413`), a file's name
+    within 1 KiB (`400`), the boundary within RFC 2046's 70 characters (`400`), and a part that is a `multipart/mixed`
+    body of its own is refused (`400`) (#178). The client sends it so whatever the form's `enctype`; the form has `enctype="multipart/form-data"` all
     the same once a field in it takes files, for a browser without the client (#124). The client sends it by
     `XMLHttpRequest`, which tells how much of the body went, where `fetch` tells nothing (#177): it publishes
     `/ajax/call/progress` (see [The page's scripts'](#the-pages-scripts)) as the bytes go, and shows the form's

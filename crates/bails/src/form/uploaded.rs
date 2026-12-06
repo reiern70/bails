@@ -40,8 +40,9 @@ pub(crate) const DIR_PREFIX: &str = "bails-uploads-";
 /// it.
 const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// A file a [`FileField`](super::FileField) or a [`FilesField`](super::FilesField) took: what the browser said of it,
-/// what its bytes show, and its bytes, for the request that brought it.
+/// A file a [`FileField`](super::FileField) or a [`FilesField`](super::FilesField) took, or a resource's
+/// [multipart body](crate::ResourceContext::multipart) brought (#178): what the browser said of it, what its bytes
+/// show, and its bytes, for the request that brought it.
 ///
 /// Its bytes are kept while the request is handled: in memory when the file is small
 /// ([`upload_memory_limit`](crate::AppBuilder::upload_memory_limit)), else in a temporary file of a directory of Bails'
@@ -238,6 +239,11 @@ impl UploadedFiles {
     /// The file of id `id`, which a field reads as its input.
     pub(crate) fn get(&self, id: &str) -> Option<&UploadedFile> {
         self.0.files.iter().find(|(made, _)| made == id).map(|(_, file)| file)
+    }
+
+    /// The files, each with its id.
+    pub(crate) fn all(&self) -> &[(String, UploadedFile)] {
+        &self.0.files
     }
 }
 

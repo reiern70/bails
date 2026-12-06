@@ -2459,6 +2459,8 @@ pub struct ResourcePost<'t> {
     token: Option<String>,
     headers: Vec<(HeaderName, HeaderValue)>,
     body: Sending,
+    /// The fields and files of a `multipart/form-data` body.
+    parts: Vec<Entry>,
 }
 
 /// The body a [`ResourcePost`] sends.
@@ -2480,7 +2482,27 @@ impl<'t> ResourcePost<'t> {
             token,
             headers: Vec::new(),
             body: Sending::Nothing,
+            parts: Vec::new(),
         }
+    }
+
+    /// The same request with the field `name` of `value` in a `multipart/form-data` body, after the fields and files
+    /// given before, as a browser's form sends it (#178). The body has its `Content-Length`.
+    pub fn field(mut self, name: &str, value: &str) -> Self {
+        self.parts.push(Entry::Text(name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// The same request with a file of the field `name` in a `multipart/form-data` body, after the fields and files
+    /// given before, as a browser sends it: named `file_name`, of `content_type`, with `bytes` (#178).
+    pub fn attach(mut self, name: &str, file_name: &str, content_type: &str, bytes: impl AsRef<[u8]>) -> Self {
+        let file = Attached {
+            name: file_name.to_owned(),
+            content_type: content_type.to_owned(),
+            bytes: Bytes::copy_from_slice(bytes.as_ref()),
+        };
+        self.parts.push(Entry::File(name.to_owned(), file));
+        self
     }
 
     /// The same request with `method`, such as `PUT`, in place of `POST`.
@@ -2557,7 +2579,19 @@ impl<'t> ResourcePost<'t> {
 
     /// Sends the request through the application, with the cookies, and keeps the cookies of its answer: the answer, as
     /// it is, an error or a redirect too. The current page stays.
-    pub async fn send(self) -> Fetched {
+    ///
+    /// # Panics
+    ///
+    /// When the request has both a body and [fields](Self::field) or [files](Self::attach).
+    pub async fn send(mut self) -> Fetched {
+        if !self.parts.is_empty() {
+            assert!(
+                matches!(self.body, Sending::Nothing),
+                "a request has a body, or fields and files, not both"
+            );
+            let posted = Posted::multipart(&std::mem::take(&mut self.parts));
+            self = self.body(&posted.content_type, posted.bytes);
+        }
         let Self {
             tester,
             method,
@@ -2565,6 +2599,7 @@ impl<'t> ResourcePost<'t> {
             token,
             headers,
             body,
+            parts: _,
         } = self;
         let mut request = tester.request(method, &url).header(ORIGIN, ORIGIN_URL);
         if let Some(token) = &token {
