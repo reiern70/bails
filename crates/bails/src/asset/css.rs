@@ -1,0 +1,504 @@
+//! Joins the style sheets of a [`Bundle`](super::Bundle) into one (#182), so that each reads as it did on its own:
+//!
+//! - every relative URL of a `url()`, and the strings of an `image-set()` or a `src()`, becomes a path from the site's
+//!   root, resolved against the sheet's own folder and without its `.` and `..` segments, since the bundle is served
+//!   from another folder. One that climbs above `/_bails/`, and any URL with a backslash or a control character, are
+//!   refused;
+//! - a leading `@charset "utf-8";` is dropped, as the bundle is UTF-8; any other `@charset` is refused, and so are
+//!   `@import`, which cannot follow the rules of the sheets before it, and `@namespace` in any sheet but the first;
+//! - the comments that name a source map (`/*# sourceMappingURL=… */`, `/*# sourceURL=… */`) are dropped, since a map
+//!   is of its sheet alone;
+//! - each sheet must end where it started, outside any comment, string, block and parenthesis, so that it cannot take
+//!   the sheets after it in.
+//!
+//! The scanner knows CSS' comments, strings, escapes, blocks and functions, and nothing of its properties: it copies the
+//! rest as it is.
+
+use crate::ajax::RESOURCES_PATH;
+
+/// The style sheets `sheets`, each its name below `/_bails/` and its content, joined in their order, a line apart;
+/// or what is wrong with one of them.
+pub(super) fn join(sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(sheets.iter().map(|(_, bytes)| bytes.len() + 1).sum());
+    for (index, (name, bytes)) in sheets.iter().enumerate() {
+        let text = std::str::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8"))?;
+        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+        Sheet {
+            bytes: text.as_bytes(),
+            at: 0,
+            folder,
+            first: index == 0,
+            out: &mut out,
+        }
+        .copy()
+        .map_err(|problem| format!("`{name}` {problem}"))?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+/// A style sheet being copied into a bundle.
+struct Sheet<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    /// The sheet's folder below `/_bails/`, without its last `/`: `widgets`, or empty.
+    folder: &'a str,
+    /// Whether it is the bundle's first.
+    first: bool,
+    out: &'a mut Vec<u8>,
+}
+
+impl<'a> Sheet<'a> {
+    fn copy(mut self) -> Result<(), String> {
+        self.skip_charset()?;
+        let mut blocks = 0usize;
+        // For each open parenthesis, whether its function takes URLs as strings: `image-set()`, `src()`.
+        let mut functions: Vec<bool> = Vec::new();
+        while let Some(&byte) = self.bytes.get(self.at) {
+            match byte {
+                b'/' if self.bytes.get(self.at + 1) == Some(&b'*') => self.comment()?,
+                b'"' | b'\'' => {
+                    let start = self.at;
+                    let value = self.string()?;
+                    if functions.last() == Some(&true) {
+                        let quote = byte as char;
+                        let url = resolve(value, self.folder)?;
+                        self.out.extend_from_slice(format!("{quote}{url}{quote}").as_bytes());
+                    } else {
+                        self.out.extend_from_slice(&self.bytes[start..self.at]);
+                    }
+                }
+                b'\\' => self.escape(),
+                b'{' => {
+                    blocks += 1;
+                    self.push(byte);
+                }
+                b'}' => {
+                    blocks = blocks.checked_sub(1).ok_or("has a `}` that closes no block")?;
+                    self.push(byte);
+                }
+                b'(' => {
+                    functions.push(false);
+                    self.push(byte);
+                }
+                b')' => {
+                    functions.pop().ok_or("has a `)` that closes no parenthesis")?;
+                    self.push(byte);
+                }
+                b'@' => {
+                    let start = self.at;
+                    self.at += 1;
+                    let name = self.name().to_ascii_lowercase();
+                    match name.as_str() {
+                        "import" => {
+                            return Err("has an `@import`: make the sheet it imports a part of the bundle".into());
+                        }
+                        "charset" => return Err("has an `@charset` past its start".into()),
+                        "namespace" if !self.first => {
+                            return Err("has an `@namespace`, which only the bundle's first sheet may have".into());
+                        }
+                        _ => {}
+                    }
+                    self.out.extend_from_slice(&self.bytes[start..self.at]);
+                }
+                byte if starts_name(byte) => {
+                    let start = self.at;
+                    let name = self.name();
+                    if self.bytes.get(self.at) != Some(&b'(') {
+                        self.out.extend_from_slice(&self.bytes[start..self.at]);
+                        continue;
+                    }
+                    let lower = name.to_ascii_lowercase();
+                    if lower == "url" {
+                        self.at += 1;
+                        self.url()?;
+                    } else {
+                        self.out.extend_from_slice(&self.bytes[start..self.at]);
+                        self.push(b'(');
+                        functions.push(matches!(lower.as_str(), "image-set" | "-webkit-image-set" | "src"));
+                    }
+                }
+                _ => self.push(byte),
+            }
+        }
+        if blocks > 0 {
+            return Err("ends inside a block".into());
+        }
+        if !functions.is_empty() {
+            return Err("ends inside a parenthesis".into());
+        }
+        Ok(())
+    }
+
+    /// Copies `byte` and moves past it.
+    fn push(&mut self, byte: u8) {
+        self.out.push(byte);
+        self.at += 1;
+    }
+
+    /// Skips a byte order mark and a leading `@charset "utf-8";`, refusing any other.
+    fn skip_charset(&mut self) -> Result<(), String> {
+        if self.bytes.starts_with(b"\xEF\xBB\xBF") {
+            self.at = 3;
+        }
+        let rest = &self.bytes[self.at..];
+        let Some(rest) = rest.strip_prefix(b"@charset \"") else {
+            return Ok(());
+        };
+        let end = rest
+            .windows(2)
+            .position(|pair| pair == b"\";")
+            .ok_or("has an `@charset` that does not end")?;
+        if !rest[..end].eq_ignore_ascii_case(b"utf-8") {
+            return Err(format!(
+                "is in `{}`, not UTF-8",
+                String::from_utf8_lossy(&rest[..end]).escape_debug()
+            ));
+        }
+        self.at += b"@charset \"".len() + end + 2;
+        Ok(())
+    }
+
+    /// Copies a comment, unless it names a source map.
+    fn comment(&mut self) -> Result<(), String> {
+        let start = self.at;
+        let end = self.bytes[start + 2..]
+            .windows(2)
+            .position(|pair| pair == b"*/")
+            .ok_or("ends inside a comment")?
+            + start
+            + 2;
+        self.at = end + 2;
+        let body = String::from_utf8_lossy(&self.bytes[start + 2..end]);
+        let body = body.trim_start();
+        let named = body
+            .strip_prefix('#')
+            .or_else(|| body.strip_prefix('@'))
+            .is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.starts_with("sourceMappingURL=") || rest.starts_with("sourceURL=")
+            });
+        if !named {
+            self.out.extend_from_slice(&self.bytes[start..self.at]);
+        }
+        Ok(())
+    }
+
+    /// Moves past a string, its quotes and escapes; its content, between the quotes, as written.
+    fn string(&mut self) -> Result<&'a str, String> {
+        let bytes = self.bytes;
+        let quote = self.bytes[self.at];
+        let start = self.at + 1;
+        let mut at = start;
+        loop {
+            match self.bytes.get(at) {
+                None => return Err("ends inside a string".into()),
+                Some(b'\\') => at += 2,
+                Some(b'\n' | b'\r' | b'\x0c') => return Err("has a string that runs past its line".into()),
+                Some(&byte) if byte == quote => break,
+                Some(_) => at += 1,
+            }
+        }
+        self.at = at + 1;
+        // The bytes are a `str`'s, cut at ASCII quotes.
+        Ok(std::str::from_utf8(&bytes[start..at]).expect("cut at ASCII bytes"))
+    }
+
+    /// Copies an escape outside a string: the backslash and the byte after it.
+    fn escape(&mut self) {
+        let end = (self.at + 2).min(self.bytes.len());
+        self.out.extend_from_slice(&self.bytes[self.at..end]);
+        self.at = end;
+    }
+
+    /// Moves past a name, its letters, digits, `-`, `_` and other than ASCII; the name.
+    fn name(&mut self) -> &'a str {
+        let bytes = self.bytes;
+        let start = self.at;
+        while self
+            .bytes
+            .get(self.at)
+            .is_some_and(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_') || byte >= 0x80)
+        {
+            self.at += 1;
+        }
+        // The bytes are a `str`'s, cut before ASCII bytes.
+        std::str::from_utf8(&bytes[start..self.at]).expect("cut at ASCII bytes")
+    }
+
+    /// Writes the `url()` whose `(` was just passed, its URL resolved.
+    fn url(&mut self) -> Result<(), String> {
+        self.skip_space();
+        let (url, quote) = match self.bytes.get(self.at) {
+            Some(&quote @ (b'"' | b'\'')) => (self.string()?.to_owned(), Some(quote as char)),
+            _ => {
+                let start = self.at;
+                while let Some(&byte) = self.bytes.get(self.at) {
+                    match byte {
+                        b')' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' => break,
+                        b'"' | b'\'' | b'(' => return Err("has a `url()` with a quote or a `(` unquoted".into()),
+                        _ => self.at += 1,
+                    }
+                }
+                let url = std::str::from_utf8(&self.bytes[start..self.at]).expect("cut at ASCII bytes");
+                (url.to_owned(), None)
+            }
+        };
+        self.skip_space();
+        if self.bytes.get(self.at) != Some(&b')') {
+            return Err(format!("has a `url({}` that does not end", url.escape_debug()));
+        }
+        self.at += 1;
+        let url = resolve(&url, self.folder)?;
+        let written = match quote {
+            Some(quote) => format!("url({quote}{url}{quote})"),
+            None => format!("url({url})"),
+        };
+        self.out.extend_from_slice(written.as_bytes());
+        Ok(())
+    }
+
+    fn skip_space(&mut self) {
+        while self
+            .bytes
+            .get(self.at)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c'))
+        {
+            self.at += 1;
+        }
+    }
+}
+
+/// Whether a name may start with `byte`.
+fn starts_name(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || matches!(byte, b'-' | b'_') || byte >= 0x80
+}
+
+/// `url`, from a sheet in `folder` below `/_bails/`, as the bundle writes it: a relative URL as a path from the site's
+/// root, without `.` and `..` segments; any other as it is.
+fn resolve(url: &str, folder: &str) -> Result<String, String> {
+    if url.bytes().any(|byte| byte < b' ' || byte == 0x7f || byte == b'\\') {
+        return Err(format!(
+            "has the URL `{}`, with a backslash or a control character",
+            url.escape_debug()
+        ));
+    }
+    if url.is_empty() || url.starts_with(['/', '#']) || has_scheme(url) {
+        return Ok(url.to_owned());
+    }
+    let end = url.find(['?', '#']).unwrap_or(url.len());
+    let (path, rest) = url.split_at(end);
+    let mut segments: Vec<&str> = folder.split('/').filter(|segment| !segment.is_empty()).collect();
+    let count = path.split('/').count();
+    for (index, segment) in path.split('/').enumerate() {
+        let last = index + 1 == count;
+        if is_dot(segment) {
+            if last {
+                segments.push("");
+            }
+        } else if is_dot_dot(segment) {
+            if segments.pop().is_none() {
+                return Err(format!("has the URL `{url}`, which climbs above {RESOURCES_PATH}"));
+            }
+            if last {
+                segments.push("");
+            }
+        } else {
+            segments.push(segment);
+        }
+    }
+    Ok(format!("{RESOURCES_PATH}{}{rest}", segments.join("/")))
+}
+
+/// Whether `url` starts with a scheme, as `https:` or `data:`.
+fn has_scheme(url: &str) -> bool {
+    let mut bytes = url.bytes();
+    if !bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic()) {
+        return false;
+    }
+    for byte in bytes {
+        match byte {
+            b':' => return true,
+            byte if byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.') => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether `segment` is `.`, as browsers read it: `%2e` too.
+fn is_dot(segment: &str) -> bool {
+    segment == "." || segment.eq_ignore_ascii_case("%2e")
+}
+
+/// Whether `segment` is `..`, as browsers read it: `.%2e`, `%2e.` and `%2e%2e` too.
+fn is_dot_dot(segment: &str) -> bool {
+    ["..", ".%2e", "%2e.", "%2e%2e"]
+        .iter()
+        .any(|dots| segment.eq_ignore_ascii_case(dots))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn joined(sheets: &[(&str, &str)]) -> Result<String, String> {
+        let sheets: Vec<(&str, &[u8])> = sheets.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
+        join(&sheets).map(|bytes| String::from_utf8(bytes).unwrap())
+    }
+
+    fn one(name: &str, text: &str) -> Result<String, String> {
+        joined(&[(name, text)]).map(|text| text.strip_suffix('\n').unwrap().to_owned())
+    }
+
+    #[test]
+    fn sheets_are_joined_in_their_order_a_line_apart() {
+        assert_eq!(
+            joined(&[("a.css", "a { color: red }"), ("b.css", "b { color: blue }")]).unwrap(),
+            "a { color: red }\nb { color: blue }\n"
+        );
+    }
+
+    #[test]
+    fn relative_urls_become_paths_from_the_root_in_every_form() {
+        assert_eq!(
+            one(
+                "widgets/look.css",
+                "@font-face { src: url(fonts/a.woff2) format(\"woff2\"), url( 'fonts/b.woff' ) }\n\
+                 a { background: URL(\"img/x.svg#icon\") }\n\
+                 b { background: image-set(\"x.png\" 1x, url(y.png) 2x) }\n\
+                 c { background: -webkit-image-set('z.png' 1x) }"
+            )
+            .unwrap(),
+            "@font-face { src: url(/_bails/widgets/fonts/a.woff2) format(\"woff2\"), url('/_bails/widgets/fonts/b.woff') }\n\
+             a { background: url(\"/_bails/widgets/img/x.svg#icon\") }\n\
+             b { background: image-set(\"/_bails/widgets/x.png\" 1x, url(/_bails/widgets/y.png) 2x) }\n\
+             c { background: -webkit-image-set('/_bails/widgets/z.png' 1x) }"
+        );
+    }
+
+    #[test]
+    fn other_urls_and_strings_stay_as_they_are() {
+        let text = "a::before { content: \"url(x.png)\"; background: url(data:image/png;base64,AAAA) }\n\
+                    b { background: url(https://example.com/x.png), url(/site/y.png), url(//cdn.example/z.png) }\n\
+                    c { mask: url(#mask); font-family: 'image-set' }\n\
+                    /* url(old.png) */ d { background: myurl(1) }";
+        assert_eq!(one("widgets/look.css", text).unwrap(), text);
+    }
+
+    #[test]
+    fn dot_segments_are_removed_and_none_climbs_above_the_root() {
+        assert_eq!(
+            one("widgets/sub/look.css", "a { b: url(./x/../y/./z.png?v=1#f) }").unwrap(),
+            "a { b: url(/_bails/widgets/sub/y/z.png?v=1#f) }"
+        );
+        assert_eq!(
+            one("widgets/look.css", "a { b: url(../shared/x.png) }").unwrap(),
+            "a { b: url(/_bails/shared/x.png) }"
+        );
+        assert_eq!(
+            one("widgets/look.css", "a { b: url(%2E%2e/x.png) }").unwrap(),
+            "a { b: url(/_bails/x.png) }"
+        );
+        assert_eq!(one("look.css", "a { b: url(x/..) }").unwrap(), "a { b: url(/_bails/) }");
+
+        for climbing in ["../../x.png", "../%2e%2e/x.png", "a/../../../x.png"] {
+            let problem = one("widgets/look.css", &format!("a {{ b: url({climbing}) }}")).unwrap_err();
+            assert!(problem.contains("climbs above /_bails/"), "{problem}");
+        }
+        let problem = one("look.css", "a { b: image-set('../x.png' 1x) }").unwrap_err();
+        assert!(problem.contains("climbs above"), "{problem}");
+    }
+
+    #[test]
+    fn a_url_with_a_backslash_or_a_control_character_is_refused() {
+        for url in [
+            "url(a\\)b.png)",
+            "url('a\\'b.png')",
+            "url('a\u{1}b.png')",
+            "url(\"a\u{7f}\")",
+        ] {
+            let problem = one("look.css", &format!("a {{ b: {url} }}")).unwrap_err();
+            assert!(
+                problem.contains("with a backslash or a control character"),
+                "{url}: {problem}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leading_utf8_charset_is_dropped_and_any_other_refused() {
+        assert_eq!(
+            joined(&[("a.css", "a {}"), ("b.css", "\u{feff}@charset \"UTF-8\";\nb {}")]).unwrap(),
+            "a {}\n\nb {}\n"
+        );
+        assert!(
+            one("a.css", "@charset \"iso-8859-15\";")
+                .unwrap_err()
+                .contains("not UTF-8")
+        );
+        assert!(
+            one("a.css", "a {} @charset \"utf-8\";")
+                .unwrap_err()
+                .contains("past its start")
+        );
+    }
+
+    #[test]
+    fn imports_and_namespaces_past_the_first_sheet_are_refused() {
+        assert!(one("a.css", "@import url(b.css);").unwrap_err().contains("@import"));
+        assert!(one("a.css", "@IMPORT 'b.css';").unwrap_err().contains("@import"));
+        assert!(
+            joined(&[
+                ("a.css", "@namespace svg url(http://www.w3.org/2000/svg);"),
+                ("b.css", "")
+            ])
+            .is_ok()
+        );
+        let problem = joined(&[("a.css", ""), ("b.css", "@namespace svg url(x);")]).unwrap_err();
+        assert!(problem.starts_with("`b.css` has an `@namespace`"), "{problem}");
+    }
+
+    #[test]
+    fn source_map_comments_are_dropped() {
+        assert_eq!(
+            one(
+                "a.css",
+                "a {} /* keep */\n/*# sourceMappingURL=a.css.map */\n/*@ sourceURL=a.css */"
+            )
+            .unwrap(),
+            "a {} /* keep */\n\n"
+        );
+    }
+
+    #[test]
+    fn a_sheet_must_end_where_it_started() {
+        for (text, problem) in [
+            ("a { color: red", "ends inside a block"),
+            ("a { b: c } }", "closes no block"),
+            ("/* a", "ends inside a comment"),
+            ("a { content: \"b }", "ends inside a string"),
+            ("a { content: \"b\n\" }", "runs past its line"),
+            ("a { b: calc(1px + 2px }", "ends inside a parenthesis"),
+            ("a { b: url(x.png }", "does not end"),
+            ("a { b: url(x\"y) }", "unquoted"),
+        ] {
+            let found = one("a.css", text).unwrap_err();
+            assert!(found.contains(problem), "{text:?}: {found}");
+        }
+    }
+
+    #[test]
+    fn escapes_hide_what_they_escape() {
+        let text = ".a\\{ { content: \"\\\"}\" } .b\\(c {}";
+        assert_eq!(one("a.css", text).unwrap(), text);
+    }
+
+    #[test]
+    fn a_sheet_that_is_not_utf8_is_refused() {
+        assert_eq!(
+            join(&[("a.css", b"a { b: \xff }")]).unwrap_err(),
+            "`a.css` is not UTF-8"
+        );
+    }
+}

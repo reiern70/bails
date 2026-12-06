@@ -12,6 +12,10 @@
 //! content, as the chunks a bundler such as esbuild writes, is served under its own name
 //! ([`Asset::hashed`]), so the files that import it by a relative URL find it.
 //!
+//! Several style sheets can be served as one, and a file a bundler made can stand for the assets it holds: a
+//! [`Bundle`], which [`AppBuilder::bundle`](crate::AppBuilder::bundle) adds (#182). A head item that asks for one of
+//! its parts then gets the bundle, once.
+//!
 //! The answer has the asset's content type, `Cache-Control: public, max-age=31536000, immutable`, and an entity tag,
 //! so a conditional `GET` is answered with `304 Not Modified`. A request for any other path under `/_bails/`, as the
 //! URL of another version of an asset, is answered with `404 Not Found`. Asset requests make no session.
@@ -28,15 +32,23 @@
 //! let app = bails::App::builder().asset(&STYLE).build();
 //! ```
 
+mod bundle;
+mod css;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE};
 use http::request::Parts;
 use http::{HeaderValue, Method, Response, StatusCode};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
+
+pub use bundle::Bundle;
+pub(crate) use bundle::Bundles;
 
 use crate::ajax::RESOURCES_PATH;
 use crate::app::resources::{allow, takes};
@@ -52,6 +64,8 @@ pub struct Asset {
     hashed: bool,
     /// The URL and the entity tag, made once, from a hash of the content.
     url: OnceLock<(String, String)>,
+    /// The `integrity` of the asset's head items, made once.
+    integrity: OnceLock<String>,
 }
 
 impl Asset {
@@ -68,6 +82,7 @@ impl Asset {
             bytes,
             hashed: false,
             url: OnceLock::new(),
+            integrity: OnceLock::new(),
         }
     }
 
@@ -82,6 +97,7 @@ impl Asset {
             bytes,
             hashed: true,
             url: OnceLock::new(),
+            integrity: OnceLock::new(),
         }
     }
 
@@ -105,24 +121,40 @@ impl Asset {
         &self.made().0
     }
 
+    /// The `integrity` of a head item that asks for the asset, for subresource integrity: `sha384-` and the base64 of
+    /// the SHA-384 of its content. [`AppBuilder::asset_integrity`](crate::AppBuilder::asset_integrity) gives it to every
+    /// head item of one of the application's assets that has none.
+    pub fn integrity(&self) -> &str {
+        self.integrity.get_or_init(|| integrity_of(self.bytes))
+    }
+
     /// The entity tag of the asset's answers, a hash of its content.
     fn etag(&self) -> &str {
         &self.made().1
     }
 
     fn made(&self) -> &(String, String) {
-        self.url.get_or_init(|| {
-            let digest = Sha256::digest(self.bytes);
-            let hash: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-            let url = if self.hashed {
-                format!("{RESOURCES_PATH}{}", self.name)
-            } else {
-                let (stem, extension) = self.name.rsplit_once('.').unwrap_or((self.name, ""));
-                format!("{RESOURCES_PATH}{stem}-{hash}.{extension}")
-            };
-            (url, hash)
-        })
+        self.url.get_or_init(|| made(self.name, self.bytes, self.hashed))
     }
+}
+
+/// The URL of a file named `name` with the content `bytes`, with a hash of its content before its extension unless
+/// its name is `hashed` already, and its entity tag.
+fn made(name: &str, bytes: &[u8], hashed: bool) -> (String, String) {
+    let digest = Sha256::digest(bytes);
+    let hash: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let url = if hashed {
+        format!("{RESOURCES_PATH}{name}")
+    } else {
+        let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+        format!("{RESOURCES_PATH}{stem}-{hash}.{extension}")
+    };
+    (url, hash)
+}
+
+/// The subresource integrity of `bytes`: `sha384-` and the base64 of their SHA-384.
+fn integrity_of(bytes: &[u8]) -> String {
+    format!("sha384-{}", STANDARD.encode(Sha384::digest(bytes)))
 }
 
 impl fmt::Debug for Asset {
@@ -138,7 +170,16 @@ impl fmt::Debug for Asset {
 /// The assets an application serves, by URL.
 #[derive(Default)]
 pub(crate) struct Assets {
-    by_url: HashMap<String, &'static Asset>,
+    by_url: HashMap<String, Served>,
+}
+
+/// A file an application serves under `/_bails/`: an [`Asset`], or a bundle built at startup, whose content is made
+/// once and shared by every answer.
+struct Served {
+    name: String,
+    content_type: String,
+    bytes: Bytes,
+    etag: String,
 }
 
 impl Assets {
@@ -158,19 +199,62 @@ impl Assets {
         if let Err(problem) = check_name(asset.name) {
             panic!("the asset `{}` cannot be served: {problem}", asset.name);
         }
-        let url = asset.url();
-        match self.by_url.get(url) {
-            Some(other) if other.bytes != asset.bytes || other.content_type != asset.content_type => {
+        self.serve(
+            asset.url().to_owned(),
+            Served {
+                name: asset.name.to_owned(),
+                content_type: asset.content_type.to_owned(),
+                bytes: Bytes::from_static(asset.bytes),
+                etag: asset.etag().to_owned(),
+            },
+        );
+    }
+
+    /// Adds a file built at startup, named `name`, with `content_type` and `bytes`, at a URL with a hash of its content,
+    /// as an [`Asset`]'s; its URL.
+    ///
+    /// # Panics
+    ///
+    /// As [`add`](Self::add).
+    pub(crate) fn add_built(&mut self, name: &str, content_type: &str, bytes: Vec<u8>) -> String {
+        if let Err(problem) = check_name(name) {
+            panic!("the bundle `{name}` cannot be served: {problem}");
+        }
+        let (url, etag) = made(name, &bytes, false);
+        self.serve(
+            url.clone(),
+            Served {
+                name: name.to_owned(),
+                content_type: content_type.to_owned(),
+                bytes: Bytes::from(bytes),
+                etag,
+            },
+        );
+        url
+    }
+
+    fn serve(&mut self, url: String, served: Served) {
+        match self.by_url.get(&url) {
+            Some(other) if other.bytes != served.bytes || other.content_type != served.content_type => {
                 panic!(
                     "the assets `{}` and `{}` have the same URL, {url}",
-                    other.name, asset.name
+                    other.name, served.name
                 )
             }
             Some(_) => {}
             None => {
-                self.by_url.insert(url.to_owned(), asset);
+                self.by_url.insert(url, served);
             }
         }
+    }
+
+    /// The `integrity` of a head item of each file served, by its URL, for
+    /// [`AppBuilder::asset_integrity`](crate::AppBuilder::asset_integrity).
+    pub(crate) fn integrities(&self) -> HashMap<String, String> {
+        self.by_url
+            .iter()
+            .map(|(url, served)| (url.clone(), integrity_of(&served.bytes)))
+            .collect()
     }
 
     /// Answers a request under [`RESOURCES_PATH`]: the asset at its URL, kept by browsers for a year (#26), and "not
@@ -186,8 +270,8 @@ impl Assets {
             response.headers_mut().insert(ALLOW, allow);
             return response;
         }
-        Answer::bytes(asset.content_type, Bytes::from_static(asset.bytes))
-            .etag(asset.etag())
+        Answer::bytes(&asset.content_type, asset.bytes.clone())
+            .etag(asset.etag.as_str())
             .cache_forever()
             .into_response(parts)
             .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
@@ -255,6 +339,25 @@ mod tests {
         assert_eq!(hash.len(), 16);
         assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()), "{url}");
         assert_eq!(STYLE.etag(), hash);
+    }
+
+    #[test]
+    fn the_integrity_is_the_base64_of_the_sha384_of_the_content() {
+        assert_eq!(
+            STYLE.integrity(),
+            "sha384-MqG+qCwaIE++NFxkKWM6Eu5J9WZdyaPkxHda7rFjghLSR00JqK2aoVysLGEcWTLE"
+        );
+    }
+
+    #[test]
+    fn a_built_file_is_served_at_a_hashed_url_and_the_same_once() {
+        let mut assets = Assets::new();
+        let url = assets.add_built("site/all.css", "text/css", b"a {}".to_vec());
+        assert_eq!(assets.add_built("site/all.css", "text/css", b"a {}".to_vec()), url);
+
+        assert!(url.starts_with("/_bails/site/all-") && url.ends_with(".css"), "{url}");
+        assert_eq!(assets.by_url.len(), 2, "{assets:?}");
+        assert_eq!(assets.integrities()[&url], integrity_of(b"a {}"));
     }
 
     #[test]

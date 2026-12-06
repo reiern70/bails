@@ -191,6 +191,14 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   items of one key that differ in kind, integrity, `crossorigin` or module against classic fail in development; in
   production the application's wins, with a warning. `HeadItem`'s `key()` gives a `Cow<str>`, and `HeadKind` has
   two more kinds.
+- **Bundles** (#182): `AppBuilder::bundle` serves several assets as one file, written once for the head items that
+  ask for any of its parts, in production; development writes the parts, and `AppBuilder::bundling` decides
+  otherwise. `Bundle::styles` joins style sheets at startup, their relative `url()`s made paths from the root without
+  `.` and `..` segments, their source map comments dropped, and refuses an `@import`, a URL that climbs above
+  `/_bails/` and a sheet that does not close what it opens; `Bundle::covering` is a file the application's bundler
+  made, trusted to hold its parts. A part asked for otherwise than its bundle is written keeps its part, with a warning
+  in development. A bundle's items carry its `integrity`, and `AppBuilder::asset_integrity` gives every asset's items
+  theirs (`Asset::integrity`). The workshop example bundles its two style sheets.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
