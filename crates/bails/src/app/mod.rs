@@ -57,12 +57,19 @@
 //!   files sent again, which stopped before its files, goes to the page as it was. Should the first fail after it saved
 //!   its version, as while its Ajax answer is made, its handler's work is done, its side effects too: the render stays
 //!   spent, and its next event goes to that version, which the browser loads whole.
+//! - An event whose handler left the page's state as it was and told nothing, on a page that shows no message, saves
+//!   no version (#218): the store [keeps](crate::StateStore::keep) the one it came from, as if it had just been saved,
+//!   so a page whose timer ticks on a state that does not change neither fills the store nor sees its version expire;
+//!   the answer goes on with that version's token and a render of its own, and the render's later events go to that
+//!   version, as to what its first event made. After a login, a logout or a change of the language, or an event that
+//!   sends the browser elsewhere, a version is saved as for any other.
 //! - A render's id that is missing, forged or of another session has expired (`410`, or `reload` to the client), as a
 //!   page whose session a login in another tab renewed. So has a render that may have been forgotten (#218): one made
 //!   longer than the [state's time to live](AppBuilder::state_ttl) ago, or later than that from now, or one not
-//!   remembered made no later than the newest render of its page forgotten for their number, in the store or in this
-//!   server's memory. A version an event left as it was may be kept longer than its renders are remembered: none of
-//!   them runs again.
+//!   remembered made no later than the newest render forgotten for their number, of its page in the store; or, in this
+//!   server's memory, of its page, of a page of its session the server no longer remembers, or, past 10 000 sessions
+//!   forgotten whole, of any. A version an event left as it was may be kept longer than its renders are remembered:
+//!   none of them runs again.
 //!
 //! This guards against double submits, not against replays: the spent renders kept are bounded, a page's last 64 in
 //! the stores, and with a store that does not spend them, each session's last 16 and 10 000 in all, in each server's
@@ -2734,7 +2741,7 @@ impl Inner {
                 return Err(Error::new(ErrorKind::Forbidden, "the link's key is wrong").into());
             }
             let event = Event::new(name, query.iter().cloned().collect());
-            let render = pages::EventRender::Unspent(render);
+            let render = pages::EventRender::Unspent(render, token);
             Ok(page.event(self, route, exchange, stored, path, event, render).await?)
         };
         answered.await.map_err(|failure: Failure| failure.brought(Some(token)))
@@ -2793,7 +2800,10 @@ impl Inner {
                         .as_deref()
                         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
                     let (token, render) = self.open_render(exchange, token)?;
-                    (self.load(exchange, &token).await?, pages::EventRender::Unspent(render))
+                    (
+                        self.load(exchange, &token).await?,
+                        pages::EventRender::Unspent(render, token),
+                    )
                 }
             };
             if instances.iter().any(|instance| *instance != stored.key.instance) {

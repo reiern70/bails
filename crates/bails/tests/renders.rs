@@ -5,8 +5,10 @@
 //! each other. After an event that failed before its version was saved, the next of its render runs, as a try again;
 //! after one that failed later, it goes to that version.
 //!
-//! A render made longer than the state's time to live ago has expired (#218), as a version may live longer than its
-//! render is remembered.
+//! An event that changed nothing and told nothing, on a page that shows no message, saves no version (#218): the store
+//! keeps the one it came from, and its render's later events go there, as to what it made. A render made longer than
+//! the state's time to live ago has expired, as a version may live longer than its render is remembered, and so has one
+//! a store, or the application's memory, forgot for their number.
 //!
 //! The tests run with each kind of store: one that spends renders itself, a [`SealedStore`], and one on the server that
 //! does not, whose renders the application spends in its memory; and a [`SealedStore`] whose renders the application
@@ -20,9 +22,9 @@ use std::time::Duration;
 use bails::form::FeedbackPanel;
 use bails::push::Timer;
 use bails::{
-    App, BoxFuture, Button, Component, EventContext, Form, Label, Link, MemoryStore, Mode, Page, PageContext,
-    RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
-    StoredState, template,
+    App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, Label, Link, MemoryStore, Mode, Page,
+    PageContext, RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
+    StateToken, StoredState, template,
 };
 use bails_test::without_renders;
 use bytes::Bytes;
@@ -74,7 +76,7 @@ impl Page for RendersPage {
     fn build(_state: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(RendersView {
             messages: FeedbackPanel::new(),
-            count: Label::new(|tally: &Tally| tally.count),
+            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
             add: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
@@ -98,6 +100,29 @@ impl Page for RendersPage {
                 ran(cx);
                 tally.count += 1000;
                 cx.add("nowhere");
+            }),
+            // The handlers that leave the page as it was (#218): one that changes nothing, one whose answer fails
+            // as `lost`'s; and those that make a version all the same: one that tells something, one that renews the
+            // session, one that sends the browser away.
+            same: Link::new(|_: &mut Tally, cx| {
+                ran(cx);
+                cx.add("count");
+            }),
+            stray: Link::new(|_: &mut Tally, cx| {
+                ran(cx);
+                cx.add("nowhere");
+            }),
+            note: Link::new(|_: &mut Tally, cx| {
+                ran(cx);
+                cx.info("Noted.");
+            }),
+            renew: Link::new(|_: &mut Tally, cx| {
+                ran(cx);
+                cx.renew_session();
+            }),
+            leave: Link::new(|_: &mut Tally, cx| {
+                ran(cx);
+                cx.redirect::<DonePage>(()).expect("the page is mounted");
             }),
             form: Form::new(renders_view::Form {
                 save: Button::new(|tally: &mut Tally, cx| {
@@ -144,7 +169,8 @@ enum Kind {
 
 const KINDS: [Kind; 4] = [Kind::Spending, Kind::Sealed, Kind::Forgetful, Kind::Shared];
 
-/// A store whose next save, once armed, waits until it is released: an event that takes long.
+/// A store whose next save or keep (#218), once armed, waits until it is released: an event that takes long. It counts
+/// its saves.
 struct Gate {
     store: Box<dyn StateStore>,
     spends: bool,
@@ -156,9 +182,25 @@ struct Lights {
     armed: Arc<AtomicBool>,
     holding: Arc<AtomicBool>,
     released: Arc<AtomicBool>,
+    saves: Arc<AtomicUsize>,
 }
 
 impl Lights {
+    /// How many versions the store saved.
+    fn saves(&self) -> usize {
+        self.saves.load(Ordering::SeqCst)
+    }
+
+    /// Holds a save or a keep while armed, until released.
+    async fn hold(&self) {
+        if self.armed.swap(false, Ordering::SeqCst) {
+            self.holding.store(true, Ordering::SeqCst);
+            while !self.released.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+    }
+
     /// Holds the next save until [`release`](Self::release).
     fn arm(&self) {
         self.armed.store(true, Ordering::SeqCst);
@@ -179,13 +221,21 @@ impl Lights {
 impl StateStore for Gate {
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(async move {
-            if self.lights.armed.swap(false, Ordering::SeqCst) {
-                self.lights.holding.store(true, Ordering::SeqCst);
-                while !self.lights.released.load(Ordering::SeqCst) {
-                    tokio::time::sleep(Duration::from_millis(2)).await;
-                }
-            }
+            self.lights.hold().await;
+            self.lights.saves.fetch_add(1, Ordering::SeqCst);
             self.store.save(key, state, ttl).await
+        })
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(async move {
+            self.lights.hold().await;
+            self.store.keep(render, token, ttl).await
         })
     }
 
@@ -637,6 +687,15 @@ impl StateStore for Lasting {
     fn spend<'a>(&'a self, render: &'a RenderKey, _ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
         self.0.spend(render, Duration::from_secs(3600))
     }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        self.0.keep(render, token, Duration::from_secs(3600))
+    }
 }
 
 #[tokio::test]
@@ -807,6 +866,283 @@ async fn an_event_sent_again_while_the_first_takes_too_long_goes_to_a_copy_with_
         let from_copy = browser.fire(&copy, "add.click").await;
         assert_eq!(browser.count(from_copy.location()).await, 1, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
+    }
+}
+
+// Events that change nothing (#218).
+
+/// The page after `times` clicks of `add`, each from the version the last made, with the answer of the last.
+async fn added(browser: &Browser, times: u32) -> (Answer, Answer) {
+    let mut page = browser.get("/renders").await;
+    let mut added = None;
+    for _ in 0..times {
+        let answer = browser.fire(&page, "add.click").await;
+        page = browser.get(answer.location()).await;
+        added = Some(answer);
+    }
+    (added.expect("a click"), page)
+}
+
+#[tokio::test]
+async fn an_event_that_changed_nothing_saves_no_version_and_its_render_goes_on_to_the_one_it_came_from() {
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        let (added, page) = added(&browser, 1).await;
+        let saves = lights.saves();
+
+        let same = browser.fire(&page, "same.click").await;
+        assert_eq!(same.location(), added.location(), "{kind:?}: the version it came from");
+        assert_eq!(lights.saves(), saves, "{kind:?}: nothing saved");
+
+        // Its render was spent: sent again, by a form, a link or Ajax, it goes there without running.
+        let again = browser.fire(&page, "same.click").await;
+        let link = browser.get(&page.link("same.click")).await;
+        let ajax = browser
+            .fire_with(&page, &page.meta("bails-state"), "same.click", true)
+            .await;
+        assert_eq!(again.location(), added.location(), "{kind:?}");
+        assert_eq!(link.location(), added.location(), "{kind:?}");
+        assert_eq!(ajax.ajax_redirect(), added.location(), "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}: add, then same once");
+        assert_eq!(lights.saves(), saves, "{kind:?}");
+
+        // Shown again, the version renders anew, and its events run.
+        let shown = browser.get(same.location()).await;
+        assert_ne!(
+            shown.meta("bails-state"),
+            page.meta("bails-state"),
+            "{kind:?}: a render of its own"
+        );
+        let more = browser.fire(&shown, "add.click").await;
+        assert_eq!(browser.count(more.location()).await, 2, "{kind:?}");
+        assert_eq!(runs.count(), 3, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_ajax_event_that_changed_nothing_answers_with_the_version_it_came_from_and_a_new_render() {
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        let (added, page) = added(&browser, 1).await;
+        let (state, saves) = (page.meta("bails-state"), lights.saves());
+
+        let same = browser.fire_with(&page, &state, "same.click", true).await;
+        let answer: serde_json::Value = serde_json::from_str(&same.body).expect("JSON");
+        assert_eq!(
+            answer["url"].as_str(),
+            Some(added.location()),
+            "{kind:?}: {}",
+            same.body
+        );
+        let next = answer["state"].as_str().expect("the events' state token");
+        assert_ne!(next, state, "{kind:?}: the answer's render is new");
+        assert_eq!(
+            without_renders(next),
+            without_renders(&state),
+            "{kind:?}: of the same version"
+        );
+        assert_eq!(lights.saves(), saves, "{kind:?}");
+
+        // The answer's render takes the next event.
+        let more = browser.fire_with(&page, next, "add.click", false).await;
+        assert_eq!(browser.count(more.location()).await, 2, "{kind:?}");
+        assert_eq!(runs.count(), 3, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_event_that_tells_something_renews_the_session_or_sends_the_browser_away_saves_a_version() {
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        let (added, page) = added(&browser, 1).await;
+        let saves = lights.saves();
+
+        let noted = browser.fire(&page, "note.click").await;
+        assert_ne!(noted.location(), added.location(), "{kind:?}");
+        let shown = browser.get(noted.location()).await;
+        assert!(shown.body.contains("Noted."), "{kind:?}: {}", shown.body);
+        assert_eq!(lights.saves(), saves + 1, "{kind:?}: its feedback is in the version");
+
+        // The next event shows the message no more: the page is not as it was.
+        let cleared = browser.fire(&shown, "same.click").await;
+        assert_ne!(cleared.location(), noted.location(), "{kind:?}");
+        assert_eq!(lights.saves(), saves + 2, "{kind:?}");
+        let cleared = browser.get(cleared.location()).await;
+        assert!(!cleared.body.contains("Noted."), "{kind:?}");
+        let kept = browser.fire(&cleared, "same.click").await;
+        assert_eq!(lights.saves(), saves + 2, "{kind:?}: then as it was");
+        let cleared = browser.get(kept.location()).await;
+
+        let left = browser.fire(&cleared, "leave.click").await;
+        assert_eq!(left.location(), "/done", "{kind:?}");
+        assert_eq!(lights.saves(), saves + 3, "{kind:?}: where it went is in the version");
+        assert_eq!(
+            browser.fire(&cleared, "leave.click").await.location(),
+            "/done",
+            "{kind:?}: sent again, it goes there too"
+        );
+
+        let shown = browser.get(kept.location()).await;
+        let renewed = browser.fire(&shown, "renew.click").await;
+        assert_eq!(renewed.status, StatusCode::SEE_OTHER, "{kind:?}: {}", renewed.body);
+        assert_eq!(lights.saves(), saves + 4, "{kind:?}: under the session's new id");
+        assert_eq!(browser.count(renewed.location()).await, 1, "{kind:?}");
+        assert_eq!(runs.count(), 6, "{kind:?}: add, note, same twice, leave once and renew");
+    }
+}
+
+#[tokio::test]
+async fn an_event_sent_again_while_the_first_keeps_its_version_waits_for_it() {
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        let (added, page) = added(&browser, 1).await;
+        lights.arm();
+
+        let (first, second) = tokio::join!(browser.fire(&page, "same.click"), async {
+            lights.holding().await;
+            let (second, ()) = tokio::join!(browser.fire(&page, "same.click"), async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                lights.release();
+            });
+            second
+        });
+
+        assert_eq!(first.location(), added.location(), "{kind:?}");
+        assert_eq!(second.location(), added.location(), "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}: add, then same once");
+    }
+}
+
+#[tokio::test]
+async fn after_the_ajax_answer_of_an_event_that_changed_nothing_failed_its_render_goes_to_the_version_kept() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let (added, page) = added(&browser, 1).await;
+        let state = page.meta("bails-state");
+
+        let stray = browser.fire_with(&page, &state, "stray.click", true).await;
+        assert!(
+            stray.status.is_server_error() || stray.status.is_client_error(),
+            "{kind:?}: {}",
+            stray.status
+        );
+        let again = browser.fire_with(&page, &state, "add.click", true).await;
+
+        assert_eq!(again.ajax_redirect(), added.location(), "{kind:?}");
+        assert_eq!(runs.count(), 2, "{kind:?}: add, then stray once");
+    }
+}
+
+#[tokio::test]
+async fn a_render_whose_event_changed_the_page_runs_no_more_once_forgotten_behind_events_that_changed_nothing() {
+    for kind in KINDS {
+        let (browser, runs, lights) = app(kind, WAIT);
+        // Version 5, and the render whose event makes version 6.
+        let (_, five) = added(&browser, 5).await;
+        let state = five.meta("bails-state");
+        let six = browser.fire(&five, "add.click").await;
+        let mut page = browser.get(six.location()).await;
+        let saves = lights.saves();
+
+        // Version 6 is kept by event after event that changes nothing, past what a page's renders are remembered,
+        // and version 5 with it, as no new one takes its place.
+        for _ in 0..70 {
+            let same = browser.fire(&page, "same.click").await;
+            assert_eq!(same.location(), six.location(), "{kind:?}");
+            page = browser.get(same.location()).await;
+        }
+        assert_eq!(lights.saves(), saves, "{kind:?}");
+        let before = runs.count();
+
+        // The render of version 5 is sent again: it does not run.
+        let again = browser.fire_with(&page, &state, "add.click", false).await;
+        let ajax = browser.fire_with(&page, &state, "add.click", true).await;
+        match kind {
+            // A set remembers a render for the state's time to live: it goes to what it made.
+            Kind::Shared => {
+                assert_eq!(again.location(), six.location(), "{kind:?}");
+                assert_eq!(ajax.ajax_redirect(), six.location(), "{kind:?}");
+            }
+            // The store, or the application's memory, forgot it: it has expired.
+            _ => {
+                assert_eq!(again.status, StatusCode::GONE, "{kind:?}: {}", again.body);
+                assert_eq!(ajax.body, r#"{"v":1,"reload":true}"#, "{kind:?}");
+            }
+        }
+        assert_eq!(runs.count(), before, "{kind:?}");
+        assert_eq!(browser.count(six.location()).await, 6, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_render_forgotten_with_its_page_behind_sixteen_pages_more_of_its_session_runs_no_more() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let first = browser.get("/renders").await;
+        let state = first.meta("bails-state");
+        let added = browser.fire(&first, "add.click").await;
+        // Sixteen pages more, each with an event: the application's memory forgets the first page, and its render.
+        for _ in 0..16 {
+            let page = browser.get("/renders").await;
+            let more = browser.fire(&page, "add.click").await;
+            assert_eq!(more.status, StatusCode::SEE_OTHER, "{kind:?}");
+        }
+        let before = runs.count();
+
+        let again = browser.fire_with(&first, &state, "add.click", false).await;
+        match kind {
+            // The store, or the set, remembers it: it goes to what it made.
+            Kind::Spending | Kind::Shared => assert_eq!(again.location(), added.location(), "{kind:?}"),
+            // The application's memory forgot it, and its page: it has expired all the same.
+            Kind::Sealed | Kind::Forgetful => {
+                assert_eq!(again.status, StatusCode::GONE, "{kind:?}: {}", again.body);
+            }
+        }
+        assert_eq!(runs.count(), before, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_version_kept_by_events_that_changed_nothing_lives_on_past_its_time_to_live() {
+    for kind in KINDS {
+        let (runs, lights) = (Runs::default(), Lights::default());
+        let gate = |store: Box<dyn StateStore>, spends| Gate {
+            store,
+            spends,
+            lights: lights.clone(),
+        };
+        let builder = builder(&runs, WAIT, Mode::Development).state_ttl(Duration::from_millis(400));
+        let app = match kind {
+            Kind::Spending => builder.store(gate(Box::new(MemoryStore::new()), true)),
+            Kind::Sealed => builder.store(gate(Box::new(sealed(&SealingKey::generate(1))), false)),
+            Kind::Forgetful => builder.store(gate(Box::new(MemoryStore::new()), false)),
+            Kind::Shared => builder
+                .store(gate(Box::new(sealed(&SealingKey::generate(1))), false))
+                .spent_set(Set::default()),
+        }
+        .build();
+        let browser = Browser::new(app);
+        let (added, mut page) = added(&browser, 1).await;
+        let saves = lights.saves();
+
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            let same = browser.fire(&page, "same.click").await;
+            assert_eq!(same.status, StatusCode::SEE_OTHER, "{kind:?}: {}", same.body);
+            page = browser.get(same.location()).await;
+            assert_eq!(page.status, StatusCode::OK, "{kind:?}: {}", page.body);
+            assert_eq!(page.count(), 1, "{kind:?}");
+            if matches!(kind, Kind::Spending | Kind::Forgetful) {
+                assert_eq!(same.location(), added.location(), "{kind:?}");
+            }
+        }
+        if matches!(kind, Kind::Spending | Kind::Forgetful) {
+            assert_eq!(
+                lights.saves(),
+                saves,
+                "{kind:?}: one version, kept for 750 ms of a 400 ms time to live"
+            );
+        }
     }
 }
 
