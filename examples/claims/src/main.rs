@@ -8,6 +8,8 @@
 //! files kept go into `bails-claims` in the system's temporary folder; while a request is handled, those larger than
 //! 64 KB wait in a private folder of Bails' own next to it.
 
+use std::net::SocketAddr;
+
 use bails::Mode;
 use bails_axum::RouterExt;
 
@@ -20,5 +22,6 @@ async fn main() -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     println!("Keeping the files in {}", folder.display());
-    axum::serve(listener, router).await
+    // With the peer's address, which the development mode checks (#272).
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
 }
