@@ -350,7 +350,7 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
     assert_eq!(value(&help, "tabindex").as_deref(), Some("-1"));
     assert_eq!(value(&help, "role").as_deref(), Some("menuitem"));
 
-    // An event is the menu's child, a link that sends its click: to the client's URL, and with a key without it.
+    // An event is the menu's child, a link that sends its click: by the client, and with a key without it.
     let new = link(&tester, &menu, "new").unwrap();
     assert_eq!(value(&new, "class").as_deref(), Some("antilia-menu-submenu-link"));
     assert_eq!(value(&new, "data-menu-item").as_deref(), Some("new"));
@@ -361,10 +361,9 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
         href.starts_with("/notes?s=") && href.contains("&e=menu:new.click~"),
         "{href}"
     );
-    assert_eq!(
-        attribute(&tester, "menu:new", "data-bails-on-click").as_deref(),
-        value(&new, "data-bails-on-click").as_deref()
-    );
+    // The link's URL holds the event's, which the client takes from it: the attribute has no value (#140).
+    assert_eq!(value(&new, "data-bails-on-click").as_deref(), Some(""));
+    tester.assert_event_url("menu:new", "click", "/notes?e=menu:new.click");
     let export = link(&tester, &menu, "export").unwrap();
     assert!(
         export.contains("aria-haspopup=\"menu\" aria-controls=\"bails-menu-submenu-export\" aria-expanded=\"false\""),
