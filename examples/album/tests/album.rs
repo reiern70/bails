@@ -5,7 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use album::{AlbumPage, NOTES_SIZE, PHOTO_SIZE, PIECE, texts};
+use album::{AlbumPage, Folder, NOTES_SIZE, PHOTO_SIZE, PIECE, texts};
+use antilia_widgets::upload::{DiskStore, Uploads};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
@@ -111,6 +112,58 @@ async fn photos_and_notes_sent_whole_with_the_form_are_kept_in_the_album() {
 }
 
 #[tokio::test]
+async fn a_file_past_the_folders_limit_is_not_kept() {
+    let folder = folder();
+    let kept = folder.join("visitor");
+    std::fs::create_dir_all(&kept).unwrap();
+    let uploads = Uploads::new(DiskStore::new(folder.join("incoming")).unwrap());
+    // Room for the photo, 33 bytes, and not for the notes besides.
+    let app = album::builder(Mode::Development, uploads, Some(Folder::new(&kept).with_limit(40))).build();
+    let mut tester = Tester::new(app);
+    tester.start::<AlbumPage>(()).await;
+
+    tester
+        .form("page:form")
+        .fill("title", "Summer")
+        .attach("photos", "beach.png", "image/png", PNG)
+        .attach("notes", "notes.txt", "text/plain", b"Sunny all week.")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_feedback(
+            "page:messages",
+            &["notes.txt was not kept: the album holds 40 B at most.", "Saved."],
+        )
+        .assert_text("page:kept:rows:0:file", "beach.png (image/png, 33 B)");
+    assert!(tester.element("page:kept:rows:1:file").is_none());
+    let kept: Vec<Vec<u8>> = std::fs::read_dir(&kept)
+        .unwrap()
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(kept, [PNG.to_vec()]);
+    // The notes left the uploads' store too.
+    assert_eq!(std::fs::read_dir(folder.join("incoming")).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn without_a_folder_nothing_is_kept() {
+    let folder = folder();
+    let uploads = Uploads::new(DiskStore::new(folder.join("incoming")).unwrap());
+    let mut tester = Tester::new(album::builder(Mode::Development, uploads, None).build());
+    tester.start::<AlbumPage>(()).await;
+
+    tester
+        .form("page:form")
+        .fill("title", "Summer")
+        .attach("photos", "beach.png", "image/png", PNG)
+        .submit_with("save")
+        .await;
+    tester
+        .assert_feedback("page:messages", &["The album has nowhere to keep its files."])
+        .assert_text("page:kept:empty", "Nothing yet.");
+}
+
+#[tokio::test]
 async fn the_album_speaks_english_spanish_french_and_german() {
     for (language, [title, hint, required, wrong, saved]) in [
         (
@@ -159,7 +212,7 @@ async fn the_album_speaks_english_spanish_french_and_german() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<AlbumPage>(()).await;
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"));
         tester.assert_contains(hint);
 

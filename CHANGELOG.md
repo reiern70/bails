@@ -536,12 +536,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Every example speaks English, Spanish, French and German (#224), and the examples' layout leaves `<html lang>` to
   Bails (#252); the site's tests check that each has the same texts in each language, and that its page carries the
   language it was asked in.
-  `deploy/site` serves them, but album and claims (#200) and lifecycle, which logs every request, in one process,
-  each at a host of its own, each visitor with a copy of its own of their data (#175). `deploy/` puts it online beside
-  Advanced Widgets' demo site, behind its Caddy. The tasks are on it too (#200): a `tasks::Board::apart(id)` pushes
-  to a topic of its own, `tasks.<id>`, which its pages read from the board of their request, so the site gives each
-  visitor a board whose pushes reach that visitor's pages alone, of 50 tasks at most, of 100 characters at most each,
-  and its pages 4 connections a session and 256 in all.
+  `deploy/site` serves them, but lifecycle, which logs every request, in one process, each at a host of its own, each
+  visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site,
+  behind its Caddy. The tasks are on it too (#200): a `tasks::Board::apart(id)` pushes to a topic of its own,
+  `tasks.<id>`, which its pages read from the board of their request, so the site gives each visitor a board whose
+  pushes reach that visitor's pages alone, of 50 tasks at most, of 100 characters at most each, and its pages 4
+  connections a session and 256 in all. So are the album and the claims (#200): an `album::Folder` and a
+  `claims::Folder`, with a limit of bytes past which a file is not kept and the page says why, come from the request
+  when it brings one, so the site gives each visitor a folder of its own, 40 MiB and 30 MiB at most, 8 of them each
+  and 4 more of visitors gone whose requests still run, deleted with the visitor; the album's pieces 96 MiB at most
+  in all, and 4 forms with files at once each. The files are on a volume, emptied at every start, and never served;
+  `deploy/README.md` says the most they take on disk.
   The site looks like Advanced Widgets' own (#222): the index shows every example by category, with a preview of each
   in a light and a dark theme, and on top of every example a bar, `examples/site-bar`, leads back to the index and
   chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,
