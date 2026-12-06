@@ -18,8 +18,9 @@ const PENDING: &[&str] = &[
     "account", "album", "booking", "claims", "notes", "people", "tasks", "workshop",
 ];
 
-/// The crates in `examples/` that are not applications.
-const NOT_EXAMPLES: &[&str] = &["favicon"];
+/// The crates in `examples/` that are not applications: the favicon's files, and the style sheets of the frameworks
+/// of CSS that the widgets' looks are made of (#223).
+const NOT_EXAMPLES: &[&str] = &["favicon", "frameworks"];
 
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
