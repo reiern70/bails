@@ -1,9 +1,9 @@
-//! What the date picker's calendar needs of a language (#229), without ICU: the names of the months and the days, the
-//! words of the morning and the afternoon, how a date is written and the texts around them, from the widgets' texts
+//! What the date picker's calendar needs of a language (#229): the names of the months and the days, the words of
+//! the morning and the afternoon, how a date is written and the texts around them, from the widgets' texts
 //! (`antilia-datepicker-…`), which an application overrides or adds languages to with its own; and the first day of
-//! the week and whether the clock has 12 hours, by the region, from a table derived from the Unicode CLDR
-//! ([`cldr`]). A language without a region, as a page's mostly is, takes its likely one: `en` that of the United
-//! States, `es` Spain's.
+//! the week and whether the clock has 12 hours, by the locale's region, as Bails' [`Language::first_day_of_week`] and
+//! [`Language::uses_12_hours`] tell (#375). A locale without a region takes its language's likely one: `en` that of
+//! the United States, `es` Spain's.
 //!
 //! The patterns that write a date are the widgets' own, the same for the server and the module: `yyyy` the year, `MM`
 //! the month and `dd` the day, of two digits, `HH` the hour of 24 and `hh` of 12, `mm` the minute, and `a` the word
@@ -11,54 +11,12 @@
 //!
 //! The dates are a day of the calendar, and a time of that day, with no time zone: the year from 1 to 9999.
 
-mod cldr;
-
 use std::fmt::Write as _;
 
-use bails::{Args, Error, ErrorKind, Result};
+use bails::{Args, Error, ErrorKind, Language, Result};
 
 /// The tokens of a pattern, the longest first.
 const TOKENS: [&str; 7] = ["yyyy", "MM", "dd", "HH", "hh", "mm", "a"];
-
-/// The first day of the week, 0 for Sunday to 6 for Saturday, and whether the clock has 12 hours, in `region`, a
-/// region of two letters: Monday and 24 hours, the world's, in a region the table has none of.
-pub(crate) fn week_of_region(region: &str) -> (u8, bool) {
-    let region = region.to_ascii_uppercase();
-    let first = if cldr::SUNDAY_FIRST.binary_search(&region.as_str()).is_ok() {
-        0
-    } else if cldr::SATURDAY_FIRST.binary_search(&region.as_str()).is_ok() {
-        6
-    } else if cldr::FRIDAY_FIRST.binary_search(&region.as_str()).is_ok() {
-        5
-    } else {
-        1
-    };
-    (first, cldr::TWELVE_HOURS.binary_search(&region.as_str()).is_ok())
-}
-
-/// The region of the language tag `tag`, `es-PA` or `zh-Hant-TW`: its own, else its language's likely one; `None`
-/// for a language the table has no region of.
-pub(crate) fn region_of(tag: &str) -> Option<String> {
-    let mut subtags = tag.split(['-', '_']);
-    let language = subtags.next()?.to_ascii_lowercase();
-    for subtag in subtags {
-        if subtag.len() == 2 && subtag.chars().all(|c| c.is_ascii_alphabetic()) {
-            return Some(subtag.to_ascii_uppercase());
-        }
-        if subtag.len() != 4 {
-            break;
-        }
-    }
-    cldr::LIKELY_REGIONS
-        .binary_search_by(|(known, _)| (*known).cmp(language.as_str()))
-        .ok()
-        .map(|at| cldr::LIKELY_REGIONS[at].1.to_owned())
-}
-
-/// The first day of the week and whether the clock has 12 hours for the language tag `tag`: by its region.
-pub(crate) fn week_of(tag: &str) -> (u8, bool) {
-    region_of(tag).map_or((1, false), |region| week_of_region(&region))
-}
 
 /// A day, and a time of it, with no time zone: what a date picker sends, and its first and last dates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -188,16 +146,15 @@ pub(crate) struct Calendar {
 }
 
 impl Calendar {
-    /// The calendar of the language of tag `tag`, its texts found by `text`, a key with its arguments, if any; with the
-    /// first day of the week and the clock of `first_day` and `hour12` when they are given, else of the region.
+    /// The calendar of `locale`, its texts found by `text`, a key with its arguments, if any; with the first day of the
+    /// week and the clock of `first_day` and `hour12` when they are given, else of the locale's region.
     pub(crate) fn of(
         text: impl Fn(&str, Option<&Args>) -> Result<String>,
-        tag: &str,
+        locale: &Language,
         first_day: Option<u8>,
         hour12: Option<bool>,
     ) -> Result<Self> {
-        let (region_first, region_hours) = week_of(tag);
-        let hour12 = hour12.unwrap_or(region_hours);
+        let hour12 = hour12.unwrap_or_else(|| locale.uses_12_hours());
         let key = |name: &str| format!("antilia-datepicker-{name}");
         let list = |name: &str, count: usize, apart: char| -> Result<Vec<String>> {
             let found = text(&key(name), None)?;
@@ -224,7 +181,7 @@ impl Calendar {
             }
             text(&key(name), Some(&args))
         };
-        let first_day = first_day.unwrap_or(region_first);
+        let first_day = first_day.unwrap_or_else(|| locale.first_day_of_week());
         if first_day > 6 {
             return Err(Error::new(
                 ErrorKind::Internal,
@@ -320,53 +277,42 @@ fn walk(pattern: &str, mut each: impl FnMut(std::result::Result<&'static str, ch
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_tables_are_sorted_for_the_binary_searches() {
-        for table in [
-            &cldr::SUNDAY_FIRST[..],
-            &cldr::SATURDAY_FIRST[..],
-            &cldr::FRIDAY_FIRST[..],
-            &cldr::TWELVE_HOURS[..],
-        ] {
-            assert!(table.windows(2).all(|pair| pair[0] < pair[1]), "{table:?}");
-        }
-        assert!(cldr::LIKELY_REGIONS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    /// The language of tag `tag`.
+    fn locale(tag: &str) -> Language {
+        Language::parse(tag).unwrap()
     }
 
     #[test]
-    fn a_region_gives_the_first_day_of_its_weeks_and_its_clock() {
-        for (region, first, hour12) in [
-            ("US", 0, true),
-            ("GB", 1, false),
-            ("DE", 1, false),
-            ("ES", 1, false),
-            ("FR", 1, false),
-            ("MX", 0, true),
-            ("PA", 0, true),
-            ("SA", 0, true),
-            ("IR", 6, false),
-            ("MV", 5, false),
-            ("ZZ", 1, false),
+    fn a_locale_s_region_gives_the_first_day_of_its_weeks_and_its_clock() {
+        for (tag, first, hour12) in [
+            ("en-US", 0, true),
+            ("en-GB", 1, false),
+            ("de-DE", 1, false),
+            ("es-ES", 1, false),
+            ("fr-FR", 1, false),
+            ("es-MX", 0, true),
+            ("es-PA", 0, true),
+            ("ar-SA", 0, true),
+            ("fa-IR", 6, false),
+            ("dv-MV", 5, false),
         ] {
-            assert_eq!(week_of_region(region), (first, hour12), "{region}");
+            let calendar = Calendar::of(english, &locale(tag), None, None).unwrap();
+            assert_eq!((calendar.first_day, calendar.hour12), (first, hour12), "{tag}");
         }
     }
 
     #[test]
-    fn a_language_without_its_region_takes_its_likely_one() {
-        assert_eq!(region_of("en").as_deref(), Some("US"));
-        assert_eq!(region_of("es").as_deref(), Some("ES"));
-        assert_eq!(region_of("es-PA").as_deref(), Some("PA"));
-        assert_eq!(region_of("zh-Hant-TW").as_deref(), Some("TW"));
-        assert_eq!(region_of("en_gb").as_deref(), Some("GB"));
-        assert_eq!(region_of("de").as_deref(), Some("DE"));
-        assert_eq!(region_of("fa").as_deref(), Some("IR"));
-        assert_eq!(region_of("xx"), None);
-        assert_eq!(week_of("en"), (0, true));
-        assert_eq!(week_of("es"), (1, false));
-        assert_eq!(week_of("es-MX"), (0, true));
-        assert_eq!(week_of("fa"), (6, false));
-        assert_eq!(week_of("xx"), (1, false));
+    fn a_locale_without_its_region_takes_its_language_s_likely_one() {
+        for (tag, first, hour12) in [
+            ("en", 0, true),
+            ("es", 1, false),
+            ("de", 1, false),
+            ("fa", 6, false),
+            ("und", 1, false),
+        ] {
+            let calendar = Calendar::of(english, &locale(tag), None, None).unwrap();
+            assert_eq!((calendar.first_day, calendar.hour12), (first, hour12), "{tag}");
+        }
     }
 
     #[test]
@@ -451,7 +397,7 @@ mod tests {
 
     #[test]
     fn the_english_calendar_writes_dates_as_the_united_states_do() {
-        let calendar = Calendar::of(english, "en", None, None).unwrap();
+        let calendar = Calendar::of(english, &locale("en"), None, None).unwrap();
         assert_eq!((calendar.first_day, calendar.hour12), (0, true));
         assert_eq!(calendar.months[0], "January");
         assert_eq!(calendar.weekdays_short[6], "Sat");
@@ -466,11 +412,11 @@ mod tests {
 
         let midnight = Moment::parse("2027-01-05T00:30", true).unwrap();
         assert_eq!(calendar.format(&midnight, true), "01/05/2027, 12:30 AM");
-        let british = Calendar::of(english, "en-GB", None, None).unwrap();
+        let british = Calendar::of(english, &locale("en-GB"), None, None).unwrap();
         assert_eq!((british.first_day, british.hour12), (1, false));
         assert_eq!(british.format(&moment, true), "01/05/2027, 14:05");
-        let overridden = Calendar::of(english, "en", Some(1), Some(false)).unwrap();
+        let overridden = Calendar::of(english, &locale("en"), Some(1), Some(false)).unwrap();
         assert_eq!((overridden.first_day, overridden.hour12), (1, false));
-        assert!(Calendar::of(english, "en", Some(7), None).is_err());
+        assert!(Calendar::of(english, &locale("en"), Some(7), None).is_err());
     }
 }

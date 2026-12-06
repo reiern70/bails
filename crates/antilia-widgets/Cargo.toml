@@ -12,7 +12,8 @@ keywords = ["antilia", "bails", "widgets", "components", "ui"]
 categories = ["web-programming"]
 
 [dependencies]
-bails.workspace = true
+# The date picker's first day of the week and clock are the locale's, which bails tells with `formats` (#375).
+bails = { workspace = true, features = ["formats"] }
 base64.workspace = true
 getrandom.workspace = true
 hmac.workspace = true

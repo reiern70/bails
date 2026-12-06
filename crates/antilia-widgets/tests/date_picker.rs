@@ -100,6 +100,47 @@ impl Page for BrokenPage {
     }
 }
 
+/// A page whose date picker counts its weeks and hours as Panama does, whatever the request's locale.
+struct PanamaPage;
+
+impl Page for PanamaPage {
+    type Params = ();
+    type State = Stay;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
+        Ok(Stay::default())
+    }
+
+    fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
+        Box::new(BrokenView {
+            form: Form::new(broken_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival)).configure(|options| options.locale = Some("es-PA".into())),
+            }),
+        })
+    }
+}
+
+/// A page whose date picker's locale is no language tag.
+struct NoLocalePage;
+
+impl Page for NoLocalePage {
+    type Params = ();
+    type State = Stay;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Stay> {
+        Ok(Stay::default())
+    }
+
+    fn build(_stay: &Stay) -> Box<dyn Component<Stay>> {
+        Box::new(BrokenView {
+            form: Form::new(broken_view::Form {
+                day: DatePicker::new(lens!(Stay => arrival))
+                    .configure(|options| options.locale = Some("Spanish of Panama".into())),
+            }),
+        })
+    }
+}
+
 fn app() -> App {
     let texts = Texts::builder()
         .add("en", "")
@@ -112,6 +153,8 @@ fn app() -> App {
     App::builder()
         .mount::<StayPage>("/stay")
         .mount::<BrokenPage>("/broken")
+        .mount::<PanamaPage>("/panama")
+        .mount::<NoLocalePage>("/no-locale")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -488,7 +531,60 @@ async fn the_form_works_without_the_client() {
         .assert_text("birthday-shown", "1990-02-28");
 }
 
+// The request's locale.
+
+#[tokio::test]
+async fn the_weeks_and_the_clock_are_the_region_s_the_browser_asks_for() {
+    // A browser in Panama asks for es-PA: the page is in Spanish, its weeks start on Sunday and its clock has 12 hours.
+    let tester = stay("es-PA,es;q=0.9").await;
+    let departure = written(&tester, "form:departure");
+    for part in [
+        r#"data-pattern="dd/MM/yyyy, hh:mm a" data-am="a. m." data-pm="p. m." data-step="15" data-first-day="0" "#,
+        r#"placeholder="dd/mm/aaaa, hh:mm a. m./p. m." lang="es" value="">"#,
+        r#"min="1" max="12" step="1" aria-label="Hora" title="Hora">"#,
+        r#"<button class="antilia-datepicker-period" type="button"></button>"#,
+        r#"<ol data-weekdays=""><li>domingo</li><li>lunes</li>"#,
+    ] {
+        assert!(departure.contains(part), "{part} in {departure}");
+    }
+    let arrival = written(&tester, "form:arrival");
+    assert!(arrival.contains(r#"data-pattern="dd/MM/yyyy" "#), "{arrival}");
+    assert!(arrival.contains(r#"data-first-day="0" "#), "{arrival}");
+
+    // Spain's start on Monday, of 24 hours, as a Spanish page's with no region.
+    let tester = stay("es-ES,es;q=0.9").await;
+    let departure = written(&tester, "form:departure");
+    assert!(
+        departure.contains(r#"data-pattern="dd/MM/yyyy, HH:mm" "#),
+        "{departure}"
+    );
+    assert!(departure.contains(r#"data-first-day="1" "#), "{departure}");
+}
+
+#[tokio::test]
+async fn the_locale_of_the_options_is_the_region_s_whatever_the_request_s() {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+
+    tester.start::<PanamaPage>(()).await;
+
+    tester.assert_status(StatusCode::OK);
+    let day = written(&tester, "form:day");
+    assert!(day.contains(r#"data-first-day="0" "#), "{day}");
+    assert!(day.contains(r#"data-pattern="dd/MM/yyyy" "#), "{day}");
+}
+
 // Mistakes of the application.
+
+#[tokio::test]
+async fn a_locale_that_is_no_language_tag_fails_the_page() {
+    let mut tester = Tester::new(app());
+
+    tester.start::<NoLocalePage>(()).await;
+
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(tester.html().contains("Spanish of Panama"), "{}", tester.html());
+}
 
 #[tokio::test]
 async fn a_first_date_that_is_none_fails_the_page() {
