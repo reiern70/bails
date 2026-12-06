@@ -84,6 +84,31 @@
 //!
 //! The events a page sends over its socket reach the application without the middleware in front of it: what a
 //! layer puts into the extensions of the request that opened the socket, each event's request has too.
+//!
+//! # Start and stop
+//!
+//! An application with [session listeners](bails::lifecycle#sessions) (#181) has its sessions swept now and then,
+//! so the listeners hear of the sessions that ended on their own: [`bails`](RouterExt::bails) and [`with_timer`] start
+//! the sweep on a task of its own at the first request. Once the server answers no more requests, stop the
+//! application with [`App::stop`]: its sweep ends, and its [application
+//! listeners](bails::lifecycle::ApplicationListener) flush what they keep and close their pools, each within the
+//! application's [`stop_timeout`](bails::AppBuilder::stop_timeout).
+//!
+//! ```no_run
+//! use axum::Router;
+//! use bails::App;
+//! use bails_axum::RouterExt;
+//!
+//! /// Serves `app` until `shutdown`, such as `tokio::signal::ctrl_c()`, is ready.
+//! async fn serve(app: App, shutdown: impl Future<Output = ()> + Send + 'static) -> std::io::Result<()> {
+//!     let router = Router::new().bails(app.clone());
+//!     let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+//!     axum::serve(listener, router).with_graceful_shutdown(shutdown).await?;
+//!     // No more requests: the application stops.
+//!     app.stop().await;
+//!     Ok(())
+//! }
+//! ```
 
 use std::convert::Infallible;
 use std::task::{Context, Poll};
@@ -116,10 +141,9 @@ impl<S: Clone + Send + Sync + 'static> RouterExt for Router<S> {
 /// `app`, with Tokio's [timer](Timer) in the extensions of each request it gets, for the heartbeats of its pages'
 /// connections (#13): for mounting it with [`Router::route_service`]. [`bails`](RouterExt::bails) does this itself.
 pub fn with_timer(app: App) -> WithTimer {
-    WithTimer {
-        app,
-        timer: Timer::new(|duration| Box::pin(tokio::time::sleep(duration))),
-    }
+    let timer = Timer::new(|duration| Box::pin(tokio::time::sleep(duration)));
+    app.set_timer(timer.clone());
+    WithTimer { app, timer }
 }
 
 /// A Bails application that gives Tokio's timer to each request it gets: made by [`with_timer`].
@@ -139,6 +163,10 @@ impl Service<Request> for WithTimer {
     }
 
     fn call(&mut self, mut request: Request) -> Self::Future {
+        // The sweep of the application's sessions, for its session listeners (#181), starts with its first request.
+        if let Some(sweeping) = self.app.sweeping() {
+            tokio::spawn(sweeping);
+        }
         request.extensions_mut().insert(self.timer.clone());
         if request.uri().path() == SOCKET_PATH {
             let app = self.app.clone();

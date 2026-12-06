@@ -1,10 +1,13 @@
-//! The application's hooks into the life of its requests (#181), as Wicket's `IRequestCycleListener`s and
-//! `IExceptionMapper`: what runs around every request Bails answers, with what Bails made of it, which a `tower` layer
-//! in front of the application cannot see, as the page, the event or the resource it reached, or a message over a
-//! page's socket (#14).
+//! The application's hooks into the life of its requests, its sessions and itself (#181), as Wicket's
+//! `IRequestCycleListener`s, `IExceptionMapper`, `ISessionListener`s and `IApplicationListener`s: what runs around
+//! every request Bails answers, with what Bails made of it, which a `tower` layer in front of the application cannot
+//! see, as the page, the event or the resource it reached, or a message over a page's socket (#14); what runs as a
+//! session starts and ends; and what runs as the application starts and stops.
 //!
 //! A [`RequestListener`] is added with [`AppBuilder::request_listener`](crate::AppBuilder::request_listener), a
-//! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener). Each has a default for every
+//! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`SessionListener`] with
+//! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener) and an [`ApplicationListener`] with
+//! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
 //! method, which does nothing; several may be added, and they run in the order they were added. An application that
 //! adds none pays nothing for them.
 //!
@@ -125,8 +128,54 @@
 //! and the tickets of downloads (#179) are written onto the URL it mapped, and are never shown to it, as they cannot
 //! change once signed.
 //!
+//! # Sessions
+//!
+//! A [`SessionListener`] hears what the store did with the application's [sessions](crate::session), each with a
+//! [`SessionEvent`]: the session's [key](SessionEvent::key), never its id, which is the cookie's secret; the language
+//! and the data it keeps; and the extensions of the request that did it.
+//!
+//! - [`created`](SessionListener::created): the store kept the session for the first time. A session is kept only
+//!   once it holds something (see [Where it is kept](crate::session#where-it-is-kept)): a visitor who keeps nothing in
+//!   it has no session to tell of, at its start or at its end. A login of a visitor who kept nothing is a session
+//!   created, with its new id.
+//! - [`renewed`](SessionListener::renewed): a login moved a kept session to a new id.
+//! - [`language_changed`](SessionListener::language_changed): the session keeps another language.
+//! - [`ended`](SessionListener::ended), once per session, with its [`SessionEnd`]: a logout, in the request that took
+//!   the session's record from the store ([`SessionStore::take`](crate::SessionStore::take)), so that of two logouts
+//!   at once one alone tells; a record a request finds expired by the application's clock, or that no longer reads,
+//!   in the request that takes it; and the sessions the store forgot on its own, whose time ran out or which it let go
+//!   to keep within its limit, in the [sweep](crate::App::sweep_sessions) of the sessions, which takes them from the
+//!   store ([`SessionStore::take_expired`](crate::SessionStore::take_expired)) on whichever server sweeps first, and
+//!   removes the states of their pages.
+//!
+//! They hear what the store did, once the request wrote the session, whatever its answer: a request that failed
+//! keeps nothing it did to the session, so there is nothing to tell, but the download ticket it spent (#179). The
+//! sweep runs every [`session_sweep`](crate::AppBuilder::session_sweep), a minute by default, on a task the server's
+//! adapter starts at the first request when the application has session listeners (`bails-axum`), until the
+//! application [stops](crate::App::stop); an application served otherwise calls
+//! [`App::sweep_sessions`](crate::App::sweep_sessions) itself.
+//!
+//! What each store can tell: [`MemorySessionStore`](crate::MemorySessionStore), the SQL stores of `bails-sqlx` and
+//! the Redis store of `bails-redis` tell of every session's end, on one server or several. A
+//! [`SealedSessionStore`](crate::SealedSessionStore) keeps the session in the browser, which the server sees only
+//! when it brings it: it tells of a logout, and of a session a request finds expired by the application's clock
+//! before its cookie did, but a cookie that expired loads as no session, and the server never learns of one the
+//! browser dropped. And as a sealed session lives in each request that brings it, a logout sent by two requests at
+//! once ends it twice.
+//!
+//! # The application
+//!
+//! An [`ApplicationListener`] hears the application start, at the end of
+//! [`AppBuilder::build`](crate::AppBuilder::build), and stop, when the server calls [`App::stop`] once it answers no
+//! more requests: `bails-axum` shows it after Axum's graceful shutdown. Its
+//! [`stopping`](ApplicationListener::stopping) flushes what the application keeps for later and closes its pools,
+//! within the application's [`stop_timeout`](crate::AppBuilder::stop_timeout), 30 seconds by default, past which it
+//! is logged and left, so a server never hangs as it stops. A listener's panic, there or in a session listener, is
+//! caught and logged with the listener's type, and the listeners after it still run.
+//!
 //! [`Answer`]: crate::Answer
 
+use std::any::type_name;
 use std::fmt;
 use std::future::ready;
 use std::sync::Arc;
@@ -134,12 +183,17 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use http::request::Parts;
-use http::{HeaderName, HeaderValue, Method, StatusCode};
+use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::ajax::AJAX_HEADER;
+use crate::app::panics;
 use crate::app::routes::{Routes, is_reserved};
 use crate::current::is_credential;
-use crate::{Answer, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Resource, Result};
+use crate::session::{self, SessionType};
+use crate::{
+    Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, Language, Resource, Result,
+    SessionData, SessionKey,
+};
 
 /// A listener of the application's requests: see [the module](self).
 pub trait RequestListener: Send + Sync + 'static {
@@ -496,6 +550,208 @@ where
 {
     fn url_mapped(&self, url: &mut MappedUrl<'_>) -> Result<()> {
         self(url)
+    }
+}
+
+/// A listener of the application's sessions: see [Sessions](self#sessions).
+///
+/// Its methods run in the request that did what they tell, once the session was written, or in the
+/// [sweep](crate::App::sweep_sessions) of the sessions that ended on their own. They are not `async`, and a request
+/// waits for them: they should be short, and leave what takes time, such as a write to a database, to a task of its
+/// own, in [`current::scope`](crate::current::scope) when it reads the request. A panic is caught and logged, and the
+/// other listeners still hear.
+///
+/// ```
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicI64, Ordering};
+///
+/// use bails::App;
+/// use bails::lifecycle::{SessionEnd, SessionEvent, SessionListener};
+///
+/// /// How many sessions the store keeps.
+/// #[derive(Clone, Default)]
+/// struct Live(Arc<AtomicI64>);
+///
+/// impl SessionListener for Live {
+///     fn created(&self, _session: &SessionEvent<'_>) {
+///         self.0.fetch_add(1, Ordering::Relaxed);
+///     }
+///
+///     fn ended(&self, session: &SessionEvent<'_>, end: SessionEnd) {
+///         self.0.fetch_sub(1, Ordering::Relaxed);
+///         tracing::info!(session = %session.key(), ?end, "session ended");
+///     }
+/// }
+///
+/// let live = Live::default();
+/// let app = App::builder().session_listener(live.clone()).build();
+/// ```
+pub trait SessionListener: Send + Sync + 'static {
+    /// The store kept the session for the first time: it holds something other than its default, as a login's user,
+    /// a language the user chose or the calls kept for the next page. A visitor who keeps nothing in the session is
+    /// never told of, nor is their session's end.
+    fn created(&self, session: &SessionEvent<'_>) {
+        let _ = session;
+    }
+
+    /// A login gave the session a new id, with what it keeps
+    /// ([`EventContext::renew_session`](crate::EventContext::renew_session)): `previous` is the key of its id before,
+    /// and [`SessionEvent::key`] the new one.
+    fn renewed(&self, session: &SessionEvent<'_>, previous: &SessionKey) {
+        let _ = (session, previous);
+    }
+
+    /// The session keeps another language than it did, as the user chose
+    /// ([`EventContext::set_language`](crate::EventContext::set_language)), or none.
+    fn language_changed(&self, session: &SessionEvent<'_>) {
+        let _ = session;
+    }
+
+    /// The session ended, as `end` says: once per session, on the server that ended it.
+    fn ended(&self, session: &SessionEvent<'_>, end: SessionEnd) {
+        let _ = (session, end);
+    }
+}
+
+/// Why a session ended: see [`SessionListener::ended`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SessionEnd {
+    /// A logout ended it ([`EventContext::end_session`](crate::EventContext::end_session)).
+    Logout,
+    /// Its time ran out: it was idle for longer than its idle timeout, or lived for longer than its absolute one.
+    Expired,
+    /// The store let it go before its time, to keep within a limit of its own, as a full
+    /// [`MemorySessionStore`](crate::MemorySessionStore) does.
+    Evicted,
+    /// Its record no longer reads, as after a change of the application's type of session data: the browser's next
+    /// request starts a new session.
+    Unreadable,
+}
+
+impl From<Forgotten> for SessionEnd {
+    fn from(forgotten: Forgotten) -> Self {
+        match forgotten {
+            Forgotten::Evicted => Self::Evicted,
+            _ => Self::Expired,
+        }
+    }
+}
+
+/// A session a [`SessionListener`] hears of: its key, never its id, and what it keeps.
+pub struct SessionEvent<'a> {
+    key: SessionKey,
+    language: Option<Language>,
+    /// The encoded data, when the session keeps more than the default; the outer `None` for a session that ended.
+    data: Option<Option<Vec<u8>>>,
+    ty: Option<SessionType>,
+    extensions: Option<&'a Extensions>,
+}
+
+impl<'a> SessionEvent<'a> {
+    pub(crate) fn new(key: SessionKey, ty: Option<SessionType>, extensions: Option<&'a Extensions>) -> Self {
+        Self {
+            key,
+            language: None,
+            data: None,
+            ty,
+            extensions,
+        }
+    }
+
+    /// The session as its store keeps it now, from its record `saved`.
+    pub(crate) fn saved(mut self, saved: Option<&[u8]>) -> Self {
+        if let Some((language, data)) = saved.and_then(session::saved_parts) {
+            self.language = language;
+            self.data = Some(data);
+        }
+        self
+    }
+
+    /// The session's key, as [`PageContext::session_key`](crate::PageContext::session_key) gives it (#66): a keyed
+    /// hash of its id, the same for the whole session and another once a login renews it, or the application's
+    /// [secret](crate::AppBuilder::secret) changes. It names the session in logs and counts; unlike the id, it does
+    /// not let anyone act as the session.
+    pub fn key(&self) -> &SessionKey {
+        &self.key
+    }
+
+    /// The language the session keeps, as the user chose it; `None` when the user chose none, and for a session that
+    /// ended.
+    pub fn language(&self) -> Option<&Language> {
+        self.language.as_ref()
+    }
+
+    /// What the session keeps, of the application's type `S` ([`AppBuilder::session`](crate::AppBuilder::session)),
+    /// decoded when asked; `None` for a session that ended, which keeps nothing any longer, and for a type other than
+    /// the application's.
+    pub fn data<S: SessionData>(&self) -> Option<S> {
+        if !self.ty.is_some_and(|ty| ty.is::<S>()) {
+            return None;
+        }
+        session::decode_data(self.data.as_ref()?.as_deref())
+    }
+
+    /// The value of type `T` in the extensions of the request that did what the listener hears, as a request
+    /// listener's `begun` or a `tower` layer put it there; `None` in the [sweep](crate::App::sweep_sessions), which
+    /// no request runs.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'a T> {
+        self.extensions?.get()
+    }
+}
+
+impl fmt::Debug for SessionEvent<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionEvent")
+            .field("key", &self.key)
+            .field("language", &self.language)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A listener of the application's start and stop: see [The application](self#the-application).
+pub trait ApplicationListener: Send + Sync + 'static {
+    /// The application was built: it runs at the end of [`AppBuilder::build`](crate::AppBuilder::build), before the
+    /// application answers anything.
+    fn started(&self, app: &App) {
+        let _ = app;
+    }
+
+    /// The application stops ([`App::stop`]), once the server answers no more requests: the place to flush queues
+    /// and close pools. It runs once, within the application's
+    /// [`stop_timeout`](crate::AppBuilder::stop_timeout); an error is logged, and the listeners after it still run.
+    fn stopping<'a>(&'a self, app: &'a App) -> BoxFuture<'a, Result<()>> {
+        let _ = app;
+        Box::pin(ready(Ok(())))
+    }
+}
+
+/// A listener, with the name of its type, which the logs of its panics give.
+pub(crate) struct Named<L: ?Sized> {
+    pub(crate) name: &'static str,
+    pub(crate) listener: Box<L>,
+}
+
+impl<L: ?Sized> Named<L> {
+    pub(crate) fn new<T>(listener: Box<L>) -> Self {
+        Self {
+            name: type_name::<T>(),
+            listener,
+        }
+    }
+}
+
+/// Tells each of `listeners`, in order, with `tell`: a panic is caught and logged, and the listeners after it still
+/// hear. `forward` when the application forwards panics to the hook before Bails' (#156).
+pub(crate) fn tell_sessions(
+    listeners: &[Named<dyn SessionListener>],
+    forward: bool,
+    tell: impl Fn(&dyn SessionListener),
+) {
+    for named in listeners {
+        if let Err(panic) = panics::catch_now(|| tell(&*named.listener), forward) {
+            tracing::error!(listener = named.name, "a session listener {panic}");
+        }
     }
 }
 

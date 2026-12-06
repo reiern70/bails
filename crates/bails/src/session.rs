@@ -49,7 +49,9 @@
 //! default, a language the user chose, or calls kept for the next page the browser shows
 //! ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page)), not on every visit, and written only
 //! when it changed, or to renew its idle timeout, at most once a minute. Once kept, its record stays, empty if nothing
-//! is left in it, until a logout or its timeouts end it.
+//! is left in it, until a logout or its timeouts end it; a login moves it to the session's new id. The
+//! [session listeners](crate::lifecycle#sessions) hear a session created, renewed, its language changed and its end
+//! (#181).
 //!
 //! # The session id
 //!
@@ -123,6 +125,7 @@ use serde::{Deserialize, Serialize};
 use crate::ajax::Call;
 use crate::app::security::{self, SentId};
 use crate::client_info::ClientInfo;
+use crate::lifecycle::SessionEnd;
 use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
@@ -567,6 +570,27 @@ impl SessionType {
             name: type_name::<S>(),
         }
     }
+
+    /// Whether it is `S`.
+    pub(crate) fn is<S: SessionData>(&self) -> bool {
+        self.id == TypeId::of::<S>()
+    }
+}
+
+/// The language and the encoded data of the session's record `saved`, as the store keeps it, for the session
+/// listeners (#181); `None` when it does not read.
+pub(crate) fn saved_parts(saved: &[u8]) -> Option<(Option<Language>, Option<Vec<u8>>)> {
+    let record = postcard::from_bytes::<Record>(saved).ok()?;
+    Some((record.language.as_deref().and_then(Language::parse), record.data))
+}
+
+/// The session's data, of type `S`, from `encoded` as [`saved_parts`] gives it: the default for `None`; `None` when it
+/// does not read.
+pub(crate) fn decode_data<S: SessionData>(encoded: Option<&[u8]>) -> Option<S> {
+    match encoded {
+        None => Some(S::default()),
+        Some(bytes) => postcard::from_bytes(bytes).ok(),
+    }
 }
 
 /// The session's data, of the application's type.
@@ -645,6 +669,13 @@ pub(crate) struct RequestSession {
     language: Option<Language>,
     /// Whether a login renewed the session, or a logout ended it, so it has a new id.
     moved: bool,
+    /// Whether the request found a record of the session that lives, under the id it adopted.
+    found: bool,
+    /// Whether a logout ended the session.
+    logged_out: bool,
+    /// The id whose record the request found ended, when it took it from the store, and why (#181): the session
+    /// listeners hear of it.
+    found_ended: Option<(SessionId, SessionEnd)>,
     /// The calls kept for the next page the browser shows (#63).
     calls: Vec<Call>,
     /// The download tickets the session spent (#179), with when each expires.
@@ -670,6 +701,9 @@ impl RequestSession {
             data: None,
             language: None,
             moved: false,
+            found: false,
+            logged_out: false,
+            found_ended: None,
             calls: Vec::new(),
             spent: Vec::new(),
             spends: false,
@@ -725,11 +759,17 @@ impl RequestSession {
     /// A new id, and nothing kept.
     pub(crate) fn end(&mut self) {
         self.renew();
+        self.logged_out = true;
         self.stored = None;
         self.data = None;
         self.language = None;
         self.calls.clear();
         self.client = None;
+    }
+
+    /// The id whose record the request found ended, and took from the store, and why (#181), once.
+    pub(crate) fn take_found_ended(&mut self) -> Option<(SessionId, SessionEnd)> {
+        self.found_ended.take()
     }
 
     /// What the browser told of itself (#186), when a page of the session asked.
@@ -977,6 +1017,30 @@ pub(crate) struct Closing {
     kept: bool,
     /// Whether the session's cookie the browser brought no longer fits, so it goes unless a new one takes its place.
     drop_carried: bool,
+    /// What the session listeners hear of the request (#181).
+    told: Told,
+}
+
+/// What a request did to its session that the session listeners hear (#181), once the session was written.
+#[derive(Default)]
+pub(crate) struct Told {
+    /// The session's id and its record as the store keeps it now, when the request wrote it.
+    pub(crate) saved: Option<(SessionId, Bytes)>,
+    /// Whether the store kept the session for the first time.
+    pub(crate) created: bool,
+    /// The id a login moved the session from, when the store kept it under that id.
+    pub(crate) renewed: Option<SessionId>,
+    /// Whether the session keeps another language than it did.
+    pub(crate) language_changed: bool,
+    /// The id a logout ended, when the store kept a record of it, which this request took.
+    pub(crate) logged_out: Option<SessionId>,
+}
+
+/// What a request's end did with its session: the `Set-Cookie` headers of its answer, and what the session listeners
+/// hear (#181).
+pub(crate) struct Closed {
+    pub(crate) cookies: Vec<HeaderValue>,
+    pub(crate) told: Told,
 }
 
 enum Write {
@@ -1048,18 +1112,25 @@ impl Sessions {
         let record = match postcard::from_bytes::<Record>(&bytes) {
             Ok(record) if !self.expired(&record, now_millis()) => record,
             other => {
-                if let Err(error) = &other {
-                    tracing::debug!("the session no longer fits its record, so it starts anew: {error}");
-                }
+                let end = match &other {
+                    Ok(_) => SessionEnd::Expired,
+                    Err(error) => {
+                        tracing::debug!("the session no longer fits its record, so it starts anew: {error}");
+                        SessionEnd::Unreadable
+                    }
+                };
                 // Its time ran out by the application's clock, or it no longer reads: it ends, and the session starts
-                // anew under a new id.
-                if let Err(error) = self.store.take(&sent.id).await {
-                    return (session, Err(error));
+                // anew under a new id. The request that takes it tells the session listeners (#181).
+                match self.store.take(&sent.id).await {
+                    Ok(true) => session.found_ended = Some((sent.id, end)),
+                    Ok(false) => {}
+                    Err(error) => return (session, Err(error)),
                 }
                 return (session, Ok(()));
             }
         };
         session.adopt(sent);
+        session.found = true;
         session.language = record.language.as_deref().and_then(Language::parse);
         session.calls = record
             .calls
@@ -1098,6 +1169,7 @@ impl Sessions {
             send_id: false,
             kept: false,
             drop_carried: session.carried && session.stored.is_none(),
+            told: Told::default(),
         };
         if !kept && (!session.spends || session.moved()) {
             return Ok(closing);
@@ -1137,10 +1209,14 @@ impl Sessions {
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none();
         let nothing = data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() && client.is_none();
+        // Whether the session goes on from a record the store kept, under its id or the new one of a login.
+        let continuing = session.found && !session.logged_out;
         // A record, once kept, is kept with nothing in it rather than removed, as the id's cookie says the store keeps
-        // one (#236): the session ends at a logout or with its time.
-        if !(nothing && kept_now.is_none()) {
+        // one (#236), and a login moves it to the new id: the session ends at a logout or with its time.
+        if !(nothing && kept_now.is_none() && !continuing) {
             let created = session.stored.as_ref().map_or(now, |record| record.created);
+            let before = session.stored.as_ref().filter(|_| continuing);
+            closing.told.language_changed = before.and_then(|record| record.language.as_ref()) != language.as_ref();
             let record = Record {
                 created,
                 seen: now,
@@ -1161,13 +1237,25 @@ impl Sessions {
             if changed {
                 let left = millis(self.absolute).saturating_sub(now.saturating_sub(created));
                 let ttl = self.idle.min(Duration::from_millis(left));
-                let bytes = postcard::to_allocvec(&record)
-                    .map_err(|error| Error::internal("cannot encode the session", error))?;
-                closing.write = Write::Save(Bytes::from(bytes), ttl);
+                let bytes = Bytes::from(
+                    postcard::to_allocvec(&record)
+                        .map_err(|error| Error::internal("cannot encode the session", error))?,
+                );
+                closing.told.saved = Some((session.id.clone(), bytes.clone()));
+                closing.told.created = !continuing;
+                if continuing && session.moved() {
+                    closing.told.renewed = session.sent.clone();
+                }
+                closing.write = Write::Save(bytes, ttl);
+            } else {
+                closing.told.language_changed = false;
             }
         }
         if session.moved() && session.adopted {
             closing.ended = session.sent.clone();
+            if session.logged_out && session.found {
+                closing.told.logged_out = session.sent.clone();
+            }
         }
         closing.kept = kept_now.is_some() || matches!(closing.write, Write::Save(..));
         closing.send_id = !session.adopted || session.moved() || session.resign || closing.kept != session.sent_kept;
@@ -1175,8 +1263,10 @@ impl Sessions {
     }
 
     /// Does what [`closing`](Self::closing) worked out: the session written or removed, what an ended id kept removed
-    /// with its pages' states in `states`. Gives back the `Set-Cookie` headers of the answer.
-    pub(crate) async fn close(&self, closing: Closing, states: &dyn StateStore) -> Result<Vec<HeaderValue>> {
+    /// with its pages' states in `states`. Gives back the `Set-Cookie` headers of the answer, and what the session
+    /// listeners hear.
+    pub(crate) async fn close(&self, closing: Closing, states: &dyn StateStore) -> Result<Closed> {
+        let mut told = closing.told;
         let mut cookies = Vec::new();
         if closing.send_id {
             let secret = self.secrets.first().expect("the application has a secret");
@@ -1192,7 +1282,15 @@ impl Sessions {
             Write::Save(session, ttl) => carried = self.store.save(&closing.id, session, ttl).await?,
         }
         if let Some(ended) = &closing.ended {
-            self.store.remove(ended).await?;
+            if told.logged_out.is_some() {
+                // A logout takes the record, so that of the requests and servers that end the session at once, one
+                // alone tells of its end (#181).
+                if !self.store.take(ended).await? {
+                    told.logged_out = None;
+                }
+            } else {
+                self.store.remove(ended).await?;
+            }
             states.remove_session(ended).await?;
         }
         if let Some(dropped) = &closing.dropped {
@@ -1222,7 +1320,7 @@ impl Sessions {
             ))?),
             None => {}
         }
-        Ok(cookies)
+        Ok(Closed { cookies, told })
     }
 }
 
@@ -1654,7 +1752,7 @@ mod tests {
         cell.data::<Visit>().unwrap().visits = 1;
 
         let closing = sessions.closing(&cell.lock(), true).unwrap();
-        let cookies = sessions.close(closing, &states).await.unwrap();
+        let cookies = sessions.close(closing, &states).await.unwrap().cookies;
 
         let cookies: Vec<&str> = cookies.iter().map(|cookie| cookie.to_str().unwrap()).collect();
         assert_eq!(cookies.len(), 2, "{cookies:?}");
@@ -1672,7 +1770,7 @@ mod tests {
         session.carried = true;
         session.end();
         let closing = sessions.closing(&session, true).unwrap();
-        let cookies = sessions.close(closing, &states).await.unwrap();
+        let cookies = sessions.close(closing, &states).await.unwrap().cookies;
 
         assert_eq!(
             cookies[1].to_str().unwrap(),

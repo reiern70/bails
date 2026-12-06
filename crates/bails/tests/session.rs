@@ -1,17 +1,20 @@
 //! Session data (#28): what a user's visit keeps across its pages, read and changed by pages and handlers, kept only
 //! when there is something to keep and written only when it changed; a new id at login, nothing left at logout; its
-//! timeouts; the session sealed into a cookie that cannot be changed; and the language the user chose (#11).
+//! timeouts; the session sealed into a cookie that cannot be changed; the language the user chose (#11); and the
+//! listeners of the sessions and of the application's start and stop (#181).
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use bails::lifecycle::{ApplicationListener, SessionEnd, SessionEvent, SessionListener};
+use bails::push::Timer;
 use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, DataPage, Label, Language, Link, Loaded, MemorySessionStore, Mode,
-    PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionStore, Texts,
-    template,
+    PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionKey,
+    SessionStore, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -791,4 +794,485 @@ async fn a_session_of_another_type_or_none_is_an_internal_error() {
         .await
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_contains("is `alloc::string::String`, not `session::Visit`");
+}
+
+// The session listeners (#181).
+
+/// What the session listeners heard, in order, each line prefixed with the listener's name.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<String>>>);
+
+impl Heard {
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+
+    fn push(&self, line: String) {
+        self.0.lock().unwrap().push(line);
+    }
+}
+
+/// A session listener that writes what it hears into `heard`, named `name`: the session's key, the user and visits
+/// it keeps, its language and the request's shop.
+struct Hearing {
+    name: &'static str,
+    heard: Heard,
+}
+
+impl Hearing {
+    fn line(&self, what: &str, session: &SessionEvent<'_>) -> String {
+        let kept = session
+            .data::<Visit>()
+            .map_or_else(|| "-".to_owned(), |visit| format!("{:?}/{}", visit.user, visit.visits));
+        let language = session.language().map_or_else(|| "-".to_owned(), ToString::to_string);
+        let shop = session.extension::<Shop>().map_or("-", |shop| shop.0);
+        format!("{} {what} {} {kept} {language} {shop}", self.name, session.key())
+    }
+}
+
+impl SessionListener for Hearing {
+    fn created(&self, session: &SessionEvent<'_>) {
+        self.heard.push(self.line("created", session));
+    }
+
+    fn renewed(&self, session: &SessionEvent<'_>, previous: &SessionKey) {
+        self.heard.push(self.line(&format!("renewed from {previous}"), session));
+    }
+
+    fn language_changed(&self, session: &SessionEvent<'_>) {
+        self.heard.push(self.line("language", session));
+    }
+
+    fn ended(&self, session: &SessionEvent<'_>, end: SessionEnd) {
+        self.heard.push(self.line(&format!("ended {end:?}"), session));
+    }
+}
+
+/// An application whose two session listeners, `a` then `b`, write into `heard`.
+fn heard_by(builder: AppBuilder, heard: &Heard) -> App {
+    builder
+        .session_listener(Hearing {
+            name: "a",
+            heard: heard.clone(),
+        })
+        .session_listener(Hearing {
+            name: "b",
+            heard: heard.clone(),
+        })
+        .build()
+}
+
+/// The key of the tester's session, as the application gives it.
+async fn key(tester: &mut Tester) -> String {
+    tester.fetch::<KeyOf>(()).await.text().to_owned()
+}
+
+#[tokio::test]
+async fn the_session_listeners_hear_a_session_created_renewed_its_language_changed_and_ended_by_a_logout() {
+    let heard = Heard::default();
+    let mut tester = Tester::new(heard_by(builder(), &heard));
+
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await.assert_text("visits", "1");
+    let first = key(&mut tester).await;
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a created {first} None/1 - corner"),
+            format!("b created {first} None/1 - corner"),
+        ],
+        "a visit that keeps something creates the session, which each listener hears in turn"
+    );
+
+    tester.click("visit").await.assert_text("visits", "2");
+    assert_eq!(heard.take(), Vec::<String>::new(), "a change is no news");
+
+    tester.click("login").await.assert_text("user", "ana");
+    let second = key(&mut tester).await;
+    assert_ne!(first, second);
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a renewed from {first} {second} Some(\"ana\")/2 - corner"),
+            format!("b renewed from {first} {second} Some(\"ana\")/2 - corner"),
+        ]
+    );
+
+    tester.click("spanish").await.assert_text("language", "es");
+    tester.click("spanish").await;
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a language {second} Some(\"ana\")/2 es corner"),
+            format!("b language {second} Some(\"ana\")/2 es corner"),
+        ],
+        "the same language again is no change"
+    );
+
+    tester.click("logout").await.assert_text("user", "nobody");
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Logout {second} - - corner"),
+            format!("b ended Logout {second} - - corner"),
+        ],
+        "a session that ended keeps nothing to show"
+    );
+    tester.start::<HomePage>(()).await;
+    assert_eq!(heard.take(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_visitor_who_keeps_nothing_is_never_heard_of_and_a_login_creates_their_session() {
+    let heard = Heard::default();
+    let mut tester = Tester::new(heard_by(builder(), &heard));
+
+    tester.start::<HomePage>(()).await;
+    tester.reload().await;
+    tester.click("browser").await;
+    tester.click("logout").await;
+    assert_eq!(heard.take(), Vec::<String>::new());
+
+    tester.click("login").await.assert_text("user", "ana");
+    let session = key(&mut tester).await;
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a created {session} Some(\"ana\")/0 - corner"),
+            format!("b created {session} Some(\"ana\")/0 - corner"),
+        ],
+        "a login with nothing kept before is a session created, not renewed"
+    );
+}
+
+#[tokio::test]
+async fn a_session_ends_once_though_two_requests_log_out() {
+    let heard = Heard::default();
+    let mut tester = Tester::new(heard_by(builder(), &heard));
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let session = key(&mut tester).await;
+    let cookie = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    heard.take();
+
+    // A second browser window, with the same cookie, logs out after the first: the session is no longer there.
+    let mut other = Tester::new(tester.app().clone());
+    other.set_cookie(SESSION_COOKIE, &cookie);
+    other.start::<HomePage>(()).await.assert_text("visits", "1");
+    tester.click("logout").await;
+    other.click("logout").await;
+
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Logout {session} - - corner"),
+            format!("b ended Logout {session} - - corner"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_sweep_tells_of_the_sessions_whose_time_ran_out_once_and_removes_their_pages() {
+    let heard = Heard::default();
+    let app = heard_by(builder().session_idle_timeout(Duration::from_secs(1)), &heard);
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let page = tester.url().to_owned();
+    let session = key(&mut tester).await;
+    heard.take();
+
+    assert_eq!(app.sweep_sessions().await.unwrap(), 0, "nothing ended yet");
+    wait(1_500);
+    assert_eq!(app.sweep_sessions().await.unwrap(), 1);
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Expired {session} - - -"),
+            format!("b ended Expired {session} - - -"),
+        ],
+        "the sweep runs in no request"
+    );
+    assert_eq!(app.sweep_sessions().await.unwrap(), 0);
+
+    let mut back = Tester::new(app);
+    back.set_cookie(SESSION_COOKIE, tester.cookie(SESSION_COOKIE).unwrap());
+    back.get(&page).await.assert_status(StatusCode::GONE);
+    back.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_eq!(
+        heard.take(),
+        Vec::<String>::new(),
+        "the browser that comes back starts anew"
+    );
+}
+
+#[tokio::test]
+async fn the_sweep_tells_of_the_sessions_a_full_memory_store_let_go() {
+    let heard = Heard::default();
+    let app = heard_by(builder().session_store(MemorySessionStore::with_limit(1)), &heard);
+    let mut first = Tester::new(app.clone());
+    first.start::<HomePage>(()).await;
+    first.click("visit").await;
+    let session = key(&mut first).await;
+    let mut second = Tester::new(app.clone());
+    second.start::<HomePage>(()).await;
+    second.click("visit").await;
+    heard.take();
+
+    assert_eq!(app.sweep_sessions().await.unwrap(), 1);
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Evicted {session} - - -"),
+            format!("b ended Evicted {session} - - -"),
+        ]
+    );
+}
+
+/// A store that keeps its sessions ten times longer than it is asked to, as one whose clock runs behind the
+/// application's.
+struct Lenient(MemorySessionStore);
+
+impl SessionStore for Lenient {
+    fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
+        self.0.save(id, session, ttl * 10)
+    }
+
+    fn load<'a>(&'a self, id: &'a SessionId, carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        self.0.load(id, carried)
+    }
+
+    fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.0.remove(id)
+    }
+
+    fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
+        self.0.take(id)
+    }
+}
+
+#[tokio::test]
+async fn a_request_that_finds_its_session_expired_by_the_applications_clock_or_unreadable_tells_of_its_end() {
+    let heard = Heard::default();
+    let app = heard_by(
+        builder()
+            .session_store(Lenient(MemorySessionStore::new()))
+            .session_idle_timeout(Duration::from_secs(1)),
+        &heard,
+    );
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let session = key(&mut tester).await;
+    heard.take();
+
+    wait(1_500);
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Expired {session} - - corner"),
+            format!("b ended Expired {session} - - corner"),
+        ],
+        "the request that took the record tells, in its own context"
+    );
+    assert_eq!(app.sweep_sessions().await.unwrap(), 0, "taken, it is not swept again");
+
+    let store = Arc::new(MemorySessionStore::new());
+    let app = heard_by(builder().session_store(Arc::clone(&store)), &heard);
+    let mut tester = Tester::new(app);
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let session = key(&mut tester).await;
+    heard.take();
+    store
+        .save(
+            &tester.session_id().unwrap(),
+            Bytes::from_static(b"\xff\xff\xff"),
+            Duration::from_secs(60),
+        )
+        .await
+        .unwrap();
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Unreadable {session} - - corner"),
+            format!("b ended Unreadable {session} - - corner"),
+        ]
+    );
+}
+
+/// A session listener that panics at whatever it hears.
+struct Panicking;
+
+impl SessionListener for Panicking {
+    fn created(&self, _session: &SessionEvent<'_>) {
+        panic!("a listener's bug");
+    }
+}
+
+#[tokio::test]
+async fn a_session_listener_that_panics_fails_nothing_and_the_others_still_hear() {
+    let heard = Heard::default();
+    let mut tester = Tester::new(
+        builder()
+            .session_listener(Panicking)
+            .session_listener(Hearing {
+                name: "after",
+                heard: heard.clone(),
+            })
+            .build(),
+    );
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await.assert_text("visits", "1");
+    let session = key(&mut tester).await;
+
+    assert_eq!(heard.take(), [format!("after created {session} None/1 - corner")]);
+    tester.reload().await.assert_text("visits", "1");
+}
+
+#[tokio::test]
+async fn a_session_kept_in_the_browser_tells_of_its_creation_and_its_logout() {
+    let heard = Heard::default();
+    let mut tester = Tester::new(heard_by(
+        builder().session_store(SealedSessionStore::encrypted(vec![SealingKey::generate(1)])),
+        &heard,
+    ));
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let session = key(&mut tester).await;
+    tester.click("logout").await;
+
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a created {session} None/1 - corner"),
+            format!("b created {session} None/1 - corner"),
+            format!("a ended Logout {session} - - corner"),
+            format!("b ended Logout {session} - - corner"),
+        ]
+    );
+}
+
+// The application listeners (#181).
+
+/// An application listener that writes into `heard` what it hears, and stops as `stop` says.
+struct Running {
+    name: &'static str,
+    heard: Heard,
+    stop: Stop,
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Done,
+    Fails,
+    Panics,
+    Never,
+}
+
+impl ApplicationListener for Running {
+    fn started(&self, app: &App) {
+        self.heard.push(format!("{} started {:?}", self.name, app.mode()));
+    }
+
+    fn stopping<'a>(&'a self, _app: &'a App) -> BoxFuture<'a, Result<()>> {
+        self.heard.push(format!("{} stopping", self.name));
+        Box::pin(async move {
+            match self.stop {
+                Stop::Done => Ok(()),
+                Stop::Fails => Err(bails::Error::new(
+                    bails::ErrorKind::Internal,
+                    "the pool would not close",
+                )),
+                Stop::Panics => panic!("a listener's bug"),
+                Stop::Never => std::future::pending().await,
+            }
+        })
+    }
+}
+
+fn running(name: &'static str, heard: &Heard, stop: Stop) -> Running {
+    Running {
+        name,
+        heard: heard.clone(),
+        stop,
+    }
+}
+
+#[tokio::test]
+async fn the_application_listeners_hear_the_start_and_the_stop_once_whatever_the_others_do() {
+    let heard = Heard::default();
+    let app = builder()
+        .application_listener(running("a", &heard, Stop::Fails))
+        .application_listener(running("b", &heard, Stop::Panics))
+        .application_listener(running("c", &heard, Stop::Done))
+        .build();
+    assert_eq!(
+        heard.take(),
+        [
+            "a started Development",
+            "b started Development",
+            "c started Development"
+        ]
+    );
+
+    app.stop().await;
+    assert_eq!(heard.take(), ["a stopping", "b stopping", "c stopping"]);
+    app.stop().await;
+    assert_eq!(heard.take(), Vec::<String>::new(), "stopped once");
+}
+
+#[tokio::test]
+async fn a_listener_that_does_not_stop_in_time_is_left() {
+    let heard = Heard::default();
+    let app = builder()
+        .stop_timeout(Duration::from_millis(50))
+        .application_listener(running("a", &heard, Stop::Never))
+        .application_listener(running("b", &heard, Stop::Done))
+        .build();
+    app.set_timer(Timer::new(|duration| Box::pin(tokio::time::sleep(duration))));
+    heard.take();
+
+    tokio::time::timeout(Duration::from_secs(5), app.stop())
+        .await
+        .expect("the stop does not hang");
+    assert_eq!(heard.take(), ["a stopping", "b stopping"]);
+}
+
+#[tokio::test]
+async fn the_sweep_runs_with_a_timer_until_the_application_stops() {
+    let heard = Heard::default();
+    assert!(builder().build().sweeping().is_none(), "no session listeners, no sweep");
+    let app = heard_by(
+        builder()
+            .session_idle_timeout(Duration::from_secs(1))
+            .session_sweep(Duration::from_millis(50)),
+        &heard,
+    );
+    assert!(app.sweeping().is_none(), "no timer yet");
+    app.set_timer(Timer::new(|duration| Box::pin(tokio::time::sleep(duration))));
+    let sweeping = tokio::spawn(app.sweeping().expect("the sweep"));
+    assert!(app.sweeping().is_none(), "given once");
+
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let session = key(&mut tester).await;
+    heard.take();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(
+        heard.take(),
+        [
+            format!("a ended Expired {session} - - -"),
+            format!("b ended Expired {session} - - -"),
+        ]
+    );
+
+    app.stop().await;
+    tokio::time::timeout(Duration::from_secs(5), sweeping)
+        .await
+        .expect("the sweep ends as the application stops")
+        .unwrap();
 }
