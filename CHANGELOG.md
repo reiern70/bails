@@ -439,6 +439,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `Language::uses_12_hours` tell how a locale's week and clock go. The data is the Unicode CLDR's, compiled in by
   ICU4X, behind the default feature `formats`: without it the program is smaller, and numbers and dates are written
   plain. Amounts and percentages use ICU4X's experimental formatters, pinned to `icu_experimental` 0.7.
+- **Fields in the request's locale** (#244): `TextField::new(lens).localized()` shows its value and reads what the
+  user types as the request's locale writes it, with `Convert::from_text` and `Convert::to_text`, which default to
+  `from_input` and `to_input` and which Bails' integers, floats, decimals, dates, times and dates with times implement:
+  `1234,5` and `31/12/2026` in Spain, `1234.5`, `12/31/2026` and `2:30 PM` in Panama. A number is read strictly: the
+  locale's decimal separator, its group separators only between groups of its sizes, and no number whose only
+  separator is a group `.` or `,` with three digits after it, which the other convention reads as a fraction; it is
+  written without groups, so it reads back. A date needs its year in full, or is ISO 8601's. At most 256 bytes of
+  input and 64 digits in a decimal (`Arg::decimal` and `Number::decimal` too): more is refused, never truncated. A
+  localized field on an `<input>` of type `number`, `date`, `time`, `datetime-local`, `month`, `week` or `range` fails
+  the render. The errors of Bails' converters carry an `$example` of what they take, in the field's locale. A
+  `Range`'s bounds are the message's arguments as they are any text's, so a decimal or a date shows in the locale:
+  its type converts into an `Arg` (it was `Display`). The crud example's price is localized.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,

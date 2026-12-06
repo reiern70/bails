@@ -27,6 +27,19 @@ fn decimals_are_read_exactly_and_never_with_an_exponent() {
 }
 
 #[test]
+fn a_decimal_has_at_most_64_digits() {
+    let digits = |count: usize| "9".repeat(count);
+    assert!(is_decimal(&digits(64)));
+    assert!(is_decimal(&format!("-{}.{}", digits(32), digits(32))));
+    assert!(!is_decimal(&digits(65)));
+    assert!(!is_decimal(&format!("{}.{}", digits(32), digits(33))));
+    let huge = digits(100_000);
+    assert!(Number::decimal(&huge).is_none());
+    assert!(crate::Arg::decimal(&huge).is_none());
+    assert!(crate::Arg::decimal(&format!("0.{huge}")).is_none());
+}
+
+#[test]
 fn days_and_moments_read_back_as_iso_8601_writes_them() {
     for text in [
         "2026-12-31",
