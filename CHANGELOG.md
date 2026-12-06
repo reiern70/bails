@@ -134,6 +134,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   cookies of a secret used before, and signs them again. `SessionId::from_cookies` and `SessionId::set_cookie` are
   gone, `Tester::session_id` reads the id, and `bails-test`'s `SessionIdSuite` checks all this with a store on the
   server, which the memory, SQL and Redis stores pass. The cookie's form changed, so sessions made before start anew.
+- **Formats of what is stored** (#233): a session's record and each version of a page's state start with the number
+  of their format, one byte, within what is signed or encrypted when the store keeps them in the browser, so servers
+  of two versions share a store in a rolling deploy. A server reads every format up to its own, a record of an older
+  one with the defaults of what came after it, written again at once in the format it writes; it leaves a record of
+  a newer format alone, neither read, written, taken nor renewed, gives the request a new session and logs a warning
+  once; and a version of a page's state of a newer format has expired for it. `AppBuilder::session_format` and
+  `AppBuilder::page_state_format` pin the formats written to older ones, for the first step of a deploy that changes
+  them; `build` refuses a format Bails does not know. Fixtures of each format, in `crates/bails/tests/fixtures`, must
+  read in every later version. [docs/hosting.md](docs/hosting.md) says how a deploy goes. 0.1.0 writes the session
+  format 2 (`SESSION_FORMAT`) and the page state format 1 (`PAGE_STATE_FORMAT`), and reads the session formats 1 and
+  2; sessions and pages' states stored before it start anew.
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those
@@ -320,8 +331,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), authorization in one place (#160), fields bound to a getter and
   a setter (#69).
-- A session's record is encoded by position, without a version: what the browser tells of itself (#186) added a
-  field to it, so a session written before no longer reads, and starts anew. Before 0.1 no application has sessions to
-  keep; the record gets a version, for servers that run two versions at once while one is deployed, in #233.
+- The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
+  versions read them in a rolling deploy (#281).
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

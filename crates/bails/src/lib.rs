@@ -125,6 +125,8 @@ pub mod data;
 pub mod download;
 pub mod error;
 pub mod event;
+#[cfg(test)]
+mod fixtures;
 pub mod form;
 pub mod head;
 pub mod headers;

@@ -1,7 +1,8 @@
 //! Session data (#28): what a user's visit keeps across its pages, read and changed by pages and handlers, kept only
 //! when there is something to keep and written only when it changed; a new id at login, nothing left at logout; its
 //! timeouts; the session sealed into a cookie that cannot be changed; the language the user chose (#11); and the
-//! listeners of the sessions and of the application's start and stop (#181).
+//! listeners of the sessions and of the application's start and stop (#181); and the formats of their records, which
+//! servers of two versions read and leave alone in a rolling deploy (#233).
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use bails::lifecycle::{ApplicationListener, SessionEnd, SessionEvent, SessionListener};
 use bails::push::Timer;
-use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
+use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, SESSION_FORMAT};
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
     Answer, App, AppBuilder, BoxFuture, Component, DataPage, Label, Language, Link, Loaded, MemorySessionStore, Mode,
@@ -1088,7 +1089,8 @@ async fn a_request_that_finds_its_session_expired_by_the_applications_clock_or_u
     store
         .save(
             &tester.session_id().unwrap(),
-            Bytes::from_static(b"\xff\xff\xff"),
+            // Of the newest format, with fields that do not fit it (#233).
+            Bytes::from_static(&[bails::session::SESSION_FORMAT, 0xff, 0xff]),
             Duration::from_secs(60),
         )
         .await
@@ -1275,4 +1277,113 @@ async fn the_sweep_runs_with_a_timer_until_the_application_stops() {
         .await
         .expect("the sweep ends as the application stops")
         .unwrap();
+}
+
+// The formats of the records (#233).
+
+/// Two servers of one application that share `store` and its secret, which write the formats `formats`.
+fn servers(store: &Arc<MemorySessionStore>, formats: [u8; 2]) -> [Tester; 2] {
+    formats.map(|format| {
+        Tester::new(
+            builder()
+                .session_store(Arc::clone(store))
+                .secret([3; 32])
+                .session_format(format)
+                .build(),
+        )
+    })
+}
+
+#[tokio::test]
+async fn servers_that_share_a_store_read_the_sessions_each_writes_and_one_pinned_writes_the_older_format() {
+    let store = Arc::new(MemorySessionStore::new());
+    let [mut pinned, mut newest] = servers(&store, [1, SESSION_FORMAT]);
+
+    pinned.start::<HomePage>(()).await;
+    pinned.click("visit").await.assert_text("visits", "1");
+    let id = pinned.session_id().unwrap();
+    assert_eq!(
+        store.load(&id, None).await.unwrap().unwrap()[0],
+        1,
+        "the pinned server writes format 1"
+    );
+
+    // The same browser, sent to the other server: it reads format 1, and writes the record again in the newest.
+    newest.set_cookie(SESSION_COOKIE, pinned.cookie(SESSION_COOKIE).unwrap());
+    newest.start::<HomePage>(()).await.assert_text("visits", "1");
+    assert_eq!(newest.session_id().unwrap(), id);
+    assert_eq!(
+        store.load(&id, None).await.unwrap().unwrap()[0],
+        SESSION_FORMAT,
+        "though nothing changed"
+    );
+    newest.click("visit").await.assert_text("visits", "2");
+
+    // The pinned server reads every format it knows, and writes its own again only when the session changes.
+    pinned.start::<HomePage>(()).await.assert_text("visits", "2");
+    assert_eq!(store.load(&id, None).await.unwrap().unwrap()[0], SESSION_FORMAT);
+    pinned.click("visit").await.assert_text("visits", "3");
+    assert_eq!(store.load(&id, None).await.unwrap().unwrap()[0], 1);
+    assert_eq!(pinned.session_id().unwrap(), id, "the same session all along");
+}
+
+#[tokio::test]
+async fn a_session_of_a_newer_format_is_left_alone_and_the_request_gets_a_new_one() {
+    let heard = Heard::default();
+    let store = Arc::new(MemorySessionStore::new());
+    let app = heard_by(builder().session_store(Arc::clone(&store)), &heard);
+    let mut tester = Tester::new(app.clone());
+    tester.start::<HomePage>(()).await;
+    tester.click("visit").await;
+    let id = tester.session_id().unwrap();
+    let cookie = tester.cookie(SESSION_COOKIE).unwrap().to_owned();
+    // As a server of a newer version writes it.
+    let newer = Bytes::from_static(&[SESSION_FORMAT + 1, 0xff, 0xff]);
+    store.save(&id, newer.clone(), Duration::from_secs(60)).await.unwrap();
+    heard.take();
+
+    tester.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_ne!(tester.session_id().unwrap(), id, "a new session");
+    tester.click("visit").await.assert_text("visits", "1");
+    tester.click("login").await.assert_text("user", "ana");
+    assert_eq!(
+        store.load(&id, None).await.unwrap(),
+        Some(newer.clone()),
+        "left as it was"
+    );
+    assert!(
+        heard.take().iter().all(|told| !told.contains("ended")),
+        "nobody hears it ended"
+    );
+
+    // The browser that brings its cookie again, as to a server of the newer version, finds it there still.
+    let mut back = Tester::new(app);
+    back.set_cookie(SESSION_COOKIE, &cookie);
+    back.start::<HomePage>(()).await.assert_text("visits", "0");
+    assert_eq!(store.load(&id, None).await.unwrap(), Some(newer));
+    assert_eq!(
+        back.app().sweep_sessions().await.unwrap(),
+        0,
+        "nor is it taken as expired"
+    );
+}
+
+#[test]
+#[should_panic(expected = "Bails writes the session formats 1 to")]
+fn a_session_format_bails_does_not_know_is_refused() {
+    let _ = App::builder().session_format(SESSION_FORMAT + 1).build();
+}
+
+#[test]
+#[should_panic(expected = "Bails writes the session formats 1 to")]
+fn session_format_0_is_refused() {
+    let _ = App::builder().session_format(0).build();
+}
+
+#[test]
+#[should_panic(expected = "Bails writes the page state formats 1 to")]
+fn a_page_state_format_bails_does_not_know_is_refused() {
+    let _ = App::builder()
+        .page_state_format(bails::state::PAGE_STATE_FORMAT + 1)
+        .build();
 }
