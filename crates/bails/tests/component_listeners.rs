@@ -25,10 +25,10 @@ struct Shown {
     clicks: u32,
 }
 
-/// An image, its element alone.
-struct Picture;
+/// An element alone, as an image's.
+struct Bare;
 
-impl Component<Shown> for Picture {
+impl Component<Shown> for Bare {
     fn render(&self, markup: &Markup, _state: &Shown, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.open_tag(markup);
         cx.close_tag(markup);
@@ -36,7 +36,8 @@ impl Component<Shown> for Picture {
     }
 }
 
-/// A heading, a hidden label, two rows, a form, a link that counts, a plain link and an image.
+/// A heading, a hidden label, two rows, a form, a link that counts, a plain link, an image, an SVG animation, a
+/// `<meta>`, a `<base>` and a frame.
 struct RenderedPage;
 
 impl Page for RenderedPage {
@@ -63,7 +64,11 @@ impl Page for RenderedPage {
                 cx.add("title");
             }),
             plain: Label::new(Constant("Plain")),
-            picture: Picture,
+            picture: Bare,
+            animation: Bare,
+            meta: Bare,
+            base: Bare,
+            frame: Bare,
         })
     }
 }
@@ -265,8 +270,16 @@ async fn each_visible_component_is_heard_as_it_renders_in_a_page_and_in_an_ajax_
             "finish go",
             "start plain Label",
             "finish plain",
-            "start picture Picture",
+            "start picture Bare",
             "finish picture",
+            "start animation Bare",
+            "finish animation",
+            "start meta Bare",
+            "finish meta",
+            "start base Bare",
+            "finish base",
+            "start frame Bare",
+            "finish frame",
         ],
         "the hidden label is not heard, and each row is, in the container a list puts it in"
     );
@@ -389,6 +402,37 @@ fn kept() -> Vec<(&'static str, &'static str, Change)> {
         ("name", "form:save", |tag| {
             tag.set("name", "other");
         }),
+        // What drives another attribute, sends the page elsewhere, or opens a frame.
+        ("to", "animation", |tag| {
+            tag.set("to", "javascript:alert(1)");
+        }),
+        ("from", "animation", |tag| {
+            tag.set("from", "javascript:alert(1)");
+        }),
+        ("values", "animation", |tag| {
+            tag.set("values", "javascript:alert(1);/x");
+        }),
+        ("by", "animation", |tag| {
+            tag.set("by", "1");
+        }),
+        ("attributeName", "animation", |tag| {
+            tag.set("attributeName", "href");
+        }),
+        ("content", "meta", |tag| {
+            tag.set("content", "0;url=https://evil.example/");
+        }),
+        ("http-equiv", "meta", |tag| {
+            tag.set("http-equiv", "refresh");
+        }),
+        ("href", "base", |tag| {
+            tag.set("href", "https://evil.example/");
+        }),
+        ("sandbox", "frame", |tag| {
+            tag.remove("sandbox");
+        }),
+        ("allow", "frame", |tag| {
+            tag.set("allow", "camera");
+        }),
     ]
 }
 
@@ -438,7 +482,17 @@ async fn what_bails_keeps_is_left_out_in_production_with_a_warning_without_the_v
         assert_eq!(warned.field("component"), Some(path), "{warned:?}");
     }
     let text = logs.text();
-    for value in ["other", "guessed", "color: red", "alert(1)", "/elsewhere", "text/plain"] {
+    for value in [
+        "other",
+        "guessed",
+        "color: red",
+        "alert(1)",
+        "/elsewhere",
+        "text/plain",
+        "evil.example",
+        "refresh",
+        "camera",
+    ] {
         assert!(!text.contains(value), "no value is logged: {value} in {text}");
     }
 }
