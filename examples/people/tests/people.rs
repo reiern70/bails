@@ -7,7 +7,8 @@ use antilia_widgets::Widget;
 use antilia_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData, Navigation, Selection};
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
-use people::{COUNT, PeoplePage, Person, app, found, person};
+use http::header::ACCEPT_LANGUAGE;
+use people::{COUNT, PeoplePage, Person, app, found, person, texts};
 use serde_json::json;
 
 async fn people() -> Tester {
@@ -110,7 +111,7 @@ async fn the_thousand_people_come_twenty_at_a_time_with_the_navigation_and_the_f
             pages: 50
         })
     );
-    assert_eq!(data.footer, Some(json!({ "count": 1000 })));
+    assert_eq!(data.footer, Some(json!({ "count": 1000, "said": "1000 people" })));
 }
 
 #[tokio::test]
@@ -180,7 +181,7 @@ async fn the_search_keeps_the_people_whose_name_or_city_holds_it_from_the_first_
     assert_eq!(data.item_count, Some(91));
     assert_eq!(found("lima").len(), 91);
     assert!(data.rows.iter().all(|row| row.data.city == "Lima"));
-    assert_eq!(data.footer, Some(json!({ "count": 91 })));
+    assert_eq!(data.footer, Some(json!({ "count": 91, "said": "91 people" })));
 
     tester.form("search").fill("text", "Grace").submit().await;
     let data = rows(&mut tester).await;
@@ -258,4 +259,77 @@ async fn without_javascript_the_export_is_the_answer_and_the_page_stays() {
     assert_eq!(file.file_name().as_deref(), Some("people.csv"));
     assert_eq!(file.text(), people::csv(&found("")));
     assert_eq!(tester.url(), url);
+}
+
+#[tokio::test]
+async fn the_people_speak_english_spanish_french_and_german() {
+    for (language, title, header, greet, nobody, label, footer, hello) in [
+        (
+            "en",
+            "People",
+            "Name",
+            "Greet",
+            "Nobody greeted yet.",
+            "Showing 1 to 20 of 1000",
+            "1000 people",
+            "Hello, {}!",
+        ),
+        (
+            "es",
+            "Personas",
+            "Nombre",
+            "Saludar",
+            "Aún no ha saludado a nadie.",
+            "Mostrando de 1 a 20 de 1000",
+            "1000 personas",
+            "¡Hola, {}!",
+        ),
+        (
+            "fr",
+            "Personnes",
+            "Nom",
+            "Saluer",
+            "Personne n’a encore été salué.",
+            "Affichage de 1 à 20 sur 1000",
+            "1000 personnes",
+            "Bonjour, {} !",
+        ),
+        (
+            "de",
+            "Personen",
+            "Name",
+            "Grüßen",
+            "Noch niemand wurde gegrüßt.",
+            "Zeige 1 bis 20 von 1000",
+            "1000 Personen",
+            "Hallo, {}!",
+        ),
+    ] {
+        let mut tester = Tester::new(app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<PeoplePage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!("<span class=\"ant-data-table-sort-title\">{header}</span>"))
+            .assert_text("greeted", nobody);
+        let templates: Vec<String> = options(&tester)
+            .columns
+            .iter()
+            .map(|column| column.template.clone())
+            .collect();
+        assert!(templates[4].contains(&format!(">{greet}</button>")), "{}", templates[4]);
+
+        let data = rows(&mut tester).await;
+        assert_eq!(data.navigation.expect("the navigation").label, label);
+        assert_eq!(data.footer, Some(json!({ "count": 1000, "said": footer })));
+
+        act(&mut tester, "greet", "3").await;
+        tester.assert_text("greeted", &hello.replace("{}", &person(3).name));
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

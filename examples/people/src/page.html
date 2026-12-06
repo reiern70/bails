@@ -2,25 +2,26 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>People</title></bails:head>
+<bails:head><title><bails:message key="title">People</bails:message></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body class="antilia-theme antilia-theme-browser">
-<h1>People</h1>
-<p>The thousand people, drawn by the browser; <a href="/table">rendered on the server</a> too.</p>
+<h1><bails:message key="title">People</bails:message></h1>
+<p><bails:message key="about">The thousand people, drawn by the browser.</bails:message> <a href="/table"><bails:message
+key="on-the-server">The same people, rendered on the server</bails:message></a></p>
 <form bails:id="search">
-<label>Name or city <input type="text" bails:id="text"></label>
-<button type="submit" bails:id="find">Find</button>
+<label><bails:message key="name-or-city">Name or city</bails:message> <input type="text" bails:id="text"></label>
+<button type="submit" bails:id="find"><bails:message key="find">Find</bails:message></button>
 </form>
 <table bails:id="people">
-<td bails:id="name" class="name" data-footer="{{count}} people">{{name}}</td>
+<td bails:id="name" class="name" data-footer="{{said}}">{{name}}</td>
 <td bails:id="city" class="city">{{city}}</td>
 <td bails:id="id" class="number">{{id}}</td>
 <td bails:id="greet"><button type="button" data-dt-action="greet"><bails:message key="greet">Greet</bails:message></button></td>
 </table>
 <p bails:id="greeted">Nobody greeted yet.</p>
-<p><a href="#" bails:id="count">How many are selected?</a> <span bails:id="selected">0</span></p>
-<p><a href="#" bails:id="export">Export the people found as CSV</a> <span bails:id="exported" role="status"></span></p>
+<p><a href="#" bails:id="count"><bails:message key="how-many">How many are selected?</bails:message></a> <span bails:id="selected">0</span></p>
+<p><a href="#" bails:id="export"><bails:message key="export">Export the people found as CSV</bails:message></a> <span bails:id="exported" role="status"></span></p>
 </body>
 </bails:extend>
 </html>

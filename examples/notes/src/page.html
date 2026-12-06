@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Notes</title></bails:head>
+<bails:head><title><bails:message key="title">Notes</bails:message></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body bails:id="page">
 <header>
-<h1>Notes</h1>
+<h1><bails:message key="title">Notes</bails:message></h1>
 <nav bails:id="menu" id="menu"></nav>
 </header>
 <div class="columns">
@@ -15,7 +15,9 @@
 <main>
 <h2 bails:id="title">Groceries</h2>
 <p bails:id="text">Bread, milk and apples.</p>
-<p class="status">Saved: <span bails:id="saved">yes</span> · <span bails:id="last">Nothing done yet.</span></p>
+<p class="status"><bails:message key="saved">Saved:</bails:message> <span bails:id="saved"><span bails:id="yes"><bails:message
+key="yes">yes</bails:message></span><span bails:id="no"><bails:message key="no">no</bails:message></span></span> ·
+<span bails:id="last">Nothing done yet.</span></p>
 </main>
 </div>
 </body>

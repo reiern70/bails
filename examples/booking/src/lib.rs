@@ -18,6 +18,13 @@
 //! before the others; a choice that needs another framework, or none, loads the page anew, since an Ajax answer adds
 //! style sheets after the others and takes none away (`frameworks`).
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, in the language the
+//! browser's `Accept-Language` chooses (#224): the page's, the labels of the fields in the messages of their checks,
+//! the names of the countries, their continents, the rooms, the extras and the wishes suggested, and the summary. The
+//! form keeps a choice as a word of its own, `sea`, and shows its text, `room-sea`; the summary, the countries' groups
+//! and the choices' labels read their texts from the request being answered, as their functions are given the choice
+//! alone (#243, #264).
+//!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
 use antilia_widgets::{
@@ -28,8 +35,9 @@ use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{Range, ValidationError};
 use bails::{
-    App, AppBuilder, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel, Form,
-    Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
+    Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, current, lens,
+    template,
 };
 use chrono::{NaiveDate, NaiveDateTime};
 use frameworks::{Frameworks, FrameworksExt};
@@ -147,55 +155,52 @@ impl<S: Sync> ChoiceProvider<S> for Guests {
 /// A country, in the group of its continent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Country {
-    /// Its code, the option's value.
+    /// Its code, the option's value; its name is the text `country-<code>`, `country-PA`.
     pub code: &'static str,
-    /// Its name.
-    pub name: &'static str,
-    /// Its continent, its group.
+    /// Its continent, its group; its name is the text `continent-<continent>`, `continent-america`.
     pub continent: &'static str,
+}
+
+impl Country {
+    /// The country's name, in the request's language.
+    pub fn name(self) -> String {
+        text(&format!("country-{}", self.code), &Args::new())
+    }
 }
 
 /// The countries the drop-down offers, by continent.
 pub const COUNTRIES: [Country; 8] = [
     Country {
         code: "AR",
-        name: "Argentina",
-        continent: "America",
+        continent: "america",
     },
     Country {
         code: "CR",
-        name: "Costa Rica",
-        continent: "America",
+        continent: "america",
     },
     Country {
         code: "PA",
-        name: "Panamá",
-        continent: "America",
+        continent: "america",
     },
     Country {
         code: "DE",
-        name: "Deutschland",
-        continent: "Europe",
+        continent: "europe",
     },
     Country {
         code: "ES",
-        name: "España",
-        continent: "Europe",
+        continent: "europe",
     },
     Country {
         code: "FR",
-        name: "France",
-        continent: "Europe",
+        continent: "europe",
     },
     Country {
         code: "JP",
-        name: "Japan",
-        continent: "Asia",
+        continent: "asia",
     },
     Country {
         code: "KR",
-        name: "Korea",
-        continent: "Asia",
+        continent: "asia",
     },
 ];
 
@@ -209,18 +214,32 @@ pub fn opening() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 1, 1).expect("a date")
 }
 
-/// The extras the drop-down of several offers.
-pub const EXTRAS: [&str; 5] = ["Breakfast", "Parking", "Late check-out", "Spa", "Airport transfer"];
+/// The rooms free when the page starts, each shown with its text `room-<room>`, `room-sea`.
+pub const ROOMS: [&str; 3] = ["garden", "sea", "attic"];
 
-/// The wishes the chips suggest.
+/// The extras the drop-down of several offers, each shown with its text `extra-<extra>`, `extra-spa`.
+pub const EXTRAS: [&str; 5] = ["breakfast", "parking", "late-check-out", "spa", "airport-transfer"];
+
+/// The wishes the chips suggest, each its text `wish-<wish>`, `wish-crib`, in the request's language: a wish is what
+/// the guest typed or chose, in their words.
 pub const WISHES: [&str; 6] = [
-    "Quiet room",
-    "High floor",
-    "Sea view",
-    "Extra pillows",
-    "Crib",
-    "Vegan breakfast",
+    "quiet-room",
+    "high-floor",
+    "sea-view",
+    "extra-pillows",
+    "crib",
+    "vegan-breakfast",
 ];
+
+/// The application's text `key` with `args`, in the language of the request being answered: what the summary, the
+/// countries' groups and the choices' labels show, whose functions are given the state or the choice alone (#243,
+/// #264).
+/// The key itself when there is no such text, which the tests' check of the texts rules out.
+fn text(key: &str, args: &Args) -> String {
+    current::request()
+        .and_then(|request| request.text_with(key, args).ok())
+        .unwrap_or_else(|| key.to_owned())
+}
 
 /// What the page keeps between requests.
 #[derive(Default, Serialize, Deserialize)]
@@ -231,7 +250,7 @@ pub struct Booking {
     pub look: Look,
     /// The frameworks of CSS whose style sheets the page loaded, for its theme and its look.
     pub shown: Frameworks,
-    /// The rooms free, of which the drop-down offers one.
+    /// The rooms free, of which the drop-down offers one, of [`ROOMS`].
     pub rooms: Vec<String>,
     /// The guest who books.
     pub guest: Option<Guest>,
@@ -241,7 +260,7 @@ pub struct Booking {
     pub country: Option<String>,
     /// The room.
     pub room: Option<String>,
-    /// The extras.
+    /// The extras, of [`EXTRAS`].
     pub extras: Vec<String>,
     /// The day of arrival.
     pub arrival: Option<NaiveDate>,
@@ -254,36 +273,39 @@ pub struct Booking {
 }
 
 impl Booking {
-    /// What is booked, in a sentence.
+    /// What is booked, in a sentence, in the request's language.
     pub fn summary(&self) -> String {
         if !self.booked && self.pickup.is_none() {
-            return "Nothing yet.".to_owned();
+            return text("nothing-booked", &Args::new());
         }
+        let part = |key: &str, name: &'static str, value: String| text(key, &Args::new().with(name, value));
         let mut parts = Vec::new();
         if let Some(guest) = &self.guest {
             parts.push(guest.name.clone());
         }
         if !self.companions.is_empty() {
             let names: Vec<&str> = self.companions.iter().map(|guest| guest.name.as_str()).collect();
-            parts.push(format!("with {}", names.join(", ")));
+            parts.push(part("summary-with", "names", names.join(", ")));
         }
         if let Some(country) = self.country.as_deref().and_then(country) {
-            parts.push(format!("from {}", country.name));
+            parts.push(part("summary-from", "country", country.name()));
         }
         if let Some(room) = &self.room {
-            parts.push(format!("in the {room}"));
+            parts.push(part("summary-room", "room", worded("room", room)));
         }
         if let Some(arrival) = self.arrival {
-            parts.push(format!("arriving {arrival}"));
+            parts.push(part("summary-arriving", "date", arrival.to_string()));
         }
         if let Some(pickup) = self.pickup {
-            parts.push(format!("picked up {}", pickup.format("%Y-%m-%d %H:%M")));
+            let when = pickup.format("%Y-%m-%d %H:%M").to_string();
+            parts.push(part("summary-pickup", "when", when));
         }
         if !self.extras.is_empty() {
-            parts.push(format!("extras: {}", self.extras.join(", ")));
+            let extras: Vec<String> = self.extras.iter().map(|extra| worded("extra", extra)).collect();
+            parts.push(part("summary-extras", "extras", extras.join(", ")));
         }
         if !self.wishes.is_empty() {
-            parts.push(format!("wishes: {}", self.wishes.join(", ")));
+            parts.push(part("summary-wishes", "wishes", self.wishes.join(", ")));
         }
         parts.join("; ")
     }
@@ -301,8 +323,8 @@ impl Page for BookingPage {
             theme: Theme::BROWSER,
             look: Look::ANTILIA,
             shown: Frameworks::of(Some(&Theme::BROWSER), Some(&Look::ANTILIA)),
-            rooms: vec!["Garden room".into(), "Sea suite".into(), "Attic".into()],
-            extras: vec!["Breakfast".into()],
+            rooms: ROOMS.iter().map(|room| (*room).to_owned()).collect(),
+            extras: vec!["breakfast".into()],
             ..Booking::default()
         })
     }
@@ -328,14 +350,13 @@ impl Page for BookingPage {
                         |code: &Option<String>| {
                             code.as_deref()
                                 .and_then(country)
-                                .map_or("", |country| country.name)
-                                .to_owned()
+                                .map_or_else(String::new, Country::name)
                         },
                     ))
                     .groups(|code: &Option<String>| {
                         code.as_deref()
                             .and_then(country)
-                            .map(|country| country.continent.to_owned())
+                            .map(|country| worded("continent", country.continent))
                     })
                     .required(),
                     room: Dropdown::new(lens!(Booking => room), |booking: &Booking| {
@@ -345,11 +366,12 @@ impl Page for BookingPage {
                     })
                     .renderer((
                         |room: &Option<String>| room.clone().unwrap_or_default(),
-                        |room: &Option<String>| room.clone().unwrap_or_default(),
+                        |room: &Option<String>| room.as_deref().map_or_else(String::new, |room| worded("room", room)),
                     )),
                     extras: MultiDropdown::new(lens!(Booking => extras), |_: &Booking| {
                         EXTRAS.iter().map(|extra| (*extra).to_owned()).collect::<Vec<_>>()
-                    }),
+                    })
+                    .renderer((|extra: &String| extra.clone(), |extra: &String| worded("extra", extra))),
                     arrival: DatePicker::new(lens!(Booking => arrival))
                         .required()
                         .validator(Range::min(opening()))
@@ -358,7 +380,7 @@ impl Page for BookingPage {
                         .configure(|options| options.minute_step = Some(15))
                         .on_update("change", |_: &mut Booking, cx| cx.add("page:summary")),
                     wishes: Chips::new(lens!(Booking => wishes))
-                        .suggestions(|_: &Booking| WISHES.iter().map(|wish| (*wish).to_owned()).collect::<Vec<_>>())
+                        .suggestions(|_: &Booking| WISHES.iter().map(|wish| worded("wish", wish)).collect::<Vec<_>>())
                         .validator(|wish: &String| {
                             if wish.chars().count() > 30 {
                                 Err(ValidationError::new("too-long").with("max", 30))
@@ -368,7 +390,8 @@ impl Page for BookingPage {
                         }),
                     book: Button::new(|booking: &mut Booking, cx| {
                         booking.booked = true;
-                        cx.success("Booked.");
+                        let booked = cx.text("booked").unwrap_or_else(|_| "booked".to_owned());
+                        cx.success(booked);
                     }),
                 }),
                 summary: Label::new(Booking::summary),
@@ -378,6 +401,11 @@ impl Page for BookingPage {
             .brings(Frameworks::styles),
         })
     }
+}
+
+/// The text `<prefix>-<word>` of a choice kept as a word, `room-sea` of the room `sea`, in the request's language.
+fn worded(prefix: &str, word: &str) -> String {
+    text(&format!("{prefix}-{word}"), &Args::new())
 }
 
 /// Shows the theme or the look chosen: the page loads anew when they need the style sheets of other frameworks than
@@ -424,23 +452,39 @@ impl<C: Children<Booking>> Component<Booking> for Body<C> {
 }
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. It serves the widgets' scripts and style sheets, and the page's, and has the widgets' texts in
-/// English.
+/// paths in the page. It serves the widgets' scripts and style sheets, and the page's, and their texts with the page's.
 pub fn app(mode: Mode) -> App {
     builder(mode).build()
+}
+
+/// The application's texts, in English, Spanish, French and German, English being the default: the names of the
+/// choices, the summary's, the messages of the checks, the page's and the widgets'.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the booking's texts read")
 }
 
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    let texts = Texts::builder()
-        .add("en", "")
-        .widget_texts(&["en"])
-        .build()
-        .expect("the widgets' texts read");
     App::builder()
         .mount::<BookingPage>("/")
-        .texts(texts)
+        .texts(texts())
         .widgets()
         .frameworks()
         .asset(&STYLE)

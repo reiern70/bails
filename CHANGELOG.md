@@ -218,8 +218,9 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a
   template words it its own way as any text; without texts, the browser side says `Copied`.
 - **Examples**: counter, guestbook, coupons, people, contacts, booking, account, album, claims, tasks, notes and crud.
-  The counter, the guestbook, the coupons, the contacts and crud speak English, Spanish, French and German (#224), and
-  the examples' layout leaves `<html lang>` to Bails (#252).
+  The counter, the guestbook, the coupons, the contacts, crud, the account, the notebook, the workshop, the booking
+  and the people speak English, Spanish, French and German (#224), and the examples' layout leaves `<html lang>` to
+  Bails (#252).
   `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
   visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site, behind its Caddy.
 

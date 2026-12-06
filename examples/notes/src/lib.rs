@@ -7,6 +7,10 @@
 //! administrator, instead of the item that signs in. Without JavaScript the bar's links and events still work, each a
 //! link to the page.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, in the language the
+//! browser's `Accept-Language` chooses: the menus' items, the page's, and what each command says it did, which its
+//! handler looks up as it runs. The notes themselves are the user's, and stay as they were written.
+//!
 //! `main.rs` serves the application on Axum, and `tests/notes.rs` drives it with the tester.
 
 use antilia_widgets::menu::{Design, Orientation};
@@ -14,8 +18,8 @@ use antilia_widgets::{Menu, MenuIcon, MenuItem, Theme, WidgetTextsExt, WidgetsEx
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, AppBuilder, Child, Children, Component, EventContext, Head, Label, Markup, Mode, Page, PageContext,
-    RenderContext, Result, Texts, WithChildren, template,
+    App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Markup,
+    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -67,7 +71,10 @@ impl Page for NotesPage {
             text: text.into(),
             saved: true,
             admin: false,
-            last: "Nothing done yet.".into(),
+            // The page starts with its first text in the request's language (#261 would let `cx` find it).
+            last: bails::current::request()
+                .and_then(|request| request.text("last-none").ok())
+                .unwrap_or_default(),
         })
     }
 
@@ -78,7 +85,10 @@ impl Page for NotesPage {
                 notebooks: notebooks(),
                 title: Label::new(|notes: &Notes| notes.title.clone()),
                 text: Label::new(|notes: &Notes| notes.text.clone()),
-                saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }),
+                saved: Container::new(page_view::page::Saved {
+                    yes: Container::empty().visible_when(|notes: &Notes| notes.saved),
+                    no: Container::empty().visible_when(|notes: &Notes| !notes.saved),
+                }),
                 last: Label::new(|notes: &Notes| notes.last.clone()),
             }),
         })
@@ -90,9 +100,15 @@ fn at(id: &str) -> String {
     format!("page:{id}")
 }
 
-/// Updates the components `ids` of the page, and says what was done.
-fn done(notes: &mut Notes, cx: &mut EventContext<'_>, last: &str, ids: &[&str]) {
-    last.clone_into(&mut notes.last);
+/// Updates the components `ids` of the page, and says what was done: the text `key`, in the request's language.
+fn done(notes: &mut Notes, cx: &mut EventContext<'_>, key: &str, ids: &[&str]) {
+    let last = cx.text(key).unwrap_or_else(|_| key.to_owned());
+    said(notes, cx, last, ids);
+}
+
+/// Updates the components `ids` of the page, and says `last` was done.
+fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: String, ids: &[&str]) {
+    notes.last = last;
     cx.add(at("last"));
     for id in ids {
         cx.add(at(id));
@@ -108,15 +124,15 @@ fn bar() -> Menu<Notes> {
                 "file",
                 [
                     MenuItem::event("new", |notes: &mut Notes, cx| {
-                        "Untitled".clone_into(&mut notes.title);
+                        notes.title = cx.text("untitled").unwrap_or_else(|_| "untitled".into());
                         notes.text.clear();
                         notes.saved = false;
-                        done(notes, cx, "A new note.", &["title", "text", "saved", "menu"]);
+                        done(notes, cx, "last-new", &["title", "text", "saved", "menu"]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::PLUS)),
                     MenuItem::event("save", |notes: &mut Notes, cx| {
                         notes.saved = true;
-                        done(notes, cx, "Saved.", &["saved", "menu"]);
+                        done(notes, cx, "last-saved", &["saved", "menu"]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::SAVE))
                     .enabled_when(|notes: &Notes| !notes.saved),
@@ -134,7 +150,7 @@ fn bar() -> Menu<Notes> {
                     MenuItem::event("delete", |notes: &mut Notes, cx| {
                         notes.text.clear();
                         notes.saved = false;
-                        done(notes, cx, "The text is deleted.", &["text", "saved", "menu"]);
+                        done(notes, cx, "last-deleted", &["text", "saved", "menu"]);
                     })
                     .icon(MenuIcon::svg_trusted(icons::TRASH))
                     .enabled_when(|notes: &Notes| !notes.text.is_empty()),
@@ -158,11 +174,11 @@ fn bar() -> Menu<Notes> {
                 "admin",
                 [
                     MenuItem::event("audit", |notes: &mut Notes, cx| {
-                        done(notes, cx, "The audit log has no entries.", &[]);
+                        done(notes, cx, "last-audit", &[]);
                     }),
                     MenuItem::event("resign", |notes: &mut Notes, cx| {
                         notes.admin = false;
-                        done(notes, cx, "Signed out of the administration.", &["menu"]);
+                        done(notes, cx, "last-resigned", &["menu"]);
                     }),
                 ],
             )
@@ -172,7 +188,7 @@ fn bar() -> Menu<Notes> {
         .item(
             MenuItem::event("sign-in", |notes: &mut Notes, cx| {
                 notes.admin = true;
-                done(notes, cx, "Signed in as an administrator.", &["menu"]);
+                done(notes, cx, "last-signed-in", &["menu"]);
             })
             .icon(MenuIcon::svg_trusted(icons::USER))
             .visible_when(|notes: &Notes| !notes.admin),
@@ -183,8 +199,11 @@ fn bar() -> Menu<Notes> {
 /// The item that exports the note as `format`.
 fn export(key: &'static str, format: &'static str) -> MenuItem<Notes> {
     MenuItem::event(key, move |notes: &mut Notes, cx| {
-        let last = format!("«{}» exported as {format}.", notes.title);
-        done(notes, cx, &last, &[]);
+        let args = Args::new().with("title", notes.title.clone()).with("format", format);
+        let last = cx
+            .text_with("last-exported", &args)
+            .unwrap_or_else(|_| "last-exported".into());
+        said(notes, cx, last, &[]);
     })
 }
 
@@ -194,7 +213,7 @@ fn theme(key: &'static str, chosen: Theme) -> MenuItem<Notes> {
     let current = chosen.clone();
     MenuItem::event(key, move |notes: &mut Notes, cx| {
         notes.theme = chosen.clone();
-        "The theme changed.".clone_into(&mut notes.last);
+        notes.last = cx.text("last-theme").unwrap_or_else(|_| "last-theme".into());
         cx.add("page");
     })
     .current_when(move |notes: &Notes| notes.theme == current)
@@ -218,7 +237,7 @@ fn notebooks() -> Menu<Notes> {
                         done(
                             notes,
                             cx,
-                            "Another notebook.",
+                            "last-notebook",
                             &["title", "text", "saved", "menu", "notebooks"],
                         );
                     })
@@ -229,7 +248,7 @@ fn notebooks() -> Menu<Notes> {
         )
         .item(
             MenuItem::event("starred", |notes: &mut Notes, cx| {
-                done(notes, cx, "No note is starred yet.", &[]);
+                done(notes, cx, "last-starred", &[]);
             })
             .icon(MenuIcon::svg_trusted(icons::STAR)),
         )
@@ -316,38 +335,27 @@ mod icons {
     pub const STAR: &str = svg!("<path d=\"m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z\"/>");
 }
 
-/// The labels of the items, in English.
-const TEXTS: &str = "
-home = Home
-file = File
-new = New note
-save = Save
-export = Export
-pdf = PDF
-markdown = Markdown
-html = HTML
-delete = Delete the text
-view = View
-light = Light
-dark = Dark
-browser = As the browser
-admin = Administration
-audit = Audit log
-resign = Leave the administration
-sign-in = Sign in as administrator
-help = Help
-notebooks = Notebooks
-work = Work
-personal = Personal
-ideas = Ideas
-starred = Starred
-";
-
-/// The names of the two menus, in the page's own bundle.
-const PAGE_TEXTS: &str = "
-page-menu-antilia-menu-label = Notes
-page-notebooks-antilia-menu-label = Notebooks
-";
+/// The application's texts, in English, Spanish, French and German, English being the default: the menus' items and
+/// what each command says it did, the page's, and the widgets'.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the notes' texts read")
+}
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
@@ -358,16 +366,10 @@ pub fn app(mode: Mode) -> App {
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    let texts = Texts::builder()
-        .add("en", TEXTS)
-        .add_template("page", "en", PAGE_TEXTS)
-        .widget_texts(&["en"])
-        .build()
-        .expect("the texts read");
     App::builder()
         .mount::<NotesPage>("/")
         .widgets()
         .asset(&STYLE)
-        .texts(texts)
+        .texts(texts())
         .mode(mode)
 }

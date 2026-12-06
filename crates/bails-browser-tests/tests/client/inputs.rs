@@ -54,7 +54,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
             "Array.from(document.querySelectorAll('[id=\"bails-page:messages\"] li'), (li) => li.textContent)"
         )
         .await,
-        ["country is required.", "arrival is required."]
+        ["Country is required.", "Arrival is required."]
     );
     tab.wait_for(&format!(
         "document.querySelector('{} [data-id=\"16\"]')?.textContent.includes('Mariana Paz')",
@@ -74,7 +74,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
 
     // The drop-down chooses a country among those of its continent's group.
     tab.click(&format!("{} > button", input("country"))).await;
-    choose(&tab, "country", "Panamá").await;
+    choose(&tab, "country", "Panama").await;
     assert_eq!(tab.value(&by_id("bails-page:form:country-control")).await, "PA");
 
     // The form books what each input holds.
@@ -83,7 +83,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
         .await;
     assert_eq!(
         tab.text(&by_id("bails-page:summary")).await,
-        "Mariana Paz; from Panamá; arriving 2027-01-14; extras: Breakfast"
+        "Mariana Paz; from Panama; arriving 2027-01-14; extras: Breakfast"
     );
 
     browser.close().await;

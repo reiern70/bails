@@ -17,7 +17,8 @@ rest of the workspace's.
   a page at a time, its navigation turns the pages, its headers sort them by name or city, a form searches them, a
   row's button greets its person, the rows' check boxes select them, kept in the page's state, and the footer tells
   how many the search keeps. At `/table`, the same people rendered on the server by Bails' own data table: its
-  navigator, its headers and its filter row update the table alone by Ajax, or post without the client.
+  navigator, its headers and its filter row update the table alone by Ajax, or post without the client. In English,
+  Spanish, French and German, with the texts of the widgets and of Bails' table.
 - [`contacts`](contacts/): an address book whose contacts are added in a dialog of Advanced Widgets, opened and closed
   by the server and kept open in the page's state: its form refuses what it must by Ajax, in the dialog, which stays
   open; a name the book has opens a second dialog over the first; Escape, the close buttons, «Cancel» and «Back»
@@ -29,12 +30,14 @@ rest of the workspace's.
   chips typed in or suggested. Each converts and checks what it is sent and shows its error, and the form posts with
   or without the client. Its theme and its look, Antilia's, Bootstrap's or daisyUI's, are chosen in drop-downs and
   change the page by Ajax, or load it anew with the framework's style sheet when the choice needs another framework.
+  In English, Spanish, French and German: the page, the fields' messages, the names of the choices, kept as words of
+  their own, and the summary.
 - [`account`](account/): an account's settings in the tabs of Advanced Widgets: its profile, its plan and its
   invoices, each panel rendered by Ajax when its tab is chosen, the tab kept in the page's state and in its URL, so a
   page loaded again or a bookmark opens at it, and each tab a link that works without JavaScript; the plan upgraded in
   its tab shows in the invoices' tab. The team's tab invites someone with the wizard of Advanced Widgets, step by
   step: Next checks the step shown, Previous keeps what was typed, a note's step shows when asked for, and Finish adds
-  the invitee to the team.
+  the invitee to the team. In English, Spanish, French and German.
 - [`album`](album/): an album whose photos and notes the resumable uploader of Advanced Widgets sends in pieces over
   tus: each file shows its progress, pauses, resumes where the server says it got, and is refused, with the field's
   text, when it is too large, of a type the field does not take, told by its content, or one too many; the form saves
@@ -52,7 +55,7 @@ rest of the workspace's.
   links to pages or events whose handlers update the page by Ajax, the menu too when its items change: «Save» is
   enabled while the note has changes, the look chosen in «View» is the current one, and the administration's
   drop-down shows once the user signed in as an administrator. Without JavaScript the bar's links and events work as
-  links.
+  links. In English, Spanish, French and German: the menus' items and what each command says it did.
 - [`crud`](crud/): a shop's products in a table of SQLite, in the CRUD panel of `antilia-widgets`
   ([docs](../docs/crud.md)): listed ten a page in the data table of Advanced Widgets, searched by name or category,
   sorted by any column and paged; a new one created and one edited in a dialog with the application's form, its
@@ -68,16 +71,18 @@ rest of the workspace's.
   keeps. Its sign-up form checks its input as the visitor types, once they stopped, without taking it, with a group
   of radio buttons and one of check boxes, and counts down what the note has left. The application gives every page
   its description and theme color, and its decorator moves the page's script to the end of the `<body>` (#182).
-  Without JavaScript the links reserve as links, and the form checks its input when it is sent.
+  Without JavaScript the links reserve as links, and the form checks its input when it is sent. In English, Spanish,
+  French and German, with the plurals each asks for, and the page's description in the request's language.
 
 Each is a crate of the workspace, in a folder of its own: the application in `src/lib.rs`, its templates next to it,
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
 extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
-title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own, since they speak
-English, Spanish, French and German: Bails writes the `lang` of the language each request is answered in (#252), in an
-application with texts. The examples not translated yet (#224) speak English alone, and Bails writes `lang="en"` for
-them; only `tasks`, which has no texts, goes without a `lang` until it has them. Run one from the workspace's root:
+title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own: Bails writes the `lang` of
+the language each request is answered in (#252), in an application with texts. Each example's texts are in its
+`texts/` folder, the same files and keys for each language, which the site's tests check. Those not translated yet
+(#224), album and claims, speak English alone, and Bails writes `lang="en"` for them; only `tasks`, which has no texts,
+goes without a `lang` until it has them. Run one from the workspace's root:
 
 ```sh
 cargo run --example counter

@@ -5,6 +5,7 @@
 
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
+use http::header::ACCEPT_LANGUAGE;
 use people::server::{PER_PAGE, TablePage};
 use people::{COUNT, app, found, person};
 
@@ -151,4 +152,60 @@ async fn a_row_of_another_page_is_not_there() {
     tester.click(&at("top:navigation:next")).await;
 
     tester.assert_visible(&at("rows:21")).assert_invisible(&at("rows:1"));
+}
+
+#[tokio::test]
+async fn the_table_speaks_english_spanish_french_and_german() {
+    for (language, title, label, header, greet, search, hello) in [
+        (
+            "en",
+            "People, rendered on the server",
+            "Showing 1 to 20 of 1000",
+            "City",
+            "Greet",
+            "Name or city",
+            "Hello, {}!",
+        ),
+        (
+            "es",
+            "Personas, mostradas por el servidor",
+            "Mostrando de 1 a 20 de 1000",
+            "Ciudad",
+            "Saludar",
+            "Nombre o ciudad",
+            "¡Hola, {}!",
+        ),
+        (
+            "fr",
+            "Personnes, rendues par le serveur",
+            "Affichage de 1 à 20 sur 1000",
+            "Ville",
+            "Saluer",
+            "Nom ou ville",
+            "Bonjour, {} !",
+        ),
+        (
+            "de",
+            "Personen, vom Server gerendert",
+            "Zeige 1 bis 20 von 1000",
+            "Stadt",
+            "Grüßen",
+            "Name oder Stadt",
+            "Hallo, {}!",
+        ),
+    ] {
+        let mut tester = Tester::new(app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<TablePage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_text(&at("top:navigation:label"), label)
+            .assert_text(&at("top:headers:city:title"), header)
+            .assert_text(&at("rows:1:greet:link"), greet)
+            .assert_attribute(&at("top:filters:name:field"), "placeholder", search);
+
+        tester.click(&at("rows:7:greet:link")).await;
+        tester.assert_text("greeted", &hello.replace("{}", &person(7).name));
+    }
 }
