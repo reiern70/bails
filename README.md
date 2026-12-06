@@ -76,6 +76,7 @@ Dropped:
 
 - `bails`: components, pages, state, requests.
 - `bails-macros`: the compile-time template and lens macros.
+- `bails-template`: the template reader the macros use at compile time, and `bails` again in development.
 - `bails-axum`: the Axum adapter.
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature

@@ -23,6 +23,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
+| Markup read again in development, `ResourceSettings.setResourcePollFrequency` | Templates read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
 | `wicket:id` | `bails:id`, checked at compile time |
@@ -120,6 +121,21 @@ Served without it, the application cannot tell where a request comes from, and a
 once. Behind a proxy on the same machine every request comes from loopback. A development server reached on purpose
 through a tunnel or from a public test host is built with `AppBuilder::development_from_anywhere(true)`.
 `Mode::Production` answers anyone.
+
+In `Mode::Development` a template is also read again when its file, or a layout it extends, changes (#255), as Wicket
+reads markup again in its development mode: the next render shows the new texts, attributes and elements, without a
+rebuild. The application looks at the files on a render of the template, at most once per
+`AppBuilder::poll_interval`, 250 milliseconds by default, as Wicket's resource poll frequency. The components stay
+those compiled: a change that adds, removes, reorders or renames a `bails:id`, turns a component's element into one of
+another kind, or changes the enclosures, the fragments or the layouts a template extends is answered with an error page
+that names the change and asks for a rebuild, and the page renders again once the change is undone. A file that
+cannot be read or parsed is answered the same way.
+
+The macro records where a template's files are only in a build with debug assertions, so a release binary carries no
+path of the machine it was built on, and renders its templates as compiled in every mode, with a warning logged once
+in development. Only the files under the crate's directory are read, each up to 1 MiB; one outside it, through a
+symbolic link, renders as compiled. Each change read keeps its markup until the process ends, and after 1,000 a
+warning says to restart. `Mode::Production` never looks at the files, which need not be there.
 
 ## Pages and `PageParameters`
 
@@ -1577,8 +1593,9 @@ says how Bails names them, and how inheritance maps to Rust.
   renders for every server; with the sealed store each server keeps its own (#198).
 - **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
   state they are given, and handlers reach other components by path, `cx.add("book")`.
-- **Markup read at runtime.** Templates are read at compile time, so a template's mistake is a build error, and a
-  change to a template is a rebuild, not a reload as in Wicket's development mode.
+- **Markup that changes its components at runtime.** Templates are read at compile time, so a template's mistake is a
+  build error. In development a changed template is read again, but only its markup changes: a change to its
+  components, which the code names, is a rebuild.
 - **Inline JavaScript.** The server never sends code; see Ajax above.
 
 ## What is still missing

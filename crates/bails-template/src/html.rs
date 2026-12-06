@@ -9,7 +9,9 @@
 /// A parse error at a byte offset of the source.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Error {
+    /// The byte offset in the source.
     pub offset: usize,
+    /// What is wrong.
     pub message: String,
 }
 
@@ -27,9 +29,12 @@ impl Error {
 pub enum Node {
     /// Text, comments, doctypes, CDATA: `source[start..end]`.
     Text {
+        /// Where it starts.
         start: usize,
+        /// Where it ends.
         end: usize,
     },
+    /// An element.
     Element(Element),
 }
 
@@ -42,10 +47,13 @@ pub struct Element {
     pub start: usize,
     /// The offset just after the `>` of the start tag.
     pub start_tag_end: usize,
+    /// The attributes, in the order written.
     pub attributes: Vec<Attribute>,
     /// Written `<x/>`.
     pub self_closing: bool,
+    /// A void element, such as `<input>`, with no end tag.
     pub void: bool,
+    /// What it holds.
     pub children: Vec<Node>,
     /// The span of the end tag, `</x>`; `None` for void and self-closing elements.
     pub end_tag: Option<(usize, usize)>,
@@ -54,11 +62,13 @@ pub struct Element {
 /// An attribute, as written.
 #[derive(Debug)]
 pub struct Attribute {
+    /// The name as written.
     pub name: String,
     /// The value between the quotes, or unquoted; `None` for an attribute without a value.
     pub value: Option<String>,
     /// Whether the value was written between single quotes.
     pub single_quoted: bool,
+    /// The offset of its name.
     pub offset: usize,
 }
 

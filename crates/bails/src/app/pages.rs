@@ -466,6 +466,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listeners: &app.ajax_listeners,
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
+                poll: app.poll_interval,
             };
             tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                 listener.render_started(info, Rendered::Ajax);
@@ -998,6 +999,7 @@ fn render<P: DataPage>(
     let base = base_url::<P>(app, route, exchange, &page.state)?;
     let urls = PageUrls::new(&base, token.as_str(), &exchange.session, at.0);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
+        .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)

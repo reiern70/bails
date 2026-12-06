@@ -293,8 +293,10 @@ where
                 ),
             ));
         }
+        // In development, the template as its files are now (#255).
+        let template = cx.template_root(T::markup())?;
         cx.open_tag(markup);
-        cx.render_body(T::markup(), self, state)?;
+        cx.render_body(template, self, state)?;
         cx.close_tag(markup);
         Ok(())
     }
@@ -675,6 +677,8 @@ pub struct RenderContext<'r> {
     /// The attributes the components give the page's `<html>` (#262), when a whole page renders; `None` in an Ajax
     /// update and outside an application.
     html: Option<HtmlAttributes>,
+    /// How long the files of a template are not looked at again in [`Mode::Development`] (#255).
+    poll: std::time::Duration,
 }
 
 /// A form being rendered (#124).
@@ -755,6 +759,23 @@ impl<'r> RenderContext<'r> {
             refused: None,
             enclosed: Vec::new(),
             html: None,
+            poll: crate::reread::POLL_INTERVAL,
+        }
+    }
+
+    /// Looks at the files of the templates again at most once per `poll`, in [`Mode::Development`] (#255).
+    pub(crate) fn with_poll(mut self, poll: std::time::Duration) -> Self {
+        self.poll = poll;
+        self
+    }
+
+    /// The markup to render for `markup`, the root of a template a component renders: in [`Mode::Development`], the
+    /// template read again when its files changed, or an error when its components changed (#255); else `markup`.
+    pub(crate) fn template_root(&self, markup: &'static Markup) -> Result<&'static Markup> {
+        if self.mode == Mode::Development {
+            crate::reread::check(markup, self.poll)
+        } else {
+            Ok(markup)
         }
     }
 

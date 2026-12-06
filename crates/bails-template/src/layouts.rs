@@ -1,0 +1,277 @@
+//! A template and the layouts it extends (#36): read one after the other, then merged into one body, the outermost
+//! layout's with each template's where the layout it extends holds `<bails:child/>`.
+//!
+//! The macro reads the files when the crate compiles; `bails` reads them again in development (#255). Each gives the
+//! way it reads a file and finds a layout, so the rules of the chain and of the merge are the same for both.
+
+use std::path::{Path, PathBuf};
+
+use crate::html;
+use crate::template::{self, Fragment, HeadPiece, Piece, Slot, Template};
+
+/// A template file, read.
+#[derive(Debug)]
+pub struct Read {
+    /// The file.
+    pub file: PathBuf,
+    /// The file as errors and locations name it: the path `#[template]` names, and each layout's next to it.
+    pub label: String,
+    /// What the file holds.
+    pub source: String,
+    /// The template it holds.
+    pub template: Template,
+}
+
+impl Read {
+    /// Reads the template `source` of `file`, named `label`; an error names the line and column, as
+    /// `home.html:3:5: message`.
+    pub fn new(file: PathBuf, label: String, source: String) -> Result<Self, String> {
+        let template = template::read(&source, &label).map_err(|error| {
+            let (line, column) = html::line_column(&source, error.offset);
+            format!("{label}:{line}:{column}: {}", error.message)
+        })?;
+        Ok(Self {
+            file,
+            label,
+            source,
+            template,
+        })
+    }
+
+    /// An error at `offset` of the file, as `home.html:3:5: message`.
+    pub fn error(&self, offset: usize, message: impl std::fmt::Display) -> String {
+        let (line, column) = html::line_column(&self.source, offset);
+        format!("{}:{line}:{column}: {message}", self.label)
+    }
+}
+
+/// The template `first` and the layouts it extends: the one it names, then the one that one extends, and so on.
+///
+/// `locate` gives the file of the layout a template names, from the template's file and the path it wrote, or why
+/// there is none; `read` gives what the file of a layout holds, from its file and its label, or why it cannot.
+pub fn chain(
+    first: Read,
+    mut locate: impl FnMut(&Path, &str) -> Result<PathBuf, String>,
+    mut read: impl FnMut(&Path, &str) -> Result<String, String>,
+) -> Result<Vec<Read>, String> {
+    let mut chain = vec![first];
+    loop {
+        let current = chain.last().expect("the chain starts with the template");
+        let Some((layout, offset)) = &current.template.layout else {
+            break;
+        };
+        let file = locate(&current.file, layout).map_err(|message| current.error(*offset, message))?;
+        let label = next_to(&current.label, layout);
+        if let Some(first) = chain.iter().position(|read| read.file == file) {
+            let message = if first + 1 == chain.len() {
+                format!("`{}` extends itself", current.label)
+            } else {
+                let circle: Vec<&str> = chain[first..].iter().map(|read| read.label.as_str()).collect();
+                format!(
+                    "the layouts extend each other in a circle: {} extends {}",
+                    circle.join(" extends "),
+                    chain[first].label
+                )
+            };
+            return Err(current.error(*offset, message));
+        }
+        let source = read(&file, &label)?;
+        let read = Read::new(file, label, source)?;
+        if read.template.child.is_none() {
+            return Err(current.error(
+                *offset,
+                format_args!(
+                    "the layout `{}` holds no <bails:child/>, where the content of the templates that extend it goes",
+                    read.label
+                ),
+            ));
+        }
+        chain.push(read);
+    }
+    Ok(chain)
+}
+
+/// The label of the file at `relative` next to the file labelled `label`: `templates/layout.html` next to
+/// `templates/home.html`.
+pub fn next_to(label: &str, relative: &str) -> String {
+    let mut parts: Vec<&str> = label.split(['/', '\\']).collect();
+    parts.pop();
+    for part in relative.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| !last.is_empty() && *last != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// A template merged with the layouts it extends: what its markup is made of.
+#[derive(Debug)]
+pub struct Merged {
+    /// The root of the merged markup: no element, the body of the outermost layout with each template's where the
+    /// layout it extends holds `<bails:child/>`, labelled after the template.
+    pub root: Slot,
+    /// What the `<bails:head>`s of the layouts and of the template add to the page's head, from the outermost layout
+    /// in.
+    pub head: Vec<HeadPiece>,
+    /// The labels of the layouts, from the one the template names out.
+    pub layouts: Vec<String>,
+    /// The files of the template and of its layouts, in the order of the chain.
+    pub files: Vec<PathBuf>,
+    /// The fragments of the template's own file (#157); a layout's are the layout's struct's.
+    pub fragments: Vec<Fragment>,
+    /// Whether the layouts have ids.
+    pub layouts_have_ids: bool,
+}
+
+/// Merges the template `chain` starts with and its layouts.
+pub fn merge(mut chain: Vec<Read>) -> Result<Merged, String> {
+    let fragments = std::mem::take(&mut chain[0].template.fragments);
+    let (body, layouts_have_ids) = merge_bodies(&mut chain)?;
+    let label = chain[0].label.clone();
+    let root = Slot {
+        id: String::new(),
+        element: None,
+        body,
+        label: label.as_str().into(),
+        line: 1,
+        column: 1,
+    };
+    let head: Vec<HeadPiece> = chain
+        .iter_mut()
+        .rev()
+        .flat_map(|read| std::mem::take(&mut read.template.head))
+        .collect();
+    Ok(Merged {
+        root,
+        head,
+        layouts: chain[1..].iter().map(|read| read.label.clone()).collect(),
+        files: chain.into_iter().map(|read| read.file).collect(),
+        fragments,
+        layouts_have_ids,
+    })
+}
+
+/// The body of the template `chain` starts with: the body of its outermost layout, with each template's body where
+/// the layout it extends holds `<bails:child/>`. Gives the body, and whether the layouts have ids.
+fn merge_bodies(chain: &mut [Read]) -> Result<(Vec<Piece>, bool), String> {
+    let (outermost, extending) = chain.split_last_mut().expect("the chain starts with the template");
+    let mut body = std::mem::take(&mut outermost.template.root.body);
+    let mut layouts_have_ids = false;
+    for read in extending.iter_mut().rev() {
+        let layout_ids = template::slots(&body);
+        layouts_have_ids = !layout_ids.is_empty();
+        let own = std::mem::take(&mut read.template.root.body);
+        for slot in template::slots(&own) {
+            if let Some(other) = layout_ids.iter().find(|other| other.id == slot.id) {
+                return Err(format!(
+                    "{}:{}:{}: bails:id `{}` is the layout's too, at {}:{}:{}: a template and the layouts it extends \
+                     have ids of their own",
+                    slot.label, slot.line, slot.column, slot.id, other.label, other.line, other.column
+                ));
+            }
+        }
+        let at = body
+            .iter()
+            .position(|piece| matches!(piece, Piece::Child))
+            .expect("a layout holds <bails:child/>");
+        body.splice(at..=at, own);
+        body = join_texts(body);
+    }
+    Ok((body, layouts_have_ids))
+}
+
+/// `pieces` with the texts next to each other joined.
+fn join_texts(pieces: Vec<Piece>) -> Vec<Piece> {
+    let mut joined: Vec<Piece> = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        match (joined.last_mut(), piece) {
+            (Some(Piece::Text(last)), Piece::Text(text)) => last.push_str(&text),
+            (_, piece) => joined.push(piece),
+        }
+    }
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layouts_label_is_next_to_its_template() {
+        assert_eq!(next_to("templates/home.html", "layout.html"), "templates/layout.html");
+        assert_eq!(next_to("templates/home.html", "../layout.html"), "layout.html");
+        assert_eq!(next_to("home.html", "./base/layout.html"), "base/layout.html");
+        assert_eq!(next_to("home.html", "../layout.html"), "../layout.html");
+    }
+
+    fn read(file: &str, source: &str) -> Read {
+        Read::new(PathBuf::from(file), file.to_owned(), source.to_owned()).unwrap()
+    }
+
+    #[test]
+    fn a_template_is_merged_with_its_layouts() {
+        let files = [
+            (
+                "layout.html",
+                "<html><bails:head><title>T</title></bails:head><p bails:id=\"user\"></p><bails:child/></html>",
+            ),
+            (
+                "page.html",
+                "<bails:extend layout=\"layout.html\"><h1 bails:id=\"heading\">H</h1></bails:extend>",
+            ),
+        ];
+        let source = |file: &Path| {
+            files
+                .iter()
+                .find(|(name, _)| Path::new(name) == file)
+                .map(|(_, s)| s.to_string())
+        };
+        let chain = chain(
+            read("page.html", files[1].1),
+            |_, layout| Ok(PathBuf::from(layout)),
+            |file, _| source(file).ok_or_else(|| "missing".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(chain.len(), 2);
+        let merged = merge(chain).unwrap();
+        assert_eq!(merged.layouts, ["layout.html"]);
+        assert_eq!(merged.files, [PathBuf::from("page.html"), PathBuf::from("layout.html")]);
+        assert!(merged.layouts_have_ids);
+        let ids: Vec<&str> = merged.root.children().map(|slot| slot.id.as_str()).collect();
+        assert_eq!(ids, ["user", "heading"]);
+        assert_eq!(merged.head.len(), 1);
+        assert_eq!(&*merged.root.label, "page.html");
+    }
+
+    #[test]
+    fn a_layout_that_cannot_be_found_or_read_or_extends_itself_is_an_error() {
+        let page = || {
+            read(
+                "page.html",
+                "<bails:extend layout=\"layout.html\"><p>x</p></bails:extend>",
+            )
+        };
+        let error = chain(page(), |_, _| Err("nowhere".to_owned()), |_, _| unreachable!()).unwrap_err();
+        assert_eq!(error, "page.html:1:15: nowhere");
+        let error = chain(
+            page(),
+            |_, layout| Ok(PathBuf::from(layout)),
+            |_, label| Err(format!("cannot read {label}")),
+        )
+        .unwrap_err();
+        assert_eq!(error, "cannot read layout.html");
+        let error = chain(page(), |_, _| Ok(PathBuf::from("page.html")), |_, _| unreachable!()).unwrap_err();
+        assert_eq!(error, "page.html:1:15: `page.html` extends itself");
+        let error = chain(
+            page(),
+            |_, layout| Ok(PathBuf::from(layout)),
+            |_, _| Ok("<p>no child</p>".to_owned()),
+        )
+        .unwrap_err();
+        assert!(error.contains("holds no <bails:child/>"), "{error}");
+    }
+}

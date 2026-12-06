@@ -22,6 +22,9 @@
 //! leaves out those of a hidden enclosure.
 
 use std::fmt;
+use std::sync::OnceLock;
+
+use crate::reread::Source;
 
 /// The part of a template that belongs to one `bails:id`: its element and its body. The root of a template, the whole
 /// file, has no element and an empty id.
@@ -47,6 +50,9 @@ pub struct TemplateInfo {
     location: &'static str,
     layouts: &'static [&'static str],
     head: &'static [HeadPart],
+    /// The files the template was read from, and which of its roots this is, the template's (0) or a fragment's, in a
+    /// build with debug assertions: what development mode reads again when they change (#255).
+    source: Option<(&'static Source, usize)>,
 }
 
 /// A part of a template's `<bails:head>` (#36): what it adds to the page's `<head>` when the template renders.
@@ -119,9 +125,17 @@ pub struct Message {
 pub struct Enclosure {
     child: &'static [&'static str],
     element: Option<Element>,
-    body: &'static [Node],
+    body: EnclosureBody,
     location: &'static str,
     outer: Option<&'static Enclosure>,
+}
+
+/// What an enclosure holds: written with it by the macro, or set once it is made, by a template read again in
+/// development (#255), whose markups and enclosures refer to each other.
+#[derive(Clone, Copy, Debug)]
+enum EnclosureBody {
+    Written(&'static [Node]),
+    Set(&'static OnceLock<&'static [Node]>),
 }
 
 /// The element of a `bails:id`, as the template wrote it.
@@ -313,7 +327,23 @@ impl TemplateInfo {
             location,
             layouts,
             head,
+            source: None,
         }
+    }
+
+    /// The template, read from `source`, whose `root`-th root it is: the template's (0), then its fragments', in the
+    /// order of the file (#255). The `#[template]` macro writes it in a build with debug assertions.
+    #[doc(hidden)]
+    pub const fn read_from(self, source: &'static Source, root: usize) -> Self {
+        Self {
+            source: Some((source, root)),
+            ..self
+        }
+    }
+
+    /// The files the template was read from and which of their roots it is, when it was built with debug assertions.
+    pub(crate) fn source(&self) -> Option<(&'static Source, usize)> {
+        self.source
     }
 
     /// The template's file, `templates/home.html`.
@@ -359,9 +389,28 @@ impl Enclosure {
         Self {
             child,
             element: None,
-            body,
+            body: EnclosureBody::Written(body),
             location,
             outer: None,
+        }
+    }
+
+    /// The enclosure of [`new`](Self::new), whose body is set once, by [`set_body`](Self::set_body): one made at
+    /// runtime, whose markups refer to it (#255).
+    pub(crate) fn later(child: &'static [&'static str], location: &'static str) -> Self {
+        Self {
+            child,
+            element: None,
+            body: EnclosureBody::Set(Box::leak(Box::new(OnceLock::new()))),
+            location,
+            outer: None,
+        }
+    }
+
+    /// Sets the body of an enclosure made [`later`](Self::later); once.
+    pub(crate) fn set_body(&self, body: &'static [Node]) {
+        if let EnclosureBody::Set(cell) = self.body {
+            let _ = cell.set(body);
         }
     }
 
@@ -393,7 +442,10 @@ impl Enclosure {
 
     /// What it holds.
     pub fn body(&self) -> &'static [Node] {
-        self.body
+        match self.body {
+            EnclosureBody::Written(body) => body,
+            EnclosureBody::Set(cell) => cell.get().copied().unwrap_or(&[]),
+        }
     }
 
     /// Where it starts in its template, `contact.html:4:5`.
@@ -408,7 +460,7 @@ impl Enclosure {
 
     /// The markup of the id `id` it holds, at its level, inside the enclosures it holds too.
     pub(crate) fn find(&self, id: &str) -> Option<&'static Markup> {
-        self.body.iter().find_map(|node| match node {
+        self.body().iter().find_map(|node| match node {
             Node::Child(child) if child.id == id => Some(*child),
             Node::Enclosure(inner) => inner.find(id),
             _ => None,
@@ -485,4 +537,10 @@ impl Attribute {
     pub fn value(&self) -> Option<&'static str> {
         self.value
     }
+}
+
+/// What the code the `#[template]` macro writes uses: not an interface of Bails.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::reread::{Source, current, files_read, read_again, same};
 }
