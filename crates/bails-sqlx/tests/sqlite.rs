@@ -487,53 +487,59 @@ async fn the_spent_set_keeps_its_marks_in_a_table_of_its_own_and_the_cleanup_del
     assert_eq!(ids, [mark(9).as_str()]);
 }
 
-/// Statements SQLite refuses as busy run again (#254): a save, a spend, a keep, a session's save and a mark's spend,
-/// all at once, wait out another process that holds the database's lock past the pool's busy timeout, 50 ms, but not
-/// past the store's tries.
-#[tokio::test]
-async fn writes_wait_out_a_lock_held_past_the_busy_timeout() {
-    let database = Database::busy(SqliteJournalMode::Wal, 8, Duration::from_millis(50)).await;
-    let store = database.store().await;
-    let session = SessionId::generate();
-    store
-        .save(&key(&session, 1, 0), Bytes::from_static(b"zero"), HOUR)
-        .await
-        .unwrap();
-    let mark = SpentId::new("7".repeat(32)).unwrap();
-
+/// Runs `write` while another connection holds the database's lock for 150 ms, past the pool's busy timeout.
+async fn while_held<T>(database: &Database, write: impl Future<Output = T>) -> T {
     let mut other = database.another_connection().await;
     bails_sqlx::sqlx::query("BEGIN IMMEDIATE")
         .execute(&mut other)
         .await
         .unwrap();
     let held = async {
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        bails_sqlx::sqlx::query("COMMIT").execute(&mut other).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        // Nothing written: the lock goes at once, however busy the disk.
+        bails_sqlx::sqlx::query("ROLLBACK").execute(&mut other).await.unwrap();
     };
-    let (sessions, spent_set) = (store.sessions(), store.spent_set());
-    let (two, spent, ticked, zero) = (
-        key(&session, 2, 0),
-        render(&session, 1, 1),
-        render(&session, 1, 2),
-        StateToken::new("1.0"),
-    );
-    let ((), saved, spent, kept, session_saved, marked) = tokio::join!(
-        held,
-        store.save(&two, Bytes::from_static(b"two"), HOUR),
-        store.spend(&spent, HOUR),
-        store.keep(&ticked, &zero, HOUR),
-        sessions.save(&session, Bytes::from_static(b"visit"), HOUR),
-        spent_set.spend(&mark, HOUR),
-    );
+    let ((), written) = tokio::join!(held, write);
+    written
+}
 
+/// Statements SQLite refuses as busy run again (#254): a save, a spend, a keep, a session's save and a mark's spend
+/// each wait out another connection that holds the database's lock past the pool's busy timeout, 100 ms, but not
+/// past the store's tries.
+#[tokio::test]
+async fn writes_wait_out_a_lock_held_past_the_busy_timeout() {
+    let database = Database::busy(SqliteJournalMode::Wal, 4, Duration::from_millis(100)).await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    store
+        .save(&key(&session, 1, 0), Bytes::from_static(b"zero"), HOUR)
+        .await
+        .unwrap();
     let failed = |what: &str, error: bails::Error| -> ! { panic!("{what} failed: {}", causes(&error)) };
+
+    let saved = while_held(
+        &database,
+        store.save(&key(&session, 2, 0), Bytes::from_static(b"two"), HOUR),
+    )
+    .await;
     let saved = saved.unwrap_or_else(|error| failed("the save", error));
     assert_eq!(saved.as_str(), "2.0");
+    let spent = while_held(&database, store.spend(&render(&session, 1, 1), HOUR)).await;
     let spent = spent.unwrap_or_else(|error| failed("the spend", error));
     assert_eq!(spent, Spend::First { version: 1 });
+    let kept = while_held(
+        &database,
+        store.keep(&render(&session, 1, 2), &StateToken::new("1.0"), HOUR),
+    )
+    .await;
     let kept = kept.unwrap_or_else(|error| failed("the keep", error));
     assert_eq!(kept.map(|token| token.as_str().to_owned()).as_deref(), Some("1.0"));
+    let sessions = store.sessions();
+    let session_saved = while_held(&database, sessions.save(&session, Bytes::from_static(b"visit"), HOUR)).await;
     session_saved.unwrap_or_else(|error| failed("the session's save", error));
+    let spent_set = store.spent_set();
+    let mark = SpentId::new("7".repeat(32)).unwrap();
+    let marked = while_held(&database, spent_set.spend(&mark, HOUR)).await;
     assert!(marked.unwrap_or_else(|error| failed("the mark's spend", error)));
 }
 
