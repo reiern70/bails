@@ -1,11 +1,15 @@
-//! The menu of Advanced Widgets (#113), server side: the bar, its drop-downs and their items as the server writes them,
-//! with their labels from the texts and their icons; the items shown and enabled by the state, and changed by Ajax with
-//! the menu; the events of the items, sent by the client by Ajax and followed as links without it (#131); and a menu
-//! down the side, disabled with its items. Driven with the tester (#8), as the client drives the menu's links.
+//! The menu of Advanced Widgets (#113), rendered on the server (#229): the bar, its drop-downs and their items as the
+//! server writes them, with their roles and states, their labels from the texts and their icons, and the classes of
+//! their look; the items shown and enabled by the state, and changed by Ajax with the menu; the events of the items,
+//! sent by the client by Ajax and followed as links without it (#131); and menus down the side, one disabled with its
+//! items, one opening its submenus in place with those holding the current item open. Driven with the tester (#8), as
+//! the client drives the menu's links; the module's part, in a browser, is the tests of `crates/bails-browser-tests`.
 
-use antilia_widgets::menu::{Design, MenuOptions, Orientation};
-use antilia_widgets::{Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, Texts, template};
+use antilia_widgets::menu::{Design, Orientation};
+use antilia_widgets::{Look, LookExt, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
+use bails::{
+    App, AppBuilder, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, Texts, template,
+};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +31,12 @@ tags = Tags
 work = Work
 family = Family
 archive = Archive
+guide = Guide
+basics = Basics
+intro = Introduction
+setup = Setup
+faq = Questions
+about = About
 ";
 
 const PAGE_TEXTS: &str = "
@@ -127,6 +137,26 @@ impl Page for NotesPage {
                 }
             }),
             saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }),
+            sections: Menu::new()
+                .orientation(Orientation::Vertical)
+                .design(Design::Pills)
+                .inline()
+                .open_on_hover()
+                .item(MenuItem::submenu(
+                    "guide",
+                    [
+                        MenuItem::submenu(
+                            "basics",
+                            [
+                                MenuItem::link("intro", "/guide/intro").current_when(|_: &Notes| true),
+                                MenuItem::link("setup", "/guide/setup"),
+                            ],
+                        ),
+                        MenuItem::separator(),
+                        MenuItem::link("faq", "/guide/faq"),
+                    ],
+                ))
+                .item(MenuItem::link("about", "/about")),
             side: Menu::new()
                 .orientation(Orientation::Vertical)
                 .design(Design::Sidebar)
@@ -145,20 +175,63 @@ impl Page for NotesPage {
     }
 }
 
-fn tester() -> Tester {
+// The looks: a menu inside a component in Bootstrap's look, and one in daisyUI's of its own.
+
+#[template("templates/looks_menu.html")]
+struct LooksView;
+
+#[derive(Serialize, Deserialize)]
+struct Looks;
+
+struct LooksPage;
+
+impl Page for LooksPage {
+    type Params = ();
+    type State = Looks;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Looks> {
+        Ok(Looks)
+    }
+
+    fn build(_looks: &Looks) -> Box<dyn Component<Looks>> {
+        Box::new(LooksView {
+            around: Container::new(looks_view::Around {
+                pills: Menu::new()
+                    .design(Design::Pills)
+                    .open_on_hover()
+                    .item(MenuItem::link("home", "/looks"))
+                    .item(MenuItem::submenu("file", [MenuItem::link("help", "/help")])),
+            })
+            .look(|_: &Looks| Look::BOOTSTRAP),
+            own: Menu::new()
+                .look(|_: &Looks| Look::DAISYUI)
+                .item(MenuItem::link("home", "/"))
+                .item(MenuItem::separator())
+                .item(MenuItem::submenu(
+                    "file",
+                    [MenuItem::link("help", "/help").current_when(|_: &Looks| true)],
+                )),
+        })
+    }
+}
+
+fn app() -> AppBuilder {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .add_template("notes", "en", PAGE_TEXTS)
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
-    let app = App::builder()
+    App::builder()
         .mount::<NotesPage>("/notes")
+        .mount::<LooksPage>("/looks")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
-        .build();
-    Tester::new(app)
+}
+
+fn tester() -> Tester {
+    Tester::new(app().build())
 }
 
 async fn notes() -> Tester {
@@ -168,10 +241,16 @@ async fn notes() -> Tester {
     tester
 }
 
-/// The options of the menu at `path` on the current page.
-fn options(tester: &Tester, path: &str) -> MenuOptions {
-    let options = attribute(tester, path, "data-antilia-options").expect("the menu has its options");
-    serde_json::from_str(&options).expect("the options are the menu's")
+/// The start tag of the bar of the menu at `path`.
+fn bar(tester: &Tester, path: &str) -> String {
+    let html = tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned();
+    let start = html.find("<ul ").expect("a menu has a bar");
+    let end = start + html[start..].find('>').expect("the tag ends");
+    html[start..=end].to_owned()
 }
 
 /// The attribute `name` of the element of the component at `path`.
@@ -207,9 +286,12 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
     let tester = notes().await;
 
     tester
-        .assert_attribute("menu", "data-antilia", "menu")
+        .assert_attribute("menu", "data-antilia-menu", "")
+        .assert_no_attribute("menu", "data-antilia")
+        .assert_no_attribute("menu", "data-antilia-options")
+        .assert_no_attribute("menu", "data-bails-widget")
+        .assert_no_attribute("menu", "data-open-on-hover")
         .assert_attribute("menu", "class", "antilia-menu antilia-menu-horizontal antilia-menu-bar")
-        .assert_contains("<ul class=\"antilia-menu-list\"><li class=\"antilia-menu-item\">")
         .assert_contains(
             "<span class=\"antilia-menu-icon\" aria-hidden=\"true\"><i class=\"icon-home\"></i></span>\
              <span class=\"antilia-menu-label\">Home</span></a>",
@@ -217,62 +299,79 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
         .assert_contains(&format!(
             "<span class=\"antilia-menu-icon\" aria-hidden=\"true\">{HELP_ICON}</span>"
         ))
-        .assert_contains("<ul class=\"antilia-menu-submenu\" id=\"bails-menu-submenu-file\" hidden>")
-        .assert_contains("<li class=\"antilia-menu-separator\"></li><li class=\"antilia-menu-submenu-item\">")
+        .assert_contains(
+            "<ul class=\"antilia-menu-submenu\" id=\"bails-menu-submenu-file\" role=\"menu\" \
+             aria-labelledby=\"bails-menu-item-file\" hidden>",
+        )
+        .assert_contains(
+            "<li class=\"antilia-menu-separator\" role=\"separator\" aria-orientation=\"horizontal\"></li>\
+             <li class=\"antilia-menu-submenu-item\" role=\"none\">",
+        )
         .assert_not_contains("Administration")
         .assert_not_contains("Users");
     assert_eq!(
-        options(&tester, "menu"),
-        MenuOptions {
-            orientation: Orientation::Horizontal,
-            design: Design::Bar,
-            inline: false,
-            open_on_hover: false,
-            label: "Notes".into(),
-        },
+        bar(&tester, "menu"),
+        "<ul class=\"antilia-menu-list\" role=\"menubar\" aria-orientation=\"horizontal\" aria-label=\"Notes\">",
         "the bar's name is the page's text for this menu"
     );
     let head: Vec<String> = tester.head().into_iter().map(|item| item.url.to_string()).collect();
+    let asks = |start: &str, end: &str| head.iter().any(|url| url.starts_with(start) && url.ends_with(end));
     assert!(
-        head.iter()
-            .any(|url| url.starts_with("/_bails/widgets/menu-") && url.ends_with(".js"))
-            && head
-                .iter()
-                .any(|url| url.starts_with("/_bails/widgets/menu-") && url.ends_with(".css")),
-        "the page loads the menu's script and style sheet: {head:?}"
+        asks("/_bails/widgets/modules/menu-", ".js")
+            && asks("/_bails/widgets/menu-", ".css")
+            && asks("/_bails/widgets/themes-", ".css")
+            && asks("/_bails/widgets/look-", ".css"),
+        "the page loads the menu's module and style sheets: {head:?}"
+    );
+    assert!(
+        !asks("/_bails/widgets/menu-", ".js"),
+        "Advanced Widgets' script of the menu is gone: {head:?}"
     );
 
     let menu = attribute(&tester, "menu", "id").expect("the menu has an id");
     let home = link(&tester, &menu, "home").unwrap();
-    assert_eq!(value(&home, "href").as_deref(), Some("/notes"));
-    assert_eq!(
-        value(&home, "aria-current").as_deref(),
-        Some("page"),
-        "a link to the page shown is current"
+    assert!(
+        home.starts_with(
+            "<a class=\"antilia-menu-link antilia-menu-current\" id=\"bails-menu-item-home\" data-menu-item=\"home\" \
+             href=\"/notes\" role=\"menuitem\" tabindex=\"0\" aria-current=\"page\">"
+        ),
+        "a link to the page shown is current, and the item of the bar the focus goes to with Tab: {home}"
     );
-    assert_eq!(value(&home, "class").as_deref(), Some("antilia-menu-link"));
     let file = link(&tester, &menu, "file").unwrap();
-    assert_eq!(value(&file, "aria-expanded").as_deref(), Some("false"));
-    assert_eq!(
-        value(&file, "href"),
-        None,
-        "an item with a submenu opens it, and goes nowhere"
+    assert!(
+        file.starts_with(
+            "<a class=\"antilia-menu-link\" id=\"bails-menu-item-file\" data-menu-item=\"file\" role=\"menuitem\" \
+             tabindex=\"-1\" aria-haspopup=\"menu\" aria-controls=\"bails-menu-submenu-file\" aria-expanded=\"false\">"
+        ),
+        "an item with a submenu opens it, and goes nowhere: {file}"
     );
     let help = link(&tester, &menu, "help").unwrap();
     assert_eq!(value(&help, "aria-current"), None);
+    assert_eq!(value(&help, "tabindex").as_deref(), Some("-1"));
+    assert_eq!(value(&help, "role").as_deref(), Some("menuitem"));
 
-    // An event is the menu's child, a link that sends its click: to the client's URL, and with a key without it.
+    // An event is the menu's child, a link that sends its click: by the client, and with a key without it.
     let new = link(&tester, &menu, "new").unwrap();
     assert_eq!(value(&new, "class").as_deref(), Some("antilia-menu-submenu-link"));
     assert_eq!(value(&new, "data-menu-item").as_deref(), Some("new"));
+    assert_eq!(value(&new, "role").as_deref(), Some("menuitem"));
+    assert_eq!(value(&new, "tabindex").as_deref(), Some("-1"));
     let href = value(&new, "href").unwrap();
     assert!(
         href.starts_with("/notes?s=") && href.contains("&e=menu:new.click~"),
         "{href}"
     );
-    assert_eq!(
-        attribute(&tester, "menu:new", "data-bails-on-click").as_deref(),
-        value(&new, "data-bails-on-click").as_deref()
+    // The link's URL holds the event's, which the client takes from it: the attribute has no value (#140).
+    assert_eq!(value(&new, "data-bails-on-click").as_deref(), Some(""));
+    tester.assert_event_url("menu:new", "click", "/notes?e=menu:new.click");
+    let export = link(&tester, &menu, "export").unwrap();
+    assert!(
+        export.contains("aria-haspopup=\"menu\" aria-controls=\"bails-menu-submenu-export\" aria-expanded=\"false\""),
+        "{export}"
+    );
+    tester.assert_contains(
+        "<ul class=\"antilia-menu-submenu\" id=\"bails-menu-submenu-export\" role=\"menu\" \
+         aria-labelledby=\"bails-menu-item-export\" hidden>",
     );
     for key in ["pdf", "html"] {
         assert!(link(&tester, &menu, key).is_some(), "the submenu's submenu holds {key}");
@@ -293,17 +392,129 @@ async fn separators_go_where_items_are_on_both_sides() {
     );
 }
 
+#[tokio::test]
+async fn a_menu_that_opens_its_submenus_in_place_writes_open_those_holding_the_current_item() {
+    let tester = notes().await;
+
+    // Written exactly: the submenus holding the current item open, their items marked as holding it, and the first of
+    // them the item of the bar the focus goes to with Tab. The pointer opens submenus in place on a click alone.
+    assert_eq!(
+        tester.element("sections").unwrap().html(),
+        "<nav bails:id=\"sections\" class=\"antilia-menu antilia-menu-vertical antilia-menu-pills \
+         antilia-menu-inline\" data-antilia-menu=\"\" id=\"bails-sections\" bails:path=\"sections\">\
+         <ul class=\"antilia-menu-list\" role=\"menubar\" aria-orientation=\"vertical\" aria-label=\"Menu\">\
+         <li class=\"antilia-menu-item\" role=\"none\">\
+         <a class=\"antilia-menu-link antilia-menu-current-parent\" id=\"bails-sections-item-guide\" \
+         data-menu-item=\"guide\" role=\"menuitem\" tabindex=\"0\" aria-haspopup=\"menu\" \
+         aria-controls=\"bails-sections-submenu-guide\" aria-expanded=\"true\">\
+         <span class=\"antilia-menu-label\">Guide</span></a>\
+         <ul class=\"antilia-menu-submenu\" id=\"bails-sections-submenu-guide\" role=\"menu\" \
+         aria-labelledby=\"bails-sections-item-guide\">\
+         <li class=\"antilia-menu-submenu-item\" role=\"none\">\
+         <a class=\"antilia-menu-submenu-link antilia-menu-current-parent\" id=\"bails-sections-item-basics\" \
+         data-menu-item=\"basics\" role=\"menuitem\" tabindex=\"-1\" aria-haspopup=\"menu\" \
+         aria-controls=\"bails-sections-submenu-basics\" aria-expanded=\"true\">\
+         <span class=\"antilia-menu-label\">Basics</span></a>\
+         <ul class=\"antilia-menu-submenu\" id=\"bails-sections-submenu-basics\" role=\"menu\" \
+         aria-labelledby=\"bails-sections-item-basics\">\
+         <li class=\"antilia-menu-submenu-item\" role=\"none\">\
+         <a class=\"antilia-menu-submenu-link antilia-menu-current\" id=\"bails-sections-item-intro\" \
+         data-menu-item=\"intro\" href=\"/guide/intro\" role=\"menuitem\" tabindex=\"-1\" aria-current=\"page\">\
+         <span class=\"antilia-menu-label\">Introduction</span></a></li>\
+         <li class=\"antilia-menu-submenu-item\" role=\"none\">\
+         <a class=\"antilia-menu-submenu-link\" id=\"bails-sections-item-setup\" data-menu-item=\"setup\" \
+         href=\"/guide/setup\" role=\"menuitem\" tabindex=\"-1\">\
+         <span class=\"antilia-menu-label\">Setup</span></a></li>\
+         </ul></li>\
+         <li class=\"antilia-menu-separator\" role=\"separator\" aria-orientation=\"horizontal\"></li>\
+         <li class=\"antilia-menu-submenu-item\" role=\"none\">\
+         <a class=\"antilia-menu-submenu-link\" id=\"bails-sections-item-faq\" data-menu-item=\"faq\" \
+         href=\"/guide/faq\" role=\"menuitem\" tabindex=\"-1\"><span class=\"antilia-menu-label\">Questions</span></a>\
+         </li></ul></li>\
+         <li class=\"antilia-menu-item\" role=\"none\">\
+         <a class=\"antilia-menu-link\" id=\"bails-sections-item-about\" data-menu-item=\"about\" href=\"/about\" \
+         role=\"menuitem\" tabindex=\"-1\"><span class=\"antilia-menu-label\">About</span></a></li>\
+         </ul></nav>"
+    );
+}
+
+#[tokio::test]
+async fn the_menu_takes_the_classes_of_its_look() {
+    let mut tester = tester();
+    tester.start::<LooksPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    // In Bootstrap's look, around it: Bootstrap's pills on the bar, and its current item active.
+    tester
+        .assert_attribute(
+            "around:pills",
+            "class",
+            "antilia-menu antilia-menu-horizontal antilia-menu-pills",
+        )
+        .assert_attribute("around:pills", "data-open-on-hover", "");
+    assert_eq!(
+        bar(&tester, "around:pills"),
+        "<ul class=\"antilia-menu-list nav nav-pills\" role=\"menubar\" aria-orientation=\"horizontal\" \
+         aria-label=\"Menu\">"
+    );
+    let pills = attribute(&tester, "around:pills", "id").unwrap();
+    assert_eq!(
+        value(&link(&tester, &pills, "home").unwrap(), "class").as_deref(),
+        Some("antilia-menu-link antilia-menu-current active")
+    );
+    assert_eq!(
+        value(&link(&tester, &pills, "file").unwrap(), "class").as_deref(),
+        Some("antilia-menu-link"),
+        "the items and the submenus keep Antilia's classes, which the look's style sheet draws"
+    );
+
+    // Its own, daisyUI's: its menu bar, and the current item in a submenu active, the item holding it marked; a line
+    // between the items of a bar along the top stands up.
+    tester.assert_attribute("own", "class", "antilia-menu antilia-menu-horizontal antilia-menu-bar");
+    assert_eq!(
+        bar(&tester, "own"),
+        "<ul class=\"antilia-menu-list menu bg-base-200 rounded-box\" role=\"menubar\" \
+         aria-orientation=\"horizontal\" aria-label=\"Menu\">"
+    );
+    let own = attribute(&tester, "own", "id").unwrap();
+    let file = link(&tester, &own, "file").unwrap();
+    assert_eq!(
+        value(&file, "class").as_deref(),
+        Some("antilia-menu-link antilia-menu-current-parent")
+    );
+    assert_eq!(
+        value(&file, "tabindex").as_deref(),
+        Some("0"),
+        "the item holding the current one takes the focus with Tab"
+    );
+    assert_eq!(
+        value(&link(&tester, &own, "help").unwrap(), "class").as_deref(),
+        Some("antilia-menu-submenu-link antilia-menu-current menu-active")
+    );
+    tester
+        .assert_contains("<li class=\"antilia-menu-separator\" role=\"separator\" aria-orientation=\"vertical\"></li>");
+
+    // The application's look, for a menu with none around it.
+    let mut tester = Tester::new(app().default_look(|_| Look::BOOTSTRAP).build());
+    tester.start::<NotesPage>(()).await;
+    assert_eq!(
+        bar(&tester, "menu"),
+        "<ul class=\"antilia-menu-list nav bg-body-tertiary border rounded\" role=\"menubar\" \
+         aria-orientation=\"horizontal\" aria-label=\"Notes\">"
+    );
+}
+
 // The events.
 
 #[tokio::test]
 async fn an_item_s_event_runs_its_handler_by_ajax() {
     let mut tester = notes().await;
-    let version = attribute(&tester, "menu", "data-bails-widget");
 
     tester.click("menu:pdf").await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("note", "Groceries (pdf)");
+        .assert_text("note", "Groceries (pdf)")
+        .assert_not_updated("menu");
     tester.click("menu:new").await;
 
     tester
@@ -311,10 +522,12 @@ async fn an_item_s_event_runs_its_handler_by_ajax() {
         .assert_updated("note")
         .assert_updated("menu")
         .assert_text("note", "New note (pdf)");
-    assert_eq!(
-        attribute(&tester, "menu", "data-bails-widget"),
-        version,
-        "the menu updated as it was keeps its version, so the browser keeps it as it shows it"
+    let menu = attribute(&tester, "menu", "id").unwrap();
+    assert!(
+        link(&tester, &menu, "file")
+            .unwrap()
+            .contains("aria-expanded=\"false\""),
+        "the update writes the menu as the server renders it, its drop-downs closed"
     );
 }
 
@@ -341,12 +554,12 @@ async fn the_event_of_an_item_the_state_disabled_is_refused() {
     assert_eq!(value(&save, "aria-disabled").as_deref(), Some("true"));
     assert_eq!(value(&save, "href"), None);
     assert_eq!(value(&save, "data-bails-on-click"), None);
+    assert_eq!(value(&save, "role").as_deref(), Some("menuitem"));
 }
 
 #[tokio::test]
 async fn items_shown_by_the_state_come_and_go_by_ajax_with_the_menu() {
     let mut tester = notes().await;
-    let version = attribute(&tester, "menu", "data-bails-widget");
 
     tester.click("menu:promote").await;
 
@@ -357,11 +570,6 @@ async fn items_shown_by_the_state_come_and_go_by_ajax_with_the_menu() {
         value(&link(&tester, &menu, "users").unwrap(), "href").as_deref(),
         Some("/users")
     );
-    assert_ne!(
-        attribute(&tester, "menu", "data-bails-widget"),
-        version,
-        "the menu is drawn again when its items change"
-    );
 
     tester.click("menu:purge").await;
     tester.assert_status(StatusCode::OK);
@@ -370,7 +578,6 @@ async fn items_shown_by_the_state_come_and_go_by_ajax_with_the_menu() {
     tester.assert_status(StatusCode::OK).assert_updated("menu");
     assert!(link(&tester, &menu, "users").is_none());
     assert!(link(&tester, &menu, "promote").is_some());
-    assert_eq!(attribute(&tester, "menu", "data-bails-widget"), version);
 }
 
 #[tokio::test]
@@ -402,14 +609,8 @@ async fn a_menu_down_the_side_disabled_disables_its_items() {
         "antilia-menu antilia-menu-vertical antilia-menu-sidebar antilia-menu-inline",
     );
     assert_eq!(
-        options(&tester, "side"),
-        MenuOptions {
-            orientation: Orientation::Vertical,
-            design: Design::Sidebar,
-            inline: true,
-            open_on_hover: false,
-            label: "Menu".into(),
-        },
+        bar(&tester, "side"),
+        "<ul class=\"antilia-menu-list\" role=\"menubar\" aria-orientation=\"vertical\" aria-label=\"Menu\">",
         "the bar's name is the widgets' text when the page has none for the menu"
     );
     let side = attribute(&tester, "side", "id").unwrap();
@@ -426,4 +627,14 @@ async fn a_menu_down_the_side_disabled_disables_its_items() {
         assert_eq!(value(&item, "aria-disabled").as_deref(), Some("true"), "{item}");
         assert_eq!(value(&item, "href"), None, "{item}");
     }
+    let tags = link(&tester, &side, "tags").unwrap();
+    assert_eq!(
+        value(&tags, "aria-expanded").as_deref(),
+        Some("false"),
+        "a disabled submenu stays closed, though it holds the current item"
+    );
+    tester.assert_contains(&format!(
+        "<ul class=\"antilia-menu-submenu\" id=\"{side}-submenu-tags\" role=\"menu\" \
+         aria-labelledby=\"{side}-item-tags\" hidden>"
+    ));
 }

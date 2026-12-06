@@ -9,7 +9,6 @@ use std::fs;
 use std::path::Path;
 
 use antilia_widgets::dialog::{DialogOptions, DialogSize};
-use antilia_widgets::menu::{self, MenuOptions};
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
 use antilia_widgets::{
@@ -28,7 +27,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("date-picker", include_str!("fixtures/date-picker.json")),
     ("dialog", include_str!("fixtures/dialog.json")),
     ("dropdown", include_str!("fixtures/dropdown.json")),
-    ("menu", include_str!("fixtures/menu.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
@@ -350,45 +348,6 @@ fn dropdown() {
                     more: text("+{0}"),
                     remove: text("Remove {0}"),
                     filter_threshold: Some(5),
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn menu() {
-    agrees(
-        "menu",
-        &[
-            (
-                "bar",
-                MenuOptions {
-                    orientation: menu::Orientation::Horizontal,
-                    design: menu::Design::Bar,
-                    inline: false,
-                    open_on_hover: false,
-                    label: "Menu".into(),
-                },
-            ),
-            (
-                "hover",
-                MenuOptions {
-                    orientation: menu::Orientation::Horizontal,
-                    design: menu::Design::Pills,
-                    inline: false,
-                    open_on_hover: true,
-                    label: "Shop".into(),
-                },
-            ),
-            (
-                "side",
-                MenuOptions {
-                    orientation: menu::Orientation::Vertical,
-                    design: menu::Design::Sidebar,
-                    inline: true,
-                    open_on_hover: false,
-                    label: "Sections".into(),
                 },
             ),
         ],

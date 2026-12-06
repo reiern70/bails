@@ -1,7 +1,9 @@
-//! The menu (#113): a menu bar along the top of a page or down its side, its drop-downs and their submenus, nested as
-//! deep as one likes, as Advanced Widgets' menu draws them (`@antilia/core`'s `Menu`): the keys move along the bar and
-//! up and down the drop-downs, open and close them, Home and End go to the first and the last item and a letter to the
-//! next item starting with it; the pointer opens them on a click, and, if the menu says so, as it rests on an item.
+//! The menu (#113, #229): a menu bar along the top of a page or down its side, its drop-downs and their submenus,
+//! nested as deep as one likes. The server writes it whole, in the markup of Advanced Widgets' menu, whose style
+//! sheets, themes and looks draw it as they are; the widgets' own module `menu.js`, Bails' own, opens and places its
+//! submenus in the browser: the keys move along the bar and up and down the drop-downs, open and close them, Home and
+//! End go to the first and the last item and a letter to the next item starting with it; the pointer opens them on a
+//! click, and, if the menu says so, as it rests on an item.
 //!
 //! # Items
 //!
@@ -61,18 +63,49 @@
 //! disabled component is. The menu disabled itself disables all of them. A link to the page shown is its current item,
 //! unless it says otherwise.
 //!
+//! # In the browser
+//!
+//! The server writes the bar, a `menubar`, and each submenu, a `menu` next to its item, `hidden` until it opens, with
+//! their roles and states: `aria-haspopup`, `aria-controls` and `aria-expanded` on the item of a submenu,
+//! `aria-current="page"` and the look's classes of the current item on it, those of the items holding it on theirs,
+//! and the one item of the bar that takes the focus with Tab: the current one, or the one holding it, else the first.
+//! A menu whose submenus open in place ([`inline`](Menu::inline)) has those holding the current item open. The module
+//! `menu.js`:
+//!
+//! - opens a submenu by a click on its item and closes it by another, and, for a menu that
+//!   [opens on hover](Menu::open_on_hover), as the pointer rests on its item; those of submenus always do. An item
+//!   chosen, a click outside the menu, the focus leaving it and Tab close the submenus that pop up;
+//! - moves with the keys of the WAI-ARIA menu bar: the arrows of the bar's orientation along it, the others into a
+//!   submenu at its first or its last item and up and down in it, across into the submenu beside an item and out of
+//!   it, reversed from right to left; Home, End, a letter to the next item whose label starts with it, Escape to close
+//!   a submenu, and Enter and Space to choose an item. A menu whose submenus open in place is walked as a tree;
+//! - places a submenu that pops up below its item on a bar along the top, else beside it, on the side with room,
+//!   inside the window as the page scrolls and the window changes size.
+//!
+//! It writes no markup of its own: it sets the attributes of the server's elements, and the position of the
+//! submenus, and runs under the page's Content Security Policy (#183).
+//!
 //! # Updates
 //!
-//! The menu's element is the widget's (`data-bails-widget`): the browser draws the menu in it, and an Ajax update
-//! leaves it as the browser shows it, with a drop-down open, until what the server writes of it changes, such as an
-//! item shown or enabled by the state: then the update replaces it whole. A handler that changes what the menu shows
-//! adds it, `cx.add("menu")`; one that adds nothing sends the browser to the page's new version, as a
-//! [`Link`](bails::Link)'s does.
+//! The menu is updated as any component: an update of the menu, or of a component around it, writes it as the state
+//! says. A handler that changes what the menu shows adds it, `cx.add("menu")`; one that adds nothing sends the browser
+//! to the page's new version, as a [`Link`](bails::Link)'s does. The module keeps across an update the submenus the
+//! user opened or closed, and the item of the bar that takes the focus with Tab. An item's event the server refuses,
+//! as that of an item it no longer shows, leaves the menu as the server rendered it, its drop-downs closed as for any
+//! item chosen.
 //!
 //! # Without the client
 //!
-//! The menu is written by the server, so the bar shows as the page loads, and its links and events work without the
-//! JavaScript client, which only the drop-downs need: their items stay hidden without it.
+//! The menu is written by the server, so the bar shows as the page loads, with its current item, and its links and
+//! events work without the JavaScript client, as do the submenus of a menu that opens them in place and holds the
+//! current item. The drop-downs that pop up need it: their items stay hidden without it (#313).
+//!
+//! # Looks
+//!
+//! The menu takes the classes of its look, [its own](Menu::look), else [the one around it](crate::Look::around), on
+//! its element, its bar and its current items, as Advanced Widgets' menu gives them: Bootstrap's `nav nav-pills` on
+//! the bar of [`Design::Pills`], `active` on the current item; daisyUI's `menu bg-base-200 rounded-box` and
+//! `menu-active` (#301).
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
@@ -80,7 +113,6 @@ use std::fmt;
 use std::future::ready;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
-use bails::asset::Asset;
 use bails::html::HtmlWriter;
 use bails::{
     BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Markup, Mode, Model,
@@ -88,13 +120,20 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Widget, assets};
+use crate::look::{Look, Part, WidgetLook};
+use crate::{assets, modules};
 
 /// The text of the bar's accessible name, which a page words its own way for one menu, `menu-antilia-menu-label`.
 const LABEL_TEXT: &str = "antilia-menu-label";
 
 /// The attribute that holds an item's key on its link.
 pub const ITEM_ATTRIBUTE: &str = "data-menu-item";
+
+/// The attribute of the menu's element, which the module finds it by.
+const HOST: &str = "data-antilia-menu";
+
+/// The attribute of the element of a menu whose drop-downs open as the pointer rests on their items on the bar.
+const HOVER: &str = "data-open-on-hover";
 
 /// The handler of an item's event, as [`Link`](bails::Link)'s.
 type Handler<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
@@ -111,6 +150,7 @@ pub struct Menu<S> {
     design: Design,
     inline: bool,
     open_on_hover: bool,
+    look: WidgetLook<S>,
 }
 
 impl<S> Menu<S> {
@@ -123,6 +163,7 @@ impl<S> Menu<S> {
             design: Design::Bar,
             inline: false,
             open_on_hover: false,
+            look: WidgetLook::default(),
         }
     }
 
@@ -169,6 +210,14 @@ impl<S> Menu<S> {
         self.open_on_hover = true;
         self
     }
+
+    /// The same menu, whose parts take the classes of the look `look` gives from the page's state. It takes [the look
+    /// around it](Look::around) without it (#301): a [`LookExt::look`](crate::LookExt::look) of a component around
+    /// it, else the application's ([`WidgetsExt::default_look`](crate::WidgetsExt::default_look)), else Antilia's.
+    pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
+        self.look = WidgetLook::of(look);
+        self
+    }
 }
 
 impl<S> Default for Menu<S> {
@@ -185,7 +234,7 @@ impl<S> fmt::Debug for Menu<S> {
             .field("design", &self.design)
             .field("inline", &self.inline)
             .field("open_on_hover", &self.open_on_hover)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -374,14 +423,6 @@ impl MenuIcon {
         }
         out.markup("</span>");
     }
-
-    /// What the menu's version holds of the icon.
-    fn describe(&self) -> &str {
-        match &self.0 {
-            IconKind::Class(classes) => classes,
-            IconKind::Svg(svg) => svg,
-        }
-    }
 }
 
 /// Where the menu is.
@@ -417,48 +458,35 @@ impl Orientation {
             Orientation::Vertical => "vertical",
         }
     }
-}
 
-impl Design {
-    fn name(self) -> &'static str {
+    /// The part of the menu's element in this orientation.
+    fn part(self) -> Part {
         match self {
-            Design::Bar => "bar",
-            Design::Pills => "pills",
-            Design::Underline => "underline",
-            Design::Sidebar => "sidebar",
+            Orientation::Horizontal => Part::MENU_HORIZONTAL,
+            Orientation::Vertical => Part::MENU_VERTICAL,
         }
     }
 }
 
-/// The options of [`Menu`], as the browser side reads them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MenuOptions {
-    /// Where the menu is.
-    pub orientation: Orientation,
-    /// How it is drawn.
-    pub design: Design,
-    /// Whether the submenus of a menu down the side open in place.
-    pub inline: bool,
-    /// Whether the drop-downs of the bar open as the pointer rests on their items.
-    pub open_on_hover: bool,
-    /// The accessible name of the bar, in the page's language.
-    pub label: String,
-}
-
-/// The widget the menu's element is.
-struct MenuWidget;
-
-impl Widget for MenuWidget {
-    const NAME: &'static str = "menu";
-    type Options = MenuOptions;
-
-    fn script() -> &'static Asset {
-        &assets::MENU_JS
+impl Design {
+    /// The part of the menu's element in this design.
+    fn part(self) -> Part {
+        match self {
+            Design::Bar => Part::MENU_BAR,
+            Design::Pills => Part::MENU_PILLS,
+            Design::Underline => Part::MENU_UNDERLINE,
+            Design::Sidebar => Part::MENU_SIDEBAR,
+        }
     }
 
-    fn styles() -> Vec<&'static Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::MENU_CSS]
+    /// The part of the bar's list in this design.
+    fn list_part(self) -> Part {
+        match self {
+            Design::Bar => Part::MENU_LIST_BAR,
+            Design::Pills => Part::MENU_LIST_PILLS,
+            Design::Underline => Part::MENU_LIST_UNDERLINE,
+            Design::Sidebar => Part::MENU_LIST_SIDEBAR,
+        }
     }
 }
 
@@ -472,9 +500,25 @@ enum Entry<'a, S> {
         label: String,
         enabled: bool,
         current: bool,
+        /// Whether its submenu holds the current item, at any depth.
+        parent: bool,
         /// The entries of its submenu.
         entries: Vec<Entry<'a, S>>,
     },
+}
+
+/// What a render of the menu writes into its lists, beside the entries.
+struct Lists<'a> {
+    /// The `id` of the menu's element.
+    id: &'a str,
+    /// The menu's look.
+    look: &'a Look,
+    /// Whether the bar lays its items along the top.
+    horizontal: bool,
+    /// Whether the submenus open in place.
+    inline: bool,
+    /// The key of the item of the bar that takes the focus with Tab.
+    roving: &'a str,
 }
 
 impl<S> Menu<S> {
@@ -522,67 +566,60 @@ impl<S> Menu<S> {
                 Kind::Submenu(inner) => Self::plan(inner, &chain, enabled, page, state, cx)?,
                 _ => Vec::new(),
             };
+            let parent = entries_of.iter().any(|entry| {
+                matches!(
+                    entry,
+                    Entry::Item { current: true, .. } | Entry::Item { parent: true, .. }
+                )
+            });
             entries.push(Entry::Item {
                 item,
                 chain,
                 label: cx.text(&item.key)?,
                 enabled,
                 current,
+                parent,
                 entries: entries_of,
             });
         }
         Ok(entries)
     }
 
-    /// What the server writes of `entries`, without the URLs of the events, which change with each version of the
-    /// page: the hash of the menu's version.
-    fn describe(entries: &[Entry<'_, S>], written: &mut String) {
-        for entry in entries {
-            let Entry::Item {
-                item,
-                label,
-                enabled,
-                current,
-                entries,
-                ..
-            } = entry
-            else {
-                written.push_str("|\0");
-                continue;
-            };
-            for part in [
-                &*item.key,
-                label,
-                item.icon.as_ref().map_or("", MenuIcon::describe),
-                if let Kind::Link(href) = &item.kind { href } else { "" },
-                if *enabled { "enabled" } else { "disabled" },
-                if *current { "current" } else { "" },
-            ] {
-                written.push_str(part);
-                written.push('\0');
-            }
-            if !entries.is_empty() {
-                written.push('[');
-                Self::describe(entries, written);
-                written.push(']');
-            }
-        }
+    /// The key of the item of the bar that takes the focus with Tab: the current one, or the one whose submenu holds
+    /// it, else the first.
+    fn roving<'a>(entries: &[Entry<'a, S>]) -> &'a str {
+        let mut items = entries.iter().filter_map(|entry| match entry {
+            Entry::Item {
+                item, current, parent, ..
+            } => Some((*item, *current || *parent)),
+            Entry::Separator => None,
+        });
+        let first = items.clone().next().map(|(item, _)| item);
+        items
+            .find(|(_, current)| *current)
+            .map(|(item, _)| item)
+            .or(first)
+            .map_or("", |item| item.key())
     }
 
-    /// Writes `entries`, the bar's or a submenu's, into the menu's element, whose markup is `markup` and `id` is `id`:
-    /// the events as the menu's children, at `<menu>:<key>`.
+    /// Writes `entries`, the bar's (`bar`) or a submenu's, into the menu's element, whose markup is `markup`: the
+    /// events as the menu's children, at `<menu>:<key>`.
     fn write(
         entries: &[Entry<'_, S>],
         bar: bool,
-        id: &str,
+        lists: &Lists<'_>,
         markup: &Markup,
         state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
+        let antilia = Look::ANTILIA;
         let (item_class, link_class) = if bar {
-            ("antilia-menu-item", "antilia-menu-link")
+            (antilia.classes(&[Part::MENU_ITEM]), antilia.classes(&[Part::MENU_LINK]))
         } else {
-            ("antilia-menu-submenu-item", "antilia-menu-submenu-link")
+            (
+                antilia.classes(&[Part::MENU_SUBMENU_ITEM]),
+                antilia.classes(&[Part::MENU_SUBMENU_LINK]),
+            )
         };
         for entry in entries {
             let Entry::Item {
@@ -591,26 +628,50 @@ impl<S> Menu<S> {
                 label,
                 enabled,
                 current,
+                parent,
                 entries,
             } = entry
             else {
-                cx.out().markup("<li class=\"antilia-menu-separator\"></li>");
+                // A line across a list down the page, and down a bar along it.
+                let across = if bar && lists.horizontal {
+                    "vertical"
+                } else {
+                    "horizontal"
+                };
+                cx.out().markup("<li");
+                cx.out().attribute("class", &antilia.classes(&[Part::MENU_SEPARATOR]));
+                cx.out().markup(" role=\"separator\"");
+                cx.out().attribute("aria-orientation", across);
+                cx.out().markup("></li>");
                 continue;
             };
+            let mut class = link_class.clone();
+            for (on, part) in [(*current, Part::MENU_CURRENT), (*parent, Part::MENU_CURRENT_PARENT)] {
+                if on {
+                    class.push(' ');
+                    class.push_str(&lists.look.classes(&[part]));
+                }
+            }
+            let submenu = matches!(item.kind, Kind::Submenu(_)).then(|| Submenu {
+                id: format!("{}-submenu-{}", lists.id, item.key),
+                open: lists.inline && *parent && *enabled,
+            });
             let drawn = Drawn {
-                class: link_class,
-                id: format!("{id}-item-{}", item.key),
+                class,
+                id: format!("{}-item-{}", lists.id, item.key),
                 label,
                 current: *current,
+                focusable: bar && item.key() == lists.roving,
+                submenu,
             };
             cx.out().markup("<li");
-            cx.out().attribute("class", item_class);
-            cx.out().markup(">");
+            cx.out().attribute("class", &item_class);
+            cx.out().markup(" role=\"none\">");
             match &item.kind {
                 Kind::Event(_) => {
                     let event = EventItem {
                         chain: chain.clone(),
-                        drawn: Some(drawn),
+                        drawn: Some(&drawn),
                     };
                     cx.render_child(&item.key, &event, markup, state)?;
                 }
@@ -618,11 +679,14 @@ impl<S> Menu<S> {
                 Kind::Submenu(_) => drawn.write(cx.out(), item, *enabled, None, None),
                 Kind::Separator => {}
             }
-            if let Kind::Submenu(_) = item.kind {
-                cx.out().markup("<ul class=\"antilia-menu-submenu\"");
-                cx.out().attribute("id", &format!("{id}-submenu-{}", item.key));
-                cx.out().markup(" hidden>");
-                Self::write(entries, false, id, markup, state, cx)?;
+            if let Some(submenu) = &drawn.submenu {
+                cx.out().markup("<ul");
+                cx.out().attribute("class", &antilia.classes(&[Part::MENU_SUBMENU]));
+                cx.out().attribute("id", &submenu.id);
+                cx.out().markup(" role=\"menu\"");
+                cx.out().attribute("aria-labelledby", &drawn.id);
+                cx.out().markup(if submenu.open { ">" } else { " hidden>" });
+                Self::write(entries, false, lists, markup, state, cx)?;
                 cx.out().markup("</ul>");
             }
             cx.out().markup("</li>");
@@ -676,32 +740,41 @@ impl<S> Component<S> for Menu<S> {
                 ),
             ));
         }
+        let look = self.look.get(state, cx);
         let id = menu_id(markup, cx.path());
         let page = path_of(cx.page_url()).to_owned();
         let entries = Self::plan(&self.items, &[], cx.is_enabled(), &page, state, cx)?;
-        let mut written = String::new();
-        Self::describe(&entries, &mut written);
+        let label = cx.text(LABEL_TEXT)?;
+        // A menu along the top pops its submenus up always.
+        let inline = self.inline && self.orientation == Orientation::Vertical;
 
-        let options = MenuOptions {
-            orientation: self.orientation,
-            design: self.design,
-            inline: self.inline,
-            open_on_hover: self.open_on_hover,
-            label: cx.text(LABEL_TEXT)?,
-        };
-        let mut classes = format!(
-            "antilia-menu antilia-menu-{} antilia-menu-{}",
-            self.orientation.name(),
-            self.design.name()
-        );
-        if self.inline && self.orientation == Orientation::Vertical {
-            classes.push_str(" antilia-menu-inline");
+        let mut parts = vec![Part::MENU, self.orientation.part(), self.design.part()];
+        if inline {
+            parts.push(Part::MENU_INLINE);
         }
-        cx.append_attribute("class", &classes, " ");
-        crate::mark_versioned::<MenuWidget>(cx, &options, &written)?;
+        cx.append_attribute("class", &look.classes(&parts), " ");
+        cx.set_flag(HOST);
+        if self.open_on_hover && !inline {
+            cx.set_flag(HOVER);
+        }
         cx.open_tag(markup);
-        cx.out().markup("<ul class=\"antilia-menu-list\">");
-        Self::write(&entries, true, &id, markup, state, cx)?;
+        cx.out().markup("<ul");
+        cx.out()
+            .attribute("class", &look.classes(&[Part::MENU_LIST, self.design.list_part()]));
+        cx.out().markup(" role=\"menubar\"");
+        cx.out().attribute("aria-orientation", self.orientation.name());
+        if !label.is_empty() {
+            cx.out().attribute("aria-label", &label);
+        }
+        cx.out().markup(">");
+        let lists = Lists {
+            id: &id,
+            look: &look,
+            horizontal: self.orientation == Orientation::Horizontal,
+            inline,
+            roving: Self::roving(&entries),
+        };
+        Self::write(&entries, true, &lists, markup, state, cx)?;
         cx.out().markup("</ul>");
         cx.close_tag(markup);
         Ok(())
@@ -730,7 +803,10 @@ impl<S> Component<S> for Menu<S> {
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<MenuWidget>(head);
+        head.script(modules::MENU_JS.url());
+        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::MENU_CSS] {
+            head.style(style.url());
+        }
         Ok(())
     }
 }
@@ -743,13 +819,24 @@ enum Href<'a> {
     Event { link: String, event: String },
 }
 
+/// The submenu of an item, as its link names it.
+struct Submenu {
+    id: String,
+    /// Whether it is written open: in a menu whose submenus open in place, one holding the current item.
+    open: bool,
+}
+
 /// How an item's link is drawn.
 struct Drawn<'a> {
-    /// `antilia-menu-link` on the bar, `antilia-menu-submenu-link` in a submenu.
-    class: &'static str,
+    /// `antilia-menu-link` on the bar, `antilia-menu-submenu-link` in a submenu, with the look's classes of the current
+    /// item and of the items whose submenus hold it.
+    class: String,
     id: String,
     label: &'a str,
     current: bool,
+    /// Whether it takes the focus with Tab: one item of the bar.
+    focusable: bool,
+    submenu: Option<Submenu>,
 }
 
 impl Drawn<'_> {
@@ -764,7 +851,7 @@ impl Drawn<'_> {
         path: Option<&str>,
     ) {
         out.markup("<a");
-        out.attribute("class", self.class);
+        out.attribute("class", &self.class);
         out.attribute("id", &self.id);
         out.attribute(ITEM_ATTRIBUTE, &item.key);
         if let Some(path) = path {
@@ -780,14 +867,22 @@ impl Drawn<'_> {
             }
             None => {}
         }
+        out.markup(" role=\"menuitem\"");
+        out.markup(if self.focusable {
+            " tabindex=\"0\""
+        } else {
+            " tabindex=\"-1\""
+        });
+        if self.current {
+            out.attribute("aria-current", "page");
+        }
         if !enabled {
             out.attribute("aria-disabled", "true");
         }
-        if let Kind::Submenu(_) = item.kind {
-            out.attribute("aria-expanded", "false");
-        }
-        if self.current {
-            out.attribute("aria-current", "page");
+        if let Some(submenu) = &self.submenu {
+            out.markup(" aria-haspopup=\"menu\"");
+            out.attribute("aria-controls", &submenu.id);
+            out.attribute("aria-expanded", if submenu.open { "true" } else { "false" });
         }
         out.markup(">");
         if let Some(icon) = &item.icon {
@@ -801,15 +896,15 @@ impl Drawn<'_> {
 
 /// An item that sends an event, the menu's child at `<menu>:<key>`: a link, as [`Link`](bails::Link) is, which runs
 /// the item's handler on a click; hidden or disabled with the item or the items whose submenus hold it.
-struct EventItem<'a, S> {
+struct EventItem<'a, 'b, S> {
     chain: Vec<&'a MenuItem<S>>,
     /// How its link is drawn; `None` for the child an event goes to.
-    drawn: Option<Drawn<'a>>,
+    drawn: Option<&'b Drawn<'b>>,
 }
 
-impl<S> Component<S> for EventItem<'_, S> {
+impl<S> Component<S> for EventItem<'_, '_, S> {
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let (Some(drawn), Some(item)) = (&self.drawn, self.chain.last()) else {
+        let (Some(drawn), Some(item)) = (self.drawn, self.chain.last()) else {
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!("a menu's item renders only with its menu, at {}", markup.location()),
@@ -869,22 +964,6 @@ fn path_of(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_options_are_written_as_the_browser_side_reads_them() {
-        let options = MenuOptions {
-            orientation: Orientation::Vertical,
-            design: Design::Sidebar,
-            inline: true,
-            open_on_hover: false,
-            label: "Sections".into(),
-        };
-
-        assert_eq!(
-            serde_json::to_string(&options).unwrap(),
-            r#"{"orientation":"vertical","design":"sidebar","inline":true,"openOnHover":false,"label":"Sections"}"#
-        );
-    }
 
     #[test]
     fn the_path_of_a_url_leaves_out_its_query_and_its_fragment() {

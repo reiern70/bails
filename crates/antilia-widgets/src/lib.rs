@@ -83,7 +83,7 @@
 //!   than fit (#229): `Tabs::new("tab", lens!(Settings => tab))`.
 //! - [`menu`]: the menu, [`Menu`], a bar along the top of the page or down its side, its drop-downs and their
 //!   submenus, each item a link to a page or an event of the menu, with its icon, shown and enabled by the page state
-//!   (#113): `Menu::new().item(MenuItem::link("home", "/"))`.
+//!   (#113), rendered on the server (#229): `Menu::new().item(MenuItem::link("home", "/"))`.
 //! - [`wizard`]: the wizard, a form whose steps, each a panel of the template, show one at a time: Next checks the
 //!   step shown alone, Previous keeps what the user typed without checking it, Finish checks every step and runs its
 //!   handler, the step and the input kept in the page state (#65): `Wizard::new(lens!(Signup => wizard))`.

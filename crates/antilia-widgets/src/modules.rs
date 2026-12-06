@@ -4,6 +4,13 @@
 
 use bails::asset::Asset;
 
+/// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys.
+pub(crate) static MENU_JS: Asset = Asset::new(
+    "widgets/modules/menu.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/menu.js"),
+);
+
 /// `modules/notifications.js`: the notifications' countdowns, their closing and the calls that show one.
 pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
     "widgets/modules/notifications.js",
@@ -19,4 +26,4 @@ pub(crate) static TABS_JS: Asset = Asset::new(
 );
 
 /// All of them.
-pub(crate) static ALL: &[&Asset] = &[&NOTIFICATIONS_JS, &TABS_JS];
+pub(crate) static ALL: &[&Asset] = &[&MENU_JS, &NOTIFICATIONS_JS, &TABS_JS];

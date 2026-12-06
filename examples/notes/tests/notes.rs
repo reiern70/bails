@@ -1,9 +1,8 @@
-//! The notebook, driven with the tester: the menus' markup and options, the items enabled and shown by the state and
+//! The notebook, driven with the tester: the menus' markup, the items enabled and shown by the state and
 //! changed by Ajax with the menu, the look chosen in the menu, the notebooks of the menu down the side, and the events
 //! followed as links without JavaScript. The menus' drop-downs in a browser are the tests of
 //! `crates/bails-browser-tests`.
 
-use antilia_widgets::menu::{Design, MenuOptions, Orientation};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
@@ -16,10 +15,15 @@ async fn notes() -> Tester {
     tester
 }
 
-/// The options of the menu at `path`.
-fn options(tester: &Tester, path: &str) -> MenuOptions {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
-    serde_json::from_str(element.attribute("data-antilia-options").expect("a menu's options")).unwrap()
+/// The start tag of the bar of the menu whose `id` is `menu`.
+fn bar(tester: &Tester, menu: &str) -> String {
+    let html = tester.html();
+    let at = html
+        .find(&format!("id=\"{menu}\""))
+        .unwrap_or_else(|| panic!("no menu {menu}"));
+    let start = at + html[at..].find("<ul ").expect("a menu has a bar");
+    let end = start + html[start..].find('>').expect("the tag ends");
+    html[start..=end].to_owned()
 }
 
 /// The start tag of the link of item `key`, of the menu whose `id` is `menu`; `None` when the menu shows none.
@@ -59,16 +63,17 @@ async fn the_page_has_a_menu_bar_and_a_menu_down_the_side() {
         .assert_text("page:title", "Groceries")
         .assert_contains("<span class=\"antilia-menu-label\">Export</span>")
         .assert_contains("<span class=\"antilia-menu-icon\" aria-hidden=\"true\"><svg viewBox=\"0 0 24 24\"");
-    assert_eq!(options(&tester, "page:menu").label, "Notes");
     assert_eq!(
-        options(&tester, "page:notebooks"),
-        MenuOptions {
-            orientation: Orientation::Vertical,
-            design: Design::Sidebar,
-            inline: true,
-            open_on_hover: false,
-            label: "Notebooks".into(),
-        }
+        bar(&tester, "menu"),
+        "<ul class=\"antilia-menu-list\" role=\"menubar\" aria-orientation=\"horizontal\" aria-label=\"Notes\">"
+    );
+    assert_eq!(
+        bar(&tester, "notebooks"),
+        "<ul class=\"antilia-menu-list\" role=\"menubar\" aria-orientation=\"vertical\" aria-label=\"Notebooks\">"
+    );
+    assert!(
+        item(&tester, "notebooks", "notebooks").is_some_and(|tag| tag.contains("aria-expanded=\"true\"")),
+        "the notebooks, which hold the one shown, open in place"
     );
     assert!(current(&tester, "menu", "home"), "the link to the page shown");
     assert!(current(&tester, "menu", "browser"), "the look of the page");
@@ -226,7 +231,7 @@ async fn the_notebook_speaks_english_spanish_french_and_german() {
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<span class=\"antilia-menu-label\">{export}</span>"))
             .assert_text("page:last", nothing);
-        assert_eq!(options(&tester, "page:menu").label, title);
+        assert!(bar(&tester, "menu").contains(&format!("aria-label=\"{title}\"")));
 
         tester.click("page:menu:new").await;
         tester
