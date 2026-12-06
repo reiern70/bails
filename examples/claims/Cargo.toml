@@ -15,8 +15,12 @@ name = "claims"
 path = "src/main.rs"
 
 [dependencies]
+# The widgets' texts, the labels of the bar's themes and looks among them (#222).
+antilia-widgets.workspace = true
 bails.workspace = true
 serde.workspace = true
+# The bar on top of the example on the examples' site, with the theme and the look a visitor chose (#222).
+site-bar.workspace = true
 
 # What serving the example on Axum needs, and its tests.
 [dev-dependencies]

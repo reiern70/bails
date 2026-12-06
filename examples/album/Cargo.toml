@@ -18,6 +18,8 @@ path = "src/main.rs"
 bails.workspace = true
 antilia-widgets.workspace = true
 serde.workspace = true
+# The bar on top of the example on the examples' site, with the theme and the look a visitor chose (#222).
+site-bar.workspace = true
 
 # What serving the example on Axum needs, and its tests.
 [dev-dependencies]

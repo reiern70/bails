@@ -5,16 +5,14 @@
 # certificate from Let's Encrypt by itself; DNS has bails and *.bails.
 #
 # The same headers as Advanced Widgets' site (common: HSTS with the subdomains, nosniff, Referrer-Policy,
-# X-Frame-Options, Permissions-Policy, no Server), no body over 1 MB (Bails reads 1 MiB at most), compression, no access
-# log. The tasks' pages keep a connection open for what the server pushes, server-sent events at /_bails/push, which
-# Caddy passes on as they come, uncompressed. Caddy sets X-Forwarded-For to the client's address, ignoring the client's
-# own, and the site counts its limits by its last entry; the other headers of the kind are dropped, so that a client
-# cannot choose them.
-bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.{$DOMAIN}, people.bails.{$DOMAIN}, contacts.bails.{$DOMAIN}, booking.bails.{$DOMAIN}, account.bails.{$DOMAIN}, notes.bails.{$DOMAIN}, coupons.bails.{$DOMAIN}, tasks.bails.{$DOMAIN} {
+# X-Frame-Options, Permissions-Policy, no Server), compression, no access log. No body over 1 MB (Bails reads 1 MiB at
+# most), but the album's and the claims' (#200): a form sent whole with its files, 33 MiB of them at most and 1 MiB of
+# fields, so 34 MiB. The tasks' pages keep a connection open for what the server pushes, server-sent events at
+# /_bails/push, which Caddy passes on as they come, uncompressed. Caddy sets X-Forwarded-For to the client's address,
+# ignoring the client's own, and the site counts its limits by its last entry; the other headers of the kind are
+# dropped, so that a client cannot choose them.
+(bails-examples) {
 	import common
-	request_body {
-		max_size 1MB
-	}
 	@compressed not path /_bails/push
 	encode @compressed zstd gzip
 	reverse_proxy bails-examples:3000 {
@@ -25,4 +23,18 @@ bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.
 		header_up -Proxy-Auth-Cert
 		header_up -Proxy-Ssl-Id
 	}
+}
+
+bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.{$DOMAIN}, people.bails.{$DOMAIN}, contacts.bails.{$DOMAIN}, booking.bails.{$DOMAIN}, account.bails.{$DOMAIN}, notes.bails.{$DOMAIN}, coupons.bails.{$DOMAIN}, tasks.bails.{$DOMAIN} {
+	request_body {
+		max_size 1MB
+	}
+	import bails-examples
+}
+
+album.bails.{$DOMAIN}, claims.bails.{$DOMAIN} {
+	request_body {
+		max_size 34MiB
+	}
+	import bails-examples
 }

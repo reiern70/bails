@@ -155,6 +155,61 @@ async fn a_claim_without_a_photo_or_with_a_file_the_fields_do_not_take_is_refuse
 }
 
 #[tokio::test]
+async fn a_file_past_the_folders_limit_is_not_kept() {
+    let folder = Folder::new();
+    fs::create_dir_all(&folder.0).unwrap();
+    // Room for the photo, 33 bytes, and not for the notes besides.
+    let app = claims::builder(Mode::Development, Some(claims::Folder::new(&folder.0).with_limit(40))).build();
+    for javascript in [true, false] {
+        let mut tester = Tester::new(app.clone());
+        tester.set_javascript(javascript);
+        tester.start::<ClaimsPage>(()).await;
+        tester
+            .form("page:form")
+            .fill("what", "A window")
+            .attach("photo", "window.png", "image/png", PNG)
+            .attach("attachments", "notes.txt", "text/plain", "It broke on Monday.")
+            .submit_with("save")
+            .await;
+        let kept = folder.kept();
+        if javascript {
+            tester.assert_feedback(
+                "page:messages",
+                &[
+                    "notes.txt was not kept: the claims hold 40 B at most.",
+                    "The claim was sent.",
+                ],
+            );
+            assert_eq!(kept, ["claim-1-0.png"]);
+        } else {
+            // The folder is full already: not even the photo is kept.
+            tester.assert_feedback(
+                "page:messages",
+                &[
+                    "window.png was not kept: the claims hold 40 B at most.",
+                    "notes.txt was not kept: the claims hold 40 B at most.",
+                    "The claim was sent.",
+                ],
+            );
+            assert_eq!(kept, ["claim-1-0.png"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_folder_nothing_is_kept() {
+    let mut tester = Tester::new(claims::builder(Mode::Development, None).build());
+    tester.start::<ClaimsPage>(()).await;
+    tester
+        .form("page:form")
+        .fill("what", "A window")
+        .attach("photo", "window.png", "image/png", PNG)
+        .submit_with("save")
+        .await;
+    tester.assert_feedback("page:messages", &["The claims have nowhere to keep their files."]);
+}
+
+#[tokio::test]
 async fn the_claims_speak_english_spanish_french_and_german() {
     for (language, [title, sending, required, wrong, sent, files]) in [
         (
@@ -207,7 +262,7 @@ async fn the_claims_speak_english_spanish_french_and_german() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<ClaimsPage>(()).await;
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_attribute("page:form:sent", "aria-label", sending);
 

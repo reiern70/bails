@@ -7,10 +7,13 @@
 //! - the photos, up to four images, PNG, JPEG, GIF or WebP, of up to 8 MiB each, and at least one;
 //! - the notes, one text file of up to 64 KiB, if any.
 //!
-//! The form's handler moves the files into the album's folder and lists them; a refused form keeps the files sent.
-//! When the uploader does not start, the form sends the files whole with the submit, with the same checks. The page's
-//! theme, light, dark or the browser's, is kept in its state and written on its `<body>`, which an Ajax answer updates
-//! whole when the theme changes: the uploader goes on in the new theme (#104).
+//! The form's handler moves the files into the album's [`Folder`] and lists them; a refused form keeps the files sent.
+//! A folder may have a limit of bytes: a file past it is not kept, and the page says why. The examples' site gives
+//! each visitor a folder of its own, with a limit, which takes the place of the application's (#200). When the
+//! uploader does not start, the form sends the files whole with the submit, with the same checks. The page's theme,
+//! light, dark or the browser's, is kept in its state and written on its `<body>`, which an Ajax answer updates whole
+//! when the theme changes: the uploader goes on in the new theme (#104); it starts as the one chosen on the examples'
+//! site, whose bar shows and changes it too.
 //!
 //! The page, its messages and the uploader speak English, Spanish, French and German (#224).
 //!
@@ -19,17 +22,19 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use antilia_widgets::upload::{DiskStore, FileType, Upload, UploadField, Uploads, UploadsExt};
 use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel, Form, Head,
-    Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren,
-    lens, template,
+    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
+    Form, Head, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
+    WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
 
 #[template("page.html")]
 struct PageView;
@@ -70,9 +75,53 @@ pub struct Album {
     pub kept: Vec<Kept>,
 }
 
-/// Where the handler keeps the files, a request's extension.
+/// Where the handler keeps the files, a request's extension, and the most bytes they may take there. Clones are the
+/// same folder: one handler at a time moves files into it, so that two cannot pass its limit together.
 #[derive(Clone, Debug)]
-pub struct Folder(pub PathBuf);
+pub struct Folder {
+    path: PathBuf,
+    limit: Option<u64>,
+    moving: Arc<Mutex<()>>,
+}
+
+impl Folder {
+    /// The folder at `path`, which must be there, without a limit.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            limit: None,
+            moving: Arc::default(),
+        }
+    }
+
+    /// The same folder, whose files may take `bytes` at most together: a file that would pass it is not kept.
+    pub fn with_limit(mut self, bytes: u64) -> Self {
+        self.limit = Some(bytes);
+        self
+    }
+
+    /// Where it is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The most bytes its files may take together, if any.
+    pub fn limit(&self) -> Option<u64> {
+        self.limit
+    }
+
+    /// The bytes its files take, those directly in it.
+    pub fn used(&self) -> io::Result<u64> {
+        let mut used = 0;
+        for entry in fs::read_dir(&self.path)? {
+            let metadata = entry?.metadata()?;
+            if metadata.is_file() {
+                used += metadata.len();
+            }
+        }
+        Ok(used)
+    }
+}
 
 /// A size in bytes as people read it: `512 B`, `33 KB`, `2.5 MB`.
 fn size(bytes: u64) -> String {
@@ -90,9 +139,10 @@ impl Page for AlbumPage {
     type Params = ();
     type State = Album;
 
-    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Album> {
         Ok(Album {
-            theme: Theme::BROWSER,
+            // The theme the visitor chose on the examples' site, else the browser's.
+            theme: SiteLook::of(cx).theme,
             ..Album::default()
         })
     }
@@ -100,6 +150,8 @@ impl Page for AlbumPage {
     fn build(_album: &Album) -> Box<dyn Component<Album>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                // The page keeps its own theme, which the bar shows and changes too.
+                site_bar: SiteBar::new().keeps_theme(lens!(Album => theme)),
                 light: theme(Theme::DEFAULT),
                 dark: theme(Theme::DARK),
                 browser: theme(Theme::BROWSER),
@@ -132,32 +184,69 @@ impl Page for AlbumPage {
 }
 
 /// Saves the album: moves each file the uploader finished into the album's folder, under its id, since its name is the
-/// user's, and lists it.
+/// user's, and lists it. A file past the folder's limit, or one that could not be moved, is not kept, and its bytes
+/// leave the uploads' store.
 fn save(album: &mut Album, cx: &mut EventContext<'_>) {
-    let (Some(uploads), Some(Folder(folder))) = (cx.extension::<Uploads>(), cx.extension::<Folder>()) else {
+    let (Some(uploads), Some(folder)) = (cx.extension::<Uploads>(), cx.extension::<Folder>()) else {
         let nowhere = told(cx, "nowhere", &Args::new());
         cx.error(nowhere);
         return;
     };
     let (uploads, folder) = (uploads.clone(), folder.clone());
     let files: Vec<Upload> = album.photos.drain(..).chain(album.notes.drain(..)).collect();
+    // One handler at a time moves files into the folder, so that two cannot pass its limit together.
+    let _moving = folder.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut used = None;
     for upload in files {
-        match uploads.persist(&upload, &folder.join(upload.id().as_str())) {
+        match keep(&uploads, &folder, &upload, &mut used) {
             Ok(()) => album.kept.push(Kept {
                 album: album.title.clone(),
                 file: format!("{} ({}, {})", upload.name(), upload.content_type(), size(upload.size())),
             }),
-            Err(error) => {
-                let args = Args::new()
-                    .with("file", upload.name().to_owned())
-                    .with("reason", error.to_string());
-                let refused = told(cx, "not-kept", &args);
+            Err(not_kept) => {
+                let _ = uploads.delete(&upload);
+                let args = Args::new().with("file", upload.name().to_owned());
+                let refused = match not_kept {
+                    NotKept::Full(most) => told(cx, "full", &args.with("most", size(most))),
+                    NotKept::Failed(error) => told(cx, "not-kept", &args.with("reason", error.to_string())),
+                };
                 cx.error(refused);
             }
         }
     }
     let saved = told(cx, "saved", &Args::new());
     cx.success(saved);
+}
+
+/// Why a file was not kept.
+enum NotKept {
+    /// It would pass the folder's limit, this many bytes.
+    Full(u64),
+    /// It could not be moved.
+    Failed(io::Error),
+}
+
+/// Moves `upload` into `folder`, under its id, when it fits within the folder's limit with the bytes its files take,
+/// `used`, which it reads the first time and counts on.
+fn keep(
+    uploads: &Uploads,
+    folder: &Folder,
+    upload: &Upload,
+    used: &mut Option<u64>,
+) -> std::result::Result<(), NotKept> {
+    if let Some(limit) = folder.limit {
+        let now = match *used {
+            Some(used) => used,
+            None => folder.used().map_err(NotKept::Failed)?,
+        };
+        if now.saturating_add(upload.size()) > limit {
+            return Err(NotKept::Full(limit));
+        }
+        *used = Some(now + upload.size());
+    }
+    uploads
+        .persist(upload, &folder.path.join(upload.id().as_str()))
+        .map_err(NotKept::Failed)
 }
 
 /// The text `key` with `args` in the event's language; the key itself when there is no such text.
@@ -208,10 +297,12 @@ impl<C: Children<Album>> Component<Album> for Body<C> {
     }
 }
 
-/// The texts of the application and its page, and the widgets', in English, Spanish, French and German.
+/// The texts of the application and its page, the widgets' and the bar's on top of the page, in English, Spanish,
+/// French and German.
 pub fn texts() -> Texts {
     Texts::builder()
         .widget_texts(&["en", "es", "fr", "de"])
+        .site_bar_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))
@@ -234,13 +325,25 @@ pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
         .build();
     let kept = folder.join("album");
     fs::create_dir_all(&kept)?;
-    Ok(App::builder()
+    Ok(builder(mode, uploads, Some(Folder::new(kept))).build())
+}
+
+/// What [`app`] is built from, for a server that keeps the uploads elsewhere and sets its own stores and limits before
+/// it builds it, as the examples' site does (#175): the pieces of the uploads in `uploads`, which must send them in
+/// pieces of [`PIECE`] at most, and the files saved in `folder`, in whose place a request's own [`Folder`] is taken, as
+/// the site gives each visitor's (#200). Without a folder, a request that brings none keeps no file.
+pub fn builder(mode: Mode, uploads: Uploads, folder: Option<Folder>) -> AppBuilder {
+    let builder = App::builder()
         .mount::<AlbumPage>("/")
         .texts(texts())
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .uploads("/uploads", uploads)
-        .extension(Folder(kept))
         .asset(&STYLE)
-        .mode(mode)
-        .build())
+        .mode(mode);
+    match folder {
+        Some(folder) => builder.extension(folder),
+        None => builder,
+    }
 }
