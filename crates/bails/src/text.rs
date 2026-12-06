@@ -75,6 +75,15 @@
 //! first; and before it, in an application that keeps the choice in a cookie as well
 //! ([`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie), #224), across sessions and hosts, the
 //! cookie's, when it names one of the application's languages exactly.
+//!
+//! # The page's `<html lang>`
+//!
+//! A page speaks its request's language, so its template cannot say which in `<html lang>`. In an application with
+//! texts, Bails writes it (#252): a page whose `<html>` has no `lang` gets the request's language, one of the
+//! application's, and `dir="rtl"` too for a language written right to left ([`Language::is_right_to_left`]), unless
+//! the tag has a `dir`. A template that writes its own `lang`, as a page that speaks one language only, keeps it; an
+//! application without texts gets none. When a handler changes the language, the page renders anew, by Ajax too, so its
+//! `lang` follows.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -86,7 +95,7 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
-use unic_langid::LanguageIdentifier;
+use unic_langid::{CharacterDirection, LanguageIdentifier};
 
 use crate::markup::{HeadPart, Message, Node};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
@@ -759,6 +768,12 @@ impl Language {
     /// Reads a language such as `es-PA`; `None` when it is not one.
     pub fn parse(text: &str) -> Option<Self> {
         text.parse().ok().map(Self)
+    }
+
+    /// Whether the language is written right to left: Arabic, Hebrew, Persian, Urdu, a language in the Arabic or the
+    /// Hebrew script (`az-Arab`)… A page answered in it gets `dir="rtl"` on its `<html>` (#252).
+    pub fn is_right_to_left(&self) -> bool {
+        self.0.character_direction() == CharacterDirection::RTL
     }
 }
 

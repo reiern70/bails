@@ -446,6 +446,7 @@ async fn the_page_speaks_spanish_once_chosen() {
     tester.reload().await;
 
     tester
+        .assert_contains("<html lang=\"es\">")
         .assert_contains("<title>Productos</title>")
         .assert_contains(">Fecha de alta<")
         .assert_text("products:toolbar:new", "Nuevo")

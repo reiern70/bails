@@ -137,6 +137,10 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
   then the session's, then `Accept-Language`'s. A choice the application doesn't speak, or `None`, removes the cookie;
   a logout keeps it. `Texts::speaks` gives the application's language a language matches.
+- **A page's `<html lang>`** (#252): in an application with texts, a page whose `<html>` has no `lang` gets the
+  language its request is answered in, one of the application's, and `dir="rtl"` for a language written right to left
+  (`Language::is_right_to_left`). A template's own `lang` stays. A change of the language renders the page anew, by Ajax
+  too, so its `lang` follows.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
   Downloads by Ajax: a handler hands the browser a file without leaving the page, at a URL sealed to the session and
   the page and good for one use, in a blob, a hidden frame, a new window or the same window, and the component hears

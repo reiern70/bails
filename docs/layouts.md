@@ -89,6 +89,10 @@ out, then in the application's, as a Wicket page finds the properties of the pag
 bundle (`layout.ftl`: `title = Shop`) gives the rest theirs. `Texts::check` checks the texts of each template the same
 way, and of a layout's own template without its pages.
 
+The layout above writes `<html lang="en">`, as a page that speaks English only does. In an application that speaks
+several languages, a layout leaves `lang` out, and Bails writes the language each request is answered in, with
+`dir="rtl"` for one written right to left (#252).
+
 ### `<bails:head>`
 
 A `<bails:head>` adds what it holds to the `<head>` of the page: a layout's, a page's or a panel's, anywhere in the
