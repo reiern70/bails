@@ -43,9 +43,10 @@ pub trait Dialect: Send + Sync + 'static {
     fn take_expired_sessions(table: &str) -> SessionTaking;
 
     /// The statements that create the renders' table (#176) and its index on `expires_at`, unless they are there: the
-    /// columns are `session_id` (a string of up to 64 characters), `instance`, `render_id`, `version` and
-    /// `expires_at` (in milliseconds since the Unix epoch), with the primary key `(session_id, instance, render_id)`
-    /// and the unique key `(session_id, instance, version)`.
+    /// columns are `session_id` (a string of up to 64 characters), `instance`, `render_id`, `version`, `expires_at`
+    /// (in milliseconds since the Unix epoch) and `kept` (the version the render's event kept, `NULL` unless it kept
+    /// one, #218), with the primary key `(session_id, instance, render_id)` and the unique key
+    /// `(session_id, instance, version)`.
     fn create_render_table(table: &str) -> Vec<String>;
 
     /// The statements that spend a render (#176): see [`Spending`].
@@ -170,7 +171,7 @@ fn spent_on_conflict(table: &str, note: &str) -> SpentStatements {
 fn render_table(table: &str) -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL, \
-         render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, \
+         render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, \
          PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version)"
     )
 }
@@ -377,7 +378,8 @@ impl Dialect for MySql {
         // by a millisecond, which changes nothing.
         Spending::ProbeThenInsert {
             probe: format!(
-                "SELECT (SELECT version FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?), \
+                "SELECT (SELECT COALESCE(kept, version) FROM {renders} \
+                 WHERE session_id = ? AND instance = ? AND render_id = ?), \
                  MAX(v) {}",
                 versions(renders, states, "SIGNED")
             ),

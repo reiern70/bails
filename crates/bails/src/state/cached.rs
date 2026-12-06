@@ -29,7 +29,8 @@ use crate::{BoxFuture, Result};
 /// It caches only the states whose token is the one a [`MemoryStore`] makes, `<instance>.<version>`, as the database
 /// and Redis stores' are; any other goes straight to the store.
 ///
-/// The renders are spent in the store, never in the cache (#176), so a render is spent once over all the servers.
+/// The renders are spent in the store, never in the cache (#176), so a render is spent once over all the servers. A
+/// version an event left as it was (#218) is kept by the store, and then in the cache too, when it holds it.
 #[derive(Debug)]
 pub struct CachedStore<S> {
     store: S,
@@ -112,6 +113,22 @@ impl<S: StateStore> StateStore for CachedStore<S> {
         self.store.spend(render, ttl)
     }
 
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(async move {
+            let kept = self.store.keep(render, token, ttl).await?;
+            if kept.is_some() {
+                // Kept here too, so the next request on this server finds it without a round trip.
+                self.cache.keep_now(render, ttl.min(self.ttl));
+            }
+            Ok(kept)
+        })
+    }
+
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             // The cache first: should the store fail, a later load finds nothing stale here.
@@ -153,6 +170,23 @@ mod tests {
 
         fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
             self.store.remove_session(session)
+        }
+
+        fn spends_renders(&self) -> bool {
+            self.store.spends_renders()
+        }
+
+        fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+            self.store.spend(render, ttl)
+        }
+
+        fn keep<'a>(
+            &'a self,
+            render: &'a RenderKey,
+            token: &'a StateToken,
+            ttl: Duration,
+        ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+            self.store.keep(render, token, ttl)
         }
     }
 
@@ -227,6 +261,34 @@ mod tests {
 
         assert_eq!(store.load(&session, &token).await.unwrap(), None);
         assert_eq!(store.cached(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_version_kept_by_the_store_is_kept_in_the_cache_too() {
+        let store = CachedStore::new(Counting::<MemoryStore>::default()).ttl(Duration::from_millis(300));
+        let session = SessionId::generate();
+        let token = store
+            .save(&key(&session, 1, 1), Bytes::from_static(b"cart"), HOUR)
+            .await
+            .unwrap();
+        let ticked = RenderKey {
+            session: session.clone(),
+            instance: InstanceId(1),
+            version: 1,
+            render: crate::state::new_render_id(),
+        };
+        assert_eq!(store.spend(&ticked, HOUR).await.unwrap(), Spend::First { version: 2 });
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        assert_eq!(store.keep(&ticked, &token, HOUR).await.unwrap(), Some(token.clone()));
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(store.load(&session, &token).await.unwrap().unwrap().state, "cart");
+        assert_eq!(loads(&store), 0, "the cache kept it past the time it first had");
+        assert!(matches!(
+            store.spend(&ticked, HOUR).await.unwrap(),
+            Spend::Spent { version: 1, .. }
+        ));
     }
 
     #[tokio::test]

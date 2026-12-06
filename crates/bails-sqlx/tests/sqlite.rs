@@ -98,6 +98,7 @@ async fn the_sqlite_store_passes_the_store_suite() {
 
     let limits = DatabaseStoreLimits::default();
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -116,6 +117,7 @@ async fn the_sqlite_store_passes_the_store_suite_with_tight_limits_in_a_table_of
     store.create_table().await.unwrap();
 
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(2)
         .pages_per_session(2)
         .run()
@@ -130,6 +132,7 @@ async fn the_sqlite_store_with_a_cache_in_front_passes_the_store_suite() {
 
     let limits = DatabaseStoreLimits::default();
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()

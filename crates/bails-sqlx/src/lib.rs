@@ -46,7 +46,8 @@
 //! ([`DatabaseStore::session_table`]): the session's id, its bytes and when it expires. The renders the pages' events
 //! spent (#176) are kept in a third, `bails_render` unless the application names another
 //! ([`DatabaseStore::render_table`]): the session, the page instance and the render's id as its primary key, the
-//! number of the version the render's event makes, unique within the instance, and when the row expires. The marks of
+//! number of the version the render's event makes, unique within the instance, when the row expires, and the number
+//! of the version the render's event kept, when it left it as it was (#218), else `NULL`. The marks of
 //! the renders spent by the pages of a store that keeps their states in the page (#198) are kept in a fourth,
 //! `bails_spent` unless the application names another ([`DatabaseStore::spent_table`]): the mark as its primary key,
 //! the note of what the render's first event made, and when the row expires. The application creates them with
@@ -64,7 +65,7 @@
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
 //! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BYTEA,
@@ -83,7 +84,7 @@
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
 //! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BLOB,
@@ -100,7 +101,7 @@
 //! CREATE TABLE IF NOT EXISTS bails_session (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data LONGBLOB NOT NULL,
 //!     expires_at BIGINT NOT NULL, INDEX bails_session_expires_at (expires_at));
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version),
 //!     INDEX bails_render_expires_at (expires_at));
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BLOB,
@@ -120,7 +121,16 @@
 //! store reads the render's version and the next number first, without locks, then inserts the row with that number;
 //! a row there already, it reads again. Should the database end a statement for a deadlock all the same, the store
 //! tries again too, after a few milliseconds. A spent render is kept as long as a version, and the cleanup deletes it
-//! with the states.
+//! with the states; the store forgets none for their number, so the application's rule on a render's age (#218) is
+//! the only one it needs.
+//!
+//! A version an event left as it was is kept (#218) with two statements: an `UPDATE` of the version's row, which
+//! renews its expiry and makes it the newest of its page and of its session, as a save would, and finds whether it is
+//! there; then, when it is, an `UPDATE` of the render's row, which notes the version in `kept`. A spend that finds the
+//! render reads `kept`, when it is set, in place of the number the render took, which no other render takes, so the
+//! numbers stay unique within the instance. Should the second fail, the version is kept and the render names the
+//! number it took, whose version the application then saves as failed, and the render's next event runs, as after any
+//! failed event.
 //!
 //! # Spent renders of a store in the page
 //!
@@ -819,6 +829,51 @@ impl<D: Dialect> DatabaseStore<D> {
             }
         }
     }
+
+    /// Keeps the version `render` rendered (#218): its row renewed for `ttl` and saved now, for the limits, then the
+    /// render's row noted as having kept it; `None` when the version is gone.
+    async fn keep_now(&self, render: &RenderKey, ttl: Duration) -> bails::Result<Option<StateToken>> {
+        let failed = |error| Error::internal("the database store cannot keep a page state", error);
+        check_length(&render.session)?;
+        let session = || Value::Text(render.session.as_str().to_owned());
+        let page = Value::Int(instance(render.instance));
+        let now = now_millis();
+        let expires = now.saturating_add(millis(ttl));
+        let kept = D::Database::execute(
+            &self.pool,
+            &self.statements.keep_state,
+            vec![
+                Value::Int(expires),
+                Value::Int(expires),
+                Value::Int(self.tick()),
+                session(),
+                page.clone(),
+                Value::Int(i64::from(render.version)),
+                Value::Int(now),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+        if kept == 0 {
+            return Ok(None);
+        }
+        D::Database::execute(
+            &self.pool,
+            &self.statements.keep_render,
+            vec![
+                Value::Int(i64::from(render.version)),
+                session(),
+                page,
+                Value::Int(i64::from_ne_bytes(render.render.to_ne_bytes())),
+            ],
+        )
+        .await
+        .map_err(failed)?;
+        Ok(Some(StateToken::new(format!(
+            "{}.{}",
+            render.instance.0, render.version
+        ))))
+    }
 }
 
 /// What one try of a spend found.
@@ -883,6 +938,15 @@ impl<D: Dialect> StateStore for DatabaseStore<D> {
 
     fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
         Box::pin(self.spend_now(render, ttl))
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        _token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, bails::Result<Option<StateToken>>> {
+        Box::pin(self.keep_now(render, ttl))
     }
 }
 
@@ -1142,6 +1206,8 @@ struct Statements {
     take_session: String,
     spend: Spending,
     read_render: String,
+    keep_state: String,
+    keep_render: String,
     remove_page_renders: String,
     remove_session_renders: String,
     delete_expired_renders: String,
@@ -1209,7 +1275,14 @@ impl Statements {
                 },
             },
             read_render: numbered::<D>(&format!(
-                "SELECT version FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?"
+                "SELECT COALESCE(kept, version) FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?"
+            )),
+            keep_state: numbered::<D>(&format!(
+                "UPDATE {table} SET expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END, saved_at = ? \
+                 WHERE session_id = ? AND instance = ? AND version = ? AND expires_at > ?"
+            )),
+            keep_render: numbered::<D>(&format!(
+                "UPDATE {renders} SET kept = ? WHERE session_id = ? AND instance = ? AND render_id = ?"
             )),
             remove_page_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ? AND instance = ?")),
             remove_session_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ?")),

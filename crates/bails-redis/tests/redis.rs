@@ -2,11 +2,13 @@
 //! Docker through testcontainers, with the feature `containers`. Without either, the tests are ignored:
 //! `BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis -- --include-ignored`.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use bails::ErrorKind;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{
     CachedStore, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    render_id,
 };
 use bails_redis::{RedisStore, RedisStoreLimits};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
@@ -89,6 +91,7 @@ async fn the_redis_store_passes_the_store_suite() {
 
     let limits = RedisStoreLimits::default();
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -108,6 +111,7 @@ async fn the_redis_store_passes_the_store_suite_with_tight_limits() {
     });
 
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(2)
         .pages_per_session(2)
         .run()
@@ -125,6 +129,7 @@ async fn the_redis_store_with_a_cache_in_front_passes_the_store_suite() {
 
     let limits = RedisStoreLimits::default();
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -255,12 +260,25 @@ async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
         render: 99,
     };
     assert_eq!(store.spend(&render, HOUR).await.unwrap(), Spend::First { version: 3 });
+    assert_eq!(
+        server.keys("shop-keys:*").await,
+        [
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:2",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:renders",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:versions",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
+        ]
+    );
+    // An event that left its version as it was (#218).
+    let token = StateToken::new("7.2");
+    assert_eq!(store.keep(&render, &token, HOUR).await.unwrap(), Some(token));
 
     assert_eq!(
         server.keys("shop-keys:*").await,
         [
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:2",
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:renders",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:spent",
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:versions",
             "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
         ]
@@ -292,16 +310,19 @@ async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
     not(feature = "containers"),
     ignore = "needs BAILS_REDIS_URL, or the feature containers"
 )]
-async fn a_page_keeps_its_last_64_spent_renders() {
+async fn a_page_keeps_its_last_64_spent_renders_and_refuses_older_ones() {
     let server = Server::start().await;
     let store = server.store().await;
     let session = SessionId::generate();
-    let render = |id| RenderKey {
+    // A moment of 2026, in milliseconds since the Unix epoch.
+    let start = 1_780_000_000_000;
+    let made = |minted, id| RenderKey {
         session: session.clone(),
         instance: InstanceId(1),
         version: 0,
-        render: id,
+        render: render_id(minted, id),
     };
+    let render = |id| made(start + id, id);
     for id in 0..=64 {
         assert_eq!(
             store.spend(&render(id), HOUR).await.unwrap(),
@@ -313,11 +334,66 @@ async fn a_page_keeps_its_last_64_spent_renders() {
         store.spend(&render(64), HOUR).await.unwrap(),
         Spend::Spent { version: 65, .. }
     ));
+    for (older, what) in [
+        (render(0), "the render spent longest ago, forgotten"),
+        (made(start, 999), "an unspent render made with it"),
+        (
+            made(start - 5_000, 999),
+            "an unspent render of a server whose clock lags",
+        ),
+    ] {
+        let refused = store.spend(&older, HOUR).await.unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Expired, "{what}");
+    }
     assert_eq!(
-        store.spend(&render(0), HOUR).await.unwrap(),
+        store.spend(&made(start + 65, 999), HOUR).await.unwrap(),
         Spend::First { version: 66 },
-        "the render spent longest ago is forgotten, and spent anew with a new number"
+        "a render made after it is spent"
     );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_render_an_older_bails_noted_in_decimal_digits_refuses_no_render_once_forgotten() {
+    let server = Server::start().await;
+    let store = server.store().await.prefix("old-renders");
+    let session = SessionId::new("0123456789abcdef0123456789abcdef");
+    store.remove_session(&session).await.unwrap();
+    // Its first 11 digits read in hexadecimal as a time centuries from now.
+    let client = redis::Client::open(server.url.as_str()).unwrap();
+    let mut connection = ConnectionManager::new(client).await.unwrap();
+    let _: () = connection
+        .zadd(
+            "old-renders:{0123456789abcdef0123456789abcdef}:1:renders",
+            "9876543210987654321",
+            1,
+        )
+        .await
+        .unwrap();
+    let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let made = |minted, id| RenderKey {
+        session: session.clone(),
+        instance: InstanceId(1),
+        version: 1,
+        render: render_id(minted, id),
+    };
+    for id in 0..64 {
+        assert_eq!(
+            store.spend(&made(now + id, id), HOUR).await.unwrap(),
+            Spend::First { version: id as u32 + 2 },
+        );
+    }
+
+    assert_eq!(
+        store.spend(&made(now + 64, 64), HOUR).await.unwrap(),
+        Spend::First { version: 66 },
+        "the old render, forgotten past the 64, refuses none made now"
+    );
+    let refused = store.spend(&made(now - 1, 999), HOUR).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Expired, "a new render forgotten does");
 }
 
 #[tokio::test]
