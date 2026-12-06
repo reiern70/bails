@@ -164,6 +164,7 @@ impl Inner {
             &exchange.language,
             &self.routes,
             &exchange.texts,
+            &self.uploads,
         );
         let answer = resource.respond(route, path, query, &cx).await?;
         Ok(answer.into_response(parts)?)

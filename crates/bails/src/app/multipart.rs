@@ -5,10 +5,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use http::StatusCode;
-use http::header::CONTENT_TYPE;
 use http::request::Parts;
-use http_body_util::BodyExt;
 
 use super::renders::Spent;
 use super::{Exchange, Failure, Inner, security};
@@ -17,11 +14,18 @@ use crate::form::uploaded_human_size as human_size;
 use crate::form::{
     FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
 };
+use crate::multipart::{Bounds, Reader};
 use crate::state::{hex, random_bytes};
 use crate::{BoxError, Error, ErrorKind, InstanceId, RenderKey, SessionKey, StateKey, StoredState};
 
 /// The most parts a body may have.
 const MAX_PARTS: usize = 1000;
+
+/// The largest the headers of a part may be, in bytes.
+const HEADER_SIZE: usize = 8 * 1024;
+
+/// The longest a file's name may be, in bytes, as it comes.
+const FILE_NAME: usize = 1024;
 
 /// What a body may hold besides its fields and its files: the parts' boundaries and headers.
 const HEADROOM: u64 = 1024 * 1024;
@@ -57,10 +61,10 @@ impl Submitted {
     }
 }
 
-/// The boundary of the request's body, when it is `multipart/form-data`.
-pub(crate) fn boundary(parts: &Parts) -> Option<String> {
-    let kind = parts.headers.get(CONTENT_TYPE)?.to_str().ok()?;
-    multer::parse_boundary(kind).ok()
+/// The boundary of the request's body, when it is `multipart/form-data`; a bad request when it says it is, with a
+/// boundary missing or longer than RFC 2046 allows.
+pub(crate) fn boundary(parts: &Parts) -> Result<Option<String>, Failure> {
+    Ok(crate::multipart::boundary(&parts.headers)?)
 }
 
 /// Where the bytes of a file part go: to the application's [`FileSink`], to a file of Bails' own file field (#177), or
@@ -105,13 +109,17 @@ impl Inner {
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
-        let stream = body.into_data_stream();
         // Bails counts the bytes of the fields and of the files itself; this bounds the parts' headers too.
         let whole = (self.body_limit as u64)
             .saturating_add(self.file_limit)
             .saturating_add(HEADROOM);
-        let constraints = multer::Constraints::new().size_limit(multer::SizeLimit::new().whole_stream(whole));
-        let mut multipart = multer::Multipart::with_constraints(stream, boundary, constraints);
+        let stream = self.unread(&exchange.parts, body).stream(whole)?;
+        let bounds = Bounds {
+            parts: MAX_PARTS,
+            header_size: HEADER_SIZE,
+            file_name: FILE_NAME,
+        };
+        let mut reader = Reader::new(stream, boundary, bounds);
         let mut fields: Vec<(String, String)> = Vec::new();
         let mut refused: Vec<(String, ValidationError)> = Vec::new();
         // The files kept once the whole body came, each with the place of its field's text among the fields.
@@ -121,23 +129,15 @@ impl Inner {
         let mut instances: Vec<InstanceId> = Vec::new();
         let mut text = 0usize;
         let mut files = 0u64;
-        let mut count = 0usize;
         let mut file_count = 0usize;
         let mut session: Option<SessionKey> = None;
         let mut spent: Option<SpentEarly> = None;
 
-        while let Some(mut part) = multipart.next_field().await.map_err(malformed)? {
-            count += 1;
-            if count > MAX_PARTS {
-                return Err(too_large(format!("the body has more than {MAX_PARTS} parts")));
-            }
-            let name = part
-                .name()
-                .ok_or_else(|| bad_request("a part of the body has no name"))?
-                .to_owned();
-            let Some(file_name) = part.file_name().map(str::to_owned) else {
+        while let Some(mut part) = reader.next().await? {
+            let name = part.name.clone();
+            let Some(file_name) = part.file_name.take() else {
                 let mut value = Vec::new();
-                while let Some(chunk) = part.chunk().await.map_err(malformed)? {
+                while let Some(chunk) = part.chunk().await? {
                     text += chunk.len();
                     if text > self.body_limit {
                         return Err(too_large(format!(
@@ -151,12 +151,9 @@ impl Inner {
                 fields.push((name, value));
                 continue;
             };
-            let content_type = part.content_type().map(ToString::to_string);
+            let content_type = part.content_type.clone();
 
-            let mut first = part.chunk().await.map_err(malformed)?;
-            while first.as_ref().is_some_and(Bytes::is_empty) {
-                first = part.chunk().await.map_err(malformed)?;
-            }
+            let first = part.first().await?;
             if first.is_none() && file_name.is_empty() {
                 // A file input with no file chosen.
                 continue;
@@ -226,7 +223,7 @@ impl Inner {
                         file_name: &file_name,
                         content_type: content_type.as_deref(),
                         fields: &fields,
-                        session: &key,
+                        session: Some(&key),
                         extensions: &exchange.parts.extensions,
                     });
                     match started {
@@ -269,7 +266,7 @@ impl Inner {
                     refused.push(refusal);
                     sink = Sink::Nowhere;
                 }
-                chunk = part.chunk().await.map_err(malformed)?;
+                chunk = part.chunk().await?;
             }
             match sink {
                 Sink::Application(mut sink) => match sink.end() {
@@ -384,24 +381,5 @@ fn bad_request(why: &str) -> Failure {
 }
 
 fn too_large(why: String) -> Failure {
-    Failure {
-        error: Error::new(ErrorKind::BadRequest, why),
-        status: StatusCode::PAYLOAD_TOO_LARGE,
-        allow: None,
-        logged: false,
-        panic: false,
-        brought: None,
-    }
-}
-
-/// A body that is no `multipart/form-data`, or larger than the limits allow, or that broke off.
-fn malformed(error: multer::Error) -> Failure {
-    match error {
-        multer::Error::StreamSizeExceeded { limit } => too_large(format!(
-            "the body is larger than the application's limits of {limit} bytes"
-        )),
-        error => Error::new(ErrorKind::BadRequest, "cannot read the request's multipart body")
-            .with_source(error)
-            .into(),
-    }
+    Error::new(ErrorKind::TooLarge, why).into()
 }

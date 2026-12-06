@@ -58,7 +58,7 @@ pub struct FilePart<'a> {
     pub(crate) file_name: &'a str,
     pub(crate) content_type: Option<&'a str>,
     pub(crate) fields: &'a [(String, String)],
-    pub(crate) session: &'a SessionKey,
+    pub(crate) session: Option<&'a SessionKey>,
     pub(crate) extensions: &'a Extensions,
 }
 
@@ -94,8 +94,10 @@ impl<'a> FilePart<'a> {
             .map(|(_, value)| value.as_str())
     }
 
-    /// The key of the request's session ([`SessionKey`]), which the request token proved.
-    pub fn session_key(&self) -> &'a SessionKey {
+    /// The key of the request's session ([`SessionKey`]), which the request token proved: always there for a form's
+    /// submit, and for a resource the application's pages call; `None` for one that takes requests from
+    /// [anyone](crate::Callers::Anyone) when the request brought no session (#178).
+    pub fn session_key(&self) -> Option<&'a SessionKey> {
         self.session
     }
 
