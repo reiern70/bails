@@ -1516,6 +1516,8 @@ where
                 }
                 _ => inner.security_headers.transport(&request),
             };
+            // And as the cookies and the downloads judge it, for the policy's reports over the Reporting API (#202).
+            let secure = crate::headers::over_https(request.extensions(), request.uri(), request.headers());
             // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
             let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
             if let Some(nonce) = &nonce {
@@ -1531,7 +1533,7 @@ where
             };
             inner
                 .security_headers
-                .apply(response.headers_mut(), transport, nonce.as_ref());
+                .apply(response.headers_mut(), transport, nonce.as_ref(), secure);
             Ok(response)
         })
     }

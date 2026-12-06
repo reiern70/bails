@@ -397,6 +397,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
   with limits, and `frame-ancestors` from the framing, which can name the sites that may show the pages. The tester
   fails on a page or an Ajax update the policy refuses, and the browser tests on any violation.
+- **The policy's reports through the Reporting API** (#202): `Csp::report_to(group, url)` sends the reports of
+  violations to a collector of the application's as the policy's group of `report-to`, with a `Reporting-Endpoints`
+  header next to the policy, and `Csp::log_reports()` names Bails' own endpoint as the group `bails-csp` while keeping
+  `report-uri` for Firefox and Safari. Both go only on answers to requests over HTTPS: Chrome sends the reports of the
+  Reporting API to `https:` URLs alone, and, given a group, no longer to `report-uri`. The endpoint takes Chrome's
+  batches of `application/reports+json` of up to 128 KiB, which come whole within 10 seconds, and logs ten of a body at
+  most, each for a token of its bucket; it logs the URLs of a report without their query, fragment and user, leaves
+  out the characters that turn text, and does not log the other kinds of reports.
 - **Head items for every page** (#182): `AppBuilder::head` adds style sheets, scripts, icons, links and `<meta>`s
   to every page, or to the pages of a type or mounted under a path, before or after the components' items, and to
   their Ajax answers; `AppBuilder::head_decorator` sees and changes all the items of each page and Ajax answer, to

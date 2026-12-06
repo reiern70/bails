@@ -144,9 +144,23 @@
 //!
 //! # Reports
 //!
-//! The browser posts a report of each violation to the URIs of the policy's `report-uri`: those of
-//! [`Csp::report_uri`], and Bails' own endpoint, `/_bails/csp-report`, with [`Csp::log_reports`]. A policy that only
-//! reports, with reports, tries a stricter policy on the users' browsers before it is enforced:
+//! Browsers send the reports of the policy's violations two ways. Firefox and Safari post each one to the URIs of the
+//! policy's `report-uri`: those of [`Csp::report_uri`], and Bails' own endpoint, `/_bails/csp-report`, with
+//! [`Csp::log_reports`]. Chromium browsers send them through the Reporting API (#202), to the group the policy's
+//! `report-to` names, whose URL the answer's `Reporting-Endpoints` header gives: Bails' endpoint as the group
+//! `bails-csp`, with [`Csp::log_reports`], or a collector of the application's in its place, with [`Csp::report_to`].
+//! They send them as `application/reports+json`, in batches of all they hold for the group, up to a minute after the
+//! violation, and with the page's cookies when the URL is of its origin.
+//!
+//! Bails writes `report-to` and `Reporting-Endpoints` only on the answers to requests that came over HTTPS, as it
+//! judges them for the cookies (see [which requests came over HTTPS](crate::https#which-requests-came-over-https)),
+//! `localhost` too: Chrome sends the reports of the Reporting API to `https:` URLs alone, and, once a policy names a
+//! group, no longer to `report-uri`, so over plain HTTP, on a developer's machine, a group would silence them. There the
+//! policy keeps `report-uri` alone. An answer that has a `Reporting-Endpoints` of the application's keeps it, and
+//! Bails adds its group in a line of its own, unless the application's names that group already; an answer with a
+//! policy of the application's own gets no group of Bails'.
+//!
+//! A policy that only reports, with reports, tries a stricter policy on the users' browsers before it is enforced:
 //!
 //! ```
 //! use bails::headers::{Csp, Directive, SecurityHeaders};
@@ -157,14 +171,26 @@
 //!         .report_only()
 //!         .log_reports(),
 //! );
+//!
+//! // Over HTTPS, Chromium's reports go to another service; those of `report-uri`, to Bails' log.
+//! let collected = SecurityHeaders::default().csp(
+//!     Csp::strict()
+//!         .log_reports()
+//!         .report_to("csp", "https://collector.example/reports"),
+//! );
 //! ```
 //!
-//! Bails' endpoint takes `POST`s only, of `application/csp-report` or `application/reports+json`, of at most 8 KiB,
-//! and at most 20 reports at once and 60 a minute on each server; it drops the rest and counts them. It logs each
-//! report with `tracing`, target `bails::csp`, at `WARN`: the page, the directive, what was blocked and where, each cut
-//! short and without controls, as anyone can post there. It answers `204` without a body: nothing of a report is ever
-//! written back, into a page or anywhere else. The endpoint answers only when the policy asks for it; without
-//! [`Csp::log_reports`], `/_bails/csp-report` is a page not found.
+//! Bails' endpoint takes `POST`s only: of `application/csp-report`, a report of at most 8 KiB, or of
+//! `application/reports+json`, a batch of at most 128 KiB, which comes whole within 10 seconds. It logs at most 20
+//! reports at once and 60 a minute on each server, and ten of a batch: a body takes one before it is read, and each
+//! other report of it logged one more; it drops the rest and counts them. It logs each `csp-violation` with `tracing`,
+//! target `bails::csp`, at `WARN`: the page, the directive, what was blocked and where, each cut short, without
+//! controls and the characters that turn text, and each URL without its query, its fragment and its user, as anyone
+//! can post there and a page's URL may hold the key of its state. The reports of the other kinds of the Reporting API,
+//! such as `deprecation`, `intervention` or `crash`, which browsers send only to the group `default`, are not logged.
+//! It answers `204` without a body: nothing of a report is ever written back, into a page or anywhere else. The
+//! endpoint answers only when the policy asks for it; without [`Csp::log_reports`], `/_bails/csp-report` is a page not
+//! found.
 //!
 //! # HSTS
 //!
@@ -199,6 +225,9 @@ use http::{HeaderMap, HeaderName, HeaderValue, Request, Uri};
 
 pub use csp::{Csp, Directive};
 pub(crate) use csp::{CspNonce, REPORT_PATH};
+
+/// The `Reporting-Endpoints` header (#202): the groups of the Reporting API, each with its URL.
+const REPORTING_ENDPOINTS: HeaderName = HeaderName::from_static("reporting-endpoints");
 
 /// The response header `Cross-Origin-Opener-Policy`.
 const CROSS_ORIGIN_OPENER_POLICY: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
@@ -348,8 +377,15 @@ impl SecurityHeaders {
 
     /// Adds the headers to the answer of `headers`, but those it has already; with `transport`, the
     /// `Strict-Transport-Security` of [`transport`](Self::transport), and with `nonce`, the answer's, which its
-    /// `Content-Security-Policy` names.
-    pub(crate) fn apply(&self, headers: &mut HeaderMap, transport: Option<HeaderValue>, nonce: Option<&CspNonce>) {
+    /// `Content-Security-Policy` names. The policy names its group of `report-to`, with `Reporting-Endpoints`, only
+    /// on an answer to a request that came `over_https` (#202).
+    pub(crate) fn apply(
+        &self,
+        headers: &mut HeaderMap,
+        transport: Option<HeaderValue>,
+        nonce: Option<&CspNonce>,
+        over_https: bool,
+    ) {
         if self.nosniff {
             add(headers, X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
         }
@@ -378,38 +414,82 @@ impl SecurityHeaders {
                 HeaderValue::from_static(policy.as_str()),
             );
         }
-        self.apply_csp(headers, nonce);
+        self.apply_csp(headers, nonce, over_https);
     }
 
     /// Adds the `Content-Security-Policy` to an HTML answer, with `nonce` and `frame-ancestors`; or, report-only, its
     /// `Content-Security-Policy-Report-Only`. The framing stays enforced: when no enforced policy carries
     /// `frame-ancestors` and the pages may be framed by other [sites](Framing::Sites), which `X-Frame-Options` cannot
-    /// name, an enforced policy holds `frame-ancestors` alone.
-    fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<&CspNonce>) {
+    /// name, an enforced policy holds `frame-ancestors` alone. Over HTTPS, a policy Bails wrote with a group of
+    /// `report-to` gets the group's `Reporting-Endpoints` too.
+    fn apply_csp(&self, headers: &mut HeaderMap, nonce: Option<&CspNonce>, over_https: bool) {
         let ancestors = self.framing.as_ref().map(Framing::ancestors);
         let mut enforced = None;
+        let mut written = None;
         if let (Some(csp), Some(nonce)) = (&self.csp, nonce) {
             if !csp.is_report_only() {
                 enforced = Some(csp);
             } else if !headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY) {
                 headers.insert(
                     CONTENT_SECURITY_POLICY_REPORT_ONLY,
-                    policy_value(csp.value(nonce.value(), None)),
+                    policy_value(csp.value(nonce.value(), None, over_https)),
                 );
+                written = Some(csp);
             }
         }
-        if headers.contains_key(CONTENT_SECURITY_POLICY) {
-            return;
+        if !headers.contains_key(CONTENT_SECURITY_POLICY) {
+            let value = match (enforced, nonce) {
+                (Some(csp), Some(nonce)) => {
+                    written = Some(csp);
+                    Some(csp.value(nonce.value(), ancestors.as_deref(), over_https))
+                }
+                _ => match (&self.framing, ancestors) {
+                    (Some(Framing::Sites(_)), Some(ancestors)) => Some(format!("frame-ancestors {ancestors}")),
+                    _ => None,
+                },
+            };
+            if let Some(value) = value {
+                headers.insert(CONTENT_SECURITY_POLICY, policy_value(value));
+            }
         }
-        let value = match (enforced, nonce) {
-            (Some(csp), Some(nonce)) => csp.value(nonce.value(), ancestors.as_deref()),
-            _ => match (&self.framing, ancestors) {
-                (Some(Framing::Sites(_)), Some(ancestors)) => format!("frame-ancestors {ancestors}"),
-                _ => return,
-            },
-        };
-        headers.insert(CONTENT_SECURITY_POLICY, policy_value(value));
+        if over_https
+            && let Some((group, url)) = written.and_then(Csp::endpoint)
+            && !names_group(headers, group)
+        {
+            // A line of its own, after the application's: the lines of a dictionary are read as one (RFC 9651, 3.2).
+            headers.append(
+                REPORTING_ENDPOINTS,
+                HeaderValue::try_from(format!("{group}=\"{url}\"")).expect("a group and its URL are ASCII tokens"),
+            );
+        }
     }
+}
+
+/// Whether the `Reporting-Endpoints` of `headers`, the application's own, name `group` already: the application's URL
+/// for it then stands. Reads the keys of the dictionary's members, past their strings, which may hold `,` and `=`.
+fn names_group(headers: &HeaderMap, group: &str) -> bool {
+    headers.get_all(REPORTING_ENDPOINTS).iter().any(|value| {
+        let mut keys = Vec::new();
+        let (mut key, mut at_key, mut quoted, mut escaped) = (String::new(), true, false, false);
+        for byte in value.as_bytes() {
+            match (quoted, escaped, *byte) {
+                (true, true, _) => escaped = false,
+                (true, false, b'\\') => escaped = true,
+                (true, false, b'"') => quoted = false,
+                (true, false, _) => {}
+                (false, _, b'"') => quoted = true,
+                (false, _, b',') => {
+                    keys.push(std::mem::take(&mut key));
+                    at_key = true;
+                }
+                (false, _, b'=' | b';') => at_key = false,
+                (false, _, byte) if at_key => key.push(char::from(byte)),
+                _ => {}
+            }
+        }
+        keys.push(key);
+        keys.iter().any(|key| key.trim() == group)
+    })
 }
 
 /// A policy as a header's value: ASCII, as its sources and sites were checked to be.
@@ -667,11 +747,17 @@ fn secure_host<B>(request: &Request<B>) -> Option<Option<String>> {
 /// Whether the request of `parts` came over HTTPS: as the application's [`Https`](crate::https::Https) judged it, when
 /// it has one (#184); else as [`SecurityHeaders`] judges it for `Strict-Transport-Security`, from the URI's scheme or
 /// the proxy's `Forwarded: proto=` or `X-Forwarded-Proto`. The cookie of a download's outcome is `Secure` only then
-/// (#179), so it reaches a page served over plain HTTP in development.
+/// (#179), so it reaches a page served over plain HTTP in development; and the policy names its group of `report-to`
+/// only then (#202).
 pub(crate) fn is_https(parts: &http::request::Parts) -> bool {
-    match parts.extensions.get::<crate::https::OverHttps>() {
+    over_https(&parts.extensions, &parts.uri, &parts.headers)
+}
+
+/// [`is_https`], of a request's `extensions`, `uri` and `headers`.
+pub(crate) fn over_https(extensions: &http::Extensions, uri: &Uri, headers: &HeaderMap) -> bool {
+    match extensions.get::<crate::https::OverHttps>() {
         Some(over) => over.0,
-        None => secure_host_of(&parts.uri, &parts.headers).is_some(),
+        None => secure_host_of(uri, headers).is_some(),
     }
 }
 
@@ -823,7 +909,7 @@ mod tests {
         html.insert(CONTENT_TYPE, HeaderValue::from_static("Text/HTML; charset=utf-8"));
         html.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
         let nonce = CspNonce::default();
-        SecurityHeaders::default().apply(&mut html, None, Some(&nonce));
+        SecurityHeaders::default().apply(&mut html, None, Some(&nonce), false);
         assert_eq!(html[REFERRER_POLICY], "no-referrer");
         assert_eq!(html[X_CONTENT_TYPE_OPTIONS], "nosniff");
         assert_eq!(html[X_FRAME_OPTIONS], "SAMEORIGIN");
@@ -832,7 +918,12 @@ mod tests {
 
         let mut pdf = HeaderMap::new();
         pdf.insert(CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
-        SecurityHeaders::default().apply(&mut pdf, Some(HeaderValue::from_static("max-age=60")), Some(&nonce));
+        SecurityHeaders::default().apply(
+            &mut pdf,
+            Some(HeaderValue::from_static("max-age=60")),
+            Some(&nonce),
+            false,
+        );
         assert_eq!(pdf[REFERRER_POLICY], "strict-origin-when-cross-origin");
         assert_eq!(pdf[STRICT_TRANSPORT_SECURITY], "max-age=60");
         assert!(!pdf.contains_key(X_FRAME_OPTIONS));
@@ -844,7 +935,7 @@ mod tests {
         none.remove(CROSS_ORIGIN_OPENER_POLICY);
         none.remove(X_CONTENT_TYPE_OPTIONS);
         none.remove(CONTENT_SECURITY_POLICY);
-        SecurityHeaders::none().apply(&mut none, None, None);
+        SecurityHeaders::none().apply(&mut none, None, None, false);
         assert_eq!(none.len(), 2, "{none:?}");
     }
 
@@ -858,7 +949,7 @@ mod tests {
     fn html_answers_get_the_strict_policy_with_their_nonce_and_framing() {
         let nonce = CspNonce::default();
         let mut headers = html();
-        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce));
+        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce), false);
         let n = nonce.value();
         assert_eq!(
             headers[CONTENT_SECURITY_POLICY],
@@ -873,7 +964,7 @@ mod tests {
         let mut deny = html();
         SecurityHeaders::default()
             .framing(Framing::Deny)
-            .apply(&mut deny, None, Some(&nonce));
+            .apply(&mut deny, None, Some(&nonce), false);
         assert!(
             deny[CONTENT_SECURITY_POLICY]
                 .to_str()
@@ -885,7 +976,7 @@ mod tests {
         let mut anyone = html();
         SecurityHeaders::default()
             .framing(None)
-            .apply(&mut anyone, None, Some(&nonce));
+            .apply(&mut anyone, None, Some(&nonce), false);
         assert!(
             !anyone[CONTENT_SECURITY_POLICY]
                 .to_str()
@@ -903,7 +994,7 @@ mod tests {
             CONTENT_SECURITY_POLICY,
             HeaderValue::from_static("frame-ancestors https://partner.example"),
         );
-        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce));
+        SecurityHeaders::default().apply(&mut headers, None, Some(&nonce), false);
         assert_eq!(
             headers.get_all(CONTENT_SECURITY_POLICY).iter().count(),
             1,
@@ -920,7 +1011,7 @@ mod tests {
         let nonce = CspNonce::default();
         let report_only = SecurityHeaders::default().csp(Csp::strict().report_only().log_reports());
         let mut headers = html();
-        report_only.apply(&mut headers, None, Some(&nonce));
+        report_only.apply(&mut headers, None, Some(&nonce), false);
         let value = headers[CONTENT_SECURITY_POLICY_REPORT_ONLY].to_str().unwrap();
         assert!(
             value.starts_with("default-src 'self'; script-src 'self' 'nonce-"),
@@ -942,7 +1033,7 @@ mod tests {
             SecurityHeaders::default().csp(None).framing(sites),
         ] {
             let mut headers = html();
-            headers_of.apply(&mut headers, None, Some(&nonce));
+            headers_of.apply(&mut headers, None, Some(&nonce), false);
             assert_eq!(
                 headers[CONTENT_SECURITY_POLICY],
                 "frame-ancestors 'self' https://portal.partner.example https://*.shop.example:8443"
@@ -951,9 +1042,122 @@ mod tests {
         }
 
         let mut off = html();
-        SecurityHeaders::default().csp(None).apply(&mut off, None, None);
+        SecurityHeaders::default().csp(None).apply(&mut off, None, None, false);
         assert!(!off.contains_key(CONTENT_SECURITY_POLICY));
         assert!(!off.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY));
+    }
+
+    #[test]
+    fn over_https_the_policy_s_group_goes_with_its_reporting_endpoints() {
+        let nonce = CspNonce::default();
+        let logged = SecurityHeaders::default().csp(Csp::strict().log_reports());
+        let mut plain = html();
+        logged.apply(&mut plain, None, Some(&nonce), false);
+        assert!(
+            plain[CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .ends_with("; frame-ancestors 'self'; report-uri /_bails/csp-report")
+        );
+        assert!(
+            !plain.contains_key(REPORTING_ENDPOINTS),
+            "browsers send no reports to http: URLs"
+        );
+
+        let mut secure = html();
+        logged.apply(&mut secure, None, Some(&nonce), true);
+        assert!(
+            secure[CONTENT_SECURITY_POLICY]
+                .to_str()
+                .unwrap()
+                .ends_with("; frame-ancestors 'self'; report-uri /_bails/csp-report; report-to bails-csp")
+        );
+        assert_eq!(secure[REPORTING_ENDPOINTS], "bails-csp=\"/_bails/csp-report\"");
+
+        let trial = SecurityHeaders::default().csp(
+            Csp::strict()
+                .report_only()
+                .report_to("csp", "https://collector.example/r?a=1"),
+        );
+        let mut reported = html();
+        trial.apply(&mut reported, None, Some(&nonce), true);
+        assert!(
+            reported[CONTENT_SECURITY_POLICY_REPORT_ONLY]
+                .to_str()
+                .unwrap()
+                .ends_with("; base-uri 'self'; report-to csp")
+        );
+        assert_eq!(reported[REPORTING_ENDPOINTS], "csp=\"https://collector.example/r?a=1\"");
+
+        let mut pdf = HeaderMap::new();
+        pdf.insert(CONTENT_TYPE, HeaderValue::from_static("application/pdf"));
+        logged.apply(&mut pdf, None, Some(&nonce), true);
+        assert!(!pdf.contains_key(REPORTING_ENDPOINTS), "on HTML answers only");
+
+        let mut without = html();
+        SecurityHeaders::default().apply(&mut without, None, Some(&nonce), true);
+        assert!(!without.contains_key(REPORTING_ENDPOINTS), "no group, no endpoints");
+    }
+
+    #[test]
+    fn the_app_s_own_reporting_endpoints_stay_and_bails_adds_its_group_in_a_line_of_its_own() {
+        let nonce = CspNonce::default();
+        let logged = SecurityHeaders::default().csp(Csp::strict().log_reports());
+
+        let mut others = html();
+        others.insert(
+            REPORTING_ENDPOINTS,
+            HeaderValue::from_static("default=\"https://errors.example/r?x=bails-csp,y\", nel=\"/nel\""),
+        );
+        logged.apply(&mut others, None, Some(&nonce), true);
+        let lines: Vec<_> = others.get_all(REPORTING_ENDPOINTS).iter().collect();
+        assert_eq!(
+            lines,
+            [
+                "default=\"https://errors.example/r?x=bails-csp,y\", nel=\"/nel\"",
+                "bails-csp=\"/_bails/csp-report\""
+            ]
+        );
+
+        let mut own = html();
+        own.insert(
+            REPORTING_ENDPOINTS,
+            HeaderValue::from_static("default=\"/errors\", bails-csp=\"https://collector.example/csp\""),
+        );
+        logged.apply(&mut own, None, Some(&nonce), true);
+        assert_eq!(
+            own.get_all(REPORTING_ENDPOINTS).iter().count(),
+            1,
+            "the application's URL for the group stands"
+        );
+
+        let mut policy = html();
+        policy.insert(CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'self'"));
+        logged.apply(&mut policy, None, Some(&nonce), true);
+        assert!(
+            !policy.contains_key(REPORTING_ENDPOINTS),
+            "the application's own policy names no group of Bails'"
+        );
+    }
+
+    #[test]
+    fn the_keys_of_reporting_endpoints_are_read_past_their_strings() {
+        let named = |value: &'static str, group: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(REPORTING_ENDPOINTS, HeaderValue::from_static(value));
+            names_group(&headers, group)
+        };
+        assert!(named("bails-csp=\"/r\"", "bails-csp"));
+        assert!(named("a=\"/a\";p=1, bails-csp=\"/r\"", "bails-csp"));
+        assert!(named(" a = \"/a\" ,bails-csp=\"/r\"", "bails-csp"));
+        assert!(!named("a=\"/a?bails-csp=1\"", "bails-csp"));
+        assert!(!named("a=\"/a,bails-csp=1\"", "bails-csp"));
+        assert!(
+            !named("a=\"/a\\\",bails-csp=1\"", "bails-csp"),
+            "an escaped quote stays in the string"
+        );
+        assert!(!named("a=\"/a\";bails-csp=1", "bails-csp"), "a parameter is no key");
+        assert!(!named("bails-csp-2=\"/r\"", "bails-csp"));
     }
 
     #[test]

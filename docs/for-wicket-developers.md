@@ -1807,8 +1807,10 @@ answer's nonce, a new one for each HTML answer. Bails writes the nonce on the el
 `<script>`, the scripts and style sheets of `Component::head`, and the plain `<script>` and `<style>` of a template.
 A component of a `<script bails:id>` writes it with `cx.nonce()`, as Wicket's `getNonce()` gives it. The policy is
 enforced in development too; Wicket's `reporting()` is `Csp::report_only()`, and `Csp::log_reports()` logs the
-browser's reports at an endpoint of Bails' own. `Framing::Sites` writes `frame-ancestors` with the sites that may show
-the pages in a frame:
+browser's reports at an endpoint of Bails' own: Firefox and Safari send them there through `report-uri`, and Chromium,
+on pages served over HTTPS, through the Reporting API's `report-to` and the `Reporting-Endpoints` header (#202).
+`Csp::report_uri(url)` and `Csp::report_to(group, url)` send them to a collector of another service. `Framing::Sites`
+writes `frame-ancestors` with the sites that may show the pages in a frame:
 
 ```rust
 let app = App::builder()
