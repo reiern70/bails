@@ -5,6 +5,9 @@
 //! each other. After an event that failed before its version was saved, the next of its render runs, as a try again;
 //! after one that failed later, it goes to that version.
 //!
+//! A render made longer than the state's time to live ago has expired (#218), as a version may live longer than its
+//! render is remembered.
+//!
 //! The tests run with each kind of store: one that spends renders itself, a [`SealedStore`], and one on the server that
 //! does not, whose renders the application spends in its memory; and a [`SealedStore`] whose renders the application
 //! spends in a [`SpentSet`] (#198), which two servers share, so a double submit whose requests reach both runs once.
@@ -612,6 +615,68 @@ async fn an_event_without_a_render_of_the_sessions_has_expired() {
     let answer = browser.fire(&page, "add.click").await;
     assert_eq!(browser.count(answer.location()).await, 1);
     assert_eq!(runs.count(), 1);
+}
+
+/// A store that keeps every version for an hour, whatever time to live it is given: as a version an event left as it
+/// was is kept on and on (#218).
+struct Lasting(Box<dyn StateStore>);
+
+impl StateStore for Lasting {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, _ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
+        self.0.save(key, state, Duration::from_secs(3600))
+    }
+
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
+        self.0.load(session, token)
+    }
+
+    fn spends_renders(&self) -> bool {
+        self.0.spends_renders()
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, _ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        self.0.spend(render, Duration::from_secs(3600))
+    }
+}
+
+#[tokio::test]
+async fn a_render_made_longer_than_the_states_time_to_live_ago_has_expired_while_its_version_lives_on() {
+    for kind in KINDS {
+        let runs = Runs::default();
+        let builder = builder(&runs, WAIT, Mode::Development).state_ttl(Duration::from_millis(300));
+        let lasting = |store: Box<dyn StateStore>| Lasting(store);
+        let app = match kind {
+            Kind::Spending => builder.store(lasting(Box::new(MemoryStore::new()))),
+            Kind::Sealed => builder.store(lasting(Box::new(sealed(&SealingKey::generate(1))))),
+            Kind::Forgetful => builder.store(Lasting(Box::new(Gate {
+                store: Box::new(MemoryStore::new()),
+                spends: false,
+                lights: Lights::default(),
+            }))),
+            Kind::Shared => builder
+                .store(lasting(Box::new(sealed(&SealingKey::generate(1)))))
+                .spent_set(Set::default()),
+        }
+        .build();
+        let browser = Browser::new(app);
+        let page = browser.get("/renders").await;
+        let state = page.meta("bails-state");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let answer = browser.fire_with(&page, &state, "add.click", false).await;
+        assert_eq!(answer.status, StatusCode::GONE, "{kind:?}: {}", answer.body);
+        let answer = browser.fire_with(&page, &state, "add.click", true).await;
+        assert_eq!(answer.body, r#"{"v":1,"reload":true}"#, "{kind:?}");
+        assert_eq!(runs.count(), 0, "{kind:?}");
+
+        // The same version, rendered anew, takes events: it was not its version that expired.
+        let version = without_renders(&state);
+        let again = browser.get(&format!("/renders?s={version}")).await;
+        assert_eq!(again.status, StatusCode::OK, "{kind:?}");
+        let added = browser.fire(&again, "add.click").await;
+        assert_eq!(browser.count(added.location()).await, 1, "{kind:?}");
+        assert_eq!(runs.count(), 1, "{kind:?}");
+    }
 }
 
 #[tokio::test]

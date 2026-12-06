@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use super::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
+use super::{
+    InstanceId, RENDER_RANDOM_BITS, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+};
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
 /// How many spent renders a page instance remembers (#176); those spent longest ago are forgotten first.
@@ -40,7 +42,10 @@ impl Default for MemoryStoreLimits {
 /// within the session that asks.
 ///
 /// It spends the renders of its pages (#176) under the same lock: each instance remembers its last 64 spent renders,
-/// for as long as a version is kept, and the highest number it gave a version, so a new one is always higher.
+/// for as long as a version is kept, and the highest number it gave a version, so a new one is always higher. It
+/// remembers too when the newest render it forgot past the 64 was made, and refuses as expired a render it does not
+/// remember made no later (#218). It [keeps](StateStore::keep) a version an event left as it was: the version becomes
+/// its page's newest, for a time to live from then on, and the render's later spends find it.
 ///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedStore`](super::SealedStore).
@@ -69,11 +74,14 @@ struct Page {
     next: u32,
     /// The renders spent, the latest last (#176).
     renders: VecDeque<Spent>,
+    /// When the newest render forgotten past [`RENDERS_PER_PAGE`] was made (#218).
+    forgotten: Option<u64>,
 }
 
 #[derive(Debug)]
 struct Spent {
     render: u64,
+    /// The version its event makes, or, once it was kept, the one it kept (#218).
     version: u32,
     expires: Instant,
 }
@@ -147,6 +155,12 @@ impl MemoryStore {
                 token: token(render.instance, spent.version),
             });
         }
+        if page.forgotten.is_some_and(|forgotten| render.minted() <= forgotten) {
+            return Err(Error::new(
+                ErrorKind::Expired,
+                "the render is older than those its page remembers spent",
+            ));
+        }
         let version = page.next.max(render.version).checked_add(1).ok_or_else(|| {
             Error::new(
                 ErrorKind::Internal,
@@ -159,10 +173,34 @@ impl MemoryStore {
             version,
             expires: now + ttl,
         });
-        if page.renders.len() > RENDERS_PER_PAGE {
-            page.renders.pop_front();
+        if page.renders.len() > RENDERS_PER_PAGE
+            && let Some(gone) = page.renders.pop_front()
+        {
+            page.forgotten = page.forgotten.max(Some(gone.render >> RENDER_RANDOM_BITS));
         }
         Ok(Spend::First { version })
+    }
+
+    /// Keeps the version `render` rendered (#218): its page's newest version, for at least `ttl` from now, and its page
+    /// the most recently used; the render, while it is remembered, names it from now on. `None` when the version is
+    /// gone.
+    pub(super) fn keep_now(&self, render: &RenderKey, ttl: Duration) -> Option<StateToken> {
+        let page_key = (render.session.clone(), render.instance);
+        let mut inner = self.lock();
+        let page = inner.pages.get_mut(&page_key)?;
+        let now = Instant::now();
+        let at = page
+            .versions
+            .iter()
+            .position(|version| version.number == render.version && version.expires > now)?;
+        let mut version = page.versions.remove(at).expect("the version is there");
+        version.expires = version.expires.max(now + ttl);
+        page.versions.push_back(version);
+        if let Some(spent) = page.renders.iter_mut().find(|spent| spent.render == render.render) {
+            spent.version = render.version;
+        }
+        self.used_page(&mut inner, &page_key);
+        Some(token(render.instance, render.version))
     }
 
     /// The page `page_key`, made when it is not kept yet, now the most recently used. A page made passes the limits
@@ -183,6 +221,7 @@ impl MemoryStore {
                         used,
                         next: 0,
                         renders: VecDeque::new(),
+                        forgotten: None,
                     },
                 );
                 *inner.sessions.entry(page_key.0.clone()).or_default() += 1;
@@ -300,6 +339,15 @@ impl StateStore for MemoryStore {
 
     fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
         Box::pin(ready(self.spend_now(render, ttl)))
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        _token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(ready(Ok(self.keep_now(render, ttl))))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
@@ -457,17 +505,22 @@ mod tests {
         store.remove_session(&ana).await.unwrap();
     }
 
-    fn render(session: &SessionId, render: u64) -> RenderKey {
+    /// The render `id` of version 0 of page 1, made `minted` milliseconds after a moment of 2026.
+    fn render(session: &SessionId, id: u64) -> RenderKey {
+        made(session, 0, id, id)
+    }
+
+    fn made(session: &SessionId, version: u32, minted: u64, id: u64) -> RenderKey {
         RenderKey {
             session: session.clone(),
             instance: InstanceId(1),
-            version: 0,
-            render,
+            version,
+            render: super::super::render_id(1_780_000_000_000 + minted, id),
         }
     }
 
     #[tokio::test]
-    async fn a_page_forgets_the_renders_spent_longest_ago_past_its_limit() {
+    async fn a_page_forgets_the_renders_spent_longest_ago_past_its_limit_and_refuses_older_ones() {
         let store = MemoryStore::new();
         let session = SessionId::generate();
         for id in 0..=RENDERS_PER_PAGE as u64 {
@@ -479,15 +532,95 @@ mod tests {
             .spend(&render(&session, RENDERS_PER_PAGE as u64), HOUR)
             .await
             .unwrap();
-        let first = store.spend(&render(&session, 0), HOUR).await.unwrap();
-
         assert!(matches!(last, Spend::Spent { version, .. } if version == RENDERS_PER_PAGE as u32 + 1));
+        let first = store.spend(&render(&session, 0), HOUR).await.unwrap_err();
         assert_eq!(
-            first,
+            first.kind(),
+            ErrorKind::Expired,
+            "forgotten, it is refused, never spent anew"
+        );
+        // An unspent render made at the same moment as the one forgotten, or before: refused too.
+        let older = store.spend(&made(&session, 0, 0, 999), HOUR).await.unwrap_err();
+        assert_eq!(older.kind(), ErrorKind::Expired);
+        // One made after it is a render of its own.
+        assert_eq!(
+            store.spend(&made(&session, 0, 1, 999), HOUR).await.unwrap(),
             Spend::First {
                 version: RENDERS_PER_PAGE as u32 + 2
-            },
-            "forgotten, it is spent anew, with a new number"
+            }
+        );
+        assert!(matches!(
+            store.spend(&render(&session, 2), HOUR).await.unwrap(),
+            Spend::Spent { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_kept_version_is_the_one_its_render_names_and_the_newest_of_its_page() {
+        let store = MemoryStore::with_limits(MemoryStoreLimits {
+            versions_per_page: 3,
+            ..MemoryStoreLimits::default()
+        });
+        let session = SessionId::generate();
+        let at = |version| key(&session, 1, version);
+        let kept = store
+            .save(&at(1), state("one"), Duration::from_millis(300))
+            .await
+            .unwrap();
+        store.save(&at(2), state("two"), HOUR).await.unwrap();
+        store.save(&at(3), state("three"), HOUR).await.unwrap();
+        let ticked = made(&session, 1, 0, 1);
+        assert_eq!(store.spend(&ticked, HOUR).await.unwrap(), Spend::First { version: 4 });
+
+        assert_eq!(store.keep(&ticked, &kept, HOUR).await.unwrap(), Some(kept.clone()));
+
+        assert_eq!(
+            store.spend(&ticked, HOUR).await.unwrap(),
+            Spend::Spent {
+                version: 1,
+                token: kept.clone()
+            }
+        );
+        // The number the render took is never given again.
+        assert_eq!(
+            store.spend(&made(&session, 1, 1, 2), HOUR).await.unwrap(),
+            Spend::First { version: 5 }
+        );
+        // The kept version is the newest: the next save trims version 2.
+        store.save(&at(5), state("five"), HOUR).await.unwrap();
+        assert_eq!(load(&store, &session, &kept).await.unwrap(), "one");
+        assert_eq!(load(&store, &session, &StateToken::new("1.2")).await, None);
+        // And it lives on past the time it was saved for.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(load(&store, &session, &kept).await.unwrap(), "one");
+    }
+
+    #[tokio::test]
+    async fn a_version_gone_is_not_kept() {
+        let store = MemoryStore::new();
+        let session = SessionId::generate();
+        let gone = store
+            .save(&key(&session, 1, 1), state("x"), Duration::ZERO)
+            .await
+            .unwrap();
+        store.save(&key(&session, 1, 2), state("y"), HOUR).await.unwrap();
+        let ticked = made(&session, 1, 0, 1);
+        assert_eq!(store.spend(&ticked, HOUR).await.unwrap(), Spend::First { version: 3 });
+
+        assert_eq!(store.keep(&ticked, &gone, HOUR).await.unwrap(), None);
+        assert_eq!(
+            store
+                .keep(&made(&SessionId::generate(), 1, 0, 1), &gone, HOUR)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            matches!(
+                store.spend(&ticked, HOUR).await.unwrap(),
+                Spend::Spent { version: 3, .. }
+            ),
+            "the render still names the version its event saves"
         );
     }
 

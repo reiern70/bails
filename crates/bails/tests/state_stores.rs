@@ -12,6 +12,7 @@ async fn the_memory_store_passes_the_store_suite() {
     let store = MemoryStore::with_limits(limits);
 
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -27,6 +28,7 @@ async fn the_memory_store_passes_the_store_suite_with_tight_limits() {
     });
 
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(2)
         .pages_per_session(2)
         .run()
@@ -39,7 +41,7 @@ async fn the_sealed_store_passes_the_store_suite() {
         SealedStore::signed(vec![SealingKey::generate(1)]),
         SealedStore::encrypted(vec![SealingKey::generate(1)]),
     ] {
-        StoreSuite::new(&store).in_the_page().run().await;
+        StoreSuite::new(&store).keeps_versions().in_the_page().run().await;
     }
 }
 
@@ -49,6 +51,7 @@ async fn a_cache_in_front_of_a_store_passes_the_store_suite() {
     let store = CachedStore::new(MemoryStore::with_limits(limits));
 
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -59,7 +62,7 @@ async fn a_cache_in_front_of_a_store_passes_the_store_suite() {
 async fn a_cache_in_front_of_a_sealed_store_passes_the_store_suite() {
     let store = CachedStore::new(SealedStore::encrypted(vec![SealingKey::generate(1)]));
 
-    StoreSuite::new(&store).in_the_page().run().await;
+    StoreSuite::new(&store).keeps_versions().in_the_page().run().await;
 }
 
 #[tokio::test]

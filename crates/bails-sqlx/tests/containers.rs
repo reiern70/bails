@@ -95,6 +95,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         .expect("creating the table again changes nothing");
     let limits = DatabaseStoreLimits::default();
     StoreSuite::new(&store)
+        .keeps_versions()
         .versions_per_page(limits.versions_per_page)
         .pages_per_session(limits.pages_per_session)
         .run()
@@ -112,6 +113,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
     });
     tight.create_table().await.unwrap();
     StoreSuite::new(&tight)
+        .keeps_versions()
         .versions_per_page(2)
         .pages_per_session(2)
         .run()

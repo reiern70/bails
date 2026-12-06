@@ -33,13 +33,13 @@
 //!
 //! # Renders
 //!
-//! Each render of a page has an id (#176), random, signed for the session with the application's secret, which the
-//! page's events bring with the version's token: the page's `bails-state`, its forms' hidden fields, its links' `s`
-//! and each Ajax answer's `state`. The address bar and the resources' URLs hold the version's token alone. Before an
-//! event's handler runs, once the id, the request token or the link's key, and the event's component were checked, the
-//! application spends the render, with the [store](crate::StateStore::spend) or, for a store that does not spend
-//! renders, as a [`SealedStore`](crate::SealedStore), in this server's memory, or in the [`SpentSet`]
-//! the servers share ([`AppBuilder::spent_set`], #198):
+//! Each render of a page has an id (#176), when it was made and random bits, signed for the session with the
+//! application's secret, which the page's events bring with the version's token: the page's `bails-state`, its forms'
+//! hidden fields, its links' `s` and each Ajax answer's `state`. The address bar and the resources' URLs hold the
+//! version's token alone. Before an event's handler runs, once the id, the request token or the link's key, and the
+//! event's component were checked, the application spends the render, with the [store](crate::StateStore::spend) or,
+//! for a store that does not spend renders, as a [`SealedStore`](crate::SealedStore), in this server's memory, or in
+//! the [`SpentSet`] the servers share ([`AppBuilder::spent_set`], #198):
 //!
 //! - The render's first event runs, and its version takes a number higher than every one of the page's, so the
 //!   versions two renders of one version make, after the back button or in two tabs, never overwrite each other.
@@ -58,7 +58,11 @@
 //!   its version, as while its Ajax answer is made, its handler's work is done, its side effects too: the render stays
 //!   spent, and its next event goes to that version, which the browser loads whole.
 //! - A render's id that is missing, forged or of another session has expired (`410`, or `reload` to the client), as a
-//!   page whose session a login in another tab renewed.
+//!   page whose session a login in another tab renewed. So has a render that may have been forgotten (#218): one made
+//!   longer than the [state's time to live](AppBuilder::state_ttl) ago, or later than that from now, or one not
+//!   remembered made no later than the newest render of its page forgotten for their number, in the store or in this
+//!   server's memory. A version an event left as it was may be kept longer than its renders are remembered: none of
+//!   them runs again.
 //!
 //! This guards against double submits, not against replays: the spent renders kept are bounded, a page's last 64 in
 //! the stores, and with a store that does not spend them, each session's last 16 and 10 000 in all, in each server's
