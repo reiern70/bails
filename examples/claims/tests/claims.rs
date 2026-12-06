@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
-use claims::ClaimsPage;
+use claims::{ClaimsPage, texts};
+use http::header::ACCEPT_LANGUAGE;
 
 /// The first bytes of a PNG image, and a few more.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -145,10 +146,106 @@ async fn a_claim_without_a_photo_or_with_a_file_the_fields_do_not_take_is_refuse
             "page:messages",
             &[
                 "The photo does not take files of the kind of door.png.",
-                "The attachments does not take files of the kind of run.exe.",
+                "The attachments field does not take files of the kind of run.exe.",
             ],
         );
         tester.assert_text("page:claims:none", "No claim yet.");
         assert_eq!(folder.kept(), Vec::<String>::new(), "{javascript}");
     }
+}
+
+#[tokio::test]
+async fn the_claims_speak_english_spanish_french_and_german() {
+    for (language, [title, sending, required, wrong, sent, files]) in [
+        (
+            "en",
+            [
+                "Repair claims",
+                "Sending the files",
+                "Please add a photo of it.",
+                "The attachments field does not take files of the kind of run.exe.",
+                "The claim was sent.",
+                "window.png (PNG, 33 B), notes.txt (text, 19 B)",
+            ],
+        ),
+        (
+            "es",
+            [
+                "Avisos de reparación",
+                "Enviando los archivos",
+                "Añada una foto.",
+                "El campo de adjuntos no admite archivos del tipo de run.exe.",
+                "Se envió el aviso.",
+                "window.png (PNG, 33 B), notes.txt (texto, 19 B)",
+            ],
+        ),
+        (
+            "fr",
+            [
+                "Demandes de réparation",
+                "Envoi des fichiers",
+                "Ajoutez une photo.",
+                "Le champ des pièces jointes n’accepte pas les fichiers du type de run.exe.",
+                "La demande a été envoyée.",
+                "window.png (PNG, 33 B), notes.txt (texte, 19 B)",
+            ],
+        ),
+        (
+            "de",
+            [
+                "Reparaturmeldungen",
+                "Die Dateien werden gesendet",
+                "Bitte fügen Sie ein Foto hinzu.",
+                "Das Feld für Anhänge nimmt keine Dateien von der Art von run.exe.",
+                "Die Meldung wurde gesendet.",
+                "window.png (PNG, 33 B), notes.txt (Text, 19 B)",
+            ],
+        ),
+    ] {
+        let folder = Folder::new();
+        let mut tester = Tester::new(claims::app(Mode::Development, &folder.0).unwrap());
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<ClaimsPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_attribute("page:form:sent", "aria-label", sending);
+
+        tester
+            .form("page:form")
+            .fill("what", "A door")
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &[required]);
+
+        tester
+            .form("page:form")
+            .fill("what", "A door")
+            .attach("photo", "door.png", "image/png", PNG)
+            .attach(
+                "attachments",
+                "run.exe",
+                "application/pdf",
+                b"MZ\x90\0\x03\0\0\0\x04\0\0\0\xff\xff".as_slice(),
+            )
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &[wrong]);
+
+        tester
+            .form("page:form")
+            .fill("what", "The kitchen window")
+            .attach("photo", "window.png", "image/png", PNG)
+            .attach("attachments", "notes.txt", "text/plain", "It broke on Monday.")
+            .submit_with("save")
+            .await;
+        tester
+            .assert_feedback("page:messages", &[sent])
+            .assert_text("page:claims:rows:0:files", files);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

@@ -12,6 +12,8 @@
 //! theme, light, dark or the browser's, is kept in its state and written on its `<body>`, which an Ajax answer updates
 //! whole when the theme changes: the uploader goes on in the new theme (#104).
 //!
+//! The page, its messages and the uploader speak English, Spanish, French and German (#224).
+//!
 //! `main.rs` serves the application on Axum, and `tests/album.rs` drives it with the tester.
 
 use std::fs;
@@ -23,8 +25,9 @@ use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, Button, Child, Children, Component, ComponentExt, Container, FeedbackPanel, Form, Head, Label, Link, ListView,
-    Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren, lens, template,
+    App, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel, Form, Head,
+    Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren,
+    lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -130,9 +133,10 @@ impl Page for AlbumPage {
 
 /// Saves the album: moves each file the uploader finished into the album's folder, under its id, since its name is the
 /// user's, and lists it.
-fn save(album: &mut Album, cx: &mut bails::EventContext<'_>) {
+fn save(album: &mut Album, cx: &mut EventContext<'_>) {
     let (Some(uploads), Some(Folder(folder))) = (cx.extension::<Uploads>(), cx.extension::<Folder>()) else {
-        cx.error("The album has nowhere to keep its files.");
+        let nowhere = told(cx, "nowhere", &Args::new());
+        cx.error(nowhere);
         return;
     };
     let (uploads, folder) = (uploads.clone(), folder.clone());
@@ -143,10 +147,22 @@ fn save(album: &mut Album, cx: &mut bails::EventContext<'_>) {
                 album: album.title.clone(),
                 file: format!("{} ({}, {})", upload.name(), upload.content_type(), size(upload.size())),
             }),
-            Err(error) => cx.error(format!("{} could not be kept: {error}", upload.name())),
+            Err(error) => {
+                let args = Args::new()
+                    .with("file", upload.name().to_owned())
+                    .with("reason", error.to_string());
+                let refused = told(cx, "not-kept", &args);
+                cx.error(refused);
+            }
         }
     }
-    cx.success("Saved.");
+    let saved = told(cx, "saved", &Args::new());
+    cx.success(saved);
+}
+
+/// The text `key` with `args` in the event's language; the key itself when there is no such text.
+fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
+    cx.text_with(key, args).unwrap_or_else(|_| key.to_owned())
 }
 
 /// The link that gives the page `chosen` theme, disabled while it has it. The answer updates the whole `<body>`: the
@@ -192,15 +208,27 @@ impl<C: Children<Album>> Component<Album> for Body<C> {
     }
 }
 
+/// The texts of the application and its page, and the widgets', in English, Spanish, French and German.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .widget_texts(&["en", "es", "fr", "de"])
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .default_language("en")
+        .build()
+        .expect("the album's texts read")
+}
+
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It keeps the pieces of the uploads under `folder/incoming` and the files saved under
-/// `folder/album`, serves the widgets' scripts and style sheets, and the page's, and has the widgets' texts in English.
+/// `folder/album`, has [`texts`], and serves the widgets' scripts and style sheets, and the page's.
 pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
-    let texts = Texts::builder()
-        .add("en", "")
-        .widget_texts(&["en"])
-        .build()
-        .expect("the widgets' texts read");
     let uploads = Uploads::builder(DiskStore::new(folder.join("incoming"))?)
         .chunk_size(PIECE)
         .build();
@@ -208,7 +236,7 @@ pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
     fs::create_dir_all(&kept)?;
     Ok(App::builder()
         .mount::<AlbumPage>("/")
-        .texts(texts)
+        .texts(texts())
         .widgets()
         .uploads("/uploads", uploads)
         .extension(Folder(kept))

@@ -5,9 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use album::{AlbumPage, NOTES_SIZE, PHOTO_SIZE, PIECE};
+use album::{AlbumPage, NOTES_SIZE, PHOTO_SIZE, PIECE, texts};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
+use http::header::ACCEPT_LANGUAGE;
 
 /// The first bytes of a PNG image, and a few more.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -65,7 +66,7 @@ async fn an_album_without_photos_is_refused() {
         .await;
 
     tester
-        .assert_feedback("page:messages", &["photos is required."])
+        .assert_feedback("page:messages", &["Please add at least one photo."])
         .assert_attribute("page:form:photos", "aria-invalid", "true")
         .assert_text("page:kept:empty", "Nothing yet.");
 }
@@ -107,4 +108,88 @@ async fn photos_and_notes_sent_whole_with_the_form_are_kept_in_the_album() {
     kept.sort();
     assert_eq!(kept, [b"Sunny all week.".to_vec(), PNG.to_vec()]);
     assert_eq!(std::fs::read_dir(folder.join("incoming")).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn the_album_speaks_english_spanish_french_and_german() {
+    for (language, [title, hint, required, wrong, saved]) in [
+        (
+            "en",
+            [
+                "Album",
+                "Up to four images, PNG, JPEG, GIF or WebP, of up to 8 MB each.",
+                "Please add at least one photo.",
+                "The file is not of a type this field takes.",
+                "Saved.",
+            ],
+        ),
+        (
+            "es",
+            [
+                "Álbum",
+                "Hasta cuatro imágenes, PNG, JPEG, GIF o WebP, de hasta 8 MB cada una.",
+                "Añada al menos una foto.",
+                "El archivo no es de un tipo que admita este campo.",
+                "Guardado.",
+            ],
+        ),
+        (
+            "fr",
+            [
+                "Album",
+                "Jusqu’à quatre images, PNG, JPEG, GIF ou WebP, de 8\u{a0}Mo au plus chacune.",
+                "Ajoutez au moins une photo.",
+                "Le fichier n’est pas d’un type que ce champ accepte.",
+                "Enregistré.",
+            ],
+        ),
+        (
+            "de",
+            [
+                "Album",
+                "Bis zu vier Bilder, PNG, JPEG, GIF oder WebP, mit je höchstens 8 MB.",
+                "Bitte fügen Sie mindestens ein Foto hinzu.",
+                "Die Datei ist von keiner Art, die dieses Feld annimmt.",
+                "Gespeichert.",
+            ],
+        ),
+    ] {
+        let folder = folder();
+        let mut tester = Tester::new(album::app(Mode::Development, &folder).unwrap());
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<AlbumPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"));
+        tester.assert_contains(hint);
+
+        tester
+            .form("page:form")
+            .fill("title", "Summer")
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &[required]);
+
+        tester
+            .form("page:form")
+            .fill("title", "Summer")
+            .attach("photos", "beach.png", "image/png", b"no image at all")
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &[wrong]);
+
+        tester
+            .form("page:form")
+            .fill("title", "Summer")
+            .attach("photos", "beach.png", "image/png", PNG)
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:messages", &[saved]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }
