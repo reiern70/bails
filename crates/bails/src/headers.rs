@@ -34,6 +34,12 @@
 //! YouTube videos, which refuse to play without one, and the payment pages and CDNs that check where a request comes
 //! from. [`ReferrerPolicy::SameOrigin`] or [`ReferrerPolicy::NoReferrer`] send them nothing.
 //!
+//! The browser sent to another site by a redirect, as
+//! [`EventContext::redirect_to_site`](crate::EventContext::redirect_to_site) answers, sends it nothing at all, whatever
+//! the policy (#372): the `303` carries `Referrer-Policy: no-referrer`, which the browser follows for the request it
+//! makes next, and the client adds `<meta name="referrer" content="no-referrer">` to the page before it leaves for
+//! another origin.
+//!
 //! # Changing them
 //!
 //! Each header can be changed, or turned off with `None`:
@@ -132,7 +138,10 @@
 //!
 //! The strict policy has no `form-action`, on purpose: browsers hold the redirect after a submit to it too, so
 //! `form-action 'self'` would stop a form posted without the client whose answer is a `303` to another site, such as a
-//! payment page. An application whose forms post only to itself adds it with `allow`. `connect-src` falls back to
+//! payment page. An application whose forms post only to itself adds it with `allow`, or [`Csp::set`]; Bails then adds
+//! to it the origins the application sends the browser to,
+//! [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins), so that such a form's `303` to one of them
+//! goes (#372). A `form-action` of `'none'`, or with no source, stays as it is. `connect-src` falls back to
 //! `default-src 'self'`, which covers the socket's `ws:` or `wss:` URL of the same origin in current browsers (Safari
 //! since 15.4); for an older Safari, `connect-src` names the `wss:` URL itself.
 //!
@@ -362,6 +371,14 @@ impl SecurityHeaders {
     pub(crate) fn under(&mut self, base: &crate::app::base::BasePath) {
         if let Some(csp) = &mut self.csp {
             csp.under(base);
+        }
+    }
+
+    /// Lets the forms reach the other sites of `origins` the browser may be sent to (#372), when the policy has a
+    /// `form-action`: see [`Csp`'s](Csp::allow_form_targets).
+    pub(crate) fn allow_form_targets(&mut self, origins: &[String]) {
+        if let Some(csp) = &mut self.csp {
+            csp.allow_form_targets(origins);
         }
     }
 

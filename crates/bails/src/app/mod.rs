@@ -167,6 +167,7 @@ pub(crate) mod resources;
 pub(crate) mod routes;
 mod running;
 pub(crate) mod security;
+pub(crate) mod sites;
 pub(crate) mod socket;
 mod tabs;
 pub(crate) mod updates;
@@ -182,7 +183,9 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, RETRY_AFTER, SET_COOKIE};
+use http::header::{
+    ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE,
+};
 use http::request::Parts;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::LengthLimitError;
@@ -421,6 +424,8 @@ pub struct AppBuilder {
     /// How long a request's body may stop coming (#178).
     body_idle_timeout: Duration,
     origins: Vec<String>,
+    /// The origins of the other sites the browser may be sent to (#372).
+    redirect_origins: Vec<url::Origin>,
     cookie_domains: Vec<String>,
     language_cookie: Option<LanguageCookie>,
     /// Whether a path may begin with one of the texts' languages, `/es/…` (#184).
@@ -530,6 +535,7 @@ impl Default for AppBuilder {
             body_limit: 1024 * 1024,
             body_idle_timeout: Duration::from_secs(30),
             origins: Vec::new(),
+            redirect_origins: Vec::new(),
             cookie_domains: Vec::new(),
             language_cookie: None,
             language_prefix: false,
@@ -974,6 +980,50 @@ impl AppBuilder {
         assert!(cookie::is_domain(&domain), "`{domain}` cannot be a cookie's domain");
         if !self.cookie_domains.contains(&domain) {
             self.cookie_domains.push(domain);
+        }
+        self
+    }
+
+    /// Lets an event's handler and a page send the browser to the sites of `origins` (#372), with
+    /// [`EventContext::redirect_to_site`](crate::EventContext::redirect_to_site) and
+    /// [`PageContext::redirect_to_site`](crate::PageContext::redirect_to_site): a payment provider's hosted form, an
+    /// identity provider's sign-in. Each origin is a scheme, a host and maybe a port, `https://pay.example` or
+    /// `https://login.example:8443`, and a URL goes only when its origin is one of them, whole: no subdomain of it and
+    /// no wildcard. `http://`, such as `http://localhost:8107`, only when the application runs in
+    /// [development](Mode::Development). By default there are none, and the browser goes to the application's own
+    /// pages alone; each call adds to them.
+    ///
+    /// ```
+    /// use bails::App;
+    ///
+    /// let app = App::builder()
+    ///     .redirect_origins(["https://pay.example", "https://login.example:8443"])
+    ///     .build();
+    /// ```
+    ///
+    /// A Content Security Policy with `form-action` gets them too, so the browser does not hold a form posted without the
+    /// client whose answer sends it there: see [`headers`](crate::headers#content-security-policy).
+    ///
+    /// # Panics
+    ///
+    /// When an origin is not one: not a URL written whole, of another scheme than `https` or `http`, with credentials,
+    /// a path, a query, a fragment, or a `*`; and at [`build`](Self::build), when one is `http://` and the application
+    /// does not run in development. A mistake of the code, found at startup.
+    #[track_caller]
+    pub fn redirect_origins<I>(mut self, origins: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+    {
+        for text in origins {
+            let text = text.as_ref();
+            let origin = match sites::origin(text) {
+                Ok(origin) => origin,
+                Err(problem) => panic!("`{}` cannot be a redirect origin: {problem}", text.escape_debug()),
+            };
+            if !self.redirect_origins.contains(&origin) {
+                self.redirect_origins.push(origin);
+            }
         }
         self
     }
@@ -1521,7 +1571,8 @@ impl AppBuilder {
     /// # Panics
     ///
     /// When the [session format](Self::session_format) or the [page state format](Self::page_state_format) it is
-    /// given is one Bails does not know (#233).
+    /// given is one Bails does not know (#233), and when a [redirect origin](Self::redirect_origins) is `http://` and
+    /// the application does not run in development (#372).
     pub fn build(mut self) -> App {
         assert!(
             (1..=SESSION_FORMAT).contains(&self.session_format),
@@ -1614,6 +1665,10 @@ impl AppBuilder {
         // The URLs kept as paths within the application are made: those written from now on, outside a request, begin
         // with the base path (#199), as those of a request do.
         self.routes.set_base(base.clone());
+        // The other sites the browser may be sent to (#372), which a policy's `form-action` lets the forms reach.
+        let sites = sites::Sites::new(std::mem::take(&mut self.redirect_origins), self.mode);
+        self.security_headers.allow_form_targets(&sites.sources());
+        self.routes.set_sites(sites);
         let session_cookies = SessionCookies::new(self.mode == Mode::Production, base.as_ref());
         self.head.base = base.clone();
         if let Some(base) = &base {
@@ -2956,17 +3011,14 @@ impl Inner {
     }
 
     /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so. An error of kind
-    /// [`Internal`](ErrorKind::Internal) for a URL a browser takes for another host's, `//…` or `/\…` (#339): Bails
-    /// never writes one, and another site's URL is written whole, `https://…`.
+    /// [`Internal`](ErrorKind::Internal) for a URL a browser takes for another host's, `//…` or `/\…` (#339), and for
+    /// one of what is not a page, `javascript:` (#372): Bails never writes one, and another site's URL is written whole,
+    /// `https://…`. The `303` to another site's sends it no `Referer` (#372).
     pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
-        if base::is_protocol_relative(url) {
+        if let Some(problem) = sites::unfit(url) {
             return Err(Error::new(
                 ErrorKind::Internal,
-                format!(
-                    "cannot redirect to `{}`, which a browser takes for another host's URL; another site's is written \
-                     whole, `https://…`",
-                    url.escape_debug()
-                ),
+                format!("cannot redirect to `{}`: {problem}", url.escape_debug()),
             ));
         }
         if exchange.ajax {
@@ -2979,10 +3031,14 @@ impl Inner {
             .map_err(|error| Error::internal(format!("cannot redirect to `{url}`"), error))?;
         let mut response = Response::new(Body::empty());
         *response.status_mut() = StatusCode::SEE_OTHER;
-        response.headers_mut().insert(LOCATION, location);
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        let headers = response.headers_mut();
+        headers.insert(LOCATION, location);
+        headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        // Another site gets no `Referer` (#372): the browser follows the policy of the redirect for the request it
+        // makes next, so the page's URL, with its state token, stays here, whatever the application's policy.
+        if sites::is_absolute(url) {
+            headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        }
         Ok(response)
     }
 

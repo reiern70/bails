@@ -796,8 +796,9 @@ impl<'r> PageContext<'r> {
     /// version shown again, by a reload or the back button, which stays stored as it was, its render not made. What the
     /// page changed in the session, and the cookies it set, are kept, as for an event's
     /// [`redirect`](crate::EventContext::redirect). The last call that sends the browser somewhere wins, this one,
-    /// [`redirect_home`](Self::redirect_home) or [`continue_to_destination`](Self::continue_to_destination); an error
-    /// `init` or `load` gives after it wins over all.
+    /// [`redirect_home`](Self::redirect_home), [`redirect_to_site`](Self::redirect_to_site) or
+    /// [`continue_to_destination`](Self::continue_to_destination); an error `init` or `load` gives after it wins over
+    /// all.
     ///
     /// `false`, with nothing done, where it does not go: in `load` before an event's handler, a component's resource or
     /// a part of the page rendered again, where the handler sends the browser elsewhere with
@@ -832,6 +833,51 @@ impl<'r> PageContext<'r> {
             return Ok(false);
         };
         self.go(routes, route, url.to_owned())
+    }
+
+    /// Sends the browser to `url`, another site's, instead of showing this page (#372), as Wicket's
+    /// `RedirectToUrlException` from a page's constructor: a page that finds its order needs paying sends the browser
+    /// to the payment provider's form. As [`redirect`](Self::redirect) does, from where it does, Bails answers with a
+    /// `303 See Other`, or the Ajax answer that says so, and this page is neither rendered nor kept; the last call that
+    /// sends the browser somewhere wins. The other site gets no `Referer`, so this page's URL stays here.
+    ///
+    /// ```
+    /// # use bails::{PageContext, Result};
+    /// # #[derive(serde::Serialize, serde::Deserialize)]
+    /// # struct OrderId { id: u32 }
+    /// # #[derive(serde::Serialize, serde::Deserialize)]
+    /// # struct Order { id: u32, checkout: Option<String> }
+    /// # async fn find(id: u32) -> Result<Order> { Ok(Order { id, checkout: None }) }
+    /// async fn init(params: OrderId, cx: &PageContext<'_>) -> Result<Order> {
+    ///     let order = find(params.id).await?;
+    ///     if let Some(checkout) = &order.checkout {
+    ///         cx.redirect_to_site(checkout)?;
+    ///     }
+    ///     Ok(order)
+    /// }
+    /// ```
+    ///
+    /// Its origin is one the application allows with
+    /// [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins), and the URL is checked as
+    /// [`EventContext::redirect_to_site`](crate::EventContext::redirect_to_site) checks it, wherever it is called: an
+    /// error of kind [`Internal`](crate::ErrorKind::Internal), and the browser goes nowhere, for a relative URL, `//…`,
+    /// one of another scheme than `https` (`http` too in development), one with credentials, one of another origin, or
+    /// one too long. `false`, with nothing done, where [`redirect`](Self::redirect) does nothing.
+    #[must_use = "`false` means the browser does not go there, and the page renders"]
+    pub fn redirect_to_site(&self, url: &str) -> Result<bool> {
+        let Some(routes) = self.routes else {
+            return Ok(false);
+        };
+        let url = routes.site(url)?;
+        let Some(going) = self.going else {
+            tracing::debug!(
+                "a redirect from a page's `load` that does not show it, or from outside a request, does nothing"
+            );
+            return Ok(false);
+        };
+        tracing::debug!(from = going.route.pattern(), "a page sends the browser to another site");
+        going.send(url);
+        Ok(true)
     }
 
     /// Sends the browser to `url`, written by `route` without the URL listeners, the language and the base path, from a

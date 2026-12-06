@@ -343,7 +343,8 @@ impl Push {
 
     /// A push that sends the browser to `url`: a page of the application's, or another site's, written whole,
     /// `https://other.example/`. The client goes nowhere for a URL a browser takes for another host's without naming a
-    /// scheme, `//other.example/` or `/\other.example/`, and says so in the browser's console (#339).
+    /// scheme, `//other.example/` or `/\other.example/` (#339), nor for one whose scheme is not `https:` or `http:`,
+    /// `javascript:` (#372), and says so in the browser's console; to another origin, it goes without a `Referer`.
     pub fn redirect(url: impl Into<String>) -> Self {
         Self::answer(AjaxResponse {
             redirect: Some(url.into()),
