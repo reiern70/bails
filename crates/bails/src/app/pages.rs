@@ -459,6 +459,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 feedback: &feedback,
                 page: PageContext::new(exchange),
                 listeners: &app.ajax_listeners,
+                components: &app.component_listeners,
+                forward_panics: app.forward_panics,
             };
             tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                 listener.render_started(info, Rendered::Ajax);
@@ -995,6 +997,7 @@ fn render<P: DataPage>(
         .with_texts(&app.texts, exchange.language.clone())
         .with_routes(&app.routes)
         .with_listeners(&app.ajax_listeners)
+        .with_component_listeners(&app.component_listeners, app.forward_panics)
         .with_feedback(feedback)
         .with_page(PageContext::new(exchange))
         .with_nonce(exchange.nonce())

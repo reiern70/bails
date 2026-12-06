@@ -167,8 +167,8 @@ use crate::form::{FileParts, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::lifecycle::{
-    ApplicationListener, Begun, Named, OverSocket, PageListener, PageStart, RequestListener, Resolved, SessionListener,
-    Tracked, UrlListener, tell_pages,
+    ApplicationListener, Begun, ComponentListener, Named, OverSocket, PageListener, PageStart, RequestListener,
+    Resolved, SessionListener, Tracked, UrlListener, tell_pages,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -288,6 +288,7 @@ pub struct AppBuilder {
     session_listeners: Vec<Named<dyn SessionListener>>,
     application_listeners: Vec<Named<dyn ApplicationListener>>,
     page_listeners: Vec<Named<dyn PageListener>>,
+    component_listeners: Vec<Named<dyn ComponentListener>>,
     session_sweep: Duration,
     stop_timeout: Duration,
     forward_panics: bool,
@@ -358,6 +359,7 @@ impl Default for AppBuilder {
             session_listeners: Vec::new(),
             application_listeners: Vec::new(),
             page_listeners: Vec::new(),
+            component_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
@@ -748,6 +750,14 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the rendering of the application's components (#181), after those added
+    /// before: it hears each visible component start and finish rendering, and may change the start tag of its
+    /// element, but what Bails keeps ([Rendering](crate::lifecycle#rendering)).
+    pub fn component_listener<L: ComponentListener>(mut self, listener: L) -> Self {
+        self.component_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
     /// Adds `listener` to the listeners of the application's start and stop (#181), after those added before
     /// ([The application](crate::lifecycle#the-application)).
     pub fn application_listener<L: ApplicationListener>(mut self, listener: L) -> Self {
@@ -924,6 +934,7 @@ impl AppBuilder {
                 session_listeners: self.session_listeners,
                 application_listeners: self.application_listeners,
                 page_listeners: self.page_listeners,
+                component_listeners: self.component_listeners,
                 running: running::Running::new(self.session_sweep, self.stop_timeout),
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
@@ -1029,6 +1040,8 @@ pub(crate) struct Inner {
     application_listeners: Vec<Named<dyn ApplicationListener>>,
     /// The listeners of the application's pages (#181), in order.
     page_listeners: Vec<Named<dyn PageListener>>,
+    /// The listeners of the rendering of the application's components (#181), in order.
+    component_listeners: Vec<Named<dyn ComponentListener>>,
     /// Whether the application stops, and what sweeps its sessions (#181).
     running: running::Running,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).

@@ -163,7 +163,7 @@ where
         expect_element(markup, &["input"], "a TextField")?;
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
-        cx.set_attribute("name", &name);
+        cx.set_bails_attribute("name", &name);
         cx.set_attribute("value", &text);
         mark(cx, self.input.required);
         cx.open_tag(markup);
@@ -227,7 +227,7 @@ where
         expect_element(markup, &["textarea"], "a TextArea")?;
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
-        cx.set_attribute("name", &name);
+        cx.set_bails_attribute("name", &name);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         // The browser drops a line break right after the start tag, so a text that starts with one gets another.
@@ -292,7 +292,7 @@ where
             Some(input) => !input.is_empty(),
             None => self.lens.get(state).copied().unwrap_or(false),
         };
-        cx.set_attribute("name", &name);
+        cx.set_bails_attribute("name", &name);
         if checked {
             cx.set_flag("checked");
         } else {
@@ -462,7 +462,7 @@ where
             .iter()
             .map(|choice| (self.renderer.value(choice), self.renderer.label(choice, cx)))
             .collect();
-        cx.set_attribute("name", &name);
+        cx.set_bails_attribute("name", &name);
         mark(cx, self.required);
         cx.open_tag(markup);
         let out = cx.out();

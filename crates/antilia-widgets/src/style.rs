@@ -266,6 +266,10 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
 }
 
 /// Bootstrap's color mode for the element under `theme` and in `look`: a Bootstrap theme's own, else, in a look made

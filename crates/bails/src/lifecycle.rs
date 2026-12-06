@@ -1,13 +1,15 @@
-//! The application's hooks into the life of its requests, its pages, its sessions and itself (#181), as Wicket's
-//! `IRequestCycleListener`s, `IExceptionMapper`, `ISessionListener`s and `IApplicationListener`s: what runs around
-//! every request Bails answers, with what Bails made of it, which a `tower` layer in front of the application cannot
-//! see, as the page, the event or the resource it reached, or a message over a page's socket (#14); what guards and
-//! hears the pages made, their events and their versions; what runs as a session starts and ends; and what runs as the
-//! application starts and stops.
+//! The application's hooks into the life of its requests, its pages, its components' rendering, its sessions and
+//! itself (#181), as Wicket's `IRequestCycleListener`s, `IExceptionMapper`, `IOnComponentTagListener`s,
+//! `ISessionListener`s and `IApplicationListener`s: what runs around every request Bails answers, with what Bails made
+//! of it, which a `tower` layer in front of the application cannot see, as the page, the event or the resource it
+//! reached, or a message over a page's socket (#14); what guards and hears the pages made, their events and their
+//! versions; what hears each component rendered and changes its element's start tag; what runs as a session starts
+//! and ends; and what runs as the application starts and stops.
 //!
 //! A [`RequestListener`] is added with [`AppBuilder::request_listener`](crate::AppBuilder::request_listener), a
 //! [`UrlListener`] with [`AppBuilder::url_listener`](crate::AppBuilder::url_listener), a [`PageListener`] with
-//! [`AppBuilder::page_listener`](crate::AppBuilder::page_listener), a [`SessionListener`] with
+//! [`AppBuilder::page_listener`](crate::AppBuilder::page_listener), a [`ComponentListener`] with
+//! [`AppBuilder::component_listener`](crate::AppBuilder::component_listener), a [`SessionListener`] with
 //! [`AppBuilder::session_listener`](crate::AppBuilder::session_listener) and an [`ApplicationListener`] with
 //! [`AppBuilder::application_listener`](crate::AppBuilder::application_listener). Each has a default for every
 //! method, which does nothing; several may be added, and they run in the order they were added. An application that
@@ -115,7 +117,7 @@
 //! `IExceptionMapper`: it sends the browser to a page of the application's ([`Mapped::Redirect`]), by a `303` or, to
 //! an Ajax request, by its answer, or answers with an [`Answer`] of its own ([`Mapped::Answer`]), whose status it sets.
 //! It sees the failure's kind and status; its details, the error's message and causes or the panic's, only in
-//! [`Mode::Development`](crate::Mode::Development), so a mapped answer never shows internals in production. A
+//! [`Mode::Development`], so a mapped answer never shows internals in production. A
 //! request that failed keeps nothing of what it did, however it is answered. A listener that panics while mapping is
 //! answered as a panic, with the error page.
 //!
@@ -155,6 +157,46 @@
 //! [`render_finished`](PageListener::render_finished), for the whole page or an Ajax answer; and
 //! [`expired`](PageListener::expired), when the version a request names is gone. A panic in one of them is caught and
 //! logged, and the listeners after it still hear.
+//!
+//! # Rendering
+//!
+//! A [`ComponentListener`] hears each visible component start and finish rendering, in a whole page and in an Ajax
+//! answer, as Wicket's listeners before and after a component's render do, with a [`ComponentInfo`]: its path, its
+//! type and the application's mode, never its state. A hidden component is not heard, and a list's rows are, each in
+//! the container the list puts it in. The page's own render is a [`PageListener`]'s.
+//!
+//! Its [`tag`](ComponentListener::tag) changes the start tag of each component's element, as Wicket's
+//! `IOnComponentTagListener`, through a [`ComponentTag`]: after the markup's attributes, the component's and its
+//! behaviors', and the Ajax attributes (#186), before the `id`. It adds a `data-testid`, a class or a `data-*` for
+//! analytics, or a debug attribute in [`Mode::Development`]. Bails keeps what it wrote on the tag to wire the element:
+//! the event URLs, as a form's `action` and a link's `href`, a form's `method` and `enctype`, a form control's `name`;
+//! it keeps `id`, `nonce`, `style`, `srcdoc`, the event handlers `on…` and its own names, `data-bails-…` and
+//! `bails:…`; and a URL written into an attribute that holds one is of the web, `mailto:` or `tel:`, or an image's
+//! `data:`, so a listener never turns an attribute into code. A change it may not make fails the render in
+//! [`Mode::Development`], with an error that names the listener and the attribute, and is left out in
+//! [`Mode::Production`], with a warning that names them; neither has the value.
+//!
+//! ```
+//! use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
+//! use bails::{App, Mode};
+//!
+//! /// Gives each component's element the `data-testid` of its path, while developing.
+//! struct TestIds;
+//!
+//! impl ComponentListener for TestIds {
+//!     fn tag(&self, component: &ComponentInfo<'_>, tag: &mut ComponentTag<'_>) {
+//!         if component.mode() == Mode::Development {
+//!             tag.set("data-testid", component.path().as_str());
+//!         }
+//!     }
+//! }
+//!
+//! let app = App::builder().component_listener(TestIds).build();
+//! # let _ = app;
+//! ```
+//!
+//! A panic in a listener is caught and logged, the changes the panicking `tag` made are left out, and the listeners
+//! after it still hear. With none, a render checks one empty list per component and per start tag.
 //!
 //! # Sessions
 //!
@@ -204,6 +246,7 @@
 //! [`Answer`]: crate::Answer
 
 use std::any::{Any, TypeId, type_name};
+use std::borrow::Cow;
 use std::fmt;
 use std::future::ready;
 use std::sync::Arc;
@@ -216,10 +259,13 @@ use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};
 use crate::ajax::AJAX_HEADER;
 use crate::app::panics;
 use crate::app::routes::{Routes, is_reserved};
+use crate::component::{ChangeKind, unescape};
 use crate::current::is_credential;
+use crate::head::check_attribute_url;
+use crate::html::escape;
 use crate::session::{self, SessionType};
 use crate::{
-    Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, InstanceId, Language, Resource,
+    Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, InstanceId, Language, Mode, Resource,
     Result, SessionData, SessionKey,
 };
 
@@ -472,7 +518,7 @@ impl FailureInfo<'_> {
     }
 
     /// The error's message and causes, or the panic's message and location: only in
-    /// [`Mode::Development`](crate::Mode::Development), never in production.
+    /// [`Mode::Development`], never in production.
     pub fn details(&self) -> Option<&str> {
         self.details
     }
@@ -991,6 +1037,313 @@ impl<'a> EventInfo<'a> {
     /// Whether it is a request for the component's resource rather than an event.
     pub fn is_resource(&self) -> bool {
         self.resource
+    }
+}
+
+/// A listener of the rendering of the application's components: see [Rendering](self#rendering).
+///
+/// It hears each component start and finish rendering, and may change the start tag of each component's element, as
+/// Wicket's `IOnComponentTagListener` does. Its methods are not `async`, and the render waits for them: a few
+/// comparisons and a write, as a `data-testid` from the component's path, cost little; what takes longer goes to a
+/// task of its own.
+pub trait ComponentListener: Send + Sync + 'static {
+    /// A visible component starts to render, in a whole page or an Ajax answer, before its head items and its
+    /// element.
+    fn render_started(&self, component: &ComponentInfo<'_>) {
+        let _ = component;
+    }
+
+    /// A visible component rendered, or failed to: its element and the components in it are written.
+    fn render_finished(&self, component: &ComponentInfo<'_>) {
+        let _ = component;
+    }
+
+    /// The start tag of `component`'s element is about to be written, with its attributes from the markup, the
+    /// component and its behaviors, which `tag` reads and changes. Bails keeps some of them: see
+    /// [`ComponentTag`].
+    fn tag(&self, component: &ComponentInfo<'_>, tag: &mut ComponentTag<'_>) {
+        let _ = (component, tag);
+    }
+}
+
+/// A component being rendered, as a [`ComponentListener`] sees it: its path, its type and the application's mode,
+/// never its state.
+#[derive(Debug)]
+pub struct ComponentInfo<'a> {
+    path: &'a ComponentPath,
+    component: &'static str,
+    mode: Mode,
+}
+
+impl<'a> ComponentInfo<'a> {
+    pub(crate) fn new(path: &'a ComponentPath, component: &'static str, mode: Mode) -> Self {
+        Self { path, component, mode }
+    }
+
+    /// The component's path in its page.
+    pub fn path(&self) -> &'a ComponentPath {
+        self.path
+    }
+
+    /// The `id` Bails gives the component's element, unless its markup gives one of its own.
+    pub fn markup_id(&self) -> String {
+        self.path.markup_id()
+    }
+
+    /// The name of the component's type, as [`Component::type_name`](crate::Component::type_name) gives it:
+    /// `bails::components::Label<…>`. For a component with behaviors, the type it decorates.
+    pub fn component(&self) -> &'static str {
+        self.component
+    }
+
+    /// The application's mode: [`Mode::Development`] for a debug attribute that users never see.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+}
+
+/// The start tag of a component's element, as a [`ComponentListener`] reads and changes it (#181).
+///
+/// It reads every attribute. It changes those of the markup, of the component and of its behaviors, but not:
+///
+/// - those Bails writes itself on the tag: the event URLs, as a form's `action` and `data-bails-on-submit` or a
+///   link's `href`, a form's `method` and `enctype`, a form control's `name`, a button's `formaction`, and the Ajax
+///   attributes (#186);
+/// - `id`, `nonce`, `style`, `srcdoc`, the event handlers `on…`, and the names of Bails, `data-bails-…` and
+///   `bails:…`.
+///
+/// A URL it writes into `href`, `src`, `action`, `formaction`, `poster`, `xlink:href`, `cite`, `data`, `background`,
+/// `srcset`, `imagesrcset` or `ping` has a scheme of `http` or `https`, with a host and no user name, of `mailto` or
+/// `tel`, or none, and no space, control character or backslash; a `data:` URL only of an `image/` type, for an
+/// image's `src` or `srcset` or a video's `poster`. So a listener never turns an attribute into code.
+///
+/// A change it may not make fails the render in [`Mode::Development`], with an error that names the listener and the
+/// attribute, and is left out in [`Mode::Production`], with a warning that names them; neither has the value.
+pub struct ComponentTag<'a> {
+    element: &'a str,
+    attributes: &'a [(Cow<'static, str>, Option<Cow<'static, str>>)],
+    /// The attributes Bails wrote on the tag.
+    owned: &'a [Cow<'static, str>],
+    changes: Vec<(Cow<'static, str>, ChangeKind)>,
+    refused: Vec<(Cow<'static, str>, &'static str)>,
+}
+
+impl<'a> ComponentTag<'a> {
+    pub(crate) fn new(
+        element: &'a str,
+        attributes: &'a [(Cow<'static, str>, Option<Cow<'static, str>>)],
+        owned: &'a [Cow<'static, str>],
+    ) -> Self {
+        Self {
+            element,
+            attributes,
+            owned,
+            changes: Vec::new(),
+            refused: Vec::new(),
+        }
+    }
+
+    /// The element's name: `a`, `input`; `div` for a form inside another one (#142).
+    pub fn element(&self) -> &str {
+        self.element
+    }
+
+    /// The value of the attribute `name`, as the browser reads it, with the changes of the listeners before and this
+    /// one's: empty for an attribute without a value, as `disabled`; `None` when the tag has no such attribute.
+    pub fn attribute(&self, name: &str) -> Option<String> {
+        self.escaped(name)
+            .map(|value| value.as_deref().map(unescape).unwrap_or_default())
+    }
+
+    /// Sets the attribute `name` to `value`, which Bails escapes.
+    pub fn set(&mut self, name: impl Into<Cow<'static, str>>, value: &str) -> &mut Self {
+        self.change(name.into(), ChangeKind::Set(Some(escape(value))))
+    }
+
+    /// Sets the attribute `name` without a value: `hidden`.
+    pub fn set_flag(&mut self, name: impl Into<Cow<'static, str>>) -> &mut Self {
+        self.change(name.into(), ChangeKind::Set(None))
+    }
+
+    /// Appends `value`, which Bails escapes, to the attribute `name`, after `separator`; sets it when the tag has no
+    /// such attribute. For classes: `append("class", "tracked", " ")`.
+    pub fn append(&mut self, name: impl Into<Cow<'static, str>>, value: &str, separator: &'static str) -> &mut Self {
+        self.change(name.into(), ChangeKind::Append(escape(value), separator))
+    }
+
+    /// Removes the attribute `name`.
+    pub fn remove(&mut self, name: impl Into<Cow<'static, str>>) -> &mut Self {
+        self.change(name.into(), ChangeKind::Remove)
+    }
+
+    /// The changes made, and those refused with why.
+    #[expect(clippy::type_complexity, reason = "a pair of lists, read once")]
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        Vec<(Cow<'static, str>, ChangeKind)>,
+        Vec<(Cow<'static, str>, &'static str)>,
+    ) {
+        (self.changes, self.refused)
+    }
+
+    fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind) -> &mut Self {
+        match self.check(&name, &kind) {
+            Ok(()) => self.changes.push((name, kind)),
+            Err(reason) => self.refused.push((name, reason)),
+        }
+        self
+    }
+
+    /// The value of the attribute `name`, escaped, with the changes made: `Some(None)` for one without a value.
+    fn escaped(&self, name: &str) -> Option<Option<Cow<'_, str>>> {
+        let mut value = self
+            .attributes
+            .iter()
+            .find(|(own, _)| own.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_deref().map(Cow::Borrowed));
+        for (_, kind) in self.changes.iter().filter(|(own, _)| own.eq_ignore_ascii_case(name)) {
+            value = match kind {
+                ChangeKind::Set(set) => Some(set.as_deref().map(Cow::Borrowed)),
+                ChangeKind::Append(appended, separator) => Some(Some(match value.flatten() {
+                    Some(old) if !old.is_empty() => Cow::Owned(format!("{old}{separator}{appended}")),
+                    _ => Cow::Borrowed(appended.as_str()),
+                })),
+                ChangeKind::Remove => None,
+            };
+        }
+        value
+    }
+
+    /// Whether the listener may make the change `kind` to the attribute `name`: why not when it may not.
+    fn check(&self, name: &str, kind: &ChangeKind) -> std::result::Result<(), &'static str> {
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.'))
+        {
+            return Err("it is not the name of an attribute");
+        }
+        let is = |other: &str| name.eq_ignore_ascii_case(other);
+        let starts = |prefix: &str| name.len() >= prefix.len() && name[..prefix.len()].eq_ignore_ascii_case(prefix);
+        if starts("on") {
+            return Err("an event handler is code");
+        }
+        if is("style") || is("srcdoc") {
+            return Err("it is code, which the page's policy refuses");
+        }
+        if is("id") || is("nonce") || starts("data-bails") || starts("bails:") {
+            return Err("Bails writes it");
+        }
+        if self.owned.iter().any(|owned| is(owned)) || (is("enctype") && self.element.eq_ignore_ascii_case("form")) {
+            return Err("Bails wrote it on this tag");
+        }
+        let Some((list, image)) = url_attribute(self.element, name) else {
+            return Ok(());
+        };
+        let value = match kind {
+            ChangeKind::Set(Some(value)) => unescape(value),
+            ChangeKind::Append(appended, separator) => match self.escaped(name).flatten() {
+                Some(old) if !old.is_empty() => unescape(&format!("{old}{separator}{appended}")),
+                _ => unescape(appended),
+            },
+            ChangeKind::Set(None) | ChangeKind::Remove => return Ok(()),
+        };
+        match list {
+            UrlList::One => check_attribute_url(&value, image),
+            UrlList::Spaces => value
+                .split_ascii_whitespace()
+                .try_for_each(|url| check_attribute_url(url, image)),
+            UrlList::Srcset => srcset_urls(&value)
+                .into_iter()
+                .try_for_each(|url| check_attribute_url(url, image)),
+        }
+    }
+}
+
+impl fmt::Debug for ComponentTag<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComponentTag")
+            .field("element", &self.element)
+            .finish_non_exhaustive()
+    }
+}
+
+/// How an attribute holds URLs.
+enum UrlList {
+    One,
+    /// Separated by spaces, as `ping`.
+    Spaces,
+    /// A `srcset`'s candidates.
+    Srcset,
+}
+
+/// Whether the attribute `name` of an `element` holds URLs, how, and whether they are an image's.
+fn url_attribute(element: &str, name: &str) -> Option<(UrlList, bool)> {
+    let name = name.to_ascii_lowercase();
+    let list = match name.as_str() {
+        "href" | "src" | "action" | "formaction" | "poster" | "xlink:href" | "cite" | "data" | "background" => {
+            UrlList::One
+        }
+        "srcset" | "imagesrcset" => UrlList::Srcset,
+        "ping" => UrlList::Spaces,
+        _ => return None,
+    };
+    let element = element.to_ascii_lowercase();
+    let image = matches!(
+        (element.as_str(), name.as_str()),
+        ("img" | "source", "src" | "srcset") | ("video", "poster") | ("input", "src") | ("link", "imagesrcset")
+    );
+    Some((list, image))
+}
+
+/// The URLs of the candidates of a `srcset`, as the browser reads them: each a run without spaces, its trailing
+/// commas left out, followed by its descriptors up to the next comma.
+fn srcset_urls(value: &str) -> Vec<&str> {
+    let mut urls = Vec::new();
+    let mut rest = value;
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == ',');
+        if rest.is_empty() {
+            return urls;
+        }
+        let end = rest.find(|c: char| c.is_ascii_whitespace()).unwrap_or(rest.len());
+        let (url, after) = rest.split_at(end);
+        rest = after;
+        let trimmed = url.trim_end_matches(',');
+        urls.push(trimmed);
+        if trimmed.len() < url.len() {
+            continue;
+        }
+        let mut depth = 0_usize;
+        let mut cut = rest.len();
+        for (at, c) in rest.char_indices() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    cut = at + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        rest = &rest[cut..];
+    }
+}
+
+/// Tells each of `listeners`, in order, with `tell`, about `component`: a panic is caught and logged, and the
+/// listeners after it still hear. `forward` when the application forwards panics to the hook before Bails' (#156).
+pub(crate) fn tell_components(
+    listeners: &[Named<dyn ComponentListener>],
+    forward: bool,
+    component: &ComponentInfo<'_>,
+    tell: impl Fn(&dyn ComponentListener, &ComponentInfo<'_>),
+) {
+    for named in listeners {
+        if let Err(panic) = panics::catch_now(|| tell(&*named.listener, component), forward) {
+            tracing::error!(listener = named.name, "a component listener {panic}");
+        }
     }
 }
 

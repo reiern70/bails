@@ -140,6 +140,15 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   `<prefix>:{sessions}:expiries`; the sealed store cannot tell. A save of a session's id whose record expired, as when
   a browser brings back the cookie of a session that ended, tells of the session that ended. `bails-test`'s session
   store suite checks it.
+- **Component listeners** (#181): `ComponentListener`s, added with `AppBuilder::component_listener`, hear each
+  visible component start and finish rendering (`render_started`, `render_finished`), in a page and in an Ajax answer,
+  with a `ComponentInfo`: its path, its type (`Component::type_name`, new, which wrappers forward) and the mode. Their
+  `tag` changes the start tag of each component's element through a `ComponentTag` (`set`, `set_flag`, `append`,
+  `remove`, and `attribute` to read), after the component's and its behaviors' changes and the Ajax attributes. It
+  may not change what Bails wrote on the tag (event URLs, a form's `action`, `method` and `enctype`, a control's
+  `name`), nor `id`, `nonce`, `style`, `srcdoc`, `on…`, `data-bails-…` and `bails:…`; a URL it writes is of the web,
+  `mailto:`, `tel:` or none, or an image's `data:image/…`. A refused change fails the render in `Mode::Development` and
+  is left out with a warning in `Mode::Production`, without its value. A panic is logged and its changes left out.
 - **Page listeners** (#181): `PageListener`s, added with `AppBuilder::page_listener`. Their guards run before the
   work: `making`, before a fresh visit's `init`, with the URL's parameters (`PageStart::params::<P>()`), and
   `handling`, before an event's handler or a component's resource, by Ajax, a link without the client, the socket, a

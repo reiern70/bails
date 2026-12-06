@@ -506,4 +506,8 @@ impl<S> Component<S> for Attributed<'_, S> {
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
 }

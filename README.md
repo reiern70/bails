@@ -208,6 +208,9 @@ What works:
   work before anything of it is written, maps its failures to answers of the application's own, and logs how it ended;
   and URL listeners (`AppBuilder::url_listener`), which add to the query of every page's URL before anything is signed
   onto it.
+- **Component listeners** (`AppBuilder::component_listener`): hear each visible component rendered, in a page and in
+  an Ajax answer, and change the start tag of its element, as a `data-testid` or a class, but what Bails wired on it,
+  `id`, the `on…` handlers and `style`; the URLs they write are checked, so none is code.
 - **Page listeners** (`AppBuilder::page_listener`): guards that refuse a page before its `init` or an event before its
   handler, on every way an event comes, with nothing done and no render spent, and hooks that hear a page made,
   loaded, its event handled, its version saved, its render and its state gone; a listener sees the state of the pages

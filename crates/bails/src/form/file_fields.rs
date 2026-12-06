@@ -79,7 +79,7 @@ impl FileInput {
         let name = control_name(cx, markup)?;
         let control = cx.file_control_name(&name, &self.limits);
         cx.set_attribute("type", "file");
-        cx.set_attribute("name", &control);
+        cx.set_bails_attribute("name", &control);
         cx.remove_attribute("value");
         if multiple {
             cx.set_flag("multiple");

@@ -519,12 +519,12 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
         let enabled = cx.is_enabled();
         if enabled {
             let url = cx.event_url("submit");
-            cx.set_attribute("action", &url);
-            cx.set_attribute("method", "post");
-            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
+            cx.set_bails_attribute("action", &url);
+            cx.set_bails_attribute("method", "post");
+            cx.set_bails_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}submit"), &url);
             if self.validating.is_some() {
                 let url = cx.event_url(VALIDATE_EVENT);
-                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}input"), &url);
+                cx.set_bails_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}input"), &url);
                 cx.default_ajax_attributes("input", AjaxAttributes::new().debounce(TYPING_DEBOUNCE).form_fields());
             }
         }
@@ -660,7 +660,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["button", "input"], "a Button")?;
         let name = fields::control_name(cx, markup)?;
-        cx.set_attribute("name", &name);
+        cx.set_bails_attribute("name", &name);
         if !cx.is_enabled() {
             cx.set_flag("disabled");
         }

@@ -38,6 +38,10 @@ pub(crate) struct Rendering<'a> {
     pub(crate) page: PageContext<'a>,
     /// The application's listeners, which change the Ajax attributes of the elements rendered (#186).
     pub(crate) listeners: &'a [Box<dyn crate::AjaxRequestListener>],
+    /// The application's listeners of its components' rendering (#181).
+    pub(crate) components: &'a [crate::lifecycle::Named<dyn crate::lifecycle::ComponentListener>],
+    /// Whether their panics go to the hook before Bails' too (#156).
+    pub(crate) forward_panics: bool,
 }
 
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
@@ -188,6 +192,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                 .with_texts(rendering.texts, rendering.language.clone())
                 .with_routes(rendering.routes)
                 .with_listeners(rendering.listeners)
+                .with_component_listeners(rendering.components, rendering.forward_panics)
                 .with_feedback(rendering.feedback)
                 .with_page(rendering.page)
         };

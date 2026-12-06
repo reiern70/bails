@@ -14,6 +14,9 @@
 //! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default), `sealed`
 //! (signed), `sealed-encrypted`, or `file`, which writes each version of the state into a file of its own under
 //! `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages.
+//!
+//! `BENCH_COMPONENT_LISTENER` adds a component listener (#181), to measure what one costs: `idle`, which does nothing,
+//! or `testid`, which gives each component's element the `data-testid` of its path.
 
 #[cfg(feature = "alloc")]
 mod alloc;
@@ -25,6 +28,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::routing::{get, post};
+use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::{
     App, Component, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode, PageContext, Result,
     SealedStore, SealingKey, template,
@@ -139,6 +143,20 @@ impl DataPage for BigPage {
     }
 }
 
+/// A component listener that does nothing (#181).
+struct Idle;
+
+impl ComponentListener for Idle {}
+
+/// A component listener that gives each component's element the `data-testid` of its path (#181).
+struct TestIds;
+
+impl ComponentListener for TestIds {
+    fn tag(&self, component: &ComponentInfo<'_>, tag: &mut ComponentTag<'_>) {
+        tag.set("data-testid", component.path().as_str());
+    }
+}
+
 fn env(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
@@ -169,6 +187,12 @@ async fn main() -> std::io::Result<()> {
             ))
         }
         other => panic!("no such store: {other}"),
+    };
+    let builder = match env("BENCH_COMPONENT_LISTENER", "").as_str() {
+        "" => builder,
+        "idle" => builder.component_listener(Idle),
+        "testid" => builder.component_listener(TestIds),
+        other => panic!("no such component listener: {other}"),
     };
     let app = builder.build();
 

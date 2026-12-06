@@ -68,6 +68,7 @@ mod item;
 
 pub use decorate::{GlobalHeadItem, HeadContext, HeadDecorator, HeadItems};
 pub(crate) use decorate::{PageHead, WrittenHead};
+pub(crate) use item::check_attribute_url;
 pub use item::{CrossOrigin, HeadItem, HeadKind, LinkRel, Preload};
 
 #[cfg(doc)]

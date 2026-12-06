@@ -596,6 +596,50 @@ pub(crate) fn check_url(url: &str) -> Result<(), String> {
     }
 }
 
+/// Checks a URL a component listener writes into an attribute (#181), by the rules of [`check_url`]: no space, control
+/// character or backslash anywhere; a scheme, read with its `%`-escapes decoded, of `http` or `https` followed by `//`
+/// and a host without a user name, of `mailto` or `tel`, or none; and `data:` only of an `image/` type, for an image.
+/// Gives what is wrong, without the URL, which is never logged.
+pub(crate) fn check_attribute_url(url: &str, image: bool) -> Result<(), &'static str> {
+    if url.bytes().any(|byte| byte <= b' ' || byte == 0x7f || byte == b'\\') {
+        return Err("its URL holds a space, a control character or a backslash");
+    }
+    let end = url.find(['/', '?', '#']).unwrap_or(url.len());
+    let start = decode(&url[..end]);
+    let Some(colon) = start.iter().position(|byte| *byte == b':') else {
+        return url.strip_prefix("//").map_or(Ok(()), check_link_host);
+    };
+    let (scheme, after) = (&start[..colon], &start[colon + 1..]);
+    if scheme.eq_ignore_ascii_case(b"http") || scheme.eq_ignore_ascii_case(b"https") {
+        if url[..end].len() != colon + 1 || !url[end..].starts_with("//") {
+            return Err("its URL has a web scheme without `//` and a host");
+        }
+        check_link_host(&url[end + 2..])
+    } else if scheme.eq_ignore_ascii_case(b"mailto") || scheme.eq_ignore_ascii_case(b"tel") {
+        Ok(())
+    } else if scheme.eq_ignore_ascii_case(b"data") {
+        if image && after.eq_ignore_ascii_case(b"image") && url[end..].starts_with('/') {
+            Ok(())
+        } else {
+            Err("a `data:` URL is only an image's, of an `image/` type")
+        }
+    } else {
+        Err("its URL's scheme is none of `http`, `https`, `mailto` and `tel`")
+    }
+}
+
+/// Checks the host at the start of `rest`, after a URL's `//`: there is one, without a user name.
+fn check_link_host(rest: &str) -> Result<(), &'static str> {
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if host.is_empty() {
+        Err("its URL has no host")
+    } else if host.contains('@') {
+        Err("its URL has a user name")
+    } else {
+        Ok(())
+    }
+}
+
 /// Checks the host of `url`, at the start of `rest`: there is one, without a user name.
 fn check_authority(url: &str, rest: &str) -> Result<(), String> {
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
@@ -797,6 +841,51 @@ mod tests {
             "a:b",
         ] {
             assert!(check_url(url).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn a_listener_writes_links_of_the_web_mail_and_phone_and_images_as_data() {
+        for url in [
+            "",
+            "/a",
+            "a?b#c",
+            "#top",
+            "https://example.com/a",
+            "HTTP://example.com:8080/",
+            "//example.com/a",
+            "mailto:a@example.com",
+            "tel:+50760000000",
+            "/a:b",
+        ] {
+            assert_eq!(check_attribute_url(url, false), Ok(()), "{url}");
+        }
+        assert_eq!(check_attribute_url("data:image/png;base64,AAAA", true), Ok(()));
+        assert_eq!(check_attribute_url("DATA:Image/webp;base64,AAAA", true), Ok(()));
+    }
+
+    #[test]
+    fn a_listener_writes_no_link_that_could_be_code() {
+        for (url, image) in [
+            ("javascript:alert(1)", false),
+            ("JavaScript:alert(1)", true),
+            ("java%73cript:alert(1)", false),
+            ("java\tscript:alert(1)", false),
+            ("vbscript:x", false),
+            ("blob:https://example.com/x", true),
+            ("data:image/png;base64,AAAA", false),
+            ("data:text/html,x", true),
+            ("data:image", true),
+            ("/\\evil.com", false),
+            (" /a", false),
+            ("/a\n", false),
+            ("https://user@evil.com/", false),
+            ("//user:pw@evil.com/", false),
+            ("https:evil.com", false),
+            ("https:///a", false),
+            ("//", false),
+        ] {
+            assert!(check_attribute_url(url, image).is_err(), "{url:?}");
         }
     }
 
