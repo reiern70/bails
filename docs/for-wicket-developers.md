@@ -597,6 +597,12 @@ component's resource, whichever way the event came: Ajax, a link without JavaScr
 An error refuses it with its own kind, `Error::forbidden` as a rule, before anything ran: no `init`, no handler, no
 version saved, and the event's render is not spent, so the same click runs once allowed.
 
+A page Bails keeps is shown again from its stored state, by a reload, the back button or the redirect after an event,
+where Wicket renders the page instance it keeps. `reopening` (#266) guards that too, before the version's data load:
+a page made while its user was allowed shows nothing once a role was taken away. The usual way is still to renew the
+session when the user's rights change (`EventContext::renew_session`), whose old pages are then gone;
+`reopening` is for rights that change without it.
+
 ```rust
 use bails::lifecycle::{EventInfo, PageInfo, PageListener, PageStart};
 use bails::{Error, Result};
@@ -612,11 +618,15 @@ impl PageListener for Owners {
         }
     }
 
-    fn handling(&self, page: &PageInfo<'_>, _event: &EventInfo<'_>) -> Result<()> {
+    fn reopening(&self, page: &PageInfo<'_>) -> Result<()> {
         match page.state::<CustomerPage>() {
             Some(state) if !may_see(page.extension::<User>(), state.id) => Err(Error::forbidden("not yours")),
             _ => Ok(()),
         }
+    }
+
+    fn handling(&self, page: &PageInfo<'_>, _event: &EventInfo<'_>) -> Result<()> {
+        self.reopening(page)
     }
 }
 ```
@@ -625,6 +635,7 @@ impl PageListener for Owners {
 |---|---|
 | `IAuthorizationStrategy.isInstantiationAuthorized`, `IComponentInstantiationListener` on pages | `making`, before `init`; it may refuse |
 | `isActionAuthorized`, `IRequestListener.canCallListener` | `handling`, before the handler or the resource; it may refuse |
+| `isActionAuthorized(RENDER)` of a page rendered again | `reopening`, before a stored version shows again; it may refuse |
 | `onInitialize`, `onConfigure` of a page | `made`, after `init` and `load` |
 | `PageExpiredException` | `expired`, then the "page expired" page |
 | None | `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and `render_finished` |

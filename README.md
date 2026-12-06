@@ -211,10 +211,10 @@ What works:
 - **Component listeners** (`AppBuilder::component_listener`): hear each visible component rendered, in a page and in
   an Ajax answer, and change the start tag of its element, as a `data-testid` or a class, but what Bails wired on it,
   `id`, the `on…` handlers and `style`; the URLs they write are checked, so none is code.
-- **Page listeners** (`AppBuilder::page_listener`): guards that refuse a page before its `init` or an event before its
-  handler, on every way an event comes, with nothing done and no render spent, and hooks that hear a page made,
-  loaded, its event handled, its version saved, its render and its state gone; a listener sees the state of the pages
-  it names alone.
+- **Page listeners** (`AppBuilder::page_listener`): guards that refuse a page before its `init`, a stored version
+  before it shows again, or an event before its handler, on every way an event comes, with nothing done and no render
+  spent, and hooks that hear a page made, loaded, its event handled, its version saved, its render and its state gone;
+  a listener sees the state of the pages it names alone.
 - **Session and application listeners** (`AppBuilder::session_listener`, `AppBuilder::application_listener`), as
   Wicket's `ISessionListener` and `IApplicationListener`: a session created, renewed at login, its language changed,
   and its end, once per session across servers, by logout, timeout or eviction, swept by `bails-axum`; and the

@@ -139,15 +139,16 @@
 //! type ([`PageInfo::state`]).
 //!
 //! Its guards run before the work they guard, so a refusal leaves nothing done: [`making`](PageListener::making),
-//! before a fresh visit's `init`, with the URL's parameters to a listener that names the page's type; and
-//! [`handling`](PageListener::handling), before an event's handler or a component's resource runs, on every way an
-//! event comes: by Ajax, by a link without the client (#131), over the page's socket (#14), by a timer's tick, and a
-//! component's resource by `GET` and by `POST`. An error refuses the request as its kind says,
-//! [`Error::forbidden`](crate::Error::forbidden) as a rule, or [`NotFound`](crate::ErrorKind::NotFound) for what the
-//! user may not know is there: no `init`, handler or resource runs, nothing is kept, and an event spends no render, so
-//! the same click runs once the listener lets it (#176). A request listener's
-//! [`map_failure`](RequestListener::map_failure) may answer the refusal, as with a redirect to the login page. A panic
-//! in a guard fails the request, with a `500`, and keeps nothing.
+//! before a fresh visit's `init`, with the URL's parameters to a listener that names the page's type;
+//! [`reopening`](PageListener::reopening), before a stored version is shown again, by a reload, the back button or the
+//! redirect after an event, and before its data load (#266); and [`handling`](PageListener::handling), before an
+//! event's handler or a component's resource runs, on every way an event comes: by Ajax, by a link without the client
+//! (#131), over the page's socket (#14), by a timer's tick, and a component's resource by `GET` and by `POST`. An error
+//! refuses the request as its kind says, [`Error::forbidden`](crate::Error::forbidden) as a rule, or
+//! [`NotFound`](crate::ErrorKind::NotFound) for what the user may not know is there: no `init`, handler or resource
+//! runs, nothing is kept, and an event spends no render, so the same click runs once the listener lets it (#176). A
+//! request listener's [`map_failure`](RequestListener::map_failure) may answer the refusal, as with a redirect to the
+//! login page. A panic in a guard fails the request, with a `500`, and keeps nothing.
 //!
 //! The rest hear, in this order, and cannot refuse: [`made`](PageListener::made), after a fresh visit's `init` and
 //! `load`; [`loaded`](PageListener::loaded), when a stored version is opened, for a reload, an event or a component's
@@ -804,8 +805,9 @@ pub trait ApplicationListener: Send + Sync + 'static {
 
 /// A listener of the application's pages: see [Pages](self#pages).
 ///
-/// Its guards, [`making`](Self::making) and [`handling`](Self::handling), run before the work they guard, and may
-/// refuse it; the rest hear what was done, and cannot. Its methods are not `async`, and the request waits for them.
+/// Its guards, [`making`](Self::making), [`reopening`](Self::reopening) and [`handling`](Self::handling), run before
+/// the work they guard, and may refuse it; the rest hear what was done, and cannot. Its methods are not `async`, and
+/// the request waits for them.
 pub trait PageListener: Send + Sync + 'static {
     /// A fresh visit is about to make a page, before its [`init`](crate::DataPage::init) runs. An error refuses it,
     /// answered as the error's kind, [`Error::forbidden`] as a rule: nothing runs, and nothing is kept.
@@ -817,6 +819,19 @@ pub trait PageListener: Send + Sync + 'static {
     /// A fresh visit made a page: after its `init` and its `load`, before its first version is saved.
     fn made(&self, page: &PageInfo<'_>) {
         let _ = page;
+    }
+
+    /// A stored version of a page is about to be shown again, as by a reload, the back button or the redirect after an
+    /// event (#266), before its data are loaded: `page` is the version, with its state as it was stored. An error
+    /// refuses it, answered as the error's kind, [`Error::forbidden`] as a rule: nothing is loaded or rendered. So a
+    /// page made while its user was allowed shows nothing once the application stops allowing them, as after a role
+    /// was taken away. Renewing the session when the user's rights change, with
+    /// [`EventContext::renew_session`](crate::EventContext::renew_session), leaves its pages behind too, and is the
+    /// usual way.
+    /// Events and component resources have [`handling`](Self::handling).
+    fn reopening(&self, page: &PageInfo<'_>) -> Result<()> {
+        let _ = page;
+        Ok(())
     }
 
     /// A stored version of a page was opened, and its data loaded: shown again, as by a reload or the back button, or

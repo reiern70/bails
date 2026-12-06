@@ -240,8 +240,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
         Box::pin(async move {
             let mark = app.hub.mark();
             let (state, feedback, _) = open::<P>(route, &stored.state)?;
-            let page = load::<P>(state, &PageContext::new(exchange)).await?;
             let at = (stored.key.instance, stored.key.version);
+            // The page listeners may refuse to show a stored version again, before its data load (#266).
+            if listening(app) {
+                let info = PageInfo::new::<P>(route.pattern(), at, &state, &exchange.parts.extensions);
+                ask_pages(&app.page_listeners, |listener| listener.reopening(&info))?;
+            }
+            let page = load::<P>(state, &PageContext::new(exchange)).await?;
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
