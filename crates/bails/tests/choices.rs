@@ -52,7 +52,8 @@ impl Page for ChoicesPage {
             messages: FeedbackPanel::new(),
             summary: Label::new(|order: &Order| {
                 format!("{} {:?} {:?} {}", order.size, order.toppings, order.sauces, order.saved)
-            }),
+            })
+            .with_markup_id(),
             order: Form::new(choices_view::Order {
                 size: RadioChoice::new(lens!(Order => size), |_: &Order| strings(&["S", "M", "L"])).required(),
                 toppings: CheckBoxMultipleChoice::new(lens!(Order => toppings), |_: &Order| {

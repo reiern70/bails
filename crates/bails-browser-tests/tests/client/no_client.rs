@@ -15,7 +15,7 @@ use bails::ajax::client_url;
 use bails::form::{FeedbackPanel, FilePart, FileParts, FileSink, ValidationError};
 use bails::{App, Button, Component, Form, Label, Mode, Page, PageContext, TextField, lens, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Exchange, Server, Tab, by_path};
 use guestbook::Guestbook;
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, Method, StatusCode};
@@ -32,9 +32,9 @@ pub(crate) fn without_client(router: Router) -> Router {
     }))
 }
 
-/// The JavaScript expression of the text of the element with the markup id `id`.
-pub(crate) fn text_of(id: &str) -> String {
-    format!("document.getElementById('{id}')?.textContent")
+/// The JavaScript expression of the text of the element of the component at `path`, in development.
+pub(crate) fn text_of(path: &str) -> String {
+    format!("byPath('{path}')?.textContent")
 }
 
 /// Opens `path` of `server` in a new browser, once its page has loaded without the client.
@@ -87,15 +87,15 @@ async fn without_the_client_a_link_sends_its_click_and_the_browser_loads_the_new
     let first = tab.eval::<String>("location.href").await;
 
     // The plain link, and the one whose click updates its panel by Ajax with the client: both load the page.
-    tab.click(&by_id("bails-plain:increment")).await;
+    tab.click(&by_path("plain:increment")).await;
     let once = next_version(&tab, &first).await;
-    tab.wait_for(&format!("{} === '1'", text_of("bails-plain:count"))).await;
-    tab.click(&by_id("bails-ajax:increment")).await;
+    tab.wait_for(&format!("{} === '1'", text_of("plain:count"))).await;
+    tab.click(&by_path("ajax:increment")).await;
     let twice = next_version(&tab, &once).await;
     tab.wait_for(&format!(
         "{} === '1' && {} === '1'",
-        text_of("bails-ajax:count"),
-        text_of("bails-plain:count")
+        text_of("ajax:count"),
+        text_of("plain:count")
     ))
     .await;
 
@@ -116,13 +116,13 @@ async fn without_the_client_a_link_sends_its_click_and_the_browser_loads_the_new
     tab.run("history.back()").await;
     tab.wait_for(&format!(
         "location.href === '{once}' && document.readyState === 'complete' && {} === '0'",
-        text_of("bails-ajax:count")
+        text_of("ajax:count")
     ))
     .await;
     tab.run("history.forward()").await;
     tab.wait_for(&format!(
         "location.href === '{twice}' && document.readyState === 'complete' && {} === '1'",
-        text_of("bails-ajax:count")
+        text_of("ajax:count")
     ))
     .await;
     assert_eq!(events(&server).len(), 2, "no event was sent again");
@@ -146,9 +146,9 @@ async fn with_every_script_blocked_a_link_sends_its_click() {
     let (browser, tab) = open(&server, "/").await;
     let first = tab.eval::<String>("location.href").await;
 
-    tab.click(&by_id("bails-plain:increment")).await;
+    tab.click(&by_path("plain:increment")).await;
     next_version(&tab, &first).await;
-    tab.wait_for(&format!("{} === '1'", text_of("bails-plain:count"))).await;
+    tab.wait_for(&format!("{} === '1'", text_of("plain:count"))).await;
     assert!(server.ajax().is_empty());
     assert_eq!(events(&server).len(), 1);
     take_refused_scripts(&browser);
@@ -169,23 +169,20 @@ async fn without_the_client_a_form_is_posted_refused_and_taken_with_post_redirec
 
     // Without a message, the form refuses the input: the page's new version shows why, and keeps the name.
     tab.type_into("input[name=name]", "Zoe").await;
-    tab.click(&by_id("bails-form:sign")).await;
+    tab.click(&by_path("form:sign")).await;
     let refused = next_version(&tab, &first).await;
-    tab.wait_for(&format!(
-        "{}.includes('Please write a message.')",
-        text_of("bails-feedback")
-    ))
-    .await;
+    tab.wait_for(&format!("{}.includes('Please write a message.')", text_of("feedback")))
+        .await;
     assert_eq!(tab.value("input[name=name]").await, "Zoe");
     assert_eq!(book.page(0, 10).total, 1);
 
     // With it, the form takes the input: the entry is added, and the browser lands on the version that thanks Zoe.
     tab.type_into("textarea[name=message]", "Hello").await;
-    tab.click(&by_id("bails-form:sign")).await;
+    tab.click(&by_path("form:sign")).await;
     let taken = next_version(&tab, &refused).await;
     tab.wait_for(&format!(
         "{}.includes('Thank you for writing, Zoe!')",
-        text_of("bails-feedback")
+        text_of("feedback")
     ))
     .await;
     assert_eq!(book.page(0, 10).total, 2);
@@ -206,7 +203,7 @@ async fn without_the_client_a_form_is_posted_refused_and_taken_with_post_redirec
     tab.run("location.reload()").await;
     tab.wait_for(&format!(
         "location.href === '{taken}' && document.readyState === 'complete' && {}.includes('Thank you')",
-        text_of("bails-feedback")
+        text_of("feedback")
     ))
     .await;
     assert_eq!(events(&server).len(), 2);
@@ -216,15 +213,15 @@ async fn without_the_client_a_form_is_posted_refused_and_taken_with_post_redirec
 
 /// The selector of the element of the people's table's component at `path`, below the table.
 fn at(path: &str) -> String {
-    by_id(&format!("bails-form:people:{path}"))
+    by_path(&format!("form:people:{path}"))
 }
 
 /// The JavaScript expression of the text of the navigation's label at the people's table's top.
-const LABEL: &str = "document.getElementById('bails-form:people:top:navigation:label')?.textContent";
+const LABEL: &str = "byPath('form:people:top:navigation:label')?.textContent";
 
 /// The JavaScript expression of the keys of the rows the people's table shows, in order.
 const KEYS: &str = "Array.from(document.querySelectorAll('[id=\"bails-form:people\"] > tbody > tr'), (row) => \
-                    row.id.slice('bails-form:people:rows:'.length))";
+                    row.getAttribute('bails:path').slice('form:people:rows:'.length))";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
@@ -252,11 +249,8 @@ async fn without_the_client_the_table_rendered_on_the_server_pages_sorts_filters
     let third = tab.eval::<Vec<String>>(KEYS).await[2].clone();
     tab.click(&at(&format!("rows:{third}:greet:link"))).await;
     let person = people::person(third.parse().unwrap());
-    tab.wait_for(&format!(
-        "document.getElementById('bails-greeted')?.textContent === 'Hello, {}!'",
-        person.name
-    ))
-    .await;
+    tab.wait_for(&format!("byPath('greeted')?.textContent === 'Hello, {}!'", person.name))
+        .await;
 
     // The filter's other button clears it.
     tab.click(&at("top:filters:greet:clear")).await;
@@ -382,13 +376,10 @@ async fn without_the_client_a_form_posts_its_file_and_the_tokens_before_it() {
         })()",
     )
     .await;
-    tab.click(&by_id("bails-form:save")).await;
+    tab.click(&by_path("form:save")).await;
     next_version(&tab, &first).await;
-    tab.wait_for(&format!(
-        "{} === 'Trip | kept beach.png (6 bytes)'",
-        text_of("bails-got")
-    ))
-    .await;
+    tab.wait_for(&format!("{} === 'Trip | kept beach.png (6 bytes)'", text_of("got")))
+        .await;
 
     let posts = events(&server);
     assert_eq!(posts.len(), 1, "{posts:?}");

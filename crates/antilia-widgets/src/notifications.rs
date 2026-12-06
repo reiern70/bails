@@ -629,6 +629,11 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         Ok(())
     }
 
+    /// An Ajax answer renders it again with the messages it shows, and its scripts find it by its id (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         (id == DISMISS).then(|| Child::owned(Box::new(self.dismiss(Incoming::default())), dismiss_markup()))
     }

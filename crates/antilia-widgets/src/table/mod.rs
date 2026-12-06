@@ -1125,6 +1125,11 @@ where
         self.render_with(markup, state, None, cx)
     }
 
+    /// The table renders itself again when its rows sort or load (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,

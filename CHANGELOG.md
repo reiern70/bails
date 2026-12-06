@@ -82,18 +82,22 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
-  (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
-  drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
-  prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
-  reads (`cx.child()`); extra parameters (`.param`) and dynamic ones, from functions the page's script registers
-  (`.dynamic_params`, `Bails.parameters`), read typed by the handler (`cx.param::<T>`), whose bad value fails the call
-  with a 400 (`cx.fail`); a busy indicator per component in place of the veil (`.indicator`), shown by the `workshop`
-  example; timers (`.on_timer(Timer::every(…).when(…), …)`, `.self_updating(…)`), one tick at a time, without the
-  veil, waiting while the page is hidden, as the `workshop` example's clock; what the browser tells of itself, its
-  time zone, languages, screen and window, sent once the page shows an element that asks (`.on_client_info`) and kept
-  in the session, typed and bounded (`cx.client_info()`); calls of the page's functions made before an answer's
-  updates (`cx.prepend_call`), as Wicket's `prependJavaScript`; set per component
-  (`.ajax_attributes("input", …)`) and for the whole application
+  (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). A page writes a
+  component's markup id only where it is needed: on forms and fields, placeholders, `FeedbackPanel`s, data tables and
+  the components that render themselves again, and on those declared with `.with_markup_id()`, as Wicket's
+  `setOutputMarkupId(true)`; an update or a focus of a component without one is an error in development, and updates the
+  component around it in production (#140). The attributes of an element's Ajax calls, as Wicket's
+  `AjaxRequestAttributes` (#186): channels that queue, drop or keep to the active call, all in the page's one queue;
+  throttles and debounces; the browser's default action prevented; propagation to the elements around; a timeout per
+  call; a child selector, whose child's id the handler reads (`cx.child()`); extra parameters (`.param`) and dynamic
+  ones, from functions the page's script registers (`.dynamic_params`, `Bails.parameters`), read typed by the handler
+  (`cx.param::<T>`), whose bad value fails the call with a 400 (`cx.fail`); a busy indicator per component in place of
+  the veil (`.indicator`), shown by the `workshop` example; timers (`.on_timer(Timer::every(…).when(…), …)`,
+  `.self_updating(…)`), one tick at a time, without the veil, waiting while the page is hidden, as the `workshop`
+  example's clock; what the browser tells of itself, its time zone, languages, screen and window, sent once the page
+  shows an element that asks (`.on_client_info`) and kept in the session, typed and bounded (`cx.client_info()`); calls
+  of the page's functions made before an answer's updates (`cx.prepend_call`), as Wicket's `prependJavaScript`; set per
+  component (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
 - **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the
@@ -512,11 +516,16 @@ Changes to interfaces that were on `main` before this release, for applications 
   still `413` (#178).
 - `FilePart::session_key` gives an `Option<&SessionKey>` (#178): a resource that takes files from anyone may have no
   session; a form's submit always has one.
+- A component's element carries its markup id only where it is needed (#140), no longer always: a label, a
+  container, a list's row, a link or a button that a handler adds to an Ajax answer or focuses, or that an attribute
+  points at by its id, gets `.with_markup_id()`. In development, an update or a focus of one without it is an error
+  that names its path, its type and its place in its template, and the tester fails on an `aria-*` or `for` attribute
+  that points at a component's id no element has. `RenderContext::markup_id` asked for before the component's tag
+  writes the id on it.
 
 ### Known limitations
 
-- Every component's element carries an id: pages are larger than they need to be (#140). Rendering escapes HTML
-  slowly (#141).
+- Rendering escapes HTML slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), fields bound to a getter and a setter (#69).
 - What is pushed to an open page reaches it after the access rule took the right away, until the page reloads or its

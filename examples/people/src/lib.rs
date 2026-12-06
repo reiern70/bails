@@ -285,9 +285,9 @@ impl Page for PeoplePage {
                     directory.greeted = Some(person.name.clone());
                     cx.add("greeted");
                 }),
-            greeted: Label::new(|directory: &Directory| greeted(directory.greeted.as_deref())),
+            greeted: Label::new(|directory: &Directory| greeted(directory.greeted.as_deref())).with_markup_id(),
             count: Link::new(|_directory: &mut Directory, cx| cx.add("selected")),
-            selected: Label::new(|directory: &Directory| directory.people.selected().len()),
+            selected: Label::new(|directory: &Directory| directory.people.selected().len()).with_markup_id(),
             // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
             export: Link::new(|_directory: &mut Directory, cx| {
                 cx.download(Download::resource("export", "csv"))
@@ -308,7 +308,8 @@ impl Page for PeoplePage {
                 directory.exported = Some(told(cx, "export-failed", &args));
                 cx.add("exported");
             }),
-            exported: Label::new(|directory: &Directory| directory.exported.clone().unwrap_or_default()),
+            exported: Label::new(|directory: &Directory| directory.exported.clone().unwrap_or_default())
+                .with_markup_id(),
         })
     }
 }

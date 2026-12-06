@@ -39,7 +39,9 @@ impl Page for VisitPage {
                 cx.add("zone");
             }),
             // Subscribed to a topic, the page opens its socket, when the application takes them.
-            count: Label::new(|visit: &Visit| visit.count).on_push("visits", |_: &mut Visit, _, _| {}),
+            count: Label::new(|visit: &Visit| visit.count)
+                .on_push("visits", |_: &mut Visit, _, _| {})
+                .with_markup_id(),
             save: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;
                 cx.prepend_call("seen", vec![serde_json::json!("before")]);
@@ -47,7 +49,8 @@ impl Page for VisitPage {
                 cx.add("count");
                 // Renders the element that asked again: it does not ask again.
                 cx.add("zone");
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

@@ -61,9 +61,9 @@ impl Page for FirePage {
 
     fn build(_greetings: &Greetings) -> Box<dyn Component<Greetings>> {
         Box::new(FireView {
-            board: Board,
-            greeted: Label::new(lens!(Greetings => greeted?)),
-            off: Board.enabled_when(|_: &Greetings| false),
+            board: Board.with_markup_id(),
+            greeted: Label::new(lens!(Greetings => greeted?)).with_markup_id(),
+            off: Board.enabled_when(|_: &Greetings| false).with_markup_id(),
         })
     }
 }

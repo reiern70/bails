@@ -49,7 +49,8 @@ impl Page for OrderPage {
             said: Container::new(order_view::Said {
                 language: Label::new(|_: &Order| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
             })
-            .on_push("orders", |_: &mut Order, cx, _data| cx.add("said")),
+            .on_push("orders", |_: &mut Order, cx, _data| cx.add("said"))
+            .with_markup_id(),
             // The URL of the next order, as the current request writes it.
             next: Label::new(|order: &Order| {
                 bails::current::request()

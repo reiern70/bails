@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use bails::session::{Forgotten, SessionStore};
 use bails::state::SESSION_COOKIE;
 use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
-use bails::{App, BoxFuture, Component, DataPage, ErrorKind, Label, Link, Loaded, Mode, PageContext};
+use bails::{App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, Label, Link, Loaded, Mode, PageContext};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
@@ -1142,7 +1142,7 @@ impl DataPage for IdsPage {
     fn build(_page: &IdsLoaded) -> Box<dyn Component<IdsLoaded>> {
         Box::new(IdsView {
             visits: Label::new(|page: &IdsLoaded| *page.data()),
-            shown: Label::new(|page: &IdsLoaded| **page),
+            shown: Label::new(|page: &IdsLoaded| **page).with_markup_id(),
             count: Link::new(|page: &mut IdsLoaded, cx| {
                 **page += 1;
                 cx.add("shown");

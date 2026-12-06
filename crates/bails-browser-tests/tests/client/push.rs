@@ -45,14 +45,15 @@ impl Page for NotesPage {
     fn build(_notes: &Notes) -> Box<dyn bails::Component<Notes>> {
         Box::new(PushView {
             notes: Container::new(push_view::Notes {
-                count: Label::new(|notes: &Notes| notes.count),
-                last: Label::new(|notes: &Notes| notes.last.clone()),
+                count: Label::new(|notes: &Notes| notes.count).with_markup_id(),
+                last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
             })
             .on_push("notes", |notes: &mut Notes, cx, data| {
                 notes.count += 1;
                 notes.last = data["from"].as_str().unwrap_or("someone").to_owned();
                 cx.add("notes");
-            }),
+            })
+            .with_markup_id(),
             post: Link::new(|_: &mut Notes, cx| {
                 cx.push(
                     Audience::topic("notes"),
@@ -60,14 +61,16 @@ impl Page for NotesPage {
                 );
                 // The page stays as it is: the push updates it, as every other page.
                 cx.keep_page();
-            }),
+            })
+            .with_markup_id(),
             bump: Link::new(|notes: &mut Notes, cx| {
                 notes.count += 10;
                 cx.add("notes");
-            }),
-            logout: Link::new(|_: &mut Notes, cx| cx.end_session()),
+            })
+            .with_markup_id(),
+            logout: Link::new(|_: &mut Notes, cx| cx.end_session()).with_markup_id(),
             // It adds no component: the page loads its new version (#139).
-            again: Link::new(|_: &mut Notes, _| {}),
+            again: Link::new(|_: &mut Notes, _| {}).with_markup_id(),
         })
     }
 }

@@ -73,9 +73,11 @@ impl Page for BoardPage {
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(BoardView {
             number: Label::new(|board: &Board| board.number),
-            copy: copy().with_children(board_view::Copy {
-                label: Label::new(|board: &Board| format!("number {}", board.number)),
-            }),
+            copy: copy()
+                .with_children(board_view::Copy {
+                    label: Label::new(|board: &Board| format!("number {}", board.number)),
+                })
+                .with_markup_id(),
             more: WidgetComponent::<Tip, _>::new(|_: &Board| ())
                 .with_children(board_view::More {
                     tip: Label::new(|board: &Board| format!("tip {}", board.number)),

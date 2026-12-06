@@ -25,8 +25,8 @@ fn a_template_renders_its_static_chunks_and_fills_its_ids() {
 
     assert_eq!(
         html,
-        "<p>Clicked <span class=\"count\" id=\"bails-count\">5</span> times.</p>\n\
-         <a href=\"/e/increment/click\" data-bails-on-click=\"/e/increment/click\" id=\"bails-increment\">More</a>\n"
+        "<p>Clicked <span class=\"count\">5</span> times.</p>\n\
+         <a href=\"/e/increment/click\" data-bails-on-click=\"/e/increment/click\">More</a>\n"
     );
 }
 
@@ -35,7 +35,7 @@ fn development_mode_keeps_the_bails_attributes_and_adds_the_path() {
     let html = render(&counter(), &Count { count: 5 }, Mode::Development);
 
     assert!(
-        html.contains(r#"<span class="count" bails:id="count" id="bails-count" bails:path="count">5</span>"#),
+        html.contains(r#"<span class="count" bails:id="count" bails:path="count">5</span>"#),
         "{html}"
     );
 }
@@ -81,9 +81,9 @@ fn nested_ids_are_filled_through_the_structs_of_their_elements() {
     // Each run of white space between the tags is one newline (#184).
     assert_eq!(
         html,
-        "<form method=\"post\" id=\"bails-form\">\n\
-         <input type=\"text\" name=\"name\" value=\"Ana &quot;la grande&quot;\" id=\"bails-form:name\">\n\
-         <button data-bails-on-click=\"/e/form:buttons:save/click\" id=\"bails-form:buttons:save\">Save</button>\n\
+        "<form method=\"post\">\n\
+         <input type=\"text\" name=\"name\" value=\"Ana &quot;la grande&quot;\">\n\
+         <button data-bails-on-click=\"/e/form:buttons:save/click\">Save</button>\n\
          </form>\n"
     );
 }
@@ -144,7 +144,8 @@ fn people_page() -> impl Component<Directory> {
             |id: u32| people_page::People {
                 name: Label::new(move |state: &Directory| resident(state, id).name.clone()),
                 address: AddressPanel {
-                    street: Label::new(move |state: &Directory| resident(state, id).street.clone()),
+                    // An id, to show the path of a panel's component in a row.
+                    street: Label::new(move |state: &Directory| resident(state, id).street.clone()).with_markup_id(),
                     city: Label::new(move |state: &Directory| resident(state, id).city.clone()),
                 },
             },
@@ -182,12 +183,10 @@ fn a_page_with_a_list_of_panels() {
         "<!DOCTYPE html>\n<html>\n\
          <head><title>People</title><script>if (a < b) { document.write('<b bails:id=\"fake\">'); }</script></head>\n\
          <body>\n<!-- <div bails:id=\"commented\"></div> -->\n\
-         <h1 id=\"bails-title\">Neighbours</h1>\n<ul>\
-         <li id=\"bails-people:7\"><span id=\"bails-people:7:name\">Ana</span> \
-         <div id=\"bails-people:7:address\"><span id=\"bails-people:7:address:street\">Calle 50</span>, Panamá</div></li>\
-         <li id=\"bails-people:9\"><span id=\"bails-people:9:name\">Luis &lt;3</span> \
-         <div id=\"bails-people:9:address\"><span id=\"bails-people:9:address:street\">Vía España</span>, Colón</div></li>\
-         </ul>\n<p id=\"bails-footer\">Two people</p>\n</body>\n</html>\n"
+         <h1>Neighbours</h1>\n<ul>\
+         <li><span>Ana</span> <div><span id=\"bails-people:7:address:street\">Calle 50</span>, Panamá</div></li>\
+         <li><span>Luis &lt;3</span> <div><span id=\"bails-people:9:address:street\">Vía España</span>, Colón</div></li>\
+         </ul>\n<p>Two people</p>\n</body>\n</html>\n"
     );
 }
 

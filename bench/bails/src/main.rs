@@ -30,8 +30,8 @@ use axum::Router;
 use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::{
-    App, Component, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode, PageContext, Result,
-    SealedStore, SealingKey, template,
+    App, Component, ComponentExt, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode, PageContext,
+    Result, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
@@ -130,7 +130,8 @@ impl DataPage for BigPage {
                         clicks: Label::new(move |page: &View| {
                             let id = page.data()[index].id;
                             page.by_customer.get(&id).copied().unwrap_or(0)
-                        }),
+                        })
+                        .with_markup_id(),
                         click: Link::new(move |page: &mut View, cx| {
                             let id = page.data()[index].id;
                             *page.by_customer.entry(id).or_default() += 1;
@@ -138,7 +139,8 @@ impl DataPage for BigPage {
                         }),
                     },
                 ),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Exchange, Server, Tab, by_id, eventually};
+use bails_browser_tests::{Browser, Exchange, Server, Tab, by_path, eventually};
 #[allow(deprecated)]
 use chromiumoxide::cdp::browser_protocol::network::EmulateNetworkConditionsParams;
 use chromiumoxide::cdp::browser_protocol::network::{
@@ -20,7 +20,7 @@ const PNG: [u8; 16] = *b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
 
 /// The selector of the album's upload field `field`.
 fn field(field: &str) -> String {
-    by_id(&format!("bails-page:form:{field}"))
+    by_path(&format!("page:form:{field}"))
 }
 
 /// Chooses a file named `name` of `size` bytes that start with `head` in the file input of the upload field `name`,
@@ -36,7 +36,7 @@ async fn choose(tab: &Tab, of: &str, name: &str, head: &[u8], size: usize) {
             input.files = files.files;
             input.dispatchEvent(new Event('change', {{ bubbles: true }}));
         }})()",
-        field(of).replace('\'', "\\'")
+        field(of).replace('\\', "\\\\").replace('\'', "\\'")
     ))
     .await;
 }
@@ -78,10 +78,7 @@ fn uploads(exchanges: &[Exchange]) -> Vec<(Method, Option<u64>, Option<u64>)> {
 
 /// The JavaScript expression of the text of the album's upload field `of`.
 fn text_of(of: &str) -> String {
-    format!(
-        "document.querySelector('{}').textContent",
-        field(of).replace('\'', "\\'")
-    )
+    format!("byPath('page:form:{of}').textContent")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -145,7 +142,7 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     .await;
     let kept = format!(
         "document.querySelectorAll('{} input[type=\"hidden\"][name=\"photos\"]')",
-        field("photos").replace('\'', "\\'")
+        field("photos").replace('\\', "\\\\").replace('\'', "\\'")
     );
     tab.wait_for(&format!("{kept}.length === 1")).await;
     let id: String = tab.eval(&format!("{kept}[0].value")).await;
@@ -176,12 +173,12 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     .await;
 
     // The form saves the photo finished, which the album keeps.
-    tab.type_into(&by_id("bails-page:form:title"), "Summer").await;
-    tab.click(&by_id("bails-page:form:save")).await;
-    tab.wait_for("document.getElementById('bails-page:kept').textContent.includes('harbour.png')")
+    tab.type_into(&by_path("page:form:title"), "Summer").await;
+    tab.click(&by_path("page:form:save")).await;
+    tab.wait_for("byPath('page:kept').textContent.includes('harbour.png')")
         .await;
     assert_eq!(
-        tab.text(&by_id("bails-page:kept")).await.trim(),
+        tab.text(&by_path("page:kept")).await.trim(),
         "Summer: harbour.png (image/png, 1.5 MB)"
     );
     let photo = std::fs::read(folder.join("album").join(&id)).expect("the album keeps the photo");

@@ -3,7 +3,9 @@
 //! without JavaScript; an Ajax answer updates its components only; a template's own `lang` stays, and an application
 //! without texts gets none.
 
-use bails::{App, AppBuilder, Component, Label, Language, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{
+    App, AppBuilder, Component, ComponentExt, Label, Language, Link, Mode, Page, PageContext, Result, Texts, template,
+};
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
@@ -26,7 +28,8 @@ impl Page for HomePage {
 
     fn build(_home: &Home) -> Box<dyn Component<Home>> {
         Box::new(HomeView {
-            said: Label::new(|_: &Home| bails::current::language().map(|l| l.to_string()).unwrap_or_default()),
+            said: Label::new(|_: &Home| bails::current::language().map(|l| l.to_string()).unwrap_or_default())
+                .with_markup_id(),
             again: Link::new(|_: &mut Home, cx| cx.add("said")),
             spanish: Link::new(|_: &mut Home, cx| cx.set_language(Language::parse("es-PA"))),
             arabic: Link::new(|_: &mut Home, cx| cx.set_language(Language::parse("ar"))),

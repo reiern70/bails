@@ -84,7 +84,7 @@ impl Page for PanicsPage {
             panic!("the page failed to build: {why}");
         }
         Box::new(PanicsView {
-            count: Label::new(|tally: &Tally| tally.count),
+            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
             news: Container::new(panics_view::News {
                 heard: Label::new(|tally: &Tally| tally.heard),
             })

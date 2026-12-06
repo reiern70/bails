@@ -9,10 +9,11 @@ use antilia_widgets::{Clipboard, Dropdown, Theme, ThemeChoice, ThemeExt, WidgetT
 use axum::Router;
 use bails::data::{DataProvider, Query};
 use bails::{
-    App, Component, Container, DuplicateTabs, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+    App, Component, ComponentExt, Container, DuplicateTabs, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts,
+    lens, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_id, eventually};
+use bails_browser_tests::{Browser, Tab, by_id, by_path, eventually};
 use serde::{Deserialize, Serialize};
 
 #[template("look_ajax.html")]
@@ -105,7 +106,8 @@ impl Page for LooksPage {
                     name: Column::new(fields!(Fruit: name)),
                 }),
             })
-            .theme(|looks: &Looks| looks.theme.clone()),
+            .theme(|looks: &Looks| looks.theme.clone())
+            .with_markup_id(),
         })
     }
 }
@@ -143,7 +145,7 @@ const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll
      style.borderTopColor, element.style.getPropertyValue('--antilia-scrollbar-background')].join(' '); })";
 
 /// The selector of the widgets an answer that changes the theme keeps: all but the theme choice, whose value changes.
-const KEPT: &str = "'[data-antilia]:not([id=\"bails-page:theme\"])'";
+const KEPT: &str = "'[data-antilia]:not([bails\\\\:path=\"page:theme\"])'";
 
 /// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs their buttons, and the
 /// copy button copies.
@@ -151,7 +153,7 @@ async fn started(tab: &Tab) {
     tab.wait_for(&format!(
         "document.querySelectorAll('#bails-page\\\\:fruits tbody tr[data-key]').length === {} \
          && document.querySelectorAll('[data-antilia=\"dropdown\"] [aria-haspopup=\"listbox\"]').length === 2 \
-         && document.getElementById('bails-page:copy').hasAttribute('data-antilia-copy')",
+         && byPath('page:copy').hasAttribute('data-antilia-copy')",
         FRUITS.len()
     ))
     .await;
@@ -173,7 +175,7 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
     .await;
 
     // The page takes the dark theme by Ajax.
-    tab.click(&by_id("bails-page:dark")).await;
+    tab.click(&by_path("page:dark")).await;
     tab.wait_for("document.body.classList.contains('antilia-theme-dark')")
         .await;
 
@@ -239,7 +241,7 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
 
 /// Clicks the option of the open list of the theme choice whose text is `text`, once it is there.
 async fn choose(tab: &Tab, text: &str) {
-    let options = "Array.from(document.querySelectorAll('[id=\"bails-page:theme\"] [role=\"option\"]'))";
+    let options = "Array.from(byPath('page:theme').querySelectorAll('[role=\"option\"]'))";
     tab.wait_for(&format!(
         "{options}.some((option) => option.textContent.trim() === '{text}')"
     ))
@@ -257,7 +259,7 @@ async fn the_theme_chosen_in_the_theme_choice_is_the_pages() {
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/")).await;
     started(&tab).await;
-    let open = format!("{} > button", by_id("bails-page:theme"));
+    let open = format!("{} > button", by_path("page:theme"));
 
     // The navy theme, with its page's background, `--antilia-theme-page`.
     tab.click(&open).await;

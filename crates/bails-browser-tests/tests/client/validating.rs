@@ -57,7 +57,8 @@ impl Page for ValidatingPage {
                 cx.add("signup:feedback");
                 cx.add("signup:name");
             }),
-            chosen: Label::new(|signup: &Signup| format!("{} {}", signup.toppings.join(","), signup.size)),
+            chosen: Label::new(|signup: &Signup| format!("{} {}", signup.toppings.join(","), signup.size))
+                .with_markup_id(),
         })
     }
 }

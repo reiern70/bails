@@ -132,7 +132,7 @@ impl DataPage for ExportsPage {
                 page.broken = true;
                 cx.keep_page();
             }),
-            outcome: Label::new(|page: &View| page.outcome.clone()),
+            outcome: Label::new(|page: &View| page.outcome.clone()).with_markup_id(),
         })
     }
 }

@@ -9,7 +9,8 @@
 use antilia_widgets::Widget;
 use bails::table::{DataTable, LinkColumn, PropertyColumn, TableRows, TableState, TextFilter, Toolbar};
 use bails::{
-    Component, DataPage, Head, InState, Label, Loaded, Markup, PageContext, RenderContext, Result, lens, template,
+    Component, ComponentExt, DataPage, Head, InState, Label, Loaded, Markup, PageContext, RenderContext, Result, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +82,7 @@ impl DataPage for TablePage {
             site_bar: SiteBar::new(),
             look: Look,
             form: bails::Form::new(table_view::Form { people }),
-            greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())),
+            greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())).with_markup_id(),
         })
     }
 }

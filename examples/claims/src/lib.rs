@@ -158,8 +158,10 @@ impl Page for ClaimsPage {
                             files: Label::new(move |claims: &Claims| claims.sent[at].files.clone()),
                         },
                     ),
-                }),
-            }),
+                })
+                .with_markup_id(),
+            })
+            .with_markup_id(),
         })
     }
 }

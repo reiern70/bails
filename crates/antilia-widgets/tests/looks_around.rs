@@ -5,7 +5,9 @@
 //! the component in it again with the widgets inside it (#104). Under Bootstrap's look and daisyUI's.
 
 use antilia_widgets::{Look, LookChoice, LookExt, Notifications, Part, WidgetTextsExt, WidgetsExt};
-use bails::{App, AppBuilder, Component, Container, Link, Mode, Page, PageContext, Result, Texts, lens, template};
+use bails::{
+    App, AppBuilder, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +43,8 @@ impl Page for LooksPage {
             styled: Container::new(looks_view::Styled {
                 inside: Notifications::new().feedback(),
             })
-            .look(|looks: &Looks| looks.look),
+            .look(|looks: &Looks| looks.look)
+            .with_markup_id(),
             // In their own, whatever is around them.
             own: Notifications::new().feedback().look(|_: &Looks| Look::DAISYUI),
             // In the application's, if it has one.

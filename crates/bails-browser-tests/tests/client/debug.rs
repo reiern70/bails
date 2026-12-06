@@ -5,7 +5,7 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, by_id};
+use bails_browser_tests::{Browser, Server, by_path};
 
 /// Notes what the page's scripts tell the console from now on, in `window.logged`, each call's arguments as JSON.
 const LISTEN_TO_THE_CONSOLE: &str = "window.logged = []; \
@@ -39,20 +39,17 @@ async fn the_bar_shows_the_page_s_sizes_and_the_log_tells_each_call_without_a_to
     );
     tab.run(LISTEN_TO_THE_CONSOLE).await;
 
-    tab.click(&by_id("bails-ajax:increment")).await;
+    tab.click(&by_path("ajax:increment")).await;
 
     tab.wait_for("document.querySelector('.bails-debug-bar span').textContent.endsWith(' · version 1')")
         .await;
     let logged: Vec<String> = tab.eval("window.logged").await;
     let text = logged.join("\n");
     assert!(
-        text.contains("Bails ▸ click #bails-ajax:increment → /?e=ajax:increment.click"),
+        text.contains("Bails ▸ click of ajax:increment → /?e=ajax:increment.click"),
         "{text}"
     );
-    assert!(
-        text.contains("Bails ◂ 200 click #bails-ajax:increment: 1 update"),
-        "{text}"
-    );
+    assert!(text.contains("Bails ◂ 200 click of ajax:increment: 1 update"), "{text}");
     // The state token the answer brought, which the page now holds, and the session's request token, are not logged
     // whole.
     for meta in ["bails-state", "bails-token"] {

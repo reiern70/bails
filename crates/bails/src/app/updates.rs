@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use crate::ajax::{AjaxResponse, Call, Update};
 use crate::app::routes::Routes;
-use crate::component::{shows, unescape};
+use crate::component::{OwnId, shows, unescape, warn_once};
 use crate::event::Requested;
 use crate::form::{Feedback, FormPart};
 use crate::given::{Gifts, Given};
@@ -154,7 +154,7 @@ impl Wanted {
             }
         }
         let focus = match &self.focus {
-            Some(target) => focus(root, state, target)?,
+            Some(target) => focus(root, state, target, rendering.mode)?,
             None => None,
         };
         Ok(Some(AjaxResponse {
@@ -185,10 +185,17 @@ enum Updated {
 
 /// The update of the component at `target`'s path: of the enclosure that shows with it, or with one on the way to it,
 /// in its place (#158), or of the component that holds such a `<bails:enclosure>`.
+///
+/// A component whose element carries no id (#140), or that writes none of its own, cannot be updated: the page has no
+/// element the answer could name. In development that is an error, which says so; in production the nearest component
+/// around it that carries one is updated in its place, or the page renders anew when none does, with a warning the
+/// first time for each place in a template.
 fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Rendering<'_>) -> Result<Updated> {
     let path = &target.path;
     let mut found = Updated::Hidden;
     let mut holder = None;
+    let mut no_id = None;
+    let mut holder_location = "";
     walk(root, state, target, true, true, &mut |reached| {
         let base = |at: ComponentPath| {
             RenderContext::new(at, rendering.mode, rendering.urls)
@@ -208,16 +215,28 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                     .in_form(leaf.form, leaf.inner_form)
                     .with_given(leaf.given);
                 let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
-                let id = id.ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::Internal,
-                        format!(
+                match id {
+                    OwnId::Id(id) => found = Updated::Shown(Update { id, html }, head),
+                    OwnId::None => {
+                        no_id = Some(format!(
+                            "the Ajax answer updates `{path}`, a {} at {}, whose element carries no id, so the page \
+                             cannot find it: give it `.with_markup_id()`, or update a component around it",
+                            leaf.component.type_name(),
+                            leaf.markup.location()
+                        ));
+                    }
+                    OwnId::NoElement => {
+                        no_id = Some(format!(
                             "the component at `{path}` writes no element of its own, so Ajax cannot update it: update \
-                             a component around it, such as a Container"
-                        ),
-                    )
-                })?;
-                found = Updated::Shown(Update { id, html }, head);
+                             a component around it, such as a Container ({}, at {})",
+                            leaf.component.type_name(),
+                            leaf.markup.location()
+                        ));
+                    }
+                }
+                if no_id.is_some() {
+                    holder_location = leaf.markup.location();
+                }
             }
             Reached::Enclosure(leaf) => {
                 let cx = base(ancestor(path, leaf.at))
@@ -231,6 +250,26 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
         }
         Ok(())
     })?;
+    if let Some(problem) = no_id {
+        if rendering.mode == Mode::Development {
+            return Err(Error::new(ErrorKind::Internal, problem));
+        }
+        warn_once("update without an id", holder_location, || {
+            format!("{problem}; the component around it that carries an id is updated in its place")
+        });
+        return match path.parent() {
+            Some(parent) if !parent.is_root() => update(
+                root,
+                state,
+                &Target {
+                    path: parent,
+                    lenient: target.lenient,
+                },
+                rendering,
+            ),
+            _ => Ok(Updated::Page),
+        };
+    }
     match holder {
         None => Ok(found),
         Some((0, enclosure)) => page_level(path, enclosure, rendering.mode),
@@ -276,9 +315,13 @@ fn ancestor(path: &ComponentPath, at: usize) -> ComponentPath {
 }
 
 /// The markup id of the element of the component at `target`'s path, to focus; `None` when the page does not show it.
-fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Option<String>> {
+///
+/// A component whose element carries no id (#140) cannot be focused: an error in development, which says so; in
+/// production nothing is focused, with a warning the first time for each place in a template.
+fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> Result<Option<String>> {
     let path = &target.path;
     let mut found = None;
+    let mut problem = None;
     walk(root, state, target, false, false, &mut |reached| {
         if let Reached::Leaf(leaf) = reached
             && leaf.component.is_visible(state)
@@ -288,10 +331,34 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target) -> Result<Optio
                 .element()
                 .filter(|_| leaf.markup.has_tag())
                 .and_then(|element| element.attribute("id"));
-            found = Some(own.map_or_else(|| path.markup_id(), unescape));
+            let carried = leaf.component.has_markup_id()
+                || matches!(leaf.component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
+            match own {
+                Some(id) => found = Some(unescape(id)),
+                None if carried => found = Some(path.markup_id()),
+                None => {
+                    problem = Some((
+                        format!(
+                            "the Ajax answer focuses `{path}`, a {} at {}, whose element carries no id, so the page \
+                             cannot find it: give it `.with_markup_id()`",
+                            leaf.component.type_name(),
+                            leaf.markup.location()
+                        ),
+                        leaf.markup.location(),
+                    ));
+                }
+            }
         }
         Ok(())
     })?;
+    if let Some((problem, location)) = problem {
+        if mode == Mode::Development {
+            return Err(Error::new(ErrorKind::Internal, problem));
+        }
+        warn_once("focus without an id", location, || {
+            format!("{problem}; nothing is focused")
+        });
+    }
     Ok(found)
 }
 

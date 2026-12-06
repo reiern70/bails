@@ -11,8 +11,8 @@
 //! shows the sessions kept now, which signing in, out and choosing a language change; what the pages counted; and the
 //! last requests answered, with their status, their outcome, the time they took and the components they rendered.
 //!
-//! In development, the journal's component listener gives every component's element a `data-testid` with its id, for
-//! a browser's tests.
+//! In development, the journal's component listener gives every component's element a `data-testid` with the id of its
+//! path, for a browser's tests, whether the element carries that id or not.
 //!
 //! Its texts are in English, Spanish, French and German, in `texts/`.
 //!
@@ -126,7 +126,8 @@ impl DataPage for LifecyclePage {
                     clicks: Label::new(|page: &View| page.clicks),
                     // The journal's page listener refuses its events before they reach this handler.
                     refused: Link::new(|page: &mut View, _cx| page.clicks += 1000),
-                }),
+                })
+                .with_markup_id(),
                 sessions: Container::new(page::Sessions {
                     live: Label::new(|page: &View| {
                         text(
@@ -155,7 +156,8 @@ impl DataPage for LifecyclePage {
                     // A sign-out ends the session.
                     sign_out: Link::new(|_page: &mut View, cx| cx.end_session())
                         .visible_when(|page: &View| page.data().user.is_some()),
-                }),
+                })
+                .with_markup_id(),
                 pages: Container::new(page::Pages {
                     made: Label::new(|page: &View| counts(page).pages.made),
                     shown_again: Label::new(|page: &View| counts(page).pages.shown_again),
@@ -164,7 +166,8 @@ impl DataPage for LifecyclePage {
                     refused_events: Label::new(|page: &View| counts(page).pages.refused),
                     saved: Label::new(|page: &View| counts(page).pages.saved),
                     expired: Label::new(|page: &View| counts(page).pages.expired),
-                }),
+                })
+                .with_markup_id(),
                 requests: Container::new(page::Requests {
                     answered: Label::new(|page: &View| {
                         text("answered", &Args::new().with("count", counts(page).answered))
@@ -193,8 +196,10 @@ impl DataPage for LifecyclePage {
                             }),
                         },
                     ),
-                }),
-            }),
+                })
+                .with_markup_id(),
+            })
+            .with_markup_id(),
         })
     }
 }

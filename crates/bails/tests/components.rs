@@ -39,9 +39,7 @@ fn a_label_escapes_its_text() {
     let html = render(&view, &shop, Mode::Production);
 
     assert!(
-        html.contains(
-            r#"<span class="count" id="bails-count">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; co</span>"#
-        ),
+        html.contains(r#"<span class="count">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; co</span>"#),
         "{html}"
     );
 }
@@ -55,10 +53,7 @@ fn a_trusted_label_writes_its_html_as_it_is() {
 
     let html = render(&view, &Shop::default(), Mode::Production);
 
-    assert!(
-        html.contains(r#"<span class="count" id="bails-count"><b>5</b></span>"#),
-        "{html}"
-    );
+    assert!(html.contains(r#"<span class="count"><b>5</b></span>"#), "{html}");
 }
 
 #[test]
@@ -93,10 +88,7 @@ fn an_invisible_component_renders_nothing_or_a_placeholder() {
         },
         Mode::Production,
     );
-    assert!(
-        shown.contains(r#"<span class="count" id="bails-count">3</span>"#),
-        "{shown}"
-    );
+    assert!(shown.contains(r#"<span class="count">3</span>"#), "{shown}");
 }
 
 /// Behaviors apply after the component's own changes, so here the link's `href` goes.
@@ -122,8 +114,8 @@ fn attribute_behaviors_set_append_and_remove() {
     ));
     assert_eq!(
         html,
-        "<p>Clicked <span class=\"count many\" title=\"3 &quot;items&quot;\" aria-live=\"polite\" id=\"bails-count\">3</span> \
-         times.</p><a data-bails-on-click=\"/e/increment/click\" class=\"button\" id=\"bails-increment\">More</a>"
+        "<p>Clicked <span class=\"count many\" title=\"3 &quot;items&quot;\" aria-live=\"polite\">3</span> \
+         times.</p><a data-bails-on-click=\"/e/increment/click\" class=\"button\">More</a>"
     );
 
     let html = render(
@@ -149,7 +141,7 @@ fn an_attribute_set_to_none_is_removed() {
 
     let html = render(&view, &Shop::default(), Mode::Production);
 
-    assert!(html.contains(r#"<span id="bails-count">1</span>"#), "{html}");
+    assert!(html.contains(r#"<span>1</span>"#), "{html}");
 }
 
 #[test]
@@ -161,10 +153,7 @@ fn a_disabled_link_has_no_url() {
 
     let html = render(&view, &Shop::default(), Mode::Production);
 
-    assert!(
-        html.contains(r#"<a aria-disabled="true" id="bails-increment">More</a>"#),
-        "{html}"
-    );
+    assert!(html.contains(r#"<a aria-disabled="true">More</a>"#), "{html}");
 }
 
 #[template("templates/form.html")]
@@ -183,10 +172,7 @@ fn a_disabled_container_disables_what_it_holds() {
     };
 
     let closed = render(&view, &Shop::default(), Mode::Production);
-    assert!(
-        closed.contains(r#"<button aria-disabled="true" id="bails-form:buttons:save">"#),
-        "{closed}"
-    );
+    assert!(closed.contains(r#"<button aria-disabled="true">"#), "{closed}");
 
     let open = render(
         &view,
@@ -245,9 +231,7 @@ fn list_rows_take_their_keys_as_ids() {
 
     for key in ["apple", "pear", "fig"] {
         assert!(
-            html.contains(&format!(
-                r#"bails:id="people" id="bails-people:{key}" bails:path="people:{key}""#
-            )),
+            html.contains(&format!(r#"bails:id="people" bails:path="people:{key}""#)),
             "{html}"
         );
         assert!(
@@ -286,9 +270,7 @@ fn a_component_is_found_by_its_path_and_renders_alone() {
     );
     assert_eq!(
         render_at(&page, "people:fig", &shop).as_deref(),
-        Some(
-            r#"<li id="bails-people:fig"><span id="bails-people:fig:name">fig</span> <div id="bails-people:fig:address"><span id="bails-people:fig:address:street">5</span>, USD</div></li>"#
-        )
+        Some(r#"<li id="bails-people:fig"><span>fig</span> <div><span>5</span>, USD</div></li>"#)
     );
     assert_eq!(render_at(&page, "people:plum", &shop), None, "no such row");
     assert_eq!(
@@ -378,9 +360,9 @@ fn panels_nest_inside_panels() {
 
     assert!(
         html.contains(
-            "<div id=\"bails-people:1:address\"><h2 id=\"bails-people:1:address:heading\">Home</h2>\
-             <div class=\"where\" id=\"bails-people:1:address:where\">\
-             <span id=\"bails-people:1:address:where:street\">Calle 50</span>, Panamá</div></div>"
+            "<div><h2>Home</h2>\
+             <div class=\"where\">\
+             <span>Calle 50</span>, Panamá</div></div>"
         ),
         "{html}"
     );

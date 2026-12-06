@@ -95,6 +95,19 @@ describe('morph', () => {
 		expect(log).toEqual([]);
 	});
 
+	test('changes the attributes whose names hold a colon, as the paths of rows without ids in development', () => {
+		const { cx } = context();
+		const list = update(
+			'<ul id="list"><li bails:id="items" bails:path="list:items:1">Ana</li></ul>',
+			'<ul id="list"><li bails:id="items" bails:path="list:items:21">Luis</li></ul>',
+			cx
+		);
+
+		const item = list.firstElementChild!;
+		expect(item.getAttribute('bails:path')).toBe('list:items:21');
+		expect(item.textContent).toBe('Luis');
+	});
+
 	test('keeps the nodes that stay', () => {
 		const { cx } = context();
 		document.body.innerHTML = '<ul id="l"><li>a</li><li>b</li></ul>';

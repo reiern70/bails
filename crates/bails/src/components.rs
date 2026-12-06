@@ -494,6 +494,25 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).with_placeholder()
     }
 
+    /// Writes its markup id, `id="bails-<path>"`, on its element (#140), so a handler can
+    /// [add](crate::EventContext::add) it to an Ajax answer, [focus](crate::EventContext::focus) it, or another element
+    /// can point at it, as with `aria-controls`: as Wicket's `setOutputMarkupId(true)`. A page writes only the ids it
+    /// needs: those of the components that render a [placeholder](Self::with_placeholder), of forms and fields, and
+    /// of the components declared with this. See [`Component::has_markup_id`].
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Label, Link};
+    /// # #[derive(Default)] struct Counter { clicks: u32 }
+    /// let clicks = Label::new(|counter: &Counter| counter.clicks.to_string()).with_markup_id();
+    /// let more = Link::new(|counter: &mut Counter, cx| {
+    ///     counter.clicks += 1;
+    ///     cx.add("clicks");
+    /// });
+    /// ```
+    fn with_markup_id(self) -> Decorated<S, Self> {
+        Decorated::new(self).with_markup_id()
+    }
+
     /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`.
     fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
     where
@@ -924,6 +943,8 @@ pub struct Decorated<S, C> {
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
     placeholder: bool,
+    /// Whether its element writes its markup id (#140).
+    markup_id: bool,
     behaviors: Vec<Behavior<S>>,
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
@@ -986,6 +1007,7 @@ impl<S, C> Decorated<S, C> {
             enabled: None,
             needs: Vec::new(),
             placeholder: false,
+            markup_id: false,
             behaviors: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
@@ -1020,6 +1042,12 @@ impl<S, C> Decorated<S, C> {
     /// Renders a placeholder with its id while invisible.
     pub fn with_placeholder(mut self) -> Self {
         self.placeholder = true;
+        self
+    }
+
+    /// Writes its markup id on its element: see [`ComponentExt::with_markup_id`].
+    pub fn with_markup_id(mut self) -> Self {
+        self.markup_id = true;
         self
     }
 
@@ -1191,7 +1219,7 @@ impl<S, C> Decorated<S, C> {
     ///
     /// When the component has a timer already.
     pub fn self_updating(self, timer: Timer<S>) -> Self {
-        self.on_timer(timer, |_: &mut S, cx| {
+        self.with_markup_id().on_timer(timer, |_: &mut S, cx| {
             let path = cx.path().to_string();
             cx.add(path);
         })
@@ -1448,6 +1476,22 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
 
     fn placeholder(&self) -> bool {
         self.placeholder || Component::placeholder(&self.inner)
+    }
+
+    /// Declared with [`with_markup_id`](Self::with_markup_id), or by [`self_updating`](Self::self_updating), or with
+    /// a placeholder, or with a handler of an event that finds its element by its id: a download's outcome (#179) or
+    /// the client's information (#186); or as the wrapped one says.
+    fn has_markup_id(&self) -> bool {
+        self.markup_id
+            || self.placeholder
+            || self.download_failed.is_some()
+            || self.handlers.iter().any(|handler| {
+                handler
+                    .events
+                    .iter()
+                    .any(|event| event == DOWNLOADED_EVENT || event == CLIENT_INFO_EVENT)
+            })
+            || Component::has_markup_id(&self.inner)
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {

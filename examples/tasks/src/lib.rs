@@ -251,8 +251,10 @@ impl DataPage for TasksPage {
                     if let Some(text) = news(cx, data) {
                         cx.notify(Level::Info, text);
                     }
-                }),
-            }),
+                })
+                .with_markup_id(),
+            })
+            .with_markup_id(),
         })
     }
 

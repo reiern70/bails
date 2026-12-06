@@ -55,8 +55,9 @@ the browser download without leaving the page (#179). The names are constants in
     `timeout`; `0` for no time limit. It bounds the call's download too.
   - `sel` (string): a CSS selector: the element takes the events of the children inside it that match it, the
     closest one from the event's target up, and of no other: the client sends the event with the field `bails-child`,
-    the child's `id`, empty for one without. An event of no child that matches goes on to the element around it with
-    the event's attribute. A selector the browser does not take matches nothing, which the client logs.
+    the child's `id`, empty for one without: rows that are components carry theirs with `with_markup_id()` (#140). An
+    event of no child that matches goes on to the element around it with the event's attribute. A selector the browser
+    does not take matches nothing, which the client logs.
   - `ep` (array of `[name, value]` pairs of strings): parameters the call sends after the event's own fields, as a
     row's id on a button all the rows share (`AjaxAttributes::param`). A name may repeat; none is the client's own (see
     [Request](#request)), and a value has at most 4096 bytes: `param` panics at one that breaks either, a mistake of
@@ -150,8 +151,20 @@ the browser download without leaving the page (#179). The names are constants in
   They are URLs of the web, `http` or `https` or relative, and typed values, never inline code. Modules are deferred,
   so they run once the page is read, and find the client. The items a decorator moved to the end of the `<body>` are
   written before its last `</body>`.
-- A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
-  A hidden component that Ajax may show later renders a placeholder element with the same id.
+- An element carries its component's markup id, `id="<markup id>"`, its path with the prefix `bails-`, as in
+  `bails-form:name`, only where it is needed (#140): on the components an Ajax answer updates or focuses, or that
+  another element points at. Those are forms and fields; the components that render a placeholder, which while hidden
+  render a placeholder element with the same id; a `FeedbackPanel`; the components that render themselves again, a
+  data table, or one with `self_updating`; one with a handler of a download's outcome or of the client's information;
+  one whose render asks for its markup id before it writes its tag; and the components the application declares with
+  `with_markup_id()`, as Wicket's `setOutputMarkupId(true)`. An id written in the template is the element's, in place
+  of the markup id. Any other element carries no id of Bails': labels, containers, a list's rows, links and buttons.
+  Which elements carry one depends on the components and their markup alone, so a component's update has the id its
+  element has in the page.
+- An update or a focus names an element by its id, so a handler may add or focus only a component whose element
+  carries one. In development, one that has none is an error that names its path, its type and its place in its
+  template. In production, an update of it updates the nearest component around it that has an id, or renders the
+  whole page when none has, and a focus focuses nothing; the server logs a warning, once for each place in a template.
 - An element with `bails:enclosure` (#158), which shows while a component inside it is visible, has the id written in
   its template, or `id="<markup id>~enclosure"`, its child's markup id followed by `~enclosure`, as in
   `bails-page:email~enclosure`. While its child is hidden it renders `<template id="…" data-bails-placeholder>` with
@@ -514,7 +527,8 @@ them, and so only to the machines near it (#272), as any of its requests. The pa
 the page's sizes and version, and the style sheet comes. The script listens to the client's topics, as any page's
 script can (see [Listeners](#listeners)):
 
-- The log tells each call as it goes, `/ajax/call/beforeSend`: its event, its element's id, its URL and its fields;
+- The log tells each call as it goes, `/ajax/call/beforeSend`: its event, its element's id, or for an element without
+  one the path of the component whose event its URL sends (#140), its URL and its fields;
   then its answer, `/ajax/call/success`, with what it does in a few words, or its failure, `/ajax/call/failure`; each
   in a collapsed group. No token is logged whole: the values of the URLs' `s`, `t`, `k`, `mark` and `c` and the link
   keys after an event's `~`, an answer's `state` and `mark`, and the fields named `bails-…` are cut to their first 4
@@ -628,7 +642,8 @@ The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 
 - `u`: the URL the call posts to.
 - `e`: the event's name: `click`, `submit`, a script's, `push`.
-- `c`: the id of the element that sends the event; empty when it has none.
+- `c`: the id of the element that sends the event; empty when it has none, as a component's element that needs no id
+  (#140).
 - `f`: the id of the form a submit sends, or whose fields a call with the attribute `f` sends (#186); absent for
   another event.
 - `ep`: the fields the call sends after the page's tokens, read when the event happened, as `{ name, value }` objects:

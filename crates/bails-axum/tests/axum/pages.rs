@@ -74,7 +74,8 @@ impl Page for TalkPage {
             talk: Container::new(talk_view::Talk {
                 count: Label::new(|counter: &Counter| counter.count),
             })
-            .subscribe("talk"),
+            .subscribe("talk")
+            .with_markup_id(),
             say: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
                 cx.add("talk");

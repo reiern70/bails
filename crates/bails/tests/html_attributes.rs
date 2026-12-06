@@ -4,7 +4,8 @@
 //! out in production; `lang` and `dir` are still Bails' own (#252).
 
 use bails::{
-    App, AppBuilder, Component, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, template,
+    App, AppBuilder, Component, ComponentExt, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
+    Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
@@ -54,8 +55,9 @@ impl Page for HomePage {
                 |home: &Home| {
                     if home.dark { "dark" } else { "light" }
                 },
-            ))),
-            said: Label::new(|home: &Home| home.said.clone()),
+            )))
+            .with_markup_id(),
+            said: Label::new(|home: &Home| home.said.clone()).with_markup_id(),
             // By Ajax: the answer updates the text alone, the page's `<html>` stays as it is.
             darker: Link::new(|home: &mut Home, cx| {
                 home.dark = true;

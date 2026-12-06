@@ -171,7 +171,7 @@ impl DataPage for DirectoryPage {
             .top_toolbars([Toolbar::Navigation, Toolbar::Headers, Toolbar::Filters]);
         Box::new(DirectoryView {
             form: Form::new(directory_view::Form { people }),
-            greeted: Label::new(InState(lens!(Directory => greeted?))),
+            greeted: Label::new(InState(lens!(Directory => greeted?))).with_markup_id(),
         })
     }
 }

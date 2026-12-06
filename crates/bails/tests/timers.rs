@@ -30,13 +30,15 @@ impl Page for TimedPage {
 
     fn build(_job: &Job) -> Box<dyn Component<Job>> {
         Box::new(TimedView {
-            progress: Label::new(|job: &Job| job.progress).on_timer(
-                Timer::every(Duration::from_millis(500)).when(|job: &Job| job.progress < 100),
-                |job: &mut Job, cx| {
-                    job.progress += 50;
-                    cx.add("progress");
-                },
-            ),
+            progress: Label::new(|job: &Job| job.progress)
+                .on_timer(
+                    Timer::every(Duration::from_millis(500)).when(|job: &Job| job.progress < 100),
+                    |job: &mut Job, cx| {
+                        job.progress += 50;
+                        cx.add("progress");
+                    },
+                )
+                .with_markup_id(),
             seen: Label::new(|job: &Job| job.seen).self_updating(Timer::every(Duration::from_secs(2))),
             // Changes what `seen` shows without rendering it again: its next tick does.
             bump: Link::new(|job: &mut Job, cx| {

@@ -323,6 +323,11 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
         Ok(())
     }
 
+    /// Each step renders the wizard again (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         (id == FORM).then(|| Child::owned(Box::new(WizardForm::new(self, markup, String::new())), form_markup()))
     }
@@ -454,6 +459,11 @@ impl<S> Component<S> for Title {
         cx.out().text(&self.0);
         cx.close_tag(markup);
         Ok(())
+    }
+
+    /// The form's `aria-labelledby` points at it (#140).
+    fn has_markup_id(&self) -> bool {
+        true
     }
 }
 

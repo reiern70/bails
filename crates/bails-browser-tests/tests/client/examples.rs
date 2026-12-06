@@ -5,14 +5,14 @@
 use axum::{Extension, Router};
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 use guestbook::Guestbook;
 
 use crate::board::moment;
 
-/// The JavaScript expression of the text of the element with the markup id `id`.
-fn text_of(id: &str) -> String {
-    format!("document.getElementById('{id}')?.textContent")
+/// The JavaScript expression of the text of the element of the component at `path`, in development.
+fn text_of(path: &str) -> String {
+    format!("byPath('{path}')?.textContent")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -25,10 +25,10 @@ async fn the_counter_loads_the_page_over_plain_post_and_updates_its_panel_over_a
     // Over plain POST, the client sends the click too, and the answer sends the browser to the page's new version,
     // which it loads whole.
     tab.run("window.marker = 'kept'").await;
-    tab.click(&by_id("bails-plain:increment")).await;
+    tab.click(&by_path("plain:increment")).await;
     tab.wait_for(&format!(
         "window.marker === undefined && {} === '1'",
-        text_of("bails-plain:count")
+        text_of("plain:count")
     ))
     .await;
 
@@ -38,13 +38,13 @@ async fn the_counter_loads_the_page_over_plain_post_and_updates_its_panel_over_a
         .await;
     server.hold();
     for _ in 0..3 {
-        tab.click(&by_id("bails-ajax:increment")).await;
+        tab.click(&by_path("ajax:increment")).await;
     }
     server.open();
-    tab.wait_for(&format!("{} === '3'", text_of("bails-ajax:count"))).await;
+    tab.wait_for(&format!("{} === '3'", text_of("ajax:count"))).await;
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
-    assert_eq!(tab.eval::<String>(&text_of("bails-plain:count")).await, "1");
-    assert!(!tab.has("[id='bails-ajax:reset'][aria-disabled]").await);
+    assert_eq!(tab.eval::<String>(&text_of("plain:count")).await, "1");
+    assert!(!tab.has(&format!("{}[aria-disabled]", by_path("ajax:reset"))).await);
     let ajax = server.wait_for_answers(4).await;
     assert!(
         ajax[0].answered("redirect").is_some_and(|url| url.starts_with("/?s=")),
@@ -61,16 +61,16 @@ async fn the_counter_loads_the_page_over_plain_post_and_updates_its_panel_over_a
     tab.run("location.reload()").await;
     tab.wait_for(&format!(
         "window.marker === undefined && document.readyState === 'complete' && {} === '3' && {} === '1'",
-        text_of("bails-ajax:count"),
-        text_of("bails-plain:count")
+        text_of("ajax:count"),
+        text_of("plain:count")
     ))
     .await;
 
     tab.wait_for("window.Bails !== undefined").await;
-    tab.click(&by_id("bails-ajax:reset")).await;
+    tab.click(&by_path("ajax:reset")).await;
     tab.wait_for(&format!(
-        "{} === '0' && document.getElementById('bails-ajax:reset').getAttribute('aria-disabled') === 'true'",
-        text_of("bails-ajax:count")
+        "{} === '0' && byPath('ajax:reset').getAttribute('aria-disabled') === 'true'",
+        text_of("ajax:count")
     ))
     .await;
     browser.close().await;
@@ -80,27 +80,28 @@ async fn the_counter_loads_the_page_over_plain_post_and_updates_its_panel_over_a
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_guestbook_removes_and_pages_through_its_entries_by_ajax() {
     let (book, server, browser, tab) = guestbook(7).await;
-    let names = "[...document.querySelectorAll('[id^=\"bails-book:entries:\"][id$=\":name\"]')].map((name) => name.textContent)";
-    assert_eq!(tab.eval::<String>(&text_of("bails-book:count")).await, "7 entries");
+    let names = "[...document.querySelectorAll('[bails\\\\:path^=\"book:entries:\"][bails\\\\:path$=\":name\"]')].map((name) => name.textContent)";
+    assert_eq!(tab.eval::<String>(&text_of("book:count")).await, "7 entries");
     assert_eq!(
         tab.eval::<Vec<String>>(names).await,
         ["Visitor 7", "Visitor 6", "Visitor 5", "Visitor 4", "Visitor 3"]
     );
     tab.run("window.marker = 'kept'").await;
 
-    tab.click(&by_id("bails-book:pager:older")).await;
-    tab.wait_for(&format!("{} === 'Page 2 of 2'", text_of("bails-book:pager:position")))
+    tab.click(&by_path("book:pager:older")).await;
+    tab.wait_for(&format!("{} === 'Page 2 of 2'", text_of("book:pager:position")))
         .await;
     assert_eq!(tab.eval::<Vec<String>>(names).await, ["Visitor 2", "Visitor 1"]);
 
-    tab.click("[id^='bails-book:entries:'][id$=':remove']").await;
-    tab.wait_for(&format!("{} === '6 entries'", text_of("bails-book:count")))
+    tab.click("[bails\\:path^='book:entries:'][bails\\:path$=':remove']")
+        .await;
+    tab.wait_for(&format!("{} === '6 entries'", text_of("book:count")))
         .await;
     assert_eq!(tab.eval::<Vec<String>>(names).await, ["Visitor 1"]);
     assert_eq!(book.page(0, 10).total, 6);
 
-    tab.click(&by_id("bails-book:pager:newer")).await;
-    tab.wait_for(&format!("{} === 'Page 1 of 2'", text_of("bails-book:pager:position")))
+    tab.click(&by_path("book:pager:newer")).await;
+    tab.wait_for(&format!("{} === 'Page 1 of 2'", text_of("book:pager:position")))
         .await;
     assert_eq!(
         tab.eval::<Vec<String>>(names).await,
@@ -146,14 +147,16 @@ async fn the_guestbook_is_signed_by_ajax_once_however_often_its_button_is_clicke
     tab.click("button[name=sign]").await;
     server.open();
 
-    tab.wait_for(&format!("{} === '3 entries'", text_of("bails-book:count")))
+    tab.wait_for(&format!("{} === '3 entries'", text_of("book:count")))
         .await;
     assert_eq!(
-        tab.eval::<String>("document.getElementById('bails-feedback').textContent.trim()")
-            .await,
+        tab.eval::<String>("byPath('feedback').textContent.trim()").await,
         "Thank you for writing, Zoe!"
     );
-    assert_eq!(tab.text("[id^='bails-book:entries:'][id$=':name']").await, "Zoe");
+    assert_eq!(
+        tab.text("[bails\\:path^='book:entries:'][bails\\:path$=':name']").await,
+        "Zoe"
+    );
     assert_eq!(
         tab.value("input[name=name]").await,
         "Zoe",
@@ -182,7 +185,7 @@ async fn the_guestbook_loads_the_page_whole_for_a_form_it_refuses_and_for_anothe
 
     tab.wait_for(
         "window.marker === undefined && \
-         document.getElementById('bails-feedback')?.textContent.includes('Please write a message.')",
+         byPath('feedback')?.textContent.includes('Please write a message.')",
     )
     .await;
     assert!(
@@ -208,7 +211,7 @@ async fn the_guestbook_loads_the_page_whole_for_a_form_it_refuses_and_for_anothe
     tab.click("a[lang=es]").await;
     tab.wait_for("window.marker === undefined && document.title === 'Libro de visitas'")
         .await;
-    assert_eq!(tab.eval::<String>(&text_of("bails-book:count")).await, "2 entradas");
+    assert_eq!(tab.eval::<String>(&text_of("book:count")).await, "2 entradas");
     browser.close().await;
 }
 

@@ -82,7 +82,8 @@ impl Page for TripPage {
                     trip.returns.map(|at| at.to_string()).unwrap_or_default(),
                     trip.changes
                 )
-            }),
+            })
+            .with_markup_id(),
             tags_shown: Label::new(|trip: &Trip| trip.tags.join(", ")),
             colors_shown: Label::new(|trip: &Trip| trip.colors.join(", ")),
             messages: FeedbackPanel::new(),

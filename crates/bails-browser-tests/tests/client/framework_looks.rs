@@ -5,7 +5,7 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 
 /// The JavaScript expression of the URLs of the page's style sheets, in their order.
 const SHEETS: &str = "Array.from(document.querySelectorAll('link[rel=\"stylesheet\"]')).map((link) => link.href)";
@@ -16,16 +16,16 @@ const BOOTSTRAP_BLUE: &str = "getComputedStyle(document.documentElement).getProp
 /// Waits until the page's widgets are drawn: the country's drop-down has its toggle.
 async fn started(tab: &Tab) {
     tab.wait_for(&format!(
-        "window.Bails !== undefined && document.querySelector('{} .antilia-dropdown-toggle') !== null",
-        by_id("bails-page:form:country")
+        "window.Bails !== undefined && byPath('{}')?.querySelector('.antilia-dropdown-toggle') != null",
+        "page:form:country"
     ))
     .await;
 }
 
 /// Chooses the look whose text is `text` in the look choice, and waits until the page that loaded anew is in `name`.
 async fn choose(tab: &Tab, text: &str, name: &str) {
-    tab.click(&format!("{} > button", by_id("bails-page:look"))).await;
-    let options = "Array.from(document.querySelectorAll('[id=\"bails-page:look\"] [role=\"option\"]'))";
+    tab.click(&format!("{} > button", by_path("page:look"))).await;
+    let options = "Array.from(byPath('page:look').querySelectorAll('[role=\"option\"]'))";
     tab.wait_for(&format!(
         "{options}.some((option) => option.textContent.trim() === '{text}')"
     ))
@@ -42,8 +42,8 @@ async fn choose(tab: &Tab, text: &str, name: &str) {
 /// The classes of the country's drop-down toggle, which the browser draws in the page's look.
 async fn toggle(tab: &Tab) -> String {
     tab.eval(&format!(
-        "document.querySelector('{} .antilia-dropdown-toggle').className",
-        by_id("bails-page:form:country")
+        "byPath('{}').querySelector('.antilia-dropdown-toggle').className",
+        "page:form:country"
     ))
     .await
 }

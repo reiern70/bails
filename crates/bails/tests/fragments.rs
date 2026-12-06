@@ -27,7 +27,8 @@ fn person(people: &People) -> Box<dyn Component<People>> {
     match (&people.name, people.editing) {
         (None, _) => Box::new(people_view::Nobody),
         (Some(_), false) => Box::new(people_view::Show {
-            name: Label::new(|people: &People| people.name.clone().unwrap_or_default()),
+            // An id, to show that the paths of a fragment's components are below its slot's.
+            name: Label::new(|people: &People| people.name.clone().unwrap_or_default()).with_markup_id(),
             edit: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                 people.editing = true;
                 people.draft = people.name.clone().unwrap_or_default();
@@ -63,7 +64,7 @@ impl Page for PeoplePage {
 
     fn build(people: &People) -> Box<dyn Component<People>> {
         Box::new(PeopleView {
-            person: person(people),
+            person: person(people).with_markup_id(),
             add: Link::new(|people: &mut People, cx: &mut EventContext<'_>| {
                 people.name = Some("Ana".into());
                 cx.add("person");
@@ -132,8 +133,7 @@ async fn a_fragment_renders_in_its_slot_and_not_where_it_is_written() {
     assert_eq!(
         body(tester.html()),
         "<body>\n<h1>People</h1>\n<p id=\"bails-person\"><i>Nobody yet</i></p>\n\
-         <a href=\"/people?s=…&amp;e=add.click~…\" data-bails-on-click \
-         id=\"bails-add\">Add</a>\n\n\n\n</body>\n</html>\n",
+         <a href=\"/people?s=…&amp;e=add.click~…\" data-bails-on-click>Add</a>\n\n\n\n</body>\n</html>\n",
         "the slot's element with the fragment's markup; the fragments leave only what was around them"
     );
 }
@@ -155,7 +155,7 @@ fn the_components_of_a_fragment_are_below_the_slot_s_id_and_its_texts_the_templa
     assert!(
         html.contains(
             "<p id=\"bails-person\"><b id=\"bails-person:name\">Ana</b> \
-             <a href=\"/e/person:edit/click\" data-bails-on-click=\"/e/person:edit/click\" id=\"bails-person:edit\">\
+             <a href=\"/e/person:edit/click\" data-bails-on-click=\"/e/person:edit/click\">\
              Edit the name</a>\n<script>document.body.dataset.person = 'shown';</script></p>"
         ),
         "{html}"
@@ -306,7 +306,7 @@ fn a_fragment_renders_alone_with_its_template_s_head_and_texts() {
     assert_eq!(cx.head(), [HeadItem::style("/people.css")]);
     assert_eq!(
         cx.finish(),
-        "<b id=\"bails-name\">Ana</b> <a id=\"bails-edit\">edit</a>\n\
+        "<b>Ana</b> <a>edit</a>\n\
          <script>document.body.dataset.person = 'shown';</script>"
     );
 }
@@ -370,6 +370,6 @@ fn a_fragment_named_after_a_keyword_has_a_module_of_a_raw_name() {
 
     assert_eq!(
         common::render(&page, &(), Mode::Production),
-        "<p id=\"bails-slot\"><form id=\"bails-slot:form\"><input id=\"bails-slot:form:kind\"></form></p>\n\n"
+        "<p><form><input></form></p>\n\n"
     );
 }

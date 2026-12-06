@@ -92,7 +92,7 @@ const PER_PAGE: u64 = 10;
 fn crud(per_page: u64) -> Box<dyn Component<View>> {
     let shop = ShopView {
         notifications: Notifications::new(),
-        changes: Label::new(|page: &View| page.changes.join("; ")),
+        changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
         suggest: Link::new(|_: &mut View, cx| cx.announce(Suggest)),
         products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
             &page.data().products
@@ -226,7 +226,7 @@ impl DataPage for ShopInFormPage {
                     cx.add("sent");
                 }),
             }),
-            sent: Label::new(|page: &OrderView| page.sent.clone().unwrap_or_default()),
+            sent: Label::new(|page: &OrderView| page.sent.clone().unwrap_or_default()).with_markup_id(),
         })
     }
 }
