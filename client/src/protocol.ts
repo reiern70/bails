@@ -248,7 +248,10 @@ export interface Answer {
 	download?: Download;
 }
 
-/** The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`. */
+/**
+ * The path of a download's one-time URL (#179): `/_bails/download?t=<ticket>`, below the application's base path
+ * (#199), `BASE_META`.
+ */
 export const DOWNLOAD_PATH = '/_bails/download';
 
 /**
@@ -272,7 +275,7 @@ export const TEXT_FIELD = 'text';
 /** The most bytes of a download's failure text. */
 export const FAILURE_TEXT_LIMIT = 1024;
 
-/** The path of the connection a page receives its pushes through, as server-sent events (#13). */
+/** The path of the connection a page receives its pushes through, as server-sent events (#13), below the base path. */
 export const PUSH_PATH = '/_bails/push';
 
 /** The attribute of an element subscribed to topics: `data-bails-push="<token> <token>"`, a token per topic. */
@@ -302,14 +305,50 @@ export const MARK_META = 'bails-push-mark';
 /** The most tokens a push connection takes. */
 export const MAX_PUSH_TOKENS = 64;
 
-/** The meta element whose content is the path of the page's WebSocket, when the application takes them (#14). */
+/**
+ * The meta element whose content is the path of the page's WebSocket, when the application takes them (#14), with the
+ * base path in front: `/_bails/socket`, or `/shop/_bails/socket`.
+ */
 export const SOCKET_META = 'bails-socket';
 
-/** The path that sets the cookies the answer to an event sent over a socket set, sealed in the field `c` (#14). */
+/**
+ * The path that sets the cookies the answer to an event sent over a socket set, sealed in the field `c` (#14), below
+ * the base path.
+ */
 export const COOKIE_PATH = '/_bails/cookie';
 
 /** The field of a request to the cookie path that holds the sealed cookies. */
 export const COOKIE_FIELD = 'c';
+
+/**
+ * The meta element whose content is the base path the application is served under (#199), `/shop`, written only when
+ * it has one: the client's own paths, `PUSH_PATH`, `COOKIE_PATH` and `DOWNLOAD_PATH`, are below it.
+ */
+export const BASE_META = 'bails-base';
+
+/** The most bytes of a base path. */
+export const MAX_BASE_LENGTH = 256;
+
+/**
+ * The base path `content`, the content of the page's `BASE_META`, as the server checks it: empty for none, else `/`
+ * and segments of ASCII letters, digits, `-` and `_`, apart by single `/`, with no `/` at its end, at most
+ * `MAX_BASE_LENGTH` bytes, and not below `/_bails`, Bails' own. `null` when it is none of these: the client then sends
+ * nothing to its own paths, rather than to another application's.
+ */
+export function basePath(content: string): string | null {
+	if (content === '') {
+		return '';
+	}
+	if (content.length > MAX_BASE_LENGTH || !/^(?:\/[A-Za-z0-9_-]+)+$/.test(content)) {
+		return null;
+	}
+	return content === '/_bails' || content.startsWith('/_bails/') ? null : content;
+}
+
+/** The base path of the page `document` (#199), as {@link basePath} reads its `BASE_META`. */
+export function basePathOf(document: Document): string | null {
+	return basePath(document.querySelector(`meta[name="${BASE_META}"]`)?.getAttribute('content') ?? '');
+}
 
 /** A topic a push fires, with its data. */
 export interface Fire {

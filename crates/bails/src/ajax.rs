@@ -157,6 +157,12 @@ pub const HEAD_ATTRIBUTE: &str = "data-bails-head";
 /// there.
 pub const RESOURCES_PATH: &str = "/_bails/";
 
+/// The name of the `<meta>` element that holds the base path an application is served under (#199):
+/// `<meta name="bails-base" content="/shop">`, written only when it has one. The client's own paths, as
+/// [`PUSH_PATH`](crate::push::PUSH_PATH), [`COOKIE_PATH`](crate::socket::COOKIE_PATH) and [`DOWNLOAD_PATH`], are below
+/// it, and the page's scripts read it as `Bails.base`.
+pub const BASE_META: &str = "bails-base";
+
 /// The path of a download's one-time URL (#179), `/_bails/download?t=<ticket>`, which an answer's
 /// [`download`](AjaxResponse::download) gives the client: a `GET` of it, by the session the ticket was made for,
 /// answers as the resource the ticket names, once and for a short while.

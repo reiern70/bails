@@ -73,6 +73,7 @@ describe('the built client', () => {
 		expect(Object.keys(bails).sort()).toEqual([
 			'Event',
 			'ajaxCallListener',
+			'base',
 			'configure',
 			'fire',
 			'nonce',
