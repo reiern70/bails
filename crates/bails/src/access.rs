@@ -139,24 +139,18 @@
 //!
 //! The sign-in page is asked as any other, so a `Deny` of the rule refuses it too. Once its handler signed the user in,
 //! it renews the session (#28), so the id an attacker may have planted before the login is worth nothing, and sends
-//! the browser on to where it was going:
+//! the browser on to where it was going, or, with nowhere to go back to, to the application's
+//! [home page](crate::AppBuilder::home) (#184):
 //!
 //! ```
 //! # use bails::EventContext;
 //! # #[derive(Default, serde::Serialize, serde::Deserialize)]
 //! # struct Visit { user: Option<String> }
-//! # struct HomePage;
-//! # impl bails::Page for HomePage {
-//! #     type Params = ();
-//! #     type State = ();
-//! #     async fn init(_: (), _: &bails::PageContext<'_>) -> bails::Result<()> { Ok(()) }
-//! #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
-//! # }
 //! fn signed_in(user: String, cx: &mut EventContext<'_>) -> bails::Result<()> {
 //!     cx.session::<Visit>()?.user = Some(user);
 //!     cx.renew_session();
 //!     if !cx.continue_to_destination() {
-//!         cx.redirect::<HomePage>(())?;
+//!         cx.redirect_home()?;
 //!     }
 //!     Ok(())
 //! }
