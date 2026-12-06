@@ -71,6 +71,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   its event makes, higher than every one of the page's; for other stores, as the sealed one, each server keeps the
   spent renders in its memory. `bails-axum` runs each event on a task of its own, so an event whose browser stops
   waiting runs to its end once its render is spent, up to `AppBuilder::detached_events` at once, 256 by default.
+  A page a second tab shows, a duplicated tab or a `?s=` URL opened in a new tab while its tab is open, goes to the
+  home page before it sends any event (#180): the client keeps the tab's id and the instances it opened in its
+  `sessionStorage` and asks the other tabs on a `BroadcastChannel`, from a public id of the instance the page carries;
+  a reload, the back button and a fresh visit stay. `AppBuilder::duplicate_tabs` and `duplicate_tabs_of` choose the home
+  page (`DuplicateTabs::Home`, the default), a fresh visit of the page (`Recreate`) or both tabs on one instance
+  (`Allow`), and the topic `/tab/duplicate` lets a page show a message in place of leaving.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and

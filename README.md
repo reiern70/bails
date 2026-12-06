@@ -169,7 +169,8 @@ What works:
   data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`).
 - **The application as a `tower` service**, which `bails-axum` mounts in an Axum router behind tower middleware: pages
   mounted at URLs with typed parameters, which can follow the page's state (`Page::params`: a chosen tab in the address
-  bar), events by `POST` with post/redirect/get, expired pages and error pages.
+  bar), events by `POST` with post/redirect/get, expired pages and error pages, and a page a second tab shows sent to
+  the home page (`AppBuilder::duplicate_tabs`).
 - **Ajax**: answers that update just the components a handler adds (`cx.add("count")`), Ajax behaviors on any
   component (`.on("change", …)`), the application's listeners of every Ajax answer, which add components and calls to
   it (`.ajax_request_listener(…)`), and calls of the functions the page's scripts registered, made by the Ajax answer

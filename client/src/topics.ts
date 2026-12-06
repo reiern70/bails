@@ -2,7 +2,7 @@
  * The topics the client publishes (#152), which the page's scripts subscribe to with Bails.Event.subscribe: the
  * moments of an Ajax call, the elements an update adds and takes out, and the page's connections for its pushes. Their
  * names and strings are those Apache Wicket's client gives its own, so that a Wicket developer knows them, but for the
- * progress of a call's files (#177) and the downloads (#179), which are Bails' own.
+ * progress of a call's files (#177), the downloads (#179) and a page a second tab shows (#180), which are Bails' own.
  */
 
 /** Stops a subscription. */
@@ -64,7 +64,13 @@ export const Topic = Object.freeze({
 	/** The download came: saved, or taken by the browser (#179): `(event, attrs, download)`. */
 	DOWNLOAD_SUCCESS: '/download/success',
 	/** The download failed, and nothing was saved (#179): `(event, attrs, download, status, text)`. */
-	DOWNLOAD_FAILURE: '/download/failure'
+	DOWNLOAD_FAILURE: '/download/failure',
+	/**
+	 * A second browser tab shows the page (#180), which sent nothing and is about to go: `(event, url)`, where it goes, or
+	 * `null` when the server named no URL of the page's origin. A subscriber that returns `false` keeps the page, which
+	 * sends nothing more, so the page can show a message of its own in place of leaving. Bails' own.
+	 */
+	TAB_DUPLICATE: '/tab/duplicate'
 });
 
 /** The topic whose subscribers get every topic published. */

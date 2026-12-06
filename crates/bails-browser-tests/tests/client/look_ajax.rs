@@ -8,7 +8,9 @@ use antilia_widgets::table::{AntiliaTable, Column, TableState};
 use antilia_widgets::{Clipboard, Dropdown, Theme, ThemeChoice, ThemeExt, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query};
-use bails::{App, Component, Container, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts, lens, template};
+use bails::{
+    App, Component, Container, DuplicateTabs, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_id, eventually};
 use serde::{Deserialize, Serialize};
@@ -126,6 +128,8 @@ fn app() -> App {
         .mount::<LooksPage>("/")
         .widgets()
         .texts(texts)
+        // The test loads the page's version anew in a second tab, which by default would go to the home page (#180).
+        .duplicate_tabs(DuplicateTabs::Allow)
         .mode(Mode::Development)
         .build()
 }

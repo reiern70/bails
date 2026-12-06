@@ -17,7 +17,7 @@ import { Script } from 'node:vm';
 import { minify } from './minify.mjs';
 
 /** The modules, each after those it imports. */
-export const MODULES = ['protocol', 'topics', 'morph', 'veil', 'push', 'download', 'client', 'upload', 'main'];
+export const MODULES = ['protocol', 'topics', 'morph', 'veil', 'push', 'download', 'tabs', 'client', 'upload', 'main'];
 
 /** Where the built client goes. */
 export const OUTPUT = join(import.meta.dirname, '../../crates/bails/assets/client.js');

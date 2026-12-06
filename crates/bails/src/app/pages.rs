@@ -25,8 +25,8 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
-    AjaxResponse, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT,
-    client_url,
+    AWAY_META, AjaxResponse, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD, TOKEN_FIELD,
+    VALIDATE_EVENT, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -40,9 +40,9 @@ use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after};
 use crate::{
-    AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, Error, ErrorKind, Event,
-    EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params, RenderContext,
-    RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
+    AjaxAnswerContext, Answer, Body, BoxFuture, Component, ComponentPath, DataPage, DuplicateTabs, Error, ErrorKind,
+    Event, EventContext, EventUrls, HtmlWriter, InstanceId, Language, Loaded, Markup, PageContext, Params,
+    RenderContext, RenderKey, ResourceContext, Result, SessionKey, StateKey, StateToken, StoredState,
 };
 
 /// The render an event's state token names (#176), and whether the request spent it already.
@@ -1280,6 +1280,7 @@ fn render<P: DataPage>(
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
     let mark = signed_mark(app, exchange, &urls, mark);
+    let tab = tab_metas::<P>(app, exchange, at.0, &base);
     let mut html = with_html_attributes(cx.finish(), &html_attributes);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_finished(info, Rendered::Page);
@@ -1298,6 +1299,7 @@ fn render<P: DataPage>(
         socket,
         mark.as_deref(),
         &calls,
+        tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
         (&head, debug.as_deref()),
         exchange.nonce(),
     );
@@ -1314,6 +1316,34 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
     })
 }
 
+/// The public id of page `P`'s `instance` and where the client sends it when a second tab shows it (#180), from the
+/// page's bookmarkable URL `base`: the application's home page, or `base` itself, as the application or the page chose;
+/// none when the page's duplicates stay. The URL is written as every URL of Bails is, as the URL listeners map it (#181);
+/// should they fail to write the home page's, the page is not failed for it, and a second tab goes to `base`.
+fn tab_metas<P: 'static>(
+    app: &Inner,
+    exchange: &Exchange,
+    instance: InstanceId,
+    base: &str,
+) -> Option<(String, String)> {
+    let away = match app.duplicate_tabs.of(TypeId::of::<P>()) {
+        DuplicateTabs::Allow => return None,
+        DuplicateTabs::Home => match app.routes.home_url() {
+            Ok(home) => home.unwrap_or_else(|| base.to_owned()),
+            Err(error) => {
+                tracing::warn!(
+                    "a second tab of {} goes to the page's own URL, as the home page's could not be written: {error}",
+                    type_name::<P>()
+                );
+                base.to_owned()
+            }
+        },
+        DuplicateTabs::Recreate => base.to_owned(),
+    };
+    let session = SessionKey::new(security::session_key(&app.secret, &exchange.session_id()));
+    Some((security::tab_page_id(&app.secret, &session, instance), away))
+}
+
 /// What the debug bar of an application in development shows of the page (#184): its version `version`, kept in `size`
 /// bytes, and the size of the session's data.
 fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
@@ -1325,7 +1355,8 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 }
 
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
-/// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), the
+/// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), its public
+/// id and where a second tab that shows it goes (#180), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
 /// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
@@ -1340,6 +1371,7 @@ fn with_meta(
     socket: Option<&str>,
     mark: Option<&str>,
     calls: &[Call],
+    tab: Option<(&str, &str)>,
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
 ) -> String {
@@ -1351,6 +1383,8 @@ fn with_meta(
         (SOCKET_META, socket),
         (MARK_META, mark),
         (CALLS_META, calls.as_deref()),
+        (PAGE_META, tab.map(|(page, _)| page)),
+        (AWAY_META, tab.map(|(_, away)| away)),
     ];
     for (name, content) in metas {
         let Some(content) = content else {
@@ -1745,6 +1779,7 @@ mod tests {
             None,
             None,
             &[],
+            None,
             (&WrittenHead::default(), None),
             None,
         );
@@ -1768,6 +1803,7 @@ mod tests {
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
             &[],
+            None,
             (&WrittenHead::default(), None),
             None,
         );
@@ -1803,6 +1839,7 @@ mod tests {
             None,
             None,
             &calls,
+            None,
             (&WrittenHead::default(), None),
             None,
         );
@@ -1832,6 +1869,7 @@ mod tests {
             None,
             None,
             &[],
+            None,
             (&head, None),
             None,
         );
@@ -1865,6 +1903,7 @@ mod tests {
                 None,
                 None,
                 &[],
+                None,
                 (&head, None),
                 None
             ),
@@ -1874,7 +1913,17 @@ mod tests {
             )
         );
         assert_eq!(
-            with_meta("<p>x</p>".to_owned(), "1", "t", None, None, &[], (&head, None), None),
+            with_meta(
+                "<p>x</p>".to_owned(),
+                "1",
+                "t",
+                None,
+                None,
+                &[],
+                None,
+                (&head, None),
+                None
+            ),
             format!("{meta}{}{style}<p>x</p>{item}", script()),
             "without a </body>, at the end"
         );
@@ -1912,11 +1961,11 @@ mod tests {
             let mut head = crate::Head::new();
             head.style("/a.css");
             let head = written(head);
-            let meta = with_meta(String::new(), "1", "t", None, None, &[], (&head, None), None);
+            let meta = with_meta(String::new(), "1", "t", None, None, &[], None, (&head, None), None);
             let at = lowercased(page);
 
             assert_eq!(
-                with_meta(page.to_owned(), "1", "t", None, None, &[], (&head, None), None),
+                with_meta(page.to_owned(), "1", "t", None, None, &[], None, (&head, None), None),
                 format!("{}{meta}{}", &page[..at], &page[at..]),
                 "{page:?}"
             );
@@ -1933,6 +1982,7 @@ mod tests {
                 None,
                 None,
                 &[],
+                None,
                 (&WrittenHead::default(), None),
                 None
             ),
@@ -1949,6 +1999,7 @@ mod tests {
                 None,
                 None,
                 &[],
+                None,
                 (&WrittenHead::default(), None),
                 None
             ),
