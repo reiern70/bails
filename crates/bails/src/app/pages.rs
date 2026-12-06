@@ -5,6 +5,7 @@
 //! A version of a page's state is stored with the [`Feedback`] of the event that made it (#9): its messages and the
 //! input a form refused, which the page shows whenever that version renders.
 
+use std::any::{TypeId, type_name};
 use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::OnceLock;
@@ -27,6 +28,7 @@ use crate::ajax::{
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::head::WrittenHead;
+use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
 use crate::session::SessionCell;
@@ -73,6 +75,9 @@ const STILL_PROCESSING: &str = "Your earlier request is still being processed.";
 
 /// A mounted page type, with its types erased, so the routes can hold pages of any type.
 pub(crate) trait PageHandler: Send + Sync {
+    /// The page's type: its name and its id, for the page listeners (#181).
+    fn page_type(&self) -> (&'static str, TypeId);
+
     /// A fresh visit to the page's URL: its state from its parameters, its data loaded, the state stored as version 0
     /// of a new instance, and the page rendered.
     fn fresh<'a>(
@@ -148,6 +153,10 @@ impl<P> PageType<P> {
 }
 
 impl<P: DataPage> PageHandler for PageType<P> {
+    fn page_type(&self) -> (&'static str, TypeId) {
+        page_type::<P>()
+    }
+
     fn fresh<'a>(
         &'a self,
         app: &'a Inner,
@@ -160,6 +169,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // Before the page reads its data: what is pushed from now on, its connection gets (#139).
             let mark = app.hub.mark();
             let params = route.params::<P::Params>(path, query)?;
+            // The page listeners may refuse the page before anything of it runs (#181).
+            if listening(app) {
+                let start = PageStart::new(
+                    page_type::<P>(),
+                    route.pattern(),
+                    Some(&params),
+                    &exchange.parts.extensions,
+                );
+                ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
+            }
             let cx = PageContext::new(exchange);
             let state = P::init(params, &cx).await?;
             let page = load::<P>(state, &cx).await?;
@@ -168,6 +187,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 instance: InstanceId::generate(),
                 version: 0,
             };
+            tell::<P>(
+                app,
+                route,
+                exchange,
+                (key.instance, 0),
+                &page.state,
+                |listener, info| {
+                    listener.made(info);
+                },
+            );
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
             let token = app
@@ -176,13 +205,23 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     seal::<P>(route, &page.state, &Feedback::new(), None, app.state_limit)?,
                 )
                 .await?;
+            tell::<P>(
+                app,
+                route,
+                exchange,
+                (key.instance, 0),
+                &page.state,
+                |listener, info| {
+                    listener.saved(info);
+                },
+            );
             render::<P>(
                 app,
                 route,
                 exchange,
                 &page,
                 &token,
-                key.instance,
+                (key.instance, 0),
                 &Feedback::new(),
                 &mark,
             )
@@ -201,16 +240,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mark = app.hub.mark();
             let (state, feedback, _) = open::<P>(route, &stored.state)?;
             let page = load::<P>(state, &PageContext::new(exchange)).await?;
-            render::<P>(
-                app,
-                route,
-                exchange,
-                &page,
-                &token,
-                stored.key.instance,
-                &feedback,
-                &mark,
-            )
+            let at = (stored.key.instance, stored.key.version);
+            tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+                listener.loaded(info)
+            });
+            render::<P>(app, route, exchange, &page, &token, at, &feedback, &mark)
         })
     }
 
@@ -232,12 +266,22 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
                 };
             }
-            let (state, _, _) = open::<P>(route, &stored.state)?;
+            let (state, before_feedback, before_outcome) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
+            let opened = (stored.key.instance, stored.key.version);
+            tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
+                listener.loaded(info)
+            });
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
             locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
+            // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
+            if listening(app) {
+                let info = PageInfo::new::<P>(route.pattern(), opened, &page.state, &exchange.parts.extensions);
+                let heard = EventInfo::new(&target, event.name(), false);
+                ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
+            }
             let version = match render {
                 EventRender::Spent(Spent::First(version)) => version,
                 EventRender::Spent(Spent::Again(_)) => unreachable!("answered above"),
@@ -313,10 +357,26 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 };
                 let went = Outcome::Went(url.clone());
                 let sealed = seal::<P>(route, &page.state, &feedback, Some(&went), app.state_limit)?;
+                let made = (key.instance, version);
+                if listening(app) {
+                    let changed = changed(
+                        &stored.state,
+                        (&before_feedback, before_outcome.as_ref()),
+                        &sealed,
+                        (&feedback, Some(&went)),
+                    );
+                    let heard = EventInfo::new(&target, event.name(), false);
+                    tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                        listener.event_handled(info, &heard, changed);
+                    });
+                }
                 // The request listeners commit the event's work before anything of it is written (#181): should they
                 // fail, it fails as its handler would, and its render's next event runs again (#176).
                 app.completing(exchange).await?;
                 app.save_made(exchange, &key, sealed, Some(&url)).await?;
+                tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                    listener.saved(info)
+                });
                 app.push_all(pushes);
                 return app.redirect(exchange, &url);
             }
@@ -334,8 +394,24 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 version,
             };
             let sealed = seal::<P>(route, &page.state, &feedback, None, app.state_limit)?;
+            let made = (key.instance, version);
+            if listening(app) {
+                let changed = changed(
+                    &stored.state,
+                    (&before_feedback, before_outcome.as_ref()),
+                    &sealed,
+                    (&feedback, None),
+                );
+                let heard = EventInfo::new(&target, event.name(), false);
+                tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                    listener.event_handled(info, &heard, changed);
+                });
+            }
             app.completing(exchange).await?;
             let token = app.save_made(exchange, &key, sealed, None).await?;
+            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                listener.saved(info)
+            });
             // The event is handled: what its handler pushed goes (#13).
             app.push_all(pushes);
             let base = base_url::<P>(app, route, exchange, &page.state)?;
@@ -383,7 +459,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 page: PageContext::new(exchange),
                 listeners: &app.ajax_listeners,
             };
-            let Some(mut answer) = wanted.answer(root.as_ref(), &page, &rendering)? else {
+            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                listener.render_started(info, Rendered::Ajax);
+            });
+            let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                listener.render_finished(info, Rendered::Ajax);
+            });
+            let Some(mut answer) = answer else {
                 // The page renders anew instead (#158), as when the handler asks for the whole page.
                 exchange.session.lock().keep_calls(kept_calls);
                 return app.redirect(exchange, &url);
@@ -429,6 +512,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
             let (state, feedback, _) = open::<P>(route, &stored.state)?;
             let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
+            let opened = (stored.key.instance, stored.key.version);
+            tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
+                listener.loaded(info)
+            });
+            // The page listeners may refuse the resource before the component answers (#181).
+            if listening(app) {
+                let info = PageInfo::new::<P>(route.pattern(), opened, &page.state, &exchange.parts.extensions);
+                let heard = EventInfo::new(&target, name, true);
+                ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
+            }
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
             let mut cx = ResourceContext::new(
@@ -466,6 +559,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let token = app
                     .save(&key, seal::<P>(route, &page.state, &feedback, None, app.state_limit)?)
                     .await?;
+                tell::<P>(
+                    app,
+                    route,
+                    exchange,
+                    (key.instance, key.version),
+                    &page.state,
+                    |listener, info| {
+                        listener.saved(info);
+                    },
+                );
                 let token = exchange.session.render_keys().event_token(token.as_str(), new_render());
                 let token = HeaderValue::from_str(&token)
                     .map_err(|error| Error::internal("a state token cannot be a header's value", error))?;
@@ -679,6 +782,57 @@ fn dispatch_resource<'a, S: Send + Sync>(
 /// The page's state as stored: the path the page is mounted at, then the state, so a token cannot bring one page's
 /// state to another, then the feedback of the event that made it (#9), then, only when that event sent the browser to
 /// another page, where to, for a double submit to go there too (#176). Its data is not.
+/// Whether the application has page listeners (#181), so that a request builds nothing for them otherwise.
+fn listening(app: &Inner) -> bool {
+    !app.page_listeners.is_empty()
+}
+
+/// The name and the type of page `P`, for the page listeners.
+fn page_type<P: DataPage>() -> (&'static str, TypeId) {
+    (type_name::<P>(), TypeId::of::<P>())
+}
+
+/// Tells the page listeners, with `tell`, of the version `at` of page `P`, whose state is `state` (#181).
+fn tell<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    at: (InstanceId, u32),
+    state: &P::State,
+    tell: impl Fn(&dyn PageListener, &PageInfo<'_>),
+) {
+    if !listening(app) {
+        return;
+    }
+    let info = PageInfo::new::<P>(route.pattern(), at, state, &exchange.parts.extensions);
+    tell_pages(&app.page_listeners, app.forward_panics, |listener| {
+        tell(listener, &info)
+    });
+}
+
+/// Whether the state a version holds changed (#181): the state's part of `before`, sealed with the feedback and the
+/// outcome of `before_rest`, against that of `after`, sealed with those of `after_rest`, without encoding the state
+/// again.
+fn changed(
+    before: &[u8],
+    before_rest: (&Feedback, Option<&Outcome>),
+    after: &[u8],
+    after_rest: (&Feedback, Option<&Outcome>),
+) -> bool {
+    /// The bytes of the state in `sealed`: after the page's route, and before the feedback and the outcome.
+    fn state_part<'s>(sealed: &'s [u8], (feedback, outcome): (&Feedback, Option<&Outcome>)) -> Option<&'s [u8]> {
+        let (_, rest): (&str, &[u8]) = postcard::take_from_bytes(sealed).ok()?;
+        let trailing = match outcome {
+            Some(outcome) => postcard::to_allocvec(&(feedback, outcome)),
+            None => postcard::to_allocvec(feedback),
+        }
+        .ok()?
+        .len();
+        rest.get(..rest.len().checked_sub(trailing)?)
+    }
+    state_part(before, before_rest) != state_part(after, after_rest)
+}
+
 fn seal<P: DataPage>(
     route: &Route,
     state: &P::State,
@@ -825,13 +979,16 @@ fn render<P: DataPage>(
     exchange: &Exchange,
     page: &Loaded<P::State, P::Data>,
     token: &StateToken,
-    instance: InstanceId,
+    at: (InstanceId, u32),
     feedback: &Feedback,
     mark: &Mark,
 ) -> Result<Response<Body>> {
+    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+        listener.render_started(info, Rendered::Page);
+    });
     let root = P::build(page);
     let base = base_url::<P>(app, route, exchange, &page.state)?;
-    let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance);
+    let urls = PageUrls::new(&base, token.as_str(), &exchange.session, at.0);
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_size_hint(route.size_hint())
         .with_texts(&app.texts, exchange.language.clone())
@@ -847,6 +1004,9 @@ fn render<P: DataPage>(
     let socket = app.push.sockets.then_some(SOCKET_PATH);
     let mark = signed_mark(app, exchange, &urls, mark);
     let mut html = cx.finish();
+    tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+        listener.render_finished(info, Rendered::Page);
+    });
     if app.texts.default_language().is_some() {
         html = with_language(html, &exchange.language);
     }
@@ -1048,6 +1208,10 @@ fn starts_with_ignoring_case(html: &str, prefix: &str) -> bool {
 
 #[cfg(test)]
 impl PageHandler for () {
+    fn page_type(&self) -> (&'static str, TypeId) {
+        ("()", TypeId::of::<()>())
+    }
+
     fn fresh<'a>(
         &'a self,
         _: &'a Inner,

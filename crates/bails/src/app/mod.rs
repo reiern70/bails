@@ -167,7 +167,8 @@ use crate::form::{FileParts, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
 use crate::lifecycle::{
-    ApplicationListener, Begun, Named, OverSocket, RequestListener, Resolved, SessionListener, Tracked, UrlListener,
+    ApplicationListener, Begun, Named, OverSocket, PageListener, PageStart, RequestListener, Resolved, SessionListener,
+    Tracked, UrlListener, tell_pages,
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
@@ -286,6 +287,7 @@ pub struct AppBuilder {
     request_listeners: Vec<Box<dyn RequestListener>>,
     session_listeners: Vec<Named<dyn SessionListener>>,
     application_listeners: Vec<Named<dyn ApplicationListener>>,
+    page_listeners: Vec<Named<dyn PageListener>>,
     session_sweep: Duration,
     stop_timeout: Duration,
     forward_panics: bool,
@@ -355,6 +357,7 @@ impl Default for AppBuilder {
             request_listeners: Vec::new(),
             session_listeners: Vec::new(),
             application_listeners: Vec::new(),
+            page_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
@@ -737,6 +740,14 @@ impl AppBuilder {
         self
     }
 
+    /// Adds `listener` to the listeners of the application's pages (#181), after those added before: its guards may
+    /// refuse a page before it is made, or an event before its handler runs, and it hears a page made, loaded, its
+    /// event handled, its version saved, its render, and its state gone ([Pages](crate::lifecycle#pages)).
+    pub fn page_listener<L: PageListener>(mut self, listener: L) -> Self {
+        self.page_listeners.push(Named::new::<L>(Box::new(listener)));
+        self
+    }
+
     /// Adds `listener` to the listeners of the application's start and stop (#181), after those added before
     /// ([The application](crate::lifecycle#the-application)).
     pub fn application_listener<L: ApplicationListener>(mut self, listener: L) -> Self {
@@ -912,6 +923,7 @@ impl AppBuilder {
                 request_listeners: self.request_listeners,
                 session_listeners: self.session_listeners,
                 application_listeners: self.application_listeners,
+                page_listeners: self.page_listeners,
                 running: running::Running::new(self.session_sweep, self.stop_timeout),
                 forward_panics: self.forward_panics,
                 security_headers: self.security_headers,
@@ -1015,6 +1027,8 @@ pub(crate) struct Inner {
     session_listeners: Vec<Named<dyn SessionListener>>,
     /// The listeners of the application's start and stop (#181), in order.
     application_listeners: Vec<Named<dyn ApplicationListener>>,
+    /// The listeners of the application's pages (#181), in order.
+    page_listeners: Vec<Named<dyn PageListener>>,
     /// Whether the application stops, and what sweeps its sessions (#181).
     running: running::Running,
     /// Whether the panics answered go to the panic hook before Bails' too (#156).
@@ -1592,17 +1606,46 @@ impl Inner {
                     .await;
             }
         };
+        let answered = self.page(page, route, exchange, body, path_params, &query).await;
+        // The page listeners hear of a page whose state is gone (#181).
+        if let Err(failure) = &answered
+            && failure.error.kind() == ErrorKind::Expired
+            && !self.page_listeners.is_empty()
+        {
+            let start = PageStart::new(page.page_type(), route.pattern(), None, &exchange.parts.extensions);
+            tell_pages(&self.page_listeners, self.forward_panics, |listener| {
+                listener.expired(&start)
+            });
+        }
+        answered
+    }
+
+    /// Answers the request with `page`, mounted at `route`: a fresh visit, a version shown again, an event, or a
+    /// component's resource.
+    async fn page<B>(
+        &self,
+        page: &dyn pages::PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        body: B,
+        path_params: Vec<(String, String)>,
+        query: &[(String, String)],
+    ) -> Result<Response<Body>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
         let param = |name: &str| query.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
         let method = &exchange.parts.method;
 
         if let Some(resource) = param(RESOURCE_PARAM) {
             return self
-                .component_resource(page, route, exchange, body, &query, resource)
+                .component_resource(page, route, exchange, body, query, resource)
                 .await;
         }
         match param(EVENT_PARAM) {
             None if method == Method::GET || method == Method::HEAD => match param(STATE_PARAM) {
-                None => Ok(page.fresh(self, route, exchange, path_params, &query).await?),
+                None => Ok(page.fresh(self, route, exchange, path_params, query).await?),
                 Some(token) => {
                     // The URL of a link that works without the client names a render (#176), which a page shown
                     // again does not spend: it renders anew.
@@ -1615,10 +1658,10 @@ impl Inner {
             Some(event) if method == Method::POST => {
                 // A link's URL posted by the client, or by hand: the request token guards it, not the link's key.
                 let event = event.split_once(LINK_KEY_SEPARATOR).map_or(event, |(event, _)| event);
-                self.event(page, route, exchange, body, &query, event).await
+                self.event(page, route, exchange, body, query, event).await
             }
             Some(event) if method == Method::GET && event.contains(LINK_KEY_SEPARATOR) => {
-                self.link(page, route, exchange, &query, event).await
+                self.link(page, route, exchange, query, event).await
             }
             Some(event) if event.contains(LINK_KEY_SEPARATOR) => Err(Failure::method_not_allowed("GET, POST")),
             Some(_) => Err(Failure::method_not_allowed("POST")),

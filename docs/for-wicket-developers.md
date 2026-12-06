@@ -32,6 +32,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
+| `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
@@ -526,7 +527,51 @@ let app = App::builder().request_listener(Transactions).build();
   resource's or a download's URL are written onto the URL it mapped, so a parameter it adds, such as a tenant, is
   kept by every event, link and resource of the page, with or without JavaScript. It cannot change Bails' own
   parameters, `s`, `e` and `r`; the path stays the one the page is mounted at.
-- The listeners of pages and of rendering are the next parts of [#181](https://github.com/reiern70/bails/issues/181).
+- The listeners of rendering are the next part of [#181](https://github.com/reiern70/bails/issues/181).
+
+## Pages: guards and what is done with them
+
+Wicket checks a page before it is made with an `IAuthorizationStrategy` or an instantiation listener, and a
+component before its listener runs with `isActionAuthorized`. Bails' `PageListener` (#181) guards both in one place:
+`making` runs before a fresh visit's `init`, with the URL's parameters, and `handling` before an event's handler or a
+component's resource, whichever way the event came: Ajax, a link without JavaScript, the page's socket or a timer.
+An error refuses it with its own kind, `Error::forbidden` as a rule, before anything ran: no `init`, no handler, no
+version saved, and the event's render is not spent, so the same click runs once allowed.
+
+```rust
+use bails::lifecycle::{EventInfo, PageInfo, PageListener, PageStart};
+use bails::{Error, Result};
+
+/// Only the owner may see a customer's page, and act on it.
+struct Owners;
+
+impl PageListener for Owners {
+    fn making(&self, page: &PageStart<'_>) -> Result<()> {
+        match page.params::<CustomerPage>() {
+            Some(params) if !may_see(page.extension::<User>(), params.id) => Err(Error::forbidden("not yours")),
+            _ => Ok(()),
+        }
+    }
+
+    fn handling(&self, page: &PageInfo<'_>, _event: &EventInfo<'_>) -> Result<()> {
+        match page.state::<CustomerPage>() {
+            Some(state) if !may_see(page.extension::<User>(), state.id) => Err(Error::forbidden("not yours")),
+            _ => Ok(()),
+        }
+    }
+}
+```
+
+| Wicket | Bails |
+|---|---|
+| `IAuthorizationStrategy.isInstantiationAuthorized`, `IComponentInstantiationListener` on pages | `making`, before `init`; it may refuse |
+| `isActionAuthorized`, `IRequestListener.canCallListener` | `handling`, before the handler or the resource; it may refuse |
+| `onInitialize`, `onConfigure` of a page | `made`, after `init` and `load` |
+| `PageExpiredException` | `expired`, then the "page expired" page |
+| None | `loaded`, `event_handled` with whether the state changed, `saved`, `render_started` and `render_finished` |
+
+A listener sees a page's state only for a page type it names, `page.state::<CustomerPage>()`, and a page's
+parameters likewise; for any other page, `None`.
 
 ## Sessions and the application: `ISessionListener` and `IApplicationListener`
 
@@ -1412,6 +1457,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionListener` | `SessionListener`, every method with a default |
+| `IAuthorizationStrategy` for pages and actions | `PageListener::making` and `PageListener::handling` |
 | `IApplicationListener` | `ApplicationListener`, every method with a default |
 | `ISessionStore` | `SessionStore`; what its `UnboundListener` hears, a store tells with `take` and `take_expired` (#181), each session's end once, on one of the servers |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
@@ -1456,9 +1502,9 @@ says how Bails names them, and how inheritance maps to Rust.
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
-  the page's root and the application; the lifecycle hooks of pages and rendering are
-  [#181](https://github.com/reiern70/bails/issues/181), those of requests, sessions and the application are
-  `RequestListener`, `SessionListener` and `ApplicationListener`.
+  the page's root and the application; the lifecycle hooks of rendering are
+  [#181](https://github.com/reiern70/bails/issues/181), those of requests, pages, sessions and the application are
+  `RequestListener`, `PageListener`, `SessionListener` and `ApplicationListener`.
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

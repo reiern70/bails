@@ -208,6 +208,10 @@ What works:
   work before anything of it is written, maps its failures to answers of the application's own, and logs how it ended;
   and URL listeners (`AppBuilder::url_listener`), which add to the query of every page's URL before anything is signed
   onto it.
+- **Page listeners** (`AppBuilder::page_listener`): guards that refuse a page before its `init` or an event before its
+  handler, on every way an event comes, with nothing done and no render spent, and hooks that hear a page made,
+  loaded, its event handled, its version saved, its render and its state gone; a listener sees the state of the pages
+  it names alone.
 - **Session and application listeners** (`AppBuilder::session_listener`, `AppBuilder::application_listener`), as
   Wicket's `ISessionListener` and `IApplicationListener`: a session created, renewed at login, its language changed,
   and its end, once per session across servers, by logout, timeout or eviction, swept by `bails-axum`; and the
