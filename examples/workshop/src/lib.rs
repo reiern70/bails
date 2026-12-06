@@ -53,25 +53,13 @@ use serde::{Deserialize, Serialize};
 struct PageView;
 
 /// The page's script, which gives the reservations the visitor's time zone.
-pub static SCRIPT: Asset = Asset::new(
-    "workshop/page.js",
-    "text/javascript; charset=utf-8",
-    include_bytes!("page.js"),
-);
+pub static SCRIPT: Asset = bails::asset!("page.js");
 
 /// The page's style sheet.
-pub static STYLE: Asset = Asset::new(
-    "workshop/page.css",
-    "text/css; charset=utf-8",
-    include_bytes!("page.css"),
-);
+pub static STYLE: Asset = bails::asset!("page.css");
 
 /// The sign-up form's style sheet, which production serves with the page's as one, `workshop/site.css` (#182).
-pub static FORM_STYLE: Asset = Asset::new(
-    "workshop/form.css",
-    "text/css; charset=utf-8",
-    include_bytes!("form.css"),
-);
+pub static FORM_STYLE: Asset = bails::asset!("form.css");
 
 /// The seats of a session.
 pub const SEATS: u32 = 12;

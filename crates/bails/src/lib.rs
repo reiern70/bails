@@ -101,8 +101,8 @@
 //!   brings it to every server.
 //! - [`socket`]: WebSockets (#14), the two-way connection over which a page gets its pushes and sends its events,
 //!   for applications that take them: the [`Socket`](socket::Socket) a server's adapter upgrades a request to.
-//! - [`asset`]: the scripts, style sheets and images of Bails and of the crates built on it, served under `/_bails/`
-//!   at URLs with a hash of their content, kept by browsers for a year (#61).
+//! - [`asset`](mod@asset): the scripts, style sheets and images of Bails and of the crates built on it, served under
+//!   `/_bails/` at URLs with a hash of their content, kept by browsers for a year (#61).
 //! - [`cookie`]: the [`Cookie`](cookie::Cookie)s an event's handler, a page and a resource set on their answers, safe
 //!   by default, and those the request brings (#239).
 //! - [`headers`]: the [`SecurityHeaders`] every answer carries, `X-Content-Type-Options`, `Referrer-Policy`, framing
@@ -154,7 +154,7 @@ use std::pin::Pin;
 pub use ajax::AjaxResponse;
 pub use announce::{Announcement, Reach};
 pub use app::{App, AppBuilder, DefaultErrorPages, ErrorPage, ErrorPages};
-pub use bails_macros::{lens, template};
+pub use bails_macros::{asset, lens, template};
 pub use body::Body;
 pub use component::{Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, WithChildren};
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};

@@ -1,0 +1,5 @@
+error: `asset!` knows no content type for `.xyz`: give it, as `asset!("look.xyz", "type/subtype")`
+ --> tests/ui/asset_unknown_extension.rs:1:51
+  |
+1 | static STYLE: bails::asset::Asset = bails::asset!("look.xyz");
+  |                                                   ^^^^^^^^^^

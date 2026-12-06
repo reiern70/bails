@@ -3,7 +3,9 @@
 //! them for a year and fetch them again only when they change (#61).
 //!
 //! An [`Asset`] is a file compiled into the binary, a `static` of the crate it belongs to, and
-//! [`AppBuilder::asset`](crate::AppBuilder::asset) adds it to an application. Its [`url`](Asset::url) is known
+//! [`AppBuilder::asset`](crate::AppBuilder::asset) adds it to an application. [`asset!`](crate::asset!) makes one of a
+//! file next to the code, as Wicket's package resources, named after the module it is in and read again in
+//! [development](#in-development). Its [`url`](Asset::url) is known
 //! without the application, so a component writes it into the page, or into its head items, wherever it renders. The
 //! JavaScript client is one: [`client_url`](crate::ajax::client_url).
 //!
@@ -31,13 +33,31 @@
 //!
 //! let app = bails::App::builder().asset(&STYLE).build();
 //! ```
+//!
+//! # In development
+//!
+//! An asset [`asset!`](crate::asset!) made in a build with debug assertions knows its file, and an application in
+//! [`Mode::Development`](crate::Mode::Development) reads it again when it changes (#255), as it reads its templates:
+//! its [`url`](Asset::url) then has the hash of the file's content as it is now, so the browser fetches the new copy,
+//! and the answer is that content, kept as any asset's since its URL names it. The file is looked at at most once per
+//! [`AppBuilder::poll_interval`](crate::AppBuilder::poll_interval), when a page asks for the URL or the browser for the
+//! asset, and hashed only when its modification time or length changed. A request for the URL of another version of
+//! the asset gets the file as it is now, with `Cache-Control: no-cache`; any other path under `/_bails/` is still not
+//! found.
+//! Only files under the crate's directory are read, up to 16 MiB each; a file outside it, through a symbolic link, is
+//! served as compiled. [`Asset::bytes`] and the [bundles](Bundle) stay those compiled.
+//!
+//! A release build records no file and serves the compiled assets in every mode; `Mode::Production` never reads a
+//! file, and serves each asset at the URL of its compiled content, kept by browsers for a year.
 
 mod bundle;
 mod css;
+mod development;
 
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -58,6 +78,12 @@ use crate::{Answer, Body};
 /// [module](self).
 pub struct Asset {
     name: &'static str,
+    /// The module of the [`asset!`](crate::asset!) that made it, `shop::cart`, below whose path its name is.
+    module: Option<&'static str>,
+    /// Its name below its module's path, made once.
+    in_module: OnceLock<String>,
+    /// Its file, read again in development, when `asset!` made it with debug assertions (#255).
+    source: Option<&'static development::File>,
     content_type: &'static str,
     bytes: &'static [u8],
     /// Whether the name holds a hash of the content already.
@@ -78,6 +104,9 @@ impl Asset {
     pub const fn new(name: &'static str, content_type: &'static str, bytes: &'static [u8]) -> Self {
         Self {
             name,
+            module: None,
+            in_module: OnceLock::new(),
+            source: None,
             content_type,
             bytes,
             hashed: false,
@@ -93,6 +122,9 @@ impl Asset {
     pub const fn hashed(name: &'static str, content_type: &'static str, bytes: &'static [u8]) -> Self {
         Self {
             name,
+            module: None,
+            in_module: OnceLock::new(),
+            source: None,
             content_type,
             bytes,
             hashed: true,
@@ -101,9 +133,37 @@ impl Asset {
         }
     }
 
-    /// The asset's name, its path below `/_bails/` without the hash: `widgets/clipboard.js`.
+    /// What [`asset!`](crate::asset!) writes: the file `file`, as the macro was given it, with `bytes`, of
+    /// `content_type`, named below the path of `module`; read again from `source` in development.
+    #[doc(hidden)]
+    pub const fn __in_module(
+        module: &'static str,
+        file: &'static str,
+        content_type: &'static str,
+        bytes: &'static [u8],
+        source: Option<&'static development::File>,
+    ) -> Self {
+        Self {
+            name: file,
+            module: Some(module),
+            in_module: OnceLock::new(),
+            source,
+            content_type,
+            bytes,
+            hashed: false,
+            url: OnceLock::new(),
+            integrity: OnceLock::new(),
+        }
+    }
+
+    /// The asset's name, its path below `/_bails/` without the hash: `widgets/clipboard.js`. An asset
+    /// [`asset!`](crate::asset!) made is named below the path of its module: `asset!("cart.css")` in the module
+    /// `shop::cart` is `shop/cart/cart.css`.
     pub fn name(&self) -> &str {
-        self.name
+        match self.module {
+            None => self.name,
+            Some(module) => self.in_module.get_or_init(|| below(module, self.name)),
+        }
     }
 
     /// The asset's content type.
@@ -111,21 +171,36 @@ impl Asset {
         self.content_type
     }
 
-    /// The asset's content.
+    /// Whether the asset knows its file, to read it again in development: whether [`asset!`](crate::asset!) made it
+    /// with debug assertions.
+    #[doc(hidden)]
+    pub fn __knows_its_file(&self) -> bool {
+        self.source.is_some()
+    }
+
+    /// The asset's content, as compiled.
     pub fn bytes(&self) -> &'static [u8] {
         self.bytes
     }
 
     /// The asset's URL, a path from the site's root with the hash of its content: `/_bails/widgets/clipboard-<hash>.js`.
+    /// For a request of an application in development, the hash of its file's content as it is now, when the file
+    /// changed (see [In development](self#in-development)).
     pub fn url(&self) -> &str {
-        &self.made().0
+        match self.changed() {
+            Some(changed) => changed.url,
+            None => &self.made().0,
+        }
     }
 
     /// The `integrity` of a head item that asks for the asset, for subresource integrity: `sha384-` and the base64 of
     /// the SHA-384 of its content. [`AppBuilder::asset_integrity`](crate::AppBuilder::asset_integrity) gives it to every
     /// head item of one of the application's assets that has none.
     pub fn integrity(&self) -> &str {
-        self.integrity.get_or_init(|| integrity_of(self.bytes))
+        match self.changed() {
+            Some(changed) => changed.integrity,
+            None => self.integrity.get_or_init(|| integrity_of(self.bytes)),
+        }
     }
 
     /// The entity tag of the asset's answers, a hash of its content.
@@ -134,8 +209,32 @@ impl Asset {
     }
 
     fn made(&self) -> &(String, String) {
-        self.url.get_or_init(|| made(self.name, self.bytes, self.hashed))
+        self.url.get_or_init(|| made(self.name(), self.bytes, self.hashed))
     }
+
+    /// The asset as its file is now, when it changed, for a request of an application in development.
+    fn changed(&self) -> Option<development::Changed> {
+        let source = self.source?;
+        let poll = crate::current::development_poll()?;
+        development::changed(self, source, poll)
+    }
+}
+
+/// The name of the file `file` below the path of the module `module`: `shop/cart/cart.css` for `cart.css` in
+/// `shop::cart`.
+fn below(module: &str, file: &str) -> String {
+    let mut name = String::with_capacity(module.len() + file.len() + 1);
+    for segment in module.split("::") {
+        name.push_str(segment.strip_prefix("r#").unwrap_or(segment));
+        name.push('/');
+    }
+    name.push_str(file);
+    name
+}
+
+#[doc(hidden)]
+pub mod __private {
+    pub use super::development::File;
 }
 
 /// The URL of a file named `name` with the content `bytes`, with a hash of its content before its extension unless
@@ -160,7 +259,7 @@ fn integrity_of(bytes: &[u8]) -> String {
 impl fmt::Debug for Asset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Asset")
-            .field("name", &self.name)
+            .field("name", &self.name())
             .field("content_type", &self.content_type)
             .field("len", &self.bytes.len())
             .finish_non_exhaustive()
@@ -171,6 +270,11 @@ impl fmt::Debug for Asset {
 #[derive(Default)]
 pub(crate) struct Assets {
     by_url: HashMap<String, Served>,
+    /// The assets that know their file, read again in development (#255), by their name without its extension and
+    /// their extension: what their URLs are, whatever the hash between them.
+    sourced: HashMap<(String, String), &'static Asset>,
+    /// Whether an asset [`asset!`](crate::asset!) made knows no file, as in a release build.
+    unsourced: bool,
 }
 
 /// A file an application serves under `/_bails/`: an [`Asset`], or a bundle built at startup, whose content is made
@@ -196,13 +300,20 @@ impl Assets {
     ///
     /// When its name is malformed, or another asset has its URL: mistakes of the code, found at startup.
     pub(crate) fn add(&mut self, asset: &'static Asset) {
-        if let Err(problem) = check_name(asset.name) {
-            panic!("the asset `{}` cannot be served: {problem}", asset.name);
+        let name = asset.name();
+        if let Err(problem) = check_name(name) {
+            panic!("the asset `{name}` cannot be served: {problem}");
+        }
+        if asset.source.is_some() {
+            let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+            self.sourced.insert((stem.to_owned(), extension.to_owned()), asset);
+        } else if asset.module.is_some() {
+            self.unsourced = true;
         }
         self.serve(
-            asset.url().to_owned(),
+            asset.made().0.clone(),
             Served {
-                name: asset.name.to_owned(),
+                name: name.to_owned(),
                 content_type: asset.content_type.to_owned(),
                 bytes: Bytes::from_static(asset.bytes),
                 etag: asset.etag().to_owned(),
@@ -248,6 +359,12 @@ impl Assets {
         }
     }
 
+    /// Whether an asset [`asset!`](crate::asset!) made knows no file to read again in development, as in a release
+    /// build.
+    pub(crate) fn unsourced(&self) -> bool {
+        self.unsourced
+    }
+
     /// The `integrity` of a head item of each file served, by its URL, for
     /// [`AppBuilder::asset_integrity`](crate::AppBuilder::asset_integrity).
     pub(crate) fn integrities(&self) -> HashMap<String, String> {
@@ -259,23 +376,61 @@ impl Assets {
 
     /// Answers a request under [`RESOURCES_PATH`]: the asset at its URL, kept by browsers for a year (#26), and "not
     /// found" for any other path, such as the URL of another version of an asset. It makes no session.
-    pub(crate) fn answer(&self, parts: &Parts) -> Response<Body> {
+    ///
+    /// In development, which looks at the files at most once per `development`, the URL of any version of an asset
+    /// that knows its file is answered with the file as it is now (#255): kept for a year at the URL of its content, as
+    /// any asset, and asked for again each time at the URL of another version.
+    pub(crate) fn answer(&self, parts: &Parts, development: Option<Duration>) -> Response<Body> {
+        if let Some(poll) = development
+            && let Some((asset, hash)) = self.sourced(parts.uri.path())
+        {
+            let source = asset.source.expect("a sourced asset knows its file");
+            let (bytes, etag) = match development::changed(asset, source, poll) {
+                Some(changed) => (changed.bytes, changed.etag),
+                None => (Bytes::from_static(asset.bytes), asset.etag()),
+            };
+            let answer = Answer::bytes(asset.content_type, bytes).etag(etag);
+            let answer = match hash == etag {
+                true => answer.cache_forever(),
+                false => answer.cache_control("no-cache"),
+            };
+            return respond(parts, answer);
+        }
         let Some(asset) = self.by_url.get(parts.uri.path()) else {
             return plain(StatusCode::NOT_FOUND, "Not Found");
         };
-        let methods = &[Method::GET];
-        if !takes(methods, &parts.method) {
-            let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
-            let allow = HeaderValue::from_str(&allow(methods)).expect("the methods are ASCII");
-            response.headers_mut().insert(ALLOW, allow);
-            return response;
-        }
-        Answer::bytes(&asset.content_type, asset.bytes.clone())
-            .etag(asset.etag.as_str())
-            .cache_forever()
-            .into_response(parts)
-            .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
+        respond(
+            parts,
+            Answer::bytes(&asset.content_type, asset.bytes.clone())
+                .etag(asset.etag.as_str())
+                .cache_forever(),
+        )
     }
+
+    /// The asset that knows its file whose URL, with any hash, is `path`, and the hash of that URL.
+    fn sourced<'p>(&self, path: &'p str) -> Option<(&'static Asset, &'p str)> {
+        let (rest, extension) = path.strip_prefix(RESOURCES_PATH)?.rsplit_once('.')?;
+        let (stem, hash) = rest.rsplit_once('-')?;
+        if hash.len() != 16 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let asset = self.sourced.get(&(stem.to_owned(), extension.to_owned())).copied()?;
+        Some((asset, hash))
+    }
+}
+
+/// The answer to a `GET` of an asset, or the refusal of another method.
+fn respond(parts: &Parts, answer: Answer) -> Response<Body> {
+    let methods = &[Method::GET];
+    if !takes(methods, &parts.method) {
+        let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
+        let allow = HeaderValue::from_str(&allow(methods)).expect("the methods are ASCII");
+        response.headers_mut().insert(ALLOW, allow);
+        return response;
+    }
+    answer
+        .into_response(parts)
+        .unwrap_or_else(|_| plain(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"))
 }
 
 impl fmt::Debug for Assets {

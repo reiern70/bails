@@ -1,0 +1,5 @@
+error: `LICENSE` has no extension, so `asset!` knows no content type: give it, as `asset!("LICENSE", "type/subtype")`
+ --> tests/ui/asset_without_extension.rs:1:51
+  |
+1 | static STYLE: bails::asset::Asset = bails::asset!("LICENSE");
+  |                                                   ^^^^^^^^^

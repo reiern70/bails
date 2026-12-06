@@ -50,7 +50,7 @@ pub(crate) const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const LIMIT: u64 = 1024 * 1024;
 
 /// After how many templates built anew a warning says to restart.
-const MANY: usize = 1000;
+pub(crate) const MANY: usize = 1000;
 
 /// The files a template was read from, which the `#[template]` macro records in a build with debug assertions (#255).
 pub struct Source {
@@ -143,7 +143,7 @@ struct Seen {
 
 /// A file's time and size.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
 }
@@ -283,7 +283,7 @@ fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen)
 }
 
 /// The time and size of `file`, when it can be looked at.
-fn stamp(file: &str) -> Option<Stamp> {
+pub(crate) fn stamp(file: &str) -> Option<Stamp> {
     let metadata = std::fs::metadata(file).ok()?;
     Some(Stamp {
         modified: metadata.modified().ok(),
@@ -741,4 +741,4 @@ fn leak_slice<T>(items: Vec<T>) -> &'static [T] {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

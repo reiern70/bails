@@ -19,7 +19,7 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
 - `bails`: components, pages, state, forms, texts, sessions, resources, push, the data table.
 - `bails-template`: the reader of templates and of the layouts they extend, which `bails-macros` uses at compile
   time and `bails` in development (#255).
-- `bails-macros`: `#[template]` and `lens!`.
+- `bails-macros`: `#[template]`, `asset!` and `lens!`.
 - `bails-axum`: mounts an application in Axum.
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: page states and sessions in SQLite, PostgreSQL, MySQL or MariaDB, and an application's records in a
@@ -206,6 +206,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **`asset!`, assets next to their code, read again in development** (#255): `asset!("cart.css")` makes an `Asset` of
+  the file next to the code that calls it, as Wicket's package resources, named below the path of its module
+  (`shop/cart/cart.css`), with the content type of its extension, or the one given. In `Mode::Development` such an
+  asset built with debug assertions is read again when its file changes, looked at once per
+  `AppBuilder::poll_interval` and hashed only when its time or length changed: its URL has the hash of the file as it
+  is now, and the answer, to the URL of any version of it, is the file, with `Cache-Control: no-cache` at the URL of
+  another version. Production keeps the compiled content and its URL. A rustdoc link to the module `bails::asset`
+  now names it as one, ``[`bails::asset`](mod@bails::asset)``, since the macro has its name. The examples' style sheets and scripts use it.
 - **Templates read again in development** (#255): in `Mode::Development` a template whose file, or a layout's,
   changed is read again on its next render, looked at once per `AppBuilder::poll_interval` (250 ms by default), and
   renders its new markup without a rebuild. A change to its components (its `bails:id`s, their kinds, enclosures,

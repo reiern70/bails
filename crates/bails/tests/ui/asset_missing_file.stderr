@@ -1,0 +1,5 @@
+error: cannot find the asset; looked for $DIR/tests/ui/nowhere.css
+ --> tests/ui/asset_missing_file.rs:1:51
+  |
+1 | static STYLE: bails::asset::Asset = bails::asset!("nowhere.css");
+  |                                                   ^^^^^^^^^^^^^

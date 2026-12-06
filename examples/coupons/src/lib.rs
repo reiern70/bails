@@ -26,12 +26,9 @@ use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
 #[template("page.html")]
 struct PageView;
 
-/// The page's style sheet, served by the application with a hash of its content in its URL.
-pub static STYLE: Asset = Asset::new(
-    "coupons/page.css",
-    "text/css; charset=utf-8",
-    include_bytes!("page.css"),
-);
+/// The page's style sheet, next to the code, served by the application with a hash of its content in its URL and read
+/// again in development (#255).
+pub static STYLE: Asset = bails::asset!("page.css");
 
 /// What the page keeps between requests.
 #[derive(Default, Serialize, Deserialize)]

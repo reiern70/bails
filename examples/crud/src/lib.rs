@@ -46,8 +46,9 @@ pub use product::{Category, Product, Products};
 #[template("page.html")]
 struct PageView;
 
-/// The page's style sheet, served by the application with a hash of its content in its URL.
-pub static STYLE: Asset = Asset::new("crud/page.css", "text/css; charset=utf-8", include_bytes!("page.css"));
+/// The page's style sheet, next to the code, served by the application with a hash of its content in its URL and read
+/// again in development (#255).
+pub static STYLE: Asset = bails::asset!("page.css");
 
 /// The products of the request: those the application puts into its extensions, over the database's pool.
 pub const PRODUCTS: InRequest<Products> = InRequest::new();
