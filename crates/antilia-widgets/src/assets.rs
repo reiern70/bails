@@ -5,12 +5,9 @@
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     style CHIPS_CSS "chips.css";
-    script CHIPS_JS "chips.js";
-    chunk CHUNK_FY3K7ZHN_JS "chunk-FY3K7ZHN.js";
     chunk CHUNK_ILT7WLY2_JS "chunk-ILT7WLY2.js";
     chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
     chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
-    chunk CHUNK_PWNUANPS_JS "chunk-PWNUANPS.js";
     chunk CHUNK_WPN5KWEB_JS "chunk-WPN5KWEB.js";
     style CLIPBOARD_CSS "clipboard.css";
     script CLIPBOARD_JS "clipboard.js";

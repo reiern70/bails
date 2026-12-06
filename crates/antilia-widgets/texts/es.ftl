@@ -55,6 +55,7 @@ antilia-autocomplete-placeholder = Escriba para buscar…
 antilia-autocomplete-no-match = Sin resultados
 antilia-autocomplete-searching = Buscando…
 antilia-autocomplete-remove = Quitar { $choice }
+antilia-autocomplete-too-many = Como mucho { $max } valores.
 
 ## The dialog (#63).
 

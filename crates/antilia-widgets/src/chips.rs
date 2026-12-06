@@ -1,15 +1,42 @@
-//! The chips (#64): a form field of several values, each shown as a chip with an x that takes it out, typed in or
-//! chosen from a list. `@antilia/core`'s auto-complete draws it, in its multiple mode, with the list searched in the
-//! browser (`chips.ts`).
+//! The chips (#64), rendered on the server (#229): a form field of several values, each shown as a chip with an x that
+//! takes it out, typed in or chosen from a list. They are an [auto-complete](crate::autocomplete) of several choices
+//! whose list is written into the page: the server writes the same markup, and the auto-complete's module searches the
+//! list in the browser, without asking the server.
 //!
 //! Each value is a `T` that [`Convert`] reads, as a field's: a `String`, a number, a date, an application's own type;
 //! its text is both what the form sends and its chip. [`suggestions`](Chips::suggestions) gives a list to choose from,
 //! which the field shows as the user types, those that match first; [`only_suggestions`](Chips::only_suggestions)
 //! refuses any other value, `not-a-choice`.
 //!
-//! The `<input>` stays in the page, hidden, and holds the values as a JSON array, `["red","blue"]`, which the form
-//! sends. A page without the widget's script shows the template's `<input>` as it is, with the values apart by commas,
-//! as the field reads them back: a value with a comma in it is then two.
+//! # What the server writes
+//!
+//! The auto-complete's wrapper, `<div class="antilia-autocomplete antilia-autocomplete-multiple">`, with
+//! `data-written`, and `data-free` unless the chips take only their suggestions, holds:
+//!
+//! - the template's `<input>`, the form control, with the values chosen, apart by commas;
+//! - the field: a chip for each value, with an x that takes it out, and the box to type in, which has no name;
+//! - the list, empty and hidden, and its status, which says that nothing matches;
+//! - in a `<template>`, the parts the module copies, and the suggestions, each the text of an `<li>`, escaped: the
+//!   module reads them as text, never as markup.
+//!
+//! # In the browser
+//!
+//! The module shows the suggestions that have the words typed, regardless of case and accents, in their order, the
+//! parts that match marked, and none of those chosen; from no character on, as [`ChipsOptions::min_length`] has it
+//! unless it says another number, all of them by ArrowDown in the empty box. Chips that take other values show what was
+//! typed as the first of the list, and take it by Enter or a comma too; Enter sends no form with what was typed. A
+//! choice becomes a chip, and the `<input>` holds the values as a JSON array, `["red","blue"]`, which the form sends.
+//!
+//! # Without the client
+//!
+//! A browser that runs no script shows the `<input>` itself, with the values apart by commas, as the field reads them
+//! back: a value with a comma in it is then two.
+//!
+//! # What the server takes
+//!
+//! At most [`max_values`](Chips::max_values) values, [`DEFAULT_MAX_VALUES`] unless it says another number, else
+//! `antilia-autocomplete-too-many`; each of at most [`MAX_VALUE`] characters, else `too-long`; then, for chips that
+//! take only their suggestions, each one of them; and each converted and checked by the field's validators.
 //!
 //! Its texts are the auto-complete's (`antilia-autocomplete-…`, #89); [`configure`](Chips::configure) changes its
 //! [`ChipsOptions`].
@@ -20,27 +47,14 @@ use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
 use bails::{BoxFuture, Component, Head, Lens, Markup, Model, PageContext, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::input::{self, Configure, Control, wrapper};
-use crate::{Widget, assets};
+use crate::autocomplete::{self, ChoiceItem, DEFAULT_MAX_VALUES, Drawing, MAX_TERM, Source};
+use crate::input::{self, Configure};
 
-/// The wrapper the chips draw in: the auto-complete's.
-static WRAPPER: Markup = wrapper!("antilia-autocomplete");
+/// The most characters of a value the chips take: as many as the box to type in takes.
+pub const MAX_VALUE: usize = MAX_TERM;
 
-/// The chips as a [`Widget`]: `data-antilia="chips"`.
-struct ChipsWidget;
-
-impl Widget for ChipsWidget {
-    const NAME: &'static str = "chips";
-    type Options = ChipsOptions;
-
-    fn script() -> &'static bails::asset::Asset {
-        &assets::CHIPS_JS
-    }
-
-    fn styles() -> Vec<&'static bails::asset::Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::CHIPS_CSS]
-    }
-}
+/// The most suggestions the list shows at once.
+const SHOWN: usize = 50;
 
 /// The options of the chips: the values chosen, the list to choose from, whether other values can be typed in, and
 /// the texts of the auto-complete.
@@ -57,8 +71,8 @@ pub struct ChipsOptions {
     /// Whether a value can be typed in, one of no suggestion: the text typed is then the first suggestion.
     #[serde(default)]
     pub free: bool,
-    /// The number of characters typed from which on suggestions are shown; 0, all of them as the field gets the
-    /// focus, when `None`.
+    /// The number of characters typed from which on suggestions are shown; 0, all of them by ArrowDown in the empty
+    /// box, when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_length: Option<u32>,
     /// The text of the empty field: `antilia-autocomplete-placeholder`.
@@ -89,6 +103,7 @@ pub struct ChipsOptions {
 /// let tags = Chips::new(lens!(Post => tags))
 ///     .suggestions(|_: &Post| vec!["rust".to_owned(), "wicket".to_owned()])
 ///     .validator(Length::max(20))
+///     .max_values(10)
 ///     .required();
 /// # fn of<C: bails::Component<Post>>(_: C) {}
 /// # of(tags);
@@ -98,6 +113,7 @@ pub struct Chips<L, T, M = NoSuggestions> {
     suggestions: M,
     only_suggestions: bool,
     required: bool,
+    max_values: usize,
     validators: Vec<Box<dyn Validator<T>>>,
     configure: Configure<ChipsOptions>,
 }
@@ -122,6 +138,7 @@ impl<L, T> Chips<L, T> {
             suggestions: NoSuggestions,
             only_suggestions: false,
             required: false,
+            max_values: DEFAULT_MAX_VALUES,
             validators: Vec::new(),
             configure: None,
         }
@@ -136,6 +153,7 @@ impl<L, T, M> Chips<L, T, M> {
             suggestions,
             only_suggestions: self.only_suggestions,
             required: self.required,
+            max_values: self.max_values,
             validators: self.validators,
             configure: self.configure,
         }
@@ -151,6 +169,13 @@ impl<L, T, M> Chips<L, T, M> {
     /// The same chips, which refuse no value at all.
     pub fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    /// The same chips, which take at most `most` values, [`DEFAULT_MAX_VALUES`] unless this says another number: the
+    /// field refuses more with `antilia-autocomplete-too-many`, and the browser adds no more.
+    pub fn max_values(mut self, most: usize) -> Self {
+        self.max_values = most;
         self
     }
 
@@ -197,7 +222,7 @@ where
                 .unwrap_or_default(),
         };
         let mut options = ChipsOptions {
-            chosen: chosen.clone(),
+            chosen,
             suggestions: self.suggested(state),
             free: !self.only_suggestions,
             min_length: None,
@@ -212,22 +237,37 @@ where
         if let Some(configure) = &self.configure {
             configure(&mut options);
         }
-        let value = chosen.join(", ");
-        let control = Control {
+        let drawing = Drawing {
             name,
+            value: options.chosen.join(", "),
             required: self.required,
-            kind: None,
-            value: Some(&value),
-            flags: &[],
-            content: "",
+            multiple: true,
+            source: Source::Written {
+                suggestions: options.suggestions,
+                free: options.free,
+            },
+            min_length: options.min_length.unwrap_or(0),
+            max: SHOWN,
+            max_values: Some(self.max_values),
+            highlight: true,
+            placeholder: options.placeholder.unwrap_or_default(),
+            no_match: options.no_match.unwrap_or_default(),
+            searching: String::new(),
+            remove: options.remove.unwrap_or_default(),
+            chosen: options
+                .chosen
+                .into_iter()
+                .map(|text| ChoiceItem {
+                    id: text.clone(),
+                    label: text,
+                })
+                .collect(),
         };
-        input::open::<ChipsWidget>(cx, markup, &WRAPPER, &options, &control)?;
-        input::close(cx, markup, &WRAPPER);
-        Ok(())
+        autocomplete::draw(markup, &drawing, cx)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<ChipsWidget>(head);
+        autocomplete::styles(head);
         Ok(())
     }
 
@@ -263,6 +303,12 @@ impl<L, T, M> Chips<L, T, M> {
         U: Convert,
     {
         let texts = input::values_of(input, true)?;
+        if texts.len() > self.max_values {
+            return Err(input::too_many(self.max_values));
+        }
+        if texts.iter().any(|text| text.chars().count() > MAX_VALUE) {
+            return Err(ValidationError::new("too-long").with("max", MAX_VALUE));
+        }
         if texts.is_empty() && self.required {
             return Err(input::required());
         }
@@ -282,26 +328,5 @@ impl<L, T, M> Chips<L, T, M> {
         }
         self.lens.set(state, values);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_options_are_written_as_the_browser_side_reads_them() {
-        let options = ChipsOptions {
-            chosen: vec!["rust".into()],
-            suggestions: vec!["rust".into(), "wicket".into()],
-            free: true,
-            no_match: Some("No matches".into()),
-            ..ChipsOptions::default()
-        };
-
-        assert_eq!(
-            serde_json::to_string(&options).unwrap(),
-            r#"{"chosen":["rust"],"suggestions":["rust","wicket"],"free":true,"noMatch":"No matches"}"#
-        );
     }
 }

@@ -23,6 +23,8 @@
 //! it what the server writes, the button or the box to type in, and the listbox, which Bails' own modules drive; it has
 //! no widget's attributes and no version.
 
+use std::collections::HashSet;
+
 use bails::ajax::{STATE_FIELD, TOKEN_FIELD};
 use bails::form::{INVALID_CLASS, ValidationError};
 use bails::html::TrustedHtml;
@@ -202,8 +204,10 @@ pub(crate) fn sent(
     several: bool,
 ) -> std::result::Result<Vec<(String, Option<String>)>, ValidationError> {
     let mut values: Vec<(String, Option<String>)> = Vec::new();
+    // Each value once, found in a set: a forged input of thousands of values costs as many steps, not their square.
+    let mut seen: HashSet<String> = HashSet::new();
     let mut add = |value: String, label: Option<String>| {
-        if !value.is_empty() && !values.iter().any(|(known, _)| *known == value) {
+        if !value.is_empty() && seen.insert(value.clone()) {
             values.push((value, label));
         }
     };
@@ -264,6 +268,11 @@ pub(crate) fn without_state(url: &str) -> String {
 /// The error of a required field left empty: `required`, as Bails' own fields say it.
 pub(crate) fn required() -> ValidationError {
     ValidationError::new("required")
+}
+
+/// The error of a field of several values sent more than `most`: `antilia-autocomplete-too-many`, with `max`.
+pub(crate) fn too_many(most: usize) -> ValidationError {
+    ValidationError::new("antilia-autocomplete-too-many").with("max", most)
 }
 
 /// A text the widgets' texts have (#89), such as `antilia-dropdown-more = +{ $count } more`, with `{0}` in place of

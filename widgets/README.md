@@ -14,7 +14,7 @@ The widgets become plain Bails components one by one (#229): the server renders 
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
 [The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs, the menu, the
-dialog, the drop-downs and the auto-completes so far.
+dialog, the drop-downs, the auto-completes and the chips so far.
 
 For the others, this folder holds no code of the widgets:
 

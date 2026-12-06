@@ -1,6 +1,6 @@
 //! The booking form: a hotel's guests book a room in one form whose inputs are those of Advanced Widgets in Bails
-//! (#64): the auto-completes and the drop-downs drawn by the server, with Bails' own modules (#229), the date pickers
-//! and the chips in the browser by `@antilia/core`, over the form controls the server writes:
+//! (#64): the auto-completes, the chips and the drop-downs drawn by the server, with Bails' own modules (#229), the
+//! date pickers in the browser by `@antilia/core`, over the form controls the server writes:
 //!
 //! - the guest, an auto-complete whose choices the server finds among the hotel's guests as the user types, and the
 //!   companions, an auto-complete of several;
@@ -9,7 +9,7 @@
 //! - the extras, a drop-down of several, shown as chips;
 //! - the arrival, a date picker, which takes no date before the hotel opens, and the airport pickup, a date and time
 //!   picker, which tells the summary at once by Ajax;
-//! - the wishes, chips typed in or chosen among those suggested.
+//! - the wishes, chips typed in or chosen among those suggested, which the page searches itself.
 //!
 //! Each converts and checks what it is sent, and shows its error on its control; the form posts with or without the
 //! client. The page's theme, one of those of Advanced Widgets or the browser's, is chosen in a `ThemeChoice`, and its

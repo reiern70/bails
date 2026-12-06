@@ -80,17 +80,17 @@ async fn the_form_has_each_input_of_advanced_widgets() {
     for (path, widget) in [
         ("page:form:arrival", "date-picker"),
         ("page:form:pickup", "date-picker"),
-        ("page:form:wishes", "chips"),
     ] {
         tester.assert_attribute(path, "data-antilia", widget);
     }
-    // The server draws the drop-downs and the auto-completes (#229).
+    // The server draws the drop-downs, the auto-completes and the chips (#229).
     for (path, widget) in [
         ("page:form:country", "data-antilia-dropdown"),
         ("page:form:room", "data-antilia-dropdown"),
         ("page:form:extras", "data-antilia-dropdown"),
         ("page:form:guest", "data-antilia-autocomplete"),
         ("page:form:companions", "data-antilia-autocomplete"),
+        ("page:form:wishes", "data-antilia-autocomplete"),
     ] {
         tester
             .assert_attribute(path, widget, "")
