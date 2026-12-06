@@ -41,22 +41,25 @@ impl Page for BoardPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(BoardView {
-            count: Label::new(|board: &Board| board.count),
+            count: Label::new(|board: &Board| board.count).with_markup_id(),
             increment: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
                 cx.add("count");
-            }),
+            })
+            .with_markup_id(),
             // Adds a component that is not there: the answer is an error.
-            broken: Link::new(|_board: &mut Board, cx| cx.add("nowhere")),
-            reset: Container::empty().on("dblclick", |board: &mut Board, cx| {
-                board.count = 0;
-                board.query.clear();
-                cx.add("count");
-                cx.add("search");
-                cx.focus("search:query");
-                cx.call("highlight", vec![json!("bails-count"), json!(300)]);
-                cx.call("scrollToTop", Vec::new());
-            }),
+            broken: Link::new(|_board: &mut Board, cx| cx.add("nowhere")).with_markup_id(),
+            reset: Container::empty()
+                .on("dblclick", |board: &mut Board, cx| {
+                    board.count = 0;
+                    board.query.clear();
+                    cx.add("count");
+                    cx.add("search");
+                    cx.focus("search:query");
+                    cx.call("highlight", vec![json!("bails-count"), json!(300)]);
+                    cx.call("scrollToTop", Vec::new());
+                })
+                .with_markup_id(),
             search: Container::new(board_view::Search {
                 query: Container::empty()
                     .set_attribute("value", |board: &Board| board.query.clone())
@@ -64,15 +67,18 @@ impl Page for BoardPage {
                         board.query = cx.params().get("q").unwrap_or_default().to_owned();
                         // The whole box again, the field the user types into with it.
                         cx.add("search");
-                    }),
-                found: Label::new(|board: &Board| format!("Looking for {:?}.", board.query)),
-            }),
+                    })
+                    .with_markup_id(),
+                found: Label::new(|board: &Board| format!("Looking for {:?}.", board.query)).with_markup_id(),
+            })
+            .with_markup_id(),
             form: Form::new(board_view::Form {
                 name: TextField::new(lens!(Board => name)),
-                save: Button::new(|board: &mut Board, _| board.saves += 1),
+                save: Button::new(|board: &mut Board, _| board.saves += 1).with_markup_id(),
             })
             .on("submit", |_board: &mut Board, cx| cx.add("saved")),
-            saved: Label::new(|board: &Board| format!("Saved {} times, the last as {:?}.", board.saves, board.name)),
+            saved: Label::new(|board: &Board| format!("Saved {} times, the last as {:?}.", board.saves, board.name))
+                .with_markup_id(),
         })
     }
 }

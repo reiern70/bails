@@ -5,17 +5,17 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 
-/// The markup id of the wizard's part `part`.
+/// The path of the wizard's part `part`.
 fn wizard(part: &str) -> String {
-    format!("bails-tabs:team:invite:form:{part}")
+    format!("tabs:team:invite:form:{part}")
 }
 
 /// Waits until the wizard shows step `key`, its title saying `title`.
 async fn shows(tab: &Tab, key: &str, title: &str) {
     tab.wait_for(&format!(
-        "document.getElementById('{}') !== null && document.getElementById('{}').textContent === '{title}'",
+        "byPath('{}') !== null && byPath('{}').textContent === '{title}'",
         wizard(&format!("body:{key}")),
         wizard("title")
     ))
@@ -25,7 +25,7 @@ async fn shows(tab: &Tab, key: &str, title: &str) {
 /// The JavaScript expression of the texts of the messages the wizard shows.
 fn messages() -> String {
     format!(
-        "Array.from(document.getElementById('{}').querySelectorAll('li'), (item) => item.textContent.trim())",
+        "Array.from(byPath('{}').querySelectorAll('li'), (item) => item.textContent.trim())",
         wizard("feedback")
     )
 }
@@ -44,10 +44,10 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
     // The team's tab brings the wizard, at its first step.
     tab.click(&by_id("bails-tabs-tab-team")).await;
     shows(&tab, "person", "Who to invite").await;
-    assert!(!tab.has(&by_id(&wizard("previous"))).await);
+    assert!(!tab.has(&by_path(&wizard("previous"))).await);
 
     // Next with nothing typed: the step's fields refuse it, by Ajax.
-    tab.click(&by_id(&wizard("next"))).await;
+    tab.click(&by_path(&wizard("next"))).await;
     tab.wait_for(&format!("{}.length === 2", messages())).await;
     assert_eq!(
         tab.eval::<Vec<String>>(&messages()).await,
@@ -55,8 +55,9 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
     );
 
     // Enter in a field presses Next: the step's own check refuses an email the browser lets through.
-    tab.type_into(&by_id(&wizard("body:person:name")), "Grace Hopper").await;
-    tab.type_into(&by_id(&wizard("body:person:email")), "grace@example")
+    tab.type_into(&by_path(&wizard("body:person:name")), "Grace Hopper")
+        .await;
+    tab.type_into(&by_path(&wizard("body:person:email")), "grace@example")
         .await;
     tab.press("Enter").await;
     tab.wait_for(&format!(
@@ -64,42 +65,45 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
         messages()
     ))
     .await;
-    assert_eq!(tab.value(&by_id(&wizard("body:person:name"))).await, "Grace Hopper");
-    tab.run(&format!(
-        "document.getElementById('{}').value = ''",
-        wizard("body:person:email")
-    ))
-    .await;
-    tab.type_into(&by_id(&wizard("body:person:email")), "grace@example.com")
+    assert_eq!(tab.value(&by_path(&wizard("body:person:name"))).await, "Grace Hopper");
+    tab.run(&format!("byPath('{}').value = ''", wizard("body:person:email")))
         .await;
-    tab.click(&by_id(&wizard("next"))).await;
+    tab.type_into(&by_path(&wizard("body:person:email")), "grace@example.com")
+        .await;
+    tab.click(&by_path(&wizard("next"))).await;
     shows(&tab, "access", "What they may do").await;
-    tab.wait_for(&format!("document.activeElement?.id === '{}'", wizard("title")))
+    tab.wait_for(&format!("document.activeElement === byPath('{}')", wizard("title")))
         .await;
     assert_eq!(tab.eval::<Vec<String>>(&messages()).await, Vec::<String>::new());
 
     // A note asked for brings its step; Previous leaves it without checks, keeping what was typed.
-    tab.click(&by_id(&wizard("body:access:noted"))).await;
-    tab.click(&by_id(&wizard("next"))).await;
+    tab.click(&by_path(&wizard("body:access:noted"))).await;
+    tab.click(&by_path(&wizard("next"))).await;
     shows(&tab, "note", "A note for them").await;
-    tab.type_into(&by_id(&wizard("body:note:message")), "Welcome aboard")
+    tab.type_into(&by_path(&wizard("body:note:message")), "Welcome aboard")
         .await;
-    tab.click(&by_id(&wizard("previous"))).await;
+    tab.click(&by_path(&wizard("previous"))).await;
     shows(&tab, "access", "What they may do").await;
-    tab.click(&by_id(&wizard("next"))).await;
+    tab.click(&by_path(&wizard("next"))).await;
     shows(&tab, "note", "A note for them").await;
-    assert_eq!(tab.value(&by_id(&wizard("body:note:message"))).await, "Welcome aboard");
-    tab.click(&by_id(&wizard("next"))).await;
+    assert_eq!(
+        tab.value(&by_path(&wizard("body:note:message"))).await,
+        "Welcome aboard"
+    );
+    tab.click(&by_path(&wizard("next"))).await;
     shows(&tab, "confirm", "Send the invitation?").await;
     assert_eq!(
-        tab.text(&by_id(&wizard("body:confirm:summary"))).await,
+        tab.text(&by_path(&wizard("body:confirm:summary"))).await,
         "Grace Hopper <grace@example.com>"
     );
-    assert_eq!(tab.text(&by_id(&wizard("body:confirm:as-member"))).await, "as a member");
+    assert_eq!(
+        tab.text(&by_path(&wizard("body:confirm:as-member"))).await,
+        "as a member"
+    );
 
     // Finish adds the invitee to the team, and the wizard starts again.
-    tab.click(&by_id(&wizard("finish"))).await;
-    tab.wait_for("document.getElementById('bails-tabs:team:members:0:who')?.textContent === 'Grace Hopper'")
+    tab.click(&by_path(&wizard("finish"))).await;
+    tab.wait_for("byPath('tabs:team:members:0:who')?.textContent === 'Grace Hopper'")
         .await;
     shows(&tab, "person", "Who to invite").await;
     assert_eq!(tab.eval::<String>("window.marker").await, "kept", "all by Ajax");

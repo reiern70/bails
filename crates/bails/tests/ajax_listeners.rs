@@ -42,14 +42,15 @@ impl Page for ListenedPage {
     fn build(_basket: &Basket) -> Box<dyn Component<Basket>> {
         Box::new(ListenedView {
             feedback: FeedbackPanel::new(),
-            count: Label::new(|basket: &Basket| basket.count),
+            count: Label::new(|basket: &Basket| basket.count).with_markup_id(),
             news: Container::new(listened_view::News {
                 heard: Label::new(|basket: &Basket| basket.heard),
             })
             .on_push("news", |basket: &mut Basket, cx, _data| {
                 basket.heard += 1;
                 cx.add("news");
-            }),
+            })
+            .with_markup_id(),
             add: Link::new(|basket: &mut Basket, cx| {
                 basket.count += 1;
                 cx.success("Added.");
@@ -57,7 +58,8 @@ impl Page for ListenedPage {
                 cx.call("highlight", Vec::new());
             })
             .ajax_call_listener("confirm-add")
-            .ajax_call_listener("audit"),
+            .ajax_call_listener("audit")
+            .with_markup_id(),
             keep: Link::new(|_: &mut Basket, cx| {
                 cx.info("Nothing changed.");
                 cx.keep_page();
@@ -86,7 +88,7 @@ impl Page for UnlistenedPage {
 
     fn build(_count: &u32) -> Box<dyn Component<u32>> {
         Box::new(UnlistenedView {
-            count: Label::new(|count: &u32| *count),
+            count: Label::new(|count: &u32| *count).with_markup_id(),
             more: Link::new(|count: &mut u32, cx| {
                 *count += 1;
                 cx.add("count");

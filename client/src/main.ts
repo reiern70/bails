@@ -23,6 +23,7 @@ if (!window.Bails) {
 		fetch: (url, init) => window.fetch(url, init),
 		upload: xhrUpload(window),
 		assign: (url) => window.location.assign(url),
+		replace: (url) => window.location.replace(url),
 		reload: () => window.location.reload(),
 		events: (url) => new EventSource(url),
 		socket: (url) => new WebSocket(url),

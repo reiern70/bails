@@ -212,6 +212,10 @@ where
         self.inner.placeholder()
     }
 
+    fn has_markup_id(&self) -> bool {
+        self.inner.has_markup_id()
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
     }

@@ -89,8 +89,8 @@ impl Page for BoardPage {
         Box::new(AjaxView {
             title: Label::new(|board: &Board| format!("Clicked the title {} times", board.clicks))
                 .on("click", |board: &mut Board, _| board.clicks += 1),
-            count: Label::new(|board: &Board| board.count),
-            photo: PhotoLink,
+            count: Label::new(|board: &Board| board.count).with_markup_id(),
+            photo: PhotoLink.with_markup_id(),
             increment: Link::new(|board: &mut Board, cx| {
                 board.count += 1;
                 for path in ["count", "photo", "warning", "panel:note", "panel:more"] {
@@ -117,14 +117,16 @@ impl Page for BoardPage {
                 cx.add("panel");
             }),
             panel: Container::new(ajax_view::Panel {
-                note: Label::new(|board: &Board| format!("Note {}", board.count)),
+                note: Label::new(|board: &Board| format!("Note {}", board.count)).with_markup_id(),
                 more: Link::new(|board: &mut Board, cx| {
                     board.count += 1;
                     cx.add("count");
-                }),
+                })
+                .with_markup_id(),
             })
             .visible_when(|board: &Board| board.panel)
-            .enabled_when(|board: &Board| board.count < 3),
+            .enabled_when(|board: &Board| board.count < 3)
+            .with_markup_id(),
             list: Container::new(ajax_view::List {
                 items: ListView::new(
                     |board: &Board| board.items.clone(),
@@ -136,12 +138,13 @@ impl Page for BoardPage {
                         }),
                     },
                 ),
-            }),
+            })
+            .with_markup_id(),
             search: Container::empty().on("input", |board: &mut Board, cx| {
                 board.query = cx.params().get("q").unwrap_or_default().to_owned();
                 cx.add("found");
             }),
-            found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)),
+            found: Label::new(|board: &Board| format!("Looking for {:?}", board.query)).with_markup_id(),
             broken: Link::new(|board: &mut Board, cx| cx.add(&board.broken)),
         })
     }

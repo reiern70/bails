@@ -13,7 +13,7 @@ use bails::{
     App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chromiumoxide::layout::Point;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ async fn a_dialog_opened_by_ajax_shows_its_form_refused_in_it_and_once_saved_a_n
     assert_eq!(tab.eval::<usize>(SHOWN).await, 0);
 
     // Opened, it is named by its title, its close button has a title, and it has the focus.
-    tab.click(&by_id("bails-page:add")).await;
+    tab.click(&by_path("page:add")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     tab.wait_for("document.activeElement?.id === 'contact-name'").await;
     let title = tab
@@ -68,10 +68,10 @@ async fn a_dialog_opened_by_ajax_shows_its_form_refused_in_it_and_once_saved_a_n
 
     // Refused, the form shows its errors in the dialog, which stays open, and the page is not loaded again.
     tab.type_into("#contact-email", "grace").await;
-    tab.click(&by_id("bails-page:edit:form:save")).await;
+    tab.click(&by_path("page:edit:form:save")).await;
     tab.wait_for("document.getElementById('contact-name').getAttribute('aria-invalid') === 'true'")
         .await;
-    let errors = tab.text(&by_id("bails-page:edit:form:messages")).await;
+    let errors = tab.text(&by_path("page:edit:form:messages")).await;
     assert!(errors.contains("Please write a name."), "{errors}");
     assert!(errors.contains("That is not an email address."), "{errors}");
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1);
@@ -82,7 +82,7 @@ async fn a_dialog_opened_by_ajax_shows_its_form_refused_in_it_and_once_saved_a_n
     );
     let focus = tab.eval::<String>("document.activeElement?.id ?? ''").await;
     assert!(
-        tab.eval::<bool>("document.getElementById('bails-page:edit').contains(document.activeElement)")
+        tab.eval::<bool>("byPath('page:edit').contains(document.activeElement)")
             .await,
         "the focus stays in the dialog, not on {focus:?}"
     );
@@ -91,10 +91,10 @@ async fn a_dialog_opened_by_ajax_shows_its_form_refused_in_it_and_once_saved_a_n
     tab.type_into("#contact-name", "Grace Hopper").await;
     tab.run("document.getElementById('contact-email').value = 'grace@example.com'")
         .await;
-    tab.click(&by_id("bails-page:edit:form:save")).await;
+    tab.click(&by_path("page:edit:form:save")).await;
     notified(&tab, "Grace Hopper was added.").await;
     tab.wait_for(&format!("{SHOWN} === 0")).await;
-    assert_eq!(tab.text(&by_id("bails-page:people:rows:1:name")).await, "Grace Hopper");
+    assert_eq!(tab.text(&by_path("page:people:rows:1:name")).await, "Grace Hopper");
     assert_eq!(
         tab.eval::<String>("document.querySelector('.antilia-notification-title').textContent")
             .await,
@@ -112,12 +112,12 @@ async fn escape_closes_the_dialog_on_top_at_once_and_the_server_follows() {
     let tab = contacts(&browser, &server).await;
 
     // A name the book has opens a second dialog over the first.
-    tab.click(&by_id("bails-page:add")).await;
+    tab.click(&by_path("page:add")).await;
     tab.wait_for("document.activeElement?.id === 'contact-name'").await;
     tab.type_text("Ada Lovelace").await;
-    tab.click(&by_id("bails-page:edit:form:save")).await;
+    tab.click(&by_path("page:edit:form:save")).await;
     tab.wait_for(&format!("{SHOWN} === 2")).await;
-    tab.wait_for("document.getElementById('bails-page:edit:twice').contains(document.activeElement)")
+    tab.wait_for("byPath('page:edit:twice').contains(document.activeElement)")
         .await;
 
     // Escape closes the one on top alone, at once; the server's answer writes it closed.
@@ -128,7 +128,7 @@ async fn escape_closes_the_dialog_on_top_at_once_and_the_server_follows() {
     tab.wait_for("document.querySelector('#bails-page\\\\:edit\\\\:twice > .modal-dialog-overlay') === null")
         .await;
     server.open();
-    tab.wait_for("document.getElementById('bails-page:edit').contains(document.activeElement)")
+    tab.wait_for("byPath('page:edit').contains(document.activeElement)")
         .await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1, "the first stays open");
 
@@ -136,7 +136,7 @@ async fn escape_closes_the_dialog_on_top_at_once_and_the_server_follows() {
     tab.press("Escape").await;
     notified(&tab, "Nobody was added.").await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 0);
-    tab.wait_for("document.activeElement?.id === 'bails-page:add'").await;
+    tab.wait_for("document.activeElement === byPath('page:add')").await;
 
     // Loaded again, the page shows both closed: the server's state followed.
     tab.run("location.reload()").await;
@@ -152,12 +152,12 @@ async fn a_dialog_open_shows_again_when_the_page_loads_and_a_contact_removed_is_
     let browser = Browser::launch().await;
     let tab = contacts(&browser, &server).await;
 
-    tab.click(&by_id("bails-page:people:rows:0:remove")).await;
+    tab.click(&by_path("page:people:rows:0:remove")).await;
     notified(&tab, "Ada Lovelace was removed.").await;
-    tab.wait_for("document.getElementById('bails-page:people:empty')?.textContent === 'No contacts yet.'")
+    tab.wait_for("byPath('page:people:empty')?.textContent === 'No contacts yet.'")
         .await;
 
-    tab.click(&by_id("bails-page:add")).await;
+    tab.click(&by_path("page:add")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     tab.run("location.reload()").await;
     tab.wait_for("window.marker === undefined && document.readyState === 'complete'")
@@ -186,13 +186,13 @@ async fn a_contact_s_email_and_its_caption_come_and_go_together_by_ajax() {
     const ENCLOSURE: &str = "document.getElementById('bails-page:chosen~enclosure')";
     assert_eq!(tab.eval::<String>(&format!("{ENCLOSURE}.localName")).await, "template");
 
-    tab.click(&by_id("bails-page:people:rows:0:show")).await;
+    tab.click(&by_path("page:people:rows:0:show")).await;
     tab.wait_for(&format!("{ENCLOSURE}.localName === 'p'")).await;
     let shown = tab.text(&by_id("bails-page:chosen~enclosure")).await;
     assert!(shown.starts_with("The email of Ada Lovelace:"), "{shown}");
     assert!(shown.contains("ada@example.com"), "{shown}");
 
-    tab.click(&by_id("bails-page:hide")).await;
+    tab.click(&by_path("page:hide")).await;
     tab.wait_for(&format!("{ENCLOSURE}.localName === 'template'")).await;
     assert_eq!(
         tab.eval::<String>("window.marker").await,
@@ -230,7 +230,7 @@ impl Page for DialogsPage {
         Box::new(DialogsView {
             open: Link::new(|dialogs: &mut Dialogs, cx| dialogs.first.open(cx, "first")),
             wide: Link::new(|dialogs: &mut Dialogs, cx| dialogs.hostile.open(cx, "hostile")),
-            said: Label::new(|dialogs: &Dialogs| dialogs.said.clone()),
+            said: Label::new(|dialogs: &Dialogs| dialogs.said.clone()).with_markup_id(),
             first: Dialog::new(bails::lens!(Dialogs => first))
                 .close_on_click(true)
                 .width("30em")
@@ -303,15 +303,9 @@ fn dialog(id: &str) -> String {
 
 /// Opens the first dialog by its link, and waits until it has the focus on its field.
 async fn open_first(tab: &Tab) {
-    tab.click(&by_id("bails-open")).await;
+    tab.click(&by_path("open")).await;
     tab.wait_for(&shown("first")).await;
     tab.wait_for("document.activeElement?.id === 'name'").await;
-}
-
-/// The `id` of the element with the focus, or its text when it has none.
-async fn focused(tab: &Tab) -> String {
-    tab.eval("document.activeElement?.id || document.activeElement?.textContent || ''")
-        .await
 }
 
 /// The box of the first dialog, as the window places it: left, top, right and bottom.
@@ -352,33 +346,33 @@ async fn a_dialog_takes_the_focus_keeps_it_and_gives_it_back_as_it_closes() {
     );
 
     // Tab and Shift+Tab go round its elements: from the last to the cross, and back.
-    tab.run("document.getElementById('bails-first:shut').focus()").await;
+    tab.run("byPath('first:shut').focus()").await;
     tab.press("Tab").await;
     tab.wait_for("document.activeElement?.classList.contains('modal-dialog-close') === true")
         .await;
     tab.press_shifted("Tab").await;
-    tab.wait_for("document.activeElement?.id === 'bails-first:shut'").await;
+    tab.wait_for("document.activeElement === byPath('first:shut')").await;
 
     // The focus that leaves it comes back, where it was.
     tab.run("document.getElementById('outside').focus()").await;
-    tab.wait_for("document.activeElement?.id === 'bails-first:shut'").await;
+    tab.wait_for("document.activeElement === byPath('first:shut')").await;
 
     // Closed by its cross, the focus goes back to the link that opened it, and its handler runs.
     tab.click("#first .modal-dialog-close").await;
     tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("document.getElementById('bails-said').textContent === 'closed'")
+    tab.wait_for("byPath('said').textContent === 'closed'")
         .await;
-    assert_eq!(focused(&tab).await, "bails-open");
+    assert!(tab.eval::<bool>("document.activeElement === byPath('open')").await);
 
     // Closed by the server, too.
     open_first(&tab).await;
-    tab.click(&by_id("bails-first:shut")).await;
-    tab.wait_for("document.getElementById('bails-said').textContent === 'shut'")
+    tab.click(&by_path("first:shut")).await;
+    tab.wait_for("byPath('said').textContent === 'shut'")
         .await;
     tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("document.activeElement?.id === 'bails-open'").await;
+    tab.wait_for("document.activeElement === byPath('open')").await;
     browser.close().await;
 }
 
@@ -401,7 +395,7 @@ async fn escape_closes_the_dialog_on_top_after_a_menu_in_it_and_the_backdrop_whe
     assert!(tab.eval::<bool>(&shown("first")).await, "the dialog stays open");
 
     // A dialog over it: the one on top keeps the focus, and Escape closes it alone.
-    tab.click(&by_id("bails-first:deeper")).await;
+    tab.click(&by_path("first:deeper")).await;
     tab.wait_for(&shown("second")).await;
     tab.wait_for("document.activeElement?.id === 'inner'").await;
     assert!(
@@ -418,7 +412,7 @@ async fn escape_closes_the_dialog_on_top_after_a_menu_in_it_and_the_backdrop_whe
     tab.press("Escape").await;
     tab.wait_for("document.querySelector('#second > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("document.activeElement?.id === 'bails-first:deeper'")
+    tab.wait_for("document.activeElement === byPath('first:deeper')")
         .await;
     assert!(tab.eval::<bool>(&shown("first")).await);
 
@@ -426,10 +420,10 @@ async fn escape_closes_the_dialog_on_top_after_a_menu_in_it_and_the_backdrop_whe
     tab.page().click(Point { x: 5.0, y: 5.0 }).await.unwrap();
     tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("document.activeElement?.id === 'bails-open'").await;
+    tab.wait_for("document.activeElement === byPath('open')").await;
 
     // A dialog that does not say so leaves Escape alone.
-    tab.click(&by_id("bails-wide")).await;
+    tab.click(&by_path("wide")).await;
     tab.wait_for(&shown("hostile")).await;
     tab.wait_for("document.activeElement?.id === 'plain'").await;
     tab.press("Escape").await;
@@ -445,7 +439,7 @@ async fn a_close_the_server_refuses_shows_the_dialog_again_with_the_focus_in_it(
 
     // The server disables the dialog, which the page still shows: its close is refused, as the event of any disabled
     // component is, and it shows again as the server rendered it, with the focus where it was.
-    tab.click(&by_id("bails-first:lock")).await;
+    tab.click(&by_path("first:lock")).await;
     server.wait_for_answers(2).await;
     tab.run(
         "window.hid = false; new MutationObserver(() => { window.hid ||= \
@@ -453,21 +447,21 @@ async fn a_close_the_server_refuses_shows_the_dialog_again_with_the_focus_in_it(
          document.querySelector('#first > .modal-dialog-overlay'), { attributes: true })",
     )
     .await;
-    tab.run("document.getElementById('bails-first:lock').focus()").await;
+    tab.run("byPath('first:lock').focus()").await;
     tab.press("Escape").await;
     let ajax = server.wait_for_answers(3).await;
     assert_eq!(ajax[2].status, Some(StatusCode::FORBIDDEN));
     tab.wait_for(&shown("first")).await;
-    tab.wait_for("document.activeElement?.id === 'bails-first:lock'").await;
+    tab.wait_for("document.activeElement === byPath('first:lock')").await;
     assert!(
         tab.eval::<bool>("window.hid").await,
         "it hid at once, before the answer"
     );
-    assert_eq!(tab.text(&by_id("bails-said")).await, "");
+    assert_eq!(tab.text(&by_path("said")).await, "");
 
     // It still keeps the focus.
     tab.run("document.getElementById('outside').focus()").await;
-    tab.wait_for("document.activeElement?.id === 'bails-first:lock'").await;
+    tab.wait_for("document.activeElement === byPath('first:lock')").await;
     browser.close().await;
 }
 
@@ -542,7 +536,7 @@ async fn the_header_moves_the_dialog_inside_the_window_and_folds_it_which_an_upd
     );
 
     // An update of the dialog keeps it where it is, folded.
-    tab.run("document.getElementById('bails-first:again').click()").await;
+    tab.run("byPath('first:again').click()").await;
     server.wait_for_answers(2).await;
     tab.wait_for(&format!(
         "{}.classList.contains('modal-dialog-folded') && {}.style.left !== ''",
@@ -578,7 +572,7 @@ async fn the_header_moves_the_dialog_inside_the_window_and_folds_it_which_an_upd
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_width_that_is_not_a_length_is_left_out() {
     let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
-    tab.click(&by_id("bails-wide")).await;
+    tab.click(&by_path("wide")).await;
     tab.wait_for(&shown("hostile")).await;
     assert_eq!(
         tab.eval::<String>("document.getElementById('hostile').dataset.width")

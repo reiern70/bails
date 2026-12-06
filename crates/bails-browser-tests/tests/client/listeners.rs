@@ -96,21 +96,25 @@ impl Page for BasketPage {
         Box::new(ListenersView {
             watch: Watch,
             feedback: FeedbackPanel::new(),
-            count: Label::new(|basket: &Basket| basket.count),
-            heard: Label::new(|basket: &Basket| basket.heard).on_push("news", |basket: &mut Basket, cx, _data| {
-                basket.heard += 1;
-                cx.add("heard");
-            }),
+            count: Label::new(|basket: &Basket| basket.count).with_markup_id(),
+            heard: Label::new(|basket: &Basket| basket.heard)
+                .on_push("news", |basket: &mut Basket, cx, _data| {
+                    basket.heard += 1;
+                    cx.add("heard");
+                })
+                .with_markup_id(),
             add: Link::new(|basket: &mut Basket, cx| {
                 basket.count += 1;
                 cx.success(format!("Added {}.", basket.count));
                 cx.add("count");
             })
-            .ajax_call_listener("confirm-add"),
+            .ajax_call_listener("confirm-add")
+            .with_markup_id(),
             keep: Link::new(|_: &mut Basket, cx| {
                 cx.info("Kept.");
                 cx.keep_page();
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

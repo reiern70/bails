@@ -5,8 +5,8 @@
 mod common;
 
 use bails::{
-    App, Component, ComponentPath, EventContext, HeadItem, Label, Language, Link, Markup, Mode, Page, PageContext,
-    RenderContext, Result, Template, Texts, template,
+    App, Component, ComponentExt, ComponentPath, EventContext, HeadItem, Label, Language, Link, Markup, Mode, Page,
+    PageContext, RenderContext, Result, Template, Texts, template,
 };
 use bails_test::Tester;
 use common::render;
@@ -32,21 +32,23 @@ struct Orders {
     said: Option<String>,
 }
 
-/// The components of the admin's layouts, which every page that extends `admin.html` builds alike.
+/// The components of the admin's layouts, which every page that extends `admin.html` builds alike. They carry ids,
+/// as the page's heading and the badge's count do, to show the level of their paths.
 fn admin() -> Admin<Base<impl Component<Orders>>, impl Component<Orders>> {
     Admin {
         layout: Base {
-            user: Label::new(|orders: &Orders| orders.user.clone()),
+            user: Label::new(|orders: &Orders| orders.user.clone()).with_markup_id(),
         },
         back: Link::new(|orders: &mut Orders, cx: &mut EventContext<'_>| {
             orders.said = Some(cx.text("title").unwrap_or_else(|error| error.to_string()));
-        }),
+        })
+        .with_markup_id(),
     }
 }
 
 fn badge() -> impl Component<Orders> {
     Badge {
-        count: Label::new(|orders: &Orders| orders.count),
+        count: Label::new(|orders: &Orders| orders.count).with_markup_id(),
     }
 }
 
@@ -70,8 +72,9 @@ impl Page for OrdersPage {
             heading: Label::new(|orders: &Orders| match &orders.said {
                 Some(said) => said.clone(),
                 None => format!("{} orders", orders.count),
-            }),
-            first: badge(),
+            })
+            .with_markup_id(),
+            first: badge().with_markup_id(),
             second: badge(),
             more: Link::new(|orders: &mut Orders, cx: &mut EventContext<'_>| {
                 orders.count += 1;
@@ -144,8 +147,8 @@ async fn a_page_renders_through_two_levels_of_layout() {
         "<body>\n<header>Signed in as <span id=\"bails-user\">Ana</span></header>\n\n\
          <nav><a href=\"/orders?s=…&amp;e=back.click~…\" data-bails-on-click id=\"bails-back\">Back to the shop</a></nav>\n\
          <main>\n<h1 id=\"bails-heading\">2 orders</h1>\n<div id=\"bails-first\"><b id=\"bails-first:count\">2</b></div>\n\
-         <div id=\"bails-second\"><b id=\"bails-second:count\">2</b></div>\n\
-         <a href=\"/orders?s=…&amp;e=more.click~…\" data-bails-on-click id=\"bails-more\">One more</a>\n</main>\n\n\
+         <div><b id=\"bails-second:count\">2</b></div>\n\
+         <a href=\"/orders?s=…&amp;e=more.click~…\" data-bails-on-click>One more</a>\n</main>\n\n\
          <footer>Thanks for shopping</footer>\n</body>\n</html>\n",
         "the layouts' ids, the page's and the panels' at the page's level, the texts of each"
     );
@@ -233,7 +236,7 @@ fn the_merged_markup_knows_the_template_it_belongs_to_and_its_layouts() {
 #[test]
 fn a_layout_renders_alone_with_nothing_where_its_child_goes() {
     let base = Base {
-        user: Label::new(|orders: &Orders| orders.user.clone()),
+        user: Label::new(|orders: &Orders| orders.user.clone()).with_markup_id(),
     };
     let orders = Orders {
         user: "Luis".into(),
@@ -303,7 +306,7 @@ fn a_template_that_extends_a_layout_without_ids_has_only_its_own() {
     assert_eq!(
         render(&about, &(), Mode::Production),
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head><meta charset=\"utf-8\"></head>\n\
-         <body><div class=\"frame\"><p id=\"bails-note\">Since 2026</p></div></body>\n</html>\n"
+         <body><div class=\"frame\"><p>Since 2026</p></div></body>\n</html>\n"
     );
 }
 
@@ -319,18 +322,19 @@ struct NoteCard;
 struct Notes;
 
 fn note(text: &'static str) -> impl Component<()> {
+    // Ids, to show that the base panel's components are at the panel's level.
     NoteCard {
         layout: Card {
-            caption: Label::new(|_: &()| "Note"),
+            caption: Label::new(|_: &()| "Note").with_markup_id(),
         },
-        text: Label::new(move |_: &()| text),
+        text: Label::new(move |_: &()| text).with_markup_id(),
     }
 }
 
 #[test]
 fn a_panel_extends_a_base_panel() {
     let notes = Notes {
-        first: note("Call Ana"),
+        first: note("Call Ana").with_markup_id(),
         second: note("Pay rent"),
     };
 
@@ -338,7 +342,7 @@ fn a_panel_extends_a_base_panel() {
         render(&notes, &(), Mode::Production),
         "<section id=\"bails-first\"><div class=\"card\"><h2 id=\"bails-first:caption\">Note</h2>\
          <p id=\"bails-first:text\">Call Ana</p></div></section>\
-         <section id=\"bails-second\"><div class=\"card\"><h2 id=\"bails-second:caption\">Note</h2>\
+         <section><div class=\"card\"><h2 id=\"bails-second:caption\">Note</h2>\
          <p id=\"bails-second:text\">Pay rent</p></div></section>\n"
     );
 }

@@ -1,8 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { describe, expect, test, vi } from 'vitest';
 
-import { build, OUTPUT } from '../scripts/build.mjs';
+import { build, DEBUG_MODULES, MODULES, OUTPUT } from '../scripts/build.mjs';
 import { minify } from '../scripts/minify.mjs';
 
 /** Runs a script and gives back what it returns, as a function body. */
@@ -41,6 +42,14 @@ describe('minify', () => {
 });
 
 describe('the built client', () => {
+	test('holds every module of the sources', () => {
+		const sources = readdirSync(join(import.meta.dirname, '../src'))
+			.filter((name) => name.endsWith('.ts'))
+			.map((name) => name.slice(0, -'.ts'.length));
+
+		expect([...MODULES, ...DEBUG_MODULES].sort()).toEqual(sources.sort());
+	});
+
 	test('is the build of the sources', async () => {
 		const built = await build();
 

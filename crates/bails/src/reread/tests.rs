@@ -541,7 +541,7 @@ async fn a_production_application_never_looks_at_the_files() {
 
     let (status, page) = get(&app).await;
     assert_eq!(status, 200, "{page}");
-    assert!(page.contains("<p>Built <b id=\"bails-name\">Ana</b></p>"), "{page}");
+    assert!(page.contains("<p>Built <b>Ana</b></p>"), "{page}");
 
     dir.write(
         "home.html",
@@ -549,17 +549,11 @@ async fn a_production_application_never_looks_at_the_files() {
     );
     let (status, page) = get(&app).await;
     assert_eq!(status, 200, "{page}");
-    assert!(
-        page.contains("<p>Built <b id=\"bails-name\">Ana</b></p>"),
-        "as built: {page}"
-    );
+    assert!(page.contains("<p>Built <b>Ana</b></p>"), "as built: {page}");
     std::fs::remove_dir_all(&dir.dir).unwrap();
     let (status, page) = get(&app).await;
     assert_eq!(status, 200, "{page}");
-    assert!(
-        page.contains("<p>Built <b id=\"bails-name\">Ana</b></p>"),
-        "as built: {page}"
-    );
+    assert!(page.contains("<p>Built <b>Ana</b></p>"), "as built: {page}");
     assert!(!looked_at(source), "no file of the template was looked at, nor read");
 }
 

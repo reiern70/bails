@@ -112,7 +112,13 @@ function syncAttributes(from: Element, to: Element): void {
 	}
 	for (const attribute of Array.from(to.attributes)) {
 		if (!isNonce(attribute) && from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
-			from.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
+			// An attribute without a namespace by its name: one with a colon, as development's `bails:path`, is no
+			// prefix there, which `setAttributeNS` would refuse.
+			if (attribute.namespaceURI === null) {
+				from.setAttribute(attribute.name, attribute.value);
+			} else {
+				from.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
+			}
 		}
 	}
 }

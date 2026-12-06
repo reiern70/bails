@@ -47,29 +47,32 @@ impl Page for NotesPage {
 
     fn build(_notes: &Notes) -> Box<dyn bails::Component<Notes>> {
         Box::new(SocketView {
-            user: Label::new(|notes: &Notes| notes.user.clone()),
+            user: Label::new(|notes: &Notes| notes.user.clone()).with_markup_id(),
             notes: Container::new(socket_view::Notes {
-                count: Label::new(|notes: &Notes| notes.count),
-                last: Label::new(|notes: &Notes| notes.last.clone()),
+                count: Label::new(|notes: &Notes| notes.count).with_markup_id(),
+                last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
             })
             .on_push("notes", |notes: &mut Notes, cx, data| {
                 notes.count += 1;
                 notes.last = data["from"].as_str().unwrap_or("someone").to_owned();
                 cx.add("notes");
-            }),
+            })
+            .with_markup_id(),
             post: Link::new(|_: &mut Notes, cx| {
                 cx.push(
                     Audience::topic("notes"),
                     Push::new().fire("notes", json!({ "from": "Ana" })),
                 );
                 cx.keep_page();
-            }),
+            })
+            .with_markup_id(),
             login: Link::new(|_: &mut Notes, cx| {
                 cx.renew_session();
                 if let Ok(mut visit) = cx.session::<Visit>() {
                     visit.user = Some("Ana".into());
                 }
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

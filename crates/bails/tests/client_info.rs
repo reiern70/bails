@@ -43,7 +43,7 @@ impl Page for VisitPage {
                 cx.add("zone");
             }),
             told: Label::new(|visit: &Visit| visit.told.clone()),
-            count: Label::new(|visit: &Visit| visit.count),
+            count: Label::new(|visit: &Visit| visit.count).with_markup_id(),
             save: Link::new(|visit: &mut Visit, cx| {
                 visit.count += 1;
                 cx.call("highlight", vec![json!("count")]);

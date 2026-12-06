@@ -6,7 +6,8 @@ use std::io;
 
 use bails::form::{FilePart, FileParts, FileSink, FilesField, UploadedFile, ValidationError};
 use bails::{
-    App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, Result, TextField, lens,
+    template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -35,7 +36,7 @@ impl Page for PapersPage {
 
     fn build(_state: &Papers) -> Box<dyn Component<Papers>> {
         Box::new(PapersView {
-            got: Label::new(|papers: &Papers| papers.got.clone()),
+            got: Label::new(|papers: &Papers| papers.got.clone()).with_markup_id(),
             form: Form::new(papers_view::Form {
                 name: TextField::new(lens!(Papers => name)),
                 photo: FileField::new(lens!(Papers => photo)).max_size(1024),

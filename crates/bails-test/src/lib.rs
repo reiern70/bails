@@ -90,6 +90,11 @@
 //! with what to do instead. The page's HTML shows its nonces as `nonce=""`, as a browser does once the page has
 //! loaded, so it is the same on every request; [`nonce`](Tester::nonce) gives the nonce.
 //!
+//! A page writes a component's markup id, `bails-<path>`, only where it is needed (#140). Each page, and each page an
+//! Ajax answer updated, is checked for the attributes that point at a component by that id, a `<label>`'s `for` or an
+//! `aria-controls`, `aria-labelledby` or `aria-describedby`: one whose element carries no id fails the test. So does
+//! [`assert_updated`](Tester::assert_updated) of an update that names an element the page does not have.
+//!
 //! A form (#9) is filled and submitted through a [`FormTester`], which [`form`](Tester::form) gives: it collects the
 //! form's fields as the browser does, with the values the page shows, changes those the test fills, and submits the
 //! form with the button the test chooses, or none:
@@ -194,6 +199,7 @@ pub use http::StatusCode;
 mod csp;
 mod markup;
 mod push;
+mod references;
 mod socket;
 pub mod stores;
 
@@ -267,6 +273,9 @@ pub struct Tester {
     downloaded: Option<Fetched>,
     /// The `Set-Cookie` headers of the answers since the test last asked for them (#239).
     set_cookies: Vec<String>,
+    /// The ids of the last Ajax answer's updates that the page had no element with (#140): a browser shows none of
+    /// them.
+    unmatched: Vec<String>,
 }
 
 /// Puts a value into a request's extensions.
@@ -290,7 +299,7 @@ impl Answer {
     ///
     /// # Panics
     ///
-    /// When the page holds what its policy refuses.
+    /// When the page holds what its policy refuses, or points at a component's id that no element of it has (#140).
     fn new(url: String, status: StatusCode, headers: HeaderMap, body: String) -> Self {
         let mut answer = Self {
             url,
@@ -307,6 +316,7 @@ impl Answer {
             answer
                 .policies
                 .check_page(&answer.body, answer.nonce.as_deref(), &place);
+            references::check(&answer.body, &place);
             if let Some(nonce) = &answer.nonce {
                 answer.body = answer.body.replace(&format!("nonce=\"{nonce}\""), "nonce=\"\"");
             }
@@ -364,6 +374,7 @@ impl Tester {
             websocket: true,
             set_cookies: Vec::new(),
             downloaded: None,
+            unmatched: Vec::new(),
         }
     }
 
@@ -986,18 +997,26 @@ impl Tester {
     /// # Panics
     ///
     /// Besides when it was not updated: when the last step got no Ajax answer that updates the page, as a step
-    /// without JavaScript, or an answer that loaded the page whole.
+    /// without JavaScript, or an answer that loaded the page whole; and when the update that renders it has the id
+    /// of no element of the page, which a browser leaves out (#140).
     #[track_caller]
     pub fn assert_updated(&self, path: &str) -> &Self {
         let answer = self.kept_page();
-        if !answer
+        let Some(update) = answer
             .updates
             .iter()
-            .any(|update| markup::has_attribute(&update.html, PATH_ATTRIBUTE, path))
-        {
+            .find(|update| markup::has_attribute(&update.html, PATH_ATTRIBUTE, path))
+        else {
             self.fail(format_args!(
                 "expected the Ajax answer to update `{path}`, but it updates {:?}",
                 updated(answer)
+            ))
+        };
+        if self.unmatched.contains(&update.id) {
+            self.fail(format_args!(
+                "the Ajax answer updates `{path}` in the element `{}`, but the page had no element with that id, so \
+                 a browser would not show it",
+                update.id
             ));
         }
         self
@@ -1496,12 +1515,18 @@ impl Tester {
                 page.body.insert_str(at, &item.html());
             }
         }
+        self.unmatched.clear();
         for update in &ajax.updates {
             page.policies
                 .check_update(&update.html, &format!("the update of `{}`", update.id));
             if let Some(at) = markup::element(&page.body, &update.id) {
                 page.body.replace_range(at, &update.html);
+            } else {
+                self.unmatched.push(update.id.clone());
             }
+        }
+        if !ajax.updates.is_empty() {
+            references::check(&page.body, &format!("the page at `{}`, updated by Ajax,", page.url));
         }
     }
 

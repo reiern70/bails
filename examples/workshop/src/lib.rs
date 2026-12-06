@@ -217,16 +217,19 @@ impl Page for WorkshopPage {
                     left: seats_left(Session::Morning),
                     seats: seats(Session::Morning),
                     reserve: reserve(Session::Morning),
-                }),
+                })
+                .with_markup_id(),
                 afternoon: Container::new(page_view::page::Afternoon {
                     left: seats_left(Session::Afternoon),
                     seats: seats(Session::Afternoon),
                     reserve: reserve(Session::Afternoon),
-                }),
+                })
+                .with_markup_id(),
                 said: Label::new(|workshop: &Workshop| match &workshop.said {
                     Some(reservation) => said(reservation),
                     None => text("nothing-reserved", &Args::new()),
-                }),
+                })
+                .with_markup_id(),
                 // The sign-up form checks what the visitor types as they go, and takes it when they send it.
                 signup: Form::new(page_view::page::Signup {
                     feedback: FeedbackPanel::new(),
@@ -251,7 +254,8 @@ impl Page for WorkshopPage {
                     left: Label::new(|workshop: &Workshop| {
                         let left = NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count());
                         text("characters-left", &Args::new().with("left", left))
-                    }),
+                    })
+                    .with_markup_id(),
                     send: Button::new(|workshop: &mut Workshop, cx| {
                         let signup = &workshop.signup;
                         let topics: Vec<String> = signup
@@ -267,7 +271,8 @@ impl Page for WorkshopPage {
                     }),
                 })
                 .validating(|_: &mut Workshop, cx| cx.add("page:signup")),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

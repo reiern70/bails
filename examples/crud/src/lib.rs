@@ -159,10 +159,12 @@ impl DataPage for ShopPage {
             }),
             notifications: Notifications::new(),
             // Hears what the panel announces once it wrote a product, and has itself rendered again.
-            changes: ChangesLine.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
-                page.changes.count(changed);
-                cx.add(cx.path().clone());
-            }),
+            changes: ChangesLine
+                .with_markup_id()
+                .on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
+                    page.changes.count(changed);
+                    cx.add(cx.path().clone());
+                }),
             products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
                 &page.data().products
             })

@@ -8,7 +8,7 @@ use bails::lifecycle::{
 };
 use bails::{App, Component, ErrorKind, EventContext, Label, Link, Mode, Page, PageContext, Result, current, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -174,19 +174,19 @@ async fn a_visitor_signs_in_and_goes_on_to_the_page_then_to_it_again_after_a_ref
     // The refused visit: a redirect to sign in.
     on(&tab, "Sign in").await;
     assert_eq!(address(&tab).await, "/login");
-    tab.click(&by_id("bails-sign_in")).await;
+    tab.click(&by_path("sign_in")).await;
     on(&tab, "Order").await;
     assert!(
         address(&tab).await.starts_with("/orders/7?tab=lines"),
         "{}",
         address(&tab).await
     );
-    assert_eq!(tab.text(&by_id("bails-tab")).await, "lines");
+    assert_eq!(tab.text(&by_path("tab")).await, "lines");
 
     // A click the server refuses: the client follows the answer to sign in, and comes back to the page's URL.
-    tab.click(&by_id("bails-forget")).await;
+    tab.click(&by_path("forget")).await;
     server.wait_for_answers(2).await;
-    tab.click(&by_id("bails-add")).await;
+    tab.click(&by_path("add")).await;
     on(&tab, "Sign in").await;
     let refused = server.wait_for_answers(3).await;
     assert_eq!(
@@ -195,11 +195,11 @@ async fn a_visitor_signs_in_and_goes_on_to_the_page_then_to_it_again_after_a_ref
         "{:?}",
         refused[2].answer
     );
-    tab.click(&by_id("bails-sign_in")).await;
+    tab.click(&by_path("sign_in")).await;
     on(&tab, "Order").await;
     let back = address(&tab).await;
     assert!(back.starts_with("/orders/7?tab=lines"), "{back}");
     assert!(!back.contains("e="), "never the event's URL: {back}");
-    assert_eq!(tab.text(&by_id("bails-count")).await, "0");
+    assert_eq!(tab.text(&by_path("count")).await, "0");
     browser.close().await;
 }

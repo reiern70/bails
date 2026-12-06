@@ -96,7 +96,7 @@ impl Page for OrderPage {
                         }),
                     }),
                 }),
-            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }),
+            done: Label::new(|order: &Order| if order.done { "Ordered." } else { "Not yet." }).with_markup_id(),
         })
     }
 }
@@ -431,7 +431,8 @@ impl Page for OrderInFormPage {
                 } else {
                     "Not yet.".to_owned()
                 }
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

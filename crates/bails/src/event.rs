@@ -373,7 +373,8 @@ impl<'r> EventContext<'r> {
     ///
     /// It comes from the browser, which could send any: take it as the user's input, and look the row up among those
     /// the user may act on, as any parameter. A child that is a component has its
-    /// [markup id](ComponentPath::markup_id), `bails-` and its path.
+    /// [markup id](ComponentPath::markup_id), `bails-` and its path, when its element carries it: give the rows
+    /// [`with_markup_id`](crate::ComponentExt::with_markup_id) (#140).
     pub fn child(&self) -> Option<&'r str> {
         self.event.form().get(crate::ajax::CHILD_FIELD)
     }

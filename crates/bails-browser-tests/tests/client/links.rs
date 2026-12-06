@@ -3,7 +3,7 @@
 //! parameters kept byte for byte, and with the version of the answer before it, as for any other event.
 
 use axum::Router;
-use bails::{App, Component, Label, Link, ListView, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Label, Link, ListView, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server};
 use http::{Method, StatusCode};
@@ -29,7 +29,7 @@ impl Page for LinksPage {
 
     fn build(_clicks: &Clicks) -> Box<dyn Component<Clicks>> {
         Box::new(LinksView {
-            clicks: Label::new(|clicks: &Clicks| clicks.count),
+            clicks: Label::new(|clicks: &Clicks| clicks.count).with_markup_id(),
             rows: ListView::new(
                 |_clicks: &Clicks| vec![1_usize, 2, 3],
                 |by: usize| links_view::Rows {

@@ -135,8 +135,9 @@ impl Page for NotesPage {
                 } else {
                     format!("{} ({})", notes.note, notes.exported.join(", "))
                 }
-            }),
-            saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }),
+            })
+            .with_markup_id(),
+            saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }).with_markup_id(),
             sections: Menu::new()
                 .orientation(Orientation::Vertical)
                 .design(Design::Pills)

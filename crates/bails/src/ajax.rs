@@ -70,6 +70,16 @@ pub fn link_event_url(href: &str) -> Option<String> {
 /// `<meta name="bails-calls" content="[{&quot;name&quot;:...}]">`. A page without such calls has none.
 pub const CALLS_META: &str = "bails-calls";
 
+/// The name of the `<meta>` element that holds the page instance's public id (#180), the same over its versions, which
+/// the client keeps in the browser tab's `sessionStorage` to tell a page the tab opened from one a second tab shows.
+/// A page whose duplicates stay ([`DuplicateTabs::Allow`](crate::DuplicateTabs::Allow)) has none.
+pub const PAGE_META: &str = "bails-page";
+
+/// The name of the `<meta>` element that holds where the client sends the page when a second tab shows it (#180): the
+/// application's home page or the page's bookmarkable URL, as [`DuplicateTabs`](crate::DuplicateTabs) says. Written with
+/// [`PAGE_META`], and only with it.
+pub const AWAY_META: &str = "bails-away";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.

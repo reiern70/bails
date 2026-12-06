@@ -152,9 +152,36 @@ export function summary(answer: unknown): string {
 	return parts.length > 0 ? parts.join(', ') : 'nothing to apply';
 }
 
-/** The call's event and element, for the log's lines. */
-function label(attrs: Pick<Attributes, 'e' | 'c'>): string {
-	return `${attrs.e} ${attrs.c ? `#${attrs.c}` : 'of the page'}`;
+/**
+ * The call's event and element, for the log's lines: the element's id, else the path of the component whose event the
+ * URL sends, as for a component's element without an id (#140), else the page.
+ */
+function label(attrs: Pick<Attributes, 'e' | 'c' | 'u'>): string {
+	if (attrs.c) {
+		return `${attrs.e} #${attrs.c}`;
+	}
+	const path = componentOf(attrs.u);
+	return `${attrs.e} ${path ? `of ${path}` : 'of the page'}`;
+}
+
+/**
+ * The path of the component whose event `url` sends, from its parameter `e=<path>.<event>`, without a link's key after
+ * `~`; null for none. The names are `EVENT_PARAM` and `LINK_KEY_SEPARATOR` of `protocol.ts`, which this script of its own
+ * does not take in.
+ */
+function componentOf(url: string): string | null {
+	const query = url.indexOf('?');
+	if (query < 0) {
+		return null;
+	}
+	for (const pair of url.slice(query + 1).split('&')) {
+		if (pair.startsWith('e=')) {
+			const event = decodeURIComponent(pair.slice(2)).split('~')[0] ?? '';
+			const dot = event.lastIndexOf('.');
+			return dot > 0 ? event.slice(0, dot) : null;
+		}
+	}
+	return null;
 }
 
 /** Logs the Ajax calls the client makes into `console`, each as it goes, then its answer or its failure. */

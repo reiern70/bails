@@ -6,7 +6,7 @@ use axum::Router;
 use bails::access::{Access, AccessContext, AccessRule, Shown};
 use bails::{App, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -165,29 +165,27 @@ async fn the_rule_sends_a_visitor_to_sign_in_and_back_and_hides_what_a_right_tak
     // The anonymous visit: a redirect to sign in, and back once signed in.
     on(&tab, "Sign in").await;
     assert_eq!(address(&tab).await, "/sign-in");
-    tab.click(&by_id("bails-sign_in")).await;
+    tab.click(&by_path("sign_in")).await;
     on(&tab, "Order").await;
     let back = address(&tab).await;
     assert!(back.starts_with("/orders/7?tab=lines"), "{back}");
-    assert_eq!(tab.text(&by_id("bails-tab")).await, "lines");
-    assert!(tab.has(&by_id("bails-purge")).await, "the administrator's");
+    assert_eq!(tab.text(&by_path("tab")).await, "lines");
+    assert!(tab.has(&by_path("purge")).await, "the administrator's");
 
     // The role is taken away: the next request no longer shows the component that needs it.
-    tab.click(&by_id("bails-demote")).await;
+    tab.click(&by_path("demote")).await;
     server.wait_for_answers(2).await;
     tab.run("location.reload()").await;
-    tab.wait_for(
-        "document.readyState === 'complete' && window.Bails !== undefined && !document.getElementById('bails-purge')",
-    )
-    .await;
-    assert_eq!(tab.text(&by_id("bails-id")).await, "7");
+    tab.wait_for("document.readyState === 'complete' && window.Bails !== undefined && !byPath('purge')")
+        .await;
+    assert_eq!(tab.text(&by_path("id")).await, "7");
 
     // A click of a visitor who signed out: the client follows the answer to sign in, and comes back to the page's URL.
-    tab.click(&by_id("bails-forget")).await;
+    tab.click(&by_path("forget")).await;
     server.wait_for_answers(3).await;
-    tab.click(&by_id("bails-add")).await;
+    tab.click(&by_path("add")).await;
     on(&tab, "Sign in").await;
-    tab.click(&by_id("bails-sign_in")).await;
+    tab.click(&by_path("sign_in")).await;
     on(&tab, "Order").await;
     let back = address(&tab).await;
     assert!(back.starts_with("/orders/7?tab=lines"), "{back}");

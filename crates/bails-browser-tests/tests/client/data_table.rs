@@ -5,26 +5,26 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_id};
+use bails_browser_tests::{Browser, Tab, by_path};
 
 /// The JavaScript expression of the keys of the rows the table shows, in order.
 const KEYS: &str = "Array.from(document.querySelectorAll('[id=\"bails-form:people\"] > tbody > tr'), (row) => \
-                    row.id.slice('bails-form:people:rows:'.length))";
+                    row.getAttribute('bails:path').slice('form:people:rows:'.length))";
 
 /// The JavaScript expression of the text of the navigation's label at the table's top.
-const LABEL: &str = "document.getElementById('bails-form:people:top:navigation:label')?.textContent";
+const LABEL: &str = "byPath('form:people:top:navigation:label')?.textContent";
 
 /// The JavaScript expression of the texts of the cells of the column `id`, in the rows the table shows.
 fn cells(id: &str) -> String {
     format!(
-        "Array.from(document.querySelectorAll('[id=\"bails-form:people\"] > tbody > tr > td > [id$=\":{id}\"]'), \
+        "Array.from(document.querySelectorAll('[id=\"bails-form:people\"] > tbody > tr > td > [bails\\\\:path$=\":{id}\"]'), \
          (cell) => cell.textContent)"
     )
 }
 
 /// The selector of the element of the table's component at `path`, below the table.
 fn at(path: &str) -> String {
-    by_id(&format!("bails-form:people:{path}"))
+    by_path(&format!("form:people:{path}"))
 }
 
 /// Waits until the table shows `count` rows, the first the row with key `first`, and its navigation says `label`.
@@ -87,11 +87,8 @@ async fn the_table_rendered_on_the_server_pages_sorts_filters_and_greets_by_ajax
     let third = tab.eval::<Vec<String>>(KEYS).await[2].clone();
     tab.click(&at(&format!("rows:{third}:greet:link"))).await;
     let person = people::person(third.parse().unwrap());
-    tab.wait_for(&format!(
-        "document.getElementById('bails-greeted').textContent === 'Hello, {}!'",
-        person.name
-    ))
-    .await;
+    tab.wait_for(&format!("byPath('greeted').textContent === 'Hello, {}!'", person.name))
+        .await;
 
     // The filter's other button clears it.
     tab.click(&at("top:filters:greet:clear")).await;

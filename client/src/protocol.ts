@@ -164,6 +164,15 @@ export const UPLOAD_PROGRESS_ATTRIBUTE = 'data-bails-upload-progress';
 /** The meta element of the calls a page makes once it has loaded, as JSON: those kept for the next page shown. */
 export const CALLS_META = 'bails-calls';
 
+/**
+ * The meta element of the page instance's public id (#180), the same over its versions, which the tab keeps among its
+ * own; a page whose duplicates stay has none.
+ */
+export const PAGE_META = 'bails-page';
+
+/** The meta element of where the page goes when a second tab shows it (#180): a URL of the page's own origin. */
+export const AWAY_META = 'bails-away';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 

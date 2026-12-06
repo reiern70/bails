@@ -67,7 +67,7 @@ impl Page for ValidatingPage {
                 cx.add("signup");
             }),
             note: TextArea::new(lens!(Signup => note)).on_change(|_: &mut Signup, cx| cx.add("left")),
-            left: Label::new(|signup: &Signup| format!("{} left", 100 - signup.note.len())),
+            left: Label::new(|signup: &Signup| format!("{} left", 100 - signup.note.len())).with_markup_id(),
             slow: TextField::new(lens!(Signup => slow))
                 .on_change(|_: &mut Signup, _| {})
                 .ajax_attributes("input", AjaxAttributes::new().debounce(Duration::from_millis(500))),

@@ -9,7 +9,7 @@ use bails::{
     Loaded, Mode, PageContext, Result, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id, files, saved};
+use bails_browser_tests::{Browser, Server, Tab, by_path, files, saved};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::without_client;
@@ -75,7 +75,7 @@ impl DataPage for DownloadsPage {
                 page.broken = true;
                 cx.keep_page();
             }),
-            outcome: Label::new(|page: &View| page.outcome.clone()),
+            outcome: Label::new(|page: &View| page.outcome.clone()).with_markup_id(),
         })
     }
 }
@@ -85,7 +85,7 @@ fn app(mode: Mode) -> App {
 }
 
 /// The JavaScript expression of the outcome's text.
-const OUTCOME: &str = "document.getElementById('bails-outcome').textContent";
+const OUTCOME: &str = "byPath('outcome').textContent";
 
 async fn open(router: Router) -> (Server, Browser, Tab, std::path::PathBuf) {
     let server = Server::start(router).await;
@@ -105,7 +105,7 @@ async fn each_mode_saves_the_file_and_the_page_stays_and_hears_it() {
              { if (event.type.startsWith('/download/')) window.topics.push(event.type); })";
         tab.run(topics).await;
 
-        tab.click(&by_id(&format!("bails-{link}"))).await;
+        tab.click(&by_path(link)).await;
         tab.wait_for(&format!("{OUTCOME} === 'done'")).await;
 
         assert_eq!(saved(&folder, "orders.csv").await, b"1,10\n2,20", "{link}");
@@ -139,11 +139,11 @@ async fn a_failure_saves_nothing_and_the_component_hears_why() {
     for link in ["blob", "frame", "window", "same"] {
         let (_server, browser, tab, folder) = open(Router::new().bails(app(Mode::Development))).await;
         tab.run("window.kept = true").await;
-        tab.click(&by_id("bails-break")).await;
+        tab.click(&by_path("break")).await;
         tab.wait_for("!document.documentElement.classList.contains('bails-busy')")
             .await;
 
-        tab.click(&by_id(&format!("bails-{link}"))).await;
+        tab.click(&by_path(link)).await;
         tab.wait_for(&format!("{OUTCOME}.startsWith('failed')")).await;
 
         assert_eq!(
@@ -170,7 +170,7 @@ async fn without_the_client_the_events_answer_is_the_file_and_the_browser_stays(
     tab.run("window.kept = true").await;
     let before = tab.eval::<String>("location.href").await;
 
-    tab.click(&by_id("bails-frame")).await;
+    tab.click(&by_path("frame")).await;
 
     assert_eq!(saved(&folder, "orders.csv").await, b"1,10\n2,20");
     assert!(tab.eval::<bool>("window.kept === true").await, "the page stays");
@@ -185,15 +185,13 @@ async fn the_people_examples_export_saves_the_people_found() {
     let (_server, browser, tab, folder) = open(Router::new().bails(people::app(Mode::Development))).await;
     tab.wait_for("window.Bails !== undefined").await;
 
-    tab.click(&by_id("bails-export")).await;
-    tab.wait_for("document.getElementById('bails-exported').textContent !== ''")
-        .await;
+    tab.click(&by_path("export")).await;
+    tab.wait_for("byPath('exported').textContent !== ''").await;
 
     let csv = String::from_utf8(saved(&folder, "people.csv").await).expect("UTF-8");
     assert_eq!(csv, people::csv(&people::found("")));
     assert_eq!(
-        tab.eval::<String>("document.getElementById('bails-exported').textContent")
-            .await,
+        tab.eval::<String>("byPath('exported').textContent").await,
         "Exported 1000 people to people.csv."
     );
     browser.close().await;

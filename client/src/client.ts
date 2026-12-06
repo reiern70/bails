@@ -8,6 +8,7 @@ import { morph, parse } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
 	AJAX_HEADER,
+	AWAY_META,
 	CALL_LISTENERS_ATTRIBUTE,
 	CHILD_FIELD,
 	CALLS_META,
@@ -25,6 +26,7 @@ import {
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
+	PAGE_META,
 	PARAM_VALUE_LIMIT,
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
@@ -53,6 +55,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
+import { TabGuard, tabEnvironment, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators } from './veil.ts';
 
@@ -114,6 +117,11 @@ export interface Environment {
 	upload?: Upload;
 	/** Goes to another URL. */
 	assign(url: string): void;
+	/**
+	 * Goes to another URL in place of the page in the tab's history (#180), as `location.replace`; without it,
+	 * {@link assign}.
+	 */
+	replace?(url: string): void;
 	/** Loads the page again. */
 	reload(): void;
 	/** Opens the connection for what the server pushes (#13), as `new EventSource(url)`; without it, the page gets none. */
@@ -133,6 +141,11 @@ export interface Environment {
 	 * wrote; empty or missing on a page without one.
 	 */
 	nonce?: string;
+	/**
+	 * What finds out that a second tab shows the page (#180): the tab's storage, the line to the other tabs and the
+	 * document's age; `null` for nothing to find out. Without it, those of `window`.
+	 */
+	tabs?: TabEnvironment | null;
 }
 
 /** Sends a request with files, telling `progress` how much of its body went (#177). */
@@ -196,7 +209,10 @@ export interface Attributes {
 	readonly u: string;
 	/** The event's name: `click`, `submit`, a script's, `push`. */
 	readonly e: string;
-	/** The id of the element that sends the event; empty when it has none. */
+	/**
+	 * The id of the element that sends the event; empty when it has none, as a component's element that needs no id
+	 * (#140).
+	 */
 	readonly c: string;
 	/**
 	 * The id of the form whose fields the call sends: a submit's, or that of an element whose attributes say so (#186);
@@ -371,6 +387,14 @@ export class Client {
 	#probe: AbortController | null = null;
 	/** The nonce of the page's Content Security Policy (#183), or empty. */
 	readonly #nonce: string;
+	/** What finds out that a second tab shows the page (#180). */
+	#tabs: TabGuard | null = null;
+	/** Whether the page waits to know it is the tab's own (#180): its events wait, and go once it is. */
+	#checking = false;
+	/** What the page does once it is the tab's own (#180): what it does once loaded, or shown from the cache. */
+	#afterCheck: Array<() => void> = [];
+	/** Whether a second tab shows the page (#180), which sends nothing more. */
+	#duplicated = false;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
@@ -397,6 +421,7 @@ export class Client {
 	listen(): () => void {
 		this.#stopped = false;
 		const window = this.#environment.window;
+		this.#guardTabs();
 		const edited = (event: Event): void => {
 			if (isElement(event.target)) {
 				this.#edits.set(event.target, ++this.#editCount);
@@ -405,16 +430,27 @@ export class Client {
 		const handle = (event: Event): void => this.#handle(event);
 		const shown = (event: PageTransitionEvent): void => {
 			if (event.persisted) {
-				this.#leaving = false;
+				this.#leaving = this.#duplicated;
 				this.#busy.stop();
-				this.#subscribe();
-				this.#syncTimers();
-				this.#sendClientInfo();
+				// Another tab may have taken the page meanwhile (#180).
+				if (this.#tabs && !this.#duplicated) {
+					this.#checking = true;
+					this.#tabs.resume();
+				}
+				// What the page does once loaded, should it still wait, does this too.
+				if (this.#afterCheck.length === 0) {
+					this.#whenChecked(() => {
+						this.#subscribe();
+						this.#syncTimers();
+						this.#sendClientInfo();
+					});
+				}
 			}
 		};
 		// The connection closes when the page goes, and opens again if the browser shows it again from its cache; its
 		// timers stop, and start again.
 		const hidden = (): void => {
+			this.#tabs?.pause();
 			this.#push?.close();
 			this.#stopTimers();
 		};
@@ -441,10 +477,12 @@ export class Client {
 		const load = (): void => {
 			if (!loaded) {
 				loaded = true;
-				this.#pageCalls();
-				this.#subscribe();
-				this.#syncTimers();
-				this.#sendClientInfo();
+				this.#whenChecked(() => {
+					this.#pageCalls();
+					this.#subscribe();
+					this.#syncTimers();
+					this.#sendClientInfo();
+				});
 			}
 		};
 		if (this.#document.readyState === 'loading') {
@@ -466,8 +504,105 @@ export class Client {
 			window.removeEventListener('pageshow', shown);
 			window.removeEventListener('pagehide', hidden);
 			this.#document.removeEventListener('visibilitychange', visibility);
+			this.#tabs?.stop();
+			this.#tabs = null;
+			this.#checking = false;
+			this.#afterCheck = [];
 			this.#halt();
 		};
+	}
+
+	/**
+	 * Starts finding out whether a second tab shows the page (#180), when the page has a public id and a URL to go to,
+	 * and the client is in a tab of its own: a page opened with its state token (`?s=`) waits meanwhile; a fresh visit's,
+	 * whose instance is new, does not.
+	 */
+	#guardTabs(): void {
+		const page = meta(this.#document, PAGE_META);
+		const away = meta(this.#document, AWAY_META);
+		if (this.#tabs || this.#duplicated || page === '' || away === '') {
+			return;
+		}
+		const window = this.#environment.window;
+		const environment = this.#environment.tabs === undefined ? tabEnvironment(window) : this.#environment.tabs;
+		if (!environment) {
+			return;
+		}
+		let fresh = true;
+		try {
+			fresh = !new URL(window.location.href).searchParams.has(STATE_PARAM);
+		} catch {
+			// A URL the browser shows is one.
+		}
+		this.#checking = !fresh;
+		this.#tabs = new TabGuard(environment, page, fresh, (verdict) => this.#judged(verdict, away));
+		this.#tabs.start();
+	}
+
+	/** Runs `action` now, or once the page knows it is the tab's own (#180). */
+	#whenChecked(action: () => void): void {
+		if (this.#checking) {
+			this.#afterCheck.push(action);
+		} else {
+			action();
+		}
+	}
+
+	/** The page is the tab's own, and what waited goes; or a second tab shows it, and it goes to `away` (#180). */
+	#judged(verdict: Verdict, away: string): void {
+		if (verdict === 'duplicate') {
+			this.#duplicate(away);
+			return;
+		}
+		if (!this.#checking) {
+			return;
+		}
+		this.#checking = false;
+		const actions = this.#afterCheck;
+		this.#afterCheck = [];
+		for (const action of actions) {
+			action();
+		}
+		this.#next();
+	}
+
+	/**
+	 * A second tab shows the page (#180): it sends nothing more, the events that wait are dropped, its connection closes
+	 * and its timers stop; then the topic `/tab/duplicate`, and unless a subscriber keeps the page, it goes to `away`, a
+	 * URL of its own origin, in its place in the tab's history. A request already on its way, after a late answer of
+	 * another tab, ends as it would: its render's id (#176) keeps it from running twice.
+	 */
+	#duplicate(away: string): void {
+		if (this.#duplicated) {
+			return;
+		}
+		this.#duplicated = true;
+		this.#checking = false;
+		this.#afterCheck = [];
+		this.#leaving = true;
+		this.#release();
+		this.#stopTimers();
+		this.#push?.close();
+		const dropped = this.#queue;
+		this.#queue = [];
+		this.#drop(dropped);
+		const url = sameOrigin(this.#environment.window, away);
+		if (url === null) {
+			console.error('Bails: a second tab shows the page, which has no URL of its origin to go to');
+		}
+		const go = !this.#stopped && this.topics.publish(Topic.TAB_DUPLICATE, url) && url !== null;
+		if (go) {
+			this.#busy.showVeil();
+			const environment = this.#environment;
+			if (environment.replace) {
+				environment.replace(url);
+			} else {
+				environment.assign(url);
+			}
+		} else {
+			this.#busy.stop();
+			this.#indicators.end();
+		}
 	}
 
 	/** What the page's scripts reach as `window.Bails`. */
@@ -1010,7 +1145,7 @@ export class Client {
 
 	/** Sends the next request, unless one is on its way. */
 	#next(): void {
-		if (this.#current || this.#leaving || this.#stopped) {
+		if (this.#current || this.#leaving || this.#stopped || this.#checking) {
 			return;
 		}
 		const item = this.#queue.shift();
@@ -2148,6 +2283,16 @@ function mayLoadAgain(window: Window): boolean {
 		return true;
 	} catch {
 		return false;
+	}
+}
+
+/** `url` made whole against the page's, when it is of the page's origin; `null` otherwise. */
+function sameOrigin(window: Window, url: string): string | null {
+	try {
+		const whole = new URL(url, window.location.href);
+		return whole.origin === window.location.origin ? whole.href : null;
+	} catch {
+		return null;
 	}
 }
 

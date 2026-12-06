@@ -150,10 +150,10 @@ impl DataPage for BrowsePage {
 /// The customer's page, with `mark` as its link.
 fn view(mark: impl Component<View> + 'static) -> Box<dyn Component<View>> {
     Box::new(SeenView {
-        name: Label::new(|page: &View| page.data().name.clone()),
-        unseen: Label::new(|page: &View| page.data().orders.len().saturating_sub(page.seen)),
-        total: Label::new(|page: &View| page.data().orders.len()),
-        seen: Label::new(InState(lens!(Shown => seen))),
+        name: Label::new(|page: &View| page.data().name.clone()).with_markup_id(),
+        unseen: Label::new(|page: &View| page.data().orders.len().saturating_sub(page.seen)).with_markup_id(),
+        total: Label::new(|page: &View| page.data().orders.len()).with_markup_id(),
+        seen: Label::new(InState(lens!(Shown => seen))).with_markup_id(),
         orders: ListView::new(
             |page: &View| page.data().orders.iter().map(|order| order.id).collect::<Vec<_>>(),
             |id: u32| seen_view::Orders {

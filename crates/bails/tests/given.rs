@@ -164,7 +164,9 @@ fn view() -> impl Component<Board> {
                             innermost: Giving::new(
                                 "innermost",
                                 "um",
-                                Container::new(given_view::outer::inner::Innermost { deepest: shown() }),
+                                Container::new(given_view::outer::inner::Innermost {
+                                    deepest: shown().with_markup_id(),
+                                }),
                             ),
                             after_innermost: shown(),
                             maybe: shown().visible_when(|board: &Board| board.maybe),
@@ -174,7 +176,9 @@ fn view() -> impl Component<Board> {
                     sibling: Giving::new(
                         "sibling",
                         "in",
-                        Container::new(given_view::outer::Sibling { cousin: shown() }),
+                        Container::new(given_view::outer::Sibling {
+                            cousin: shown().with_markup_id(),
+                        }),
                     ),
                     hidden: Giving::new(
                         "hidden",
@@ -183,12 +187,13 @@ fn view() -> impl Component<Board> {
                     )
                     .visible_when(|_: &Board| false),
                     after: shown(),
-                    own: Shown { gives: Some("ft") },
+                    own: Shown { gives: Some("ft") }.with_markup_id(),
                 }),
             )
             .shade("dark"),
-        ),
-        outside: shown(),
+        )
+        .with_markup_id(),
+        outside: shown().with_markup_id(),
         run: Label::new(|board: &Board| board.run),
         deepest_again: again(&["outer:inner:innermost:deepest"]),
         two_again: again(&["outer:inner:innermost:deepest", "outer:sibling:cousin"]),

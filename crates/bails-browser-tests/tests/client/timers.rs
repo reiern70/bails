@@ -30,13 +30,15 @@ impl Page for TimersPage {
 
     fn build(_ticks: &Ticks) -> Box<dyn Component<Ticks>> {
         Box::new(TimersView {
-            ticks: Label::new(|ticks: &Ticks| ticks.count).on_timer(
-                Timer::every(Duration::from_millis(200)).when(|ticks: &Ticks| ticks.count < 3),
-                |ticks: &mut Ticks, cx| {
-                    ticks.count += 1;
-                    cx.add("ticks");
-                },
-            ),
+            ticks: Label::new(|ticks: &Ticks| ticks.count)
+                .on_timer(
+                    Timer::every(Duration::from_millis(200)).when(|ticks: &Ticks| ticks.count < 3),
+                    |ticks: &mut Ticks, cx| {
+                        ticks.count += 1;
+                        cx.add("ticks");
+                    },
+                )
+                .with_markup_id(),
         })
     }
 }

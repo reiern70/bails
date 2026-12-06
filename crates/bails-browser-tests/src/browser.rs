@@ -32,6 +32,9 @@ static SLOTS: Semaphore = Semaphore::const_new(4);
 /// Numbers the browsers' profiles.
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
+/// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
+const LOOK: Duration = Duration::from_secs(2);
+
 /// The function through which a page tells the test what its Content Security Policy refused (#183).
 const VIOLATION_BINDING: &str = "cspViolation";
 
@@ -43,6 +46,11 @@ ${event.sourceFile}:${event.lineNumber}:${event.columnNumber}${event.sample ? ` 
 on ${event.documentURI}`);
     }
 }, true);";
+
+/// What every document of a tab defines first: `byPath(path)`, the element of the component at `path`, as
+/// [`by_path`] names it, or `null`.
+const BY_PATH: &str =
+    "globalThis.byPath = (path) => document.querySelector(`[bails\\\\:path=${JSON.stringify(path)}]`);";
 
 /// A headless browser, with a profile of its own, which it removes when it is dropped.
 ///
@@ -123,6 +131,38 @@ impl Browser {
         tab
     }
 
+    /// The tab that `script`, run in `tab`, opens, as `window.open(location.href)` does: a window opened without
+    /// `noopener` gets a copy of its opener's `sessionStorage`, as a duplicated tab does (#180).
+    ///
+    /// # Panics
+    ///
+    /// When the script throws, or no tab opens within [`PATIENCE`](crate::PATIENCE).
+    pub async fn opened_by(&self, tab: &Tab, script: &str) -> Tab {
+        let known: Vec<_> = self
+            .browser
+            .pages()
+            .await
+            .unwrap_or_else(|error| panic!("cannot list the tabs: {error}"))
+            .iter()
+            .map(|page| page.target_id().clone())
+            .collect();
+        tab.run(script).await;
+        let page = eventually(
+            "a new tab",
+            || {
+                let known = known.clone();
+                async move {
+                    let pages = self.browser.pages().await.ok()?;
+                    pages.into_iter().find(|page| !known.contains(page.target_id()))
+                }
+            },
+            String::new,
+        )
+        .await;
+        self.watch(&page).await;
+        Tab { page }
+    }
+
     /// Lets the browser save the files it downloads (#179), into a folder of its profile, which it gives: a headless
     /// browser saves none otherwise.
     ///
@@ -156,6 +196,9 @@ impl Browser {
         page.evaluate_on_new_document(VIOLATION_LISTENER)
             .await
             .unwrap_or_else(|error| panic!("cannot listen to the tab's violations: {error}"));
+        page.evaluate_on_new_document(BY_PATH)
+            .await
+            .unwrap_or_else(|error| panic!("cannot give the tab its byPath: {error}"));
         self.violations.lock().unwrap().push(calls);
     }
 
@@ -297,14 +340,19 @@ impl Tab {
         eventually(
             &format!("`{condition}`"),
             || async {
-                match self.try_eval(&script).await {
-                    Ok(serde_json::Value::Bool(true)) => Some(()),
-                    Ok(value) => {
+                // A look the page's navigation cut short may never be answered: it counts as one that failed.
+                match tokio::time::timeout(LOOK, self.try_eval(&script)).await {
+                    Ok(Ok(serde_json::Value::Bool(true))) => Some(()),
+                    Ok(Ok(value)) => {
                         *last.lock().unwrap() = format!("it was {value}");
                         None
                     }
-                    Err(error) => {
+                    Ok(Err(error)) => {
                         *last.lock().unwrap() = format!("it failed: {error}");
+                        None
+                    }
+                    Err(_) => {
+                        *last.lock().unwrap() = format!("it was not answered within {LOOK:?}");
                         None
                     }
                 }
@@ -507,6 +555,14 @@ impl Tab {
 /// The CSS selector of the element with the id `id`, which may hold characters such as `:`, as in `bails-form:name`.
 pub fn by_id(id: &str) -> String {
     format!("[id={}]", quoted(id))
+}
+
+/// The CSS selector of the element of the component at `path`, such as `form:name`, by its `bails:path` attribute:
+/// in [development](bails::Mode::Development) only, where every component's element carries one, as the tester finds
+/// them. A component's element carries an id only where it needs one (#140); a test of a page in production finds it
+/// by an id the page gives it. In the page's scripts, `byPath(path)` is the element, or `null`.
+pub fn by_path(path: &str) -> String {
+    format!("[bails\\:path={}]", quoted(path))
 }
 
 /// The JavaScript expression of the element `selector` names, which throws when there is none.

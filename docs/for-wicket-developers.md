@@ -294,6 +294,15 @@ as any fresh visit, with a warning that says so when `notice`. An event of an ex
 Wicket's `callListenerAfterExpiry` off, its default: without the client it goes to the page started again, by Ajax it
 reloads the page.
 
+Wicket 1.4's automatic multi-window support gave a page opened in a new window, found by its `window.name`, a page of
+its own. In Bails the client finds a page instance that a second tab shows, a duplicated tab or a `?s=` URL opened in a
+new tab while the tab that has it is open, from an id each tab keeps in its `sessionStorage`, and sends the second tab
+to the home page before it sends any event (#180). `AppBuilder::duplicate_tabs` chooses: `DuplicateTabs::Home`, the
+default, `Recreate`, a fresh visit of the same page, or `Allow`, both tabs on one instance; `duplicate_tabs_of::<P>`
+chooses for one page. A reload and the back button stay, and the topic `/tab/duplicate` lets the page's script show a
+message in place of leaving. The duplicate gets no copy of the page's state, as Wicket's did:
+[#318](https://github.com/reiern70/bails/issues/318).
+
 `setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
 `BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
 component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
@@ -1136,7 +1145,7 @@ it, the browser loads the page's new version whole.
 ```rust
 fn view() -> Box<dyn Component<Greeting>> {
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).with_markup_id(),
         more: Link::new(|greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
             cx.add("greeting");
@@ -1147,8 +1156,12 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is not needed: every component's element has its id today. That makes pages larger than
-  Wicket's; writing ids only where they are needed is [#140](https://github.com/reiern70/bails/issues/140).
+- `setOutputMarkupId(true)` is `.with_markup_id()`, on each component a handler adds or focuses
+  ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
+  `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
+  theirs without it. A handler that adds a component without an id fails in development, with an error that names it,
+  as Wicket's `AjaxRequestTarget` refuses one in every mode; in production, the component around it that has one is
+  updated in its place, and the server logs a warning.
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
 - `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
   `submit`, keys, focus, the mouse's buttons and moves over an element, the context menu and the clipboard. Several
@@ -1957,11 +1970,12 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- A duplicated tab that keeps a copy of the page it shows, as Wicket 1.4's multi-window support gave a new window,
+  [#318](https://github.com/reiern70/bails/issues/318).
 - Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:
   until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
   feedback messages are shown on the page that renders them,
   [#278](https://github.com/reiern70/bails/issues/278).
-- Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).
 - More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,

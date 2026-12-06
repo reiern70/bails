@@ -185,7 +185,8 @@ impl DataPage for GuestbookPage {
                     .enabled_when(|page: &View| page.data().page + 1 < page.data().pages),
                 })
                 .visible_when(|page: &View| page.data().pages > 1),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

@@ -37,8 +37,8 @@ impl Page for TunedPage {
 
     fn build(_tally: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(TunedView {
-            count: Label::new(|tally: &Tally| tally.count),
-            heard: Label::new(|tally: &Tally| tally.heard.clone()),
+            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
+            heard: Label::new(|tally: &Tally| tally.heard.clone()).with_markup_id(),
             add: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
                 cx.add("count");
@@ -54,7 +54,8 @@ impl Page for TunedPage {
             .ajax_attributes(
                 "dblclick",
                 AjaxAttributes::new().throttle_with(Throttle::new(Duration::from_millis(500)).id("twice")),
-            ),
+            )
+            .with_markup_id(),
             plain: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
                 cx.add("count");

@@ -448,6 +448,11 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         Ok(())
     }
 
+    /// The ids of its tabs and panels are made of its own (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.panel(markup, state, id)
     }
@@ -712,6 +717,11 @@ impl<S> Component<S> for Panel<'_, S> {
 
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
+    }
+
+    /// Its tab's `aria-controls` points at it, and it loads by Ajax when its tab is first chosen (#140).
+    fn has_markup_id(&self) -> bool {
+        true
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {

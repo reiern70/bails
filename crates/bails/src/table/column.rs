@@ -503,6 +503,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.on_announcement(announcement);
     }
 
+    fn has_markup_id(&self) -> bool {
+        self.inner.has_markup_id()
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }

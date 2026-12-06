@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use bails::form::{FeedbackPanel, FileType, FilesField, UploadedFile};
 use bails::{
-    App, Button, Component, FileField, Form, Label, Mode, Page, PageContext, TextField, UploadProgress, lens, template,
+    App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, TextField, UploadProgress,
+    lens, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 use crate::no_client::{text_of, without_client};
@@ -46,7 +47,7 @@ impl Page for ClaimPage {
 
     fn build(_state: &Claim) -> Box<dyn Component<Claim>> {
         Box::new(ClaimView {
-            got: Label::new(|claim: &Claim| claim.got.clone()),
+            got: Label::new(|claim: &Claim| claim.got.clone()).with_markup_id(),
             messages: FeedbackPanel::new(),
             form: Form::new(claim_view::Form {
                 title: TextField::new(lens!(Claim => title)),
@@ -174,7 +175,7 @@ async fn with_the_client_and_without_the_fields_post_their_files_and_the_handler
         let server = Server::start(if client { router } else { without_client(router) }).await;
         let (browser, tab) = open(&server, client).await;
 
-        tab.type_into(&by_id("bails-form:title"), "Window").await;
+        tab.type_into(&by_path("form:title"), "Window").await;
         choose(
             &tab,
             "#bails-form\\:photo",
@@ -190,10 +191,10 @@ async fn with_the_client_and_without_the_fields_post_their_files_and_the_handler
             ],
         )
         .await;
-        tab.click(&by_id("bails-form:save")).await;
+        tab.click(&by_path("form:save")).await;
         tab.wait_for(&format!(
             "{} === 'Window | window.png 24 | note.txt 6 | estimate.csv 300'",
-            text_of("bails-got")
+            text_of("got")
         ))
         .await;
 
@@ -233,15 +234,14 @@ async fn a_file_the_field_refuses_is_its_error_and_leaves_nothing_on_disk() {
         ] {
             choose(&tab, "#bails-form\\:photo", &[("big.png", "image/png", photo)]).await;
             choose(&tab, "#bails-form\\:attachments", &attachments).await;
-            tab.click(&by_id("bails-form:save")).await;
+            tab.click(&by_path("form:save")).await;
             tab.wait_for(&format!(
                 "document.readyState === 'complete' && {} === {message:?}",
-                text_of("bails-messages")
+                text_of("messages")
             ))
             .await;
             assert_eq!(
-                tab.eval::<Option<String>>("document.getElementById('bails-got')?.textContent")
-                    .await,
+                tab.eval::<Option<String>>("byPath('got')?.textContent").await,
                 Some(String::new())
             );
             assert_eq!(scratch.uploaded(), Vec::<PathBuf>::new(), "client: {client}: {message}");
@@ -289,13 +289,13 @@ async fn the_bar_and_the_progress_topic_show_how_much_of_the_files_went_and_the_
             }});
             const chosen = new DataTransfer();
             chosen.items.add(new File([new Uint8Array(600000).fill(97)], 'large.txt', {{ type: 'text/plain' }}));
-            const input = document.getElementById('bails-form:attachments');
+            const input = byPath('form:attachments');
             input.files = chosen.files;
         }})()"
     ))
     .await;
-    tab.click(&by_id("bails-form:save")).await;
-    tab.wait_for(&format!("{} === ' | large.txt 600000'", text_of("bails-got")))
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for(&format!("{} === ' | large.txt 600000'", text_of("got")))
         .await;
 
     let told: Vec<Told> = tab.eval("told").await;

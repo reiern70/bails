@@ -87,14 +87,16 @@ impl Page for NotesPage {
                 site_bar: SiteBar::new().keeps_theme(lens!(Notes => theme)),
                 menu: bar(),
                 notebooks: notebooks(),
-                title: Label::new(|notes: &Notes| notes.title.clone()),
-                text: Label::new(|notes: &Notes| notes.text.clone()),
+                title: Label::new(|notes: &Notes| notes.title.clone()).with_markup_id(),
+                text: Label::new(|notes: &Notes| notes.text.clone()).with_markup_id(),
                 saved: Container::new(page_view::page::Saved {
                     yes: Container::empty().visible_when(|notes: &Notes| notes.saved),
                     no: Container::empty().visible_when(|notes: &Notes| !notes.saved),
-                }),
-                last: Label::new(|notes: &Notes| notes.last.clone()),
-            }),
+                })
+                .with_markup_id(),
+                last: Label::new(|notes: &Notes| notes.last.clone()).with_markup_id(),
+            })
+            .with_markup_id(),
         })
     }
 }

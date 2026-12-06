@@ -161,7 +161,7 @@ impl DataPage for OrderPage {
         Box::new(OrderView {
             id: Label::new(|order: &Loaded<Order, ()>| order.id),
             tab: Label::new(|order: &Loaded<Order, ()>| order.tab.clone().unwrap_or_else(|| "-".to_owned())),
-            count: Label::new(|order: &Loaded<Order, ()>| order.count),
+            count: Label::new(|order: &Loaded<Order, ()>| order.count).with_markup_id(),
             // A page with a push has a socket (#14).
             news: Label::new(|_: &Loaded<Order, ()>| 0).on_push("news", |_: &mut Loaded<Order, ()>, _cx, _data| {}),
             export: Export,
@@ -275,7 +275,7 @@ impl DataPage for NotePage {
     fn build(_page: &Loaded<Note, ()>) -> Box<dyn Component<Loaded<Note, ()>>> {
         Box::new(NoteView {
             id: Label::new(|note: &Loaded<Note, ()>| note.id),
-            count: Label::new(|note: &Loaded<Note, ()>| note.count),
+            count: Label::new(|note: &Loaded<Note, ()>| note.count).with_markup_id(),
             add: Link::new(|note: &mut Loaded<Note, ()>, cx| {
                 note.count += 1;
                 cx.add("count");

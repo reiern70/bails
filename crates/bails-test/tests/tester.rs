@@ -60,21 +60,23 @@ impl Page for ShopPage {
     fn build(_state: &Shop) -> Box<dyn Component<Shop>> {
         Box::new(ShopView {
             title: Label::new(|shop: &Shop| shop.title.clone()),
-            count: Label::new(|shop: &Shop| shop.count).on("dblclick", |shop: &mut Shop, cx| {
-                shop.count += 5;
-                cx.add("count");
-                cx.add("warning");
-                cx.add("gone");
-                cx.focus("increment");
-            }),
-            increment: Link::new(|shop: &mut Shop, _| shop.count += 1),
+            count: Label::new(|shop: &Shop| shop.count)
+                .on("dblclick", |shop: &mut Shop, cx| {
+                    shop.count += 5;
+                    cx.add("count");
+                    cx.add("warning");
+                    cx.add("gone");
+                    cx.focus("increment");
+                })
+                .with_markup_id(),
+            increment: Link::new(|shop: &mut Shop, _| shop.count += 1).with_markup_id(),
             reset: Link::new(|shop: &mut Shop, _| shop.count = 0).enabled_when(|shop: &Shop| shop.count > 0),
             warning: Container::empty()
                 .visible_when(|shop: &Shop| shop.count >= 2)
                 .with_placeholder()
                 .append_attribute("class", |shop: &Shop| (shop.count >= 3).then_some("loud"), " "),
             secret: Container::empty().visible_when(Constant(false)),
-            gone: Container::empty().visible_when(Constant(false)),
+            gone: Container::empty().visible_when(Constant(false)).with_markup_id(),
             items: ListView::new(
                 |shop: &Shop| shop.items.clone(),
                 |key: String| shop_view::Items {
@@ -264,8 +266,8 @@ async fn a_component_that_was_updated_fails() {
 
 #[tokio::test]
 #[should_panic(
-    expected = "expected the Ajax answer to focus `title`, whose element has the id Some(\"bails-title\"), but it \
-                           focuses Some(\"bails-increment\")"
+    expected = "expected the Ajax answer to focus `title`, whose element has the id None, but it focuses \
+                Some(\"bails-increment\")"
 )]
 async fn a_wrong_focus_fails() {
     let mut tester = shop(7).await;

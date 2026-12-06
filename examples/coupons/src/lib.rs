@@ -88,13 +88,15 @@ impl Page for CouponsPage {
                             }),
                         },
                     ),
-                }),
+                })
+                .with_markup_id(),
                 add: Link::new(|coupons: &mut Coupons, cx| {
                     coupons.codes.push(coupons.next);
                     coupons.next += 1;
                     cx.add("page:codes");
                 }),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

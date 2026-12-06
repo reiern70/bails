@@ -9,7 +9,7 @@ use axum::Router;
 use bails::form::FeedbackPanel;
 use bails::{App, Button, Component, Form, Label, Mode, Page, PageContext, TextField, lens, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Exchange, Server, by_id};
+use bails_browser_tests::{Browser, Exchange, Server, by_path};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
@@ -79,25 +79,24 @@ async fn with_the_client_a_form_inside_a_form_submits_its_own_fields() {
     );
 
     // The inner form's button: the inner form takes its field, though the outer one's required field is empty.
-    tab.type_into(&by_id("bails-outer:inner:name"), "Hi").await;
-    tab.click(&by_id("bails-outer:inner:add")).await;
-    tab.wait_for(&format!("{} === 'note Hi'", text_of("bails-saved"))).await;
+    tab.type_into(&by_path("outer:inner:name"), "Hi").await;
+    tab.click(&by_path("outer:inner:add")).await;
+    tab.wait_for(&format!("{} === 'note Hi'", text_of("saved"))).await;
 
     // The outer form's button: the field after the inner form goes with it.
     tab.wait_for("window.Bails !== undefined").await;
-    tab.type_into(&by_id("bails-outer:name"), "Ana").await;
-    tab.type_into(&by_id("bails-outer:after"), "Lee").await;
-    tab.click(&by_id("bails-outer:save")).await;
-    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("bails-saved"))).await;
+    tab.type_into(&by_path("outer:name"), "Ana").await;
+    tab.type_into(&by_path("outer:after"), "Lee").await;
+    tab.click(&by_path("outer:save")).await;
+    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("saved"))).await;
 
     // Enter in the inner form's field submits the inner form, with its button, not the outer form's first one.
     tab.wait_for("window.Bails !== undefined").await;
-    tab.click(&by_id("bails-outer:inner:name")).await;
+    tab.click(&by_path("outer:inner:name")).await;
     tab.press("End").await;
     tab.type_text("!").await;
     tab.press("Enter").await;
-    tab.wait_for(&format!("{} === 'note Hi!'", text_of("bails-saved")))
-        .await;
+    tab.wait_for(&format!("{} === 'note Hi!'", text_of("saved"))).await;
 
     let ajax = server.ajax();
     let sent: Vec<_> = ajax.iter().filter_map(Exchange::event).collect();
@@ -122,25 +121,25 @@ async fn without_the_client_a_form_inside_a_form_submits_its_own_fields() {
     let first = tab.eval::<String>("location.href").await;
 
     // The inner form's button posts the outer <form> to the inner form, which takes its field alone.
-    tab.type_into(&by_id("bails-outer:inner:name"), "Hi").await;
-    tab.click(&by_id("bails-outer:inner:add")).await;
+    tab.type_into(&by_path("outer:inner:name"), "Hi").await;
+    tab.click(&by_path("outer:inner:add")).await;
     let once = next_version(&tab, &first).await;
-    tab.wait_for(&format!("{} === 'note Hi'", text_of("bails-saved"))).await;
+    tab.wait_for(&format!("{} === 'note Hi'", text_of("saved"))).await;
 
     // The outer form's button: the field after the inner form goes with it.
-    tab.type_into(&by_id("bails-outer:name"), "Ana").await;
-    tab.type_into(&by_id("bails-outer:after"), "Lee").await;
-    tab.click(&by_id("bails-outer:save")).await;
+    tab.type_into(&by_path("outer:name"), "Ana").await;
+    tab.type_into(&by_path("outer:after"), "Lee").await;
+    tab.click(&by_path("outer:save")).await;
     let twice = next_version(&tab, &once).await;
-    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("bails-saved"))).await;
+    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("saved"))).await;
 
     // Enter in the inner form's field is the browser's: it submits the outer <form> with its first button, Save.
-    tab.click(&by_id("bails-outer:inner:name")).await;
+    tab.click(&by_path("outer:inner:name")).await;
     tab.press("End").await;
     tab.type_text("!").await;
     tab.press("Enter").await;
     next_version(&tab, &twice).await;
-    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("bails-saved"))).await;
+    tab.wait_for(&format!("{} === 'Ana|Lee'", text_of("saved"))).await;
 
     let posts = events(&server);
     assert!(
@@ -192,21 +191,21 @@ async fn the_outer_form_s_button_submits_the_inner_form_with_it_with_the_client_
         }
 
         // The inner form's required field is empty: the whole submit is refused, and the page says why.
-        tab.type_into(&by_id("bails-outer:name"), "Ana").await;
-        tab.click(&by_id("bails-outer:save")).await;
+        tab.type_into(&by_path("outer:name"), "Ana").await;
+        tab.click(&by_path("outer:save")).await;
         tab.wait_for(&format!("{message} === 'name is required.'")).await;
-        assert_eq!(tab.eval::<String>(&text_of("bails-saved")).await, "");
+        assert_eq!(tab.eval::<String>(&text_of("saved")).await, "");
 
         // Filled, the inner form's field is written with the outer form's, by the outer form's button.
         if javascript {
             tab.wait_for("window.Bails !== undefined").await;
         }
-        tab.type_into(&by_id("bails-outer:inner:name"), "Hi").await;
-        tab.click(&by_id("bails-outer:save")).await;
+        tab.type_into(&by_path("outer:inner:name"), "Hi").await;
+        tab.click(&by_path("outer:save")).await;
         tab.wait_for(&format!(
             "{} === 'Ana|' && {} === 'Hi'",
-            text_of("bails-saved"),
-            text_of("bails-note")
+            text_of("saved"),
+            text_of("note")
         ))
         .await;
 

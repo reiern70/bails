@@ -13,9 +13,9 @@ use bails::push::Timer;
 use bails::session::{Forgotten, HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE, SESSION_FORMAT};
 use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 use bails::{
-    Answer, App, AppBuilder, BoxFuture, Component, DataPage, Label, Language, Link, Loaded, MemorySessionStore, Mode,
-    PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey, SessionId, SessionKey,
-    SessionStore, Texts, template,
+    Answer, App, AppBuilder, BoxFuture, Component, ComponentExt, DataPage, Label, Language, Link, Loaded,
+    MemorySessionStore, Mode, PageContext, Resource, ResourceContext, Result, SealedSessionStore, SealingKey,
+    SessionId, SessionKey, SessionStore, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
@@ -76,9 +76,9 @@ impl DataPage for HomePage {
     fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(HomeView {
             user: Label::new(|page: &View| page.data().user.clone().unwrap_or_else(|| "nobody".into())),
-            visits: Label::new(|page: &View| page.data().visits),
+            visits: Label::new(|page: &View| page.data().visits).with_markup_id(),
             language: Label::new(|page: &View| page.data().language.clone()),
-            said: Label::new(|page: &View| page.said.clone()),
+            said: Label::new(|page: &View| page.said.clone()).with_markup_id(),
             visit: Link::new(|_page: &mut View, cx| {
                 cx.session::<Visit>().expect("the session").visits += 1;
                 cx.add("visits");
@@ -169,7 +169,7 @@ impl bails::Page for KeyedPage {
 
     fn build(_state: &()) -> Box<dyn Component<()>> {
         Box::new(KeyedView {
-            key: KeyLabel,
+            key: KeyLabel.with_markup_id(),
             again: Link::new(|_: &mut (), cx| cx.add("key")),
         })
     }

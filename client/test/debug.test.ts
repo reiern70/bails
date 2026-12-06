@@ -148,6 +148,7 @@ describe('the log', () => {
 		topics.publish(Topic.AJAX_CALL_BEFORE_SEND, call);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, call, { v: 1, state: '7f3a9c21.5', updates: [{ id: 'a', html: '<p>1</p>' }], calls: [] }, 200);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, { ...call, c: '' }, { v: 1, reload: true }, 200);
+		topics.publish(Topic.AJAX_CALL_SUCCESS, { ...call, c: '', u: '/orders/7' }, { v: 1, reload: true }, 200);
 		topics.publish(Topic.AJAX_CALL_FAILURE, call, new Error('the answer is 500: at /orders/7?s=7f3a9c21.4'), 500);
 
 		expect(logged.lines).toEqual([
@@ -157,6 +158,9 @@ describe('the log', () => {
 			'end ',
 			'group Bails ◂ 200 click #go: 1 update',
 			'log answer {"v":1,"state":"7f3a…","updates":[{"id":"a","html":"(8 characters)"}],"calls":[]}',
+			'end ',
+			'group Bails ◂ 200 click of go: reload',
+			'log answer {"v":1,"reload":true}',
 			'end ',
 			'group Bails ◂ 200 click of the page: reload',
 			'log answer {"v":1,"reload":true}',

@@ -71,9 +71,9 @@ fn board(count: u32) -> Board {
 }
 
 /// The element the child `key` of the view renders, without the body: its attributes as the template wrote them,
-/// and its own id and path.
+/// and its path.
 fn tool(key: &str) -> String {
-    format!(r#"<li class="tool" bails:id="tools" id="bails-tools:{key}" bails:path="tools:{key}""#)
+    format!(r#"<li class="tool" bails:id="tools" bails:path="tools:{key}""#)
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn children_of_different_types_repeat_one_element_in_the_order_they_were_added()
 
     let label = format!("{}>1</li>", tool("count"));
     let link = concat!(
-        r#"<li class="tool" bails:id="tools" data-bails-on-click="/e/tools:add/click" id="bails-tools:add""#,
+        r#"<li class="tool" bails:id="tools" data-bails-on-click="/e/tools:add/click""#,
         r#" bails:path="tools:add">Tool</li>"#
     )
     .to_owned();
@@ -124,8 +124,8 @@ fn a_panel_is_a_child_with_its_own_template_inside_the_element() {
         html.contains(&format!(
             "{}>{}: {}</li>",
             tool("badge"),
-            r#"<b bails:id="name" id="bails-tools:badge:name" bails:path="tools:badge:name">Tools</b>"#,
-            r#"<i bails:id="count" id="bails-tools:badge:count" bails:path="tools:badge:count">3</i>"#
+            r#"<b bails:id="name" bails:path="tools:badge:name">Tools</b>"#,
+            r#"<i bails:id="count" bails:path="tools:badge:count">3</i>"#
         )),
         "{html}"
     );

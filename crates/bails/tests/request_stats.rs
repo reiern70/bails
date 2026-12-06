@@ -5,8 +5,8 @@
 use bails::state::SESSION_COOKIE;
 use bails::stats::{RequestKind, RequestStats, StatsSnapshot};
 use bails::{
-    Answer, App, AppBuilder, Component, Label, Link, Mode, Page, PageContext, Resource, ResourceContext, Result,
-    template,
+    Answer, App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Resource, ResourceContext,
+    Result, template,
 };
 use bails_test::Tester;
 use bytes::Bytes;
@@ -35,7 +35,7 @@ impl Page for CounterPage {
 
     fn build(_count: &Count) -> Box<dyn Component<Count>> {
         Box::new(CounterView {
-            count: Label::new(|count: &Count| count.0),
+            count: Label::new(|count: &Count| count.0).with_markup_id(),
             add: Link::new(|count: &mut Count, cx| {
                 count.0 += 1;
                 cx.add("count");

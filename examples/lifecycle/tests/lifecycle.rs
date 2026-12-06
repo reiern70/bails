@@ -217,8 +217,8 @@ async fn in_development_each_component_s_element_carries_its_test_id() {
     tester.start::<LifecyclePage>(()).await;
 
     let click = tester.element("page:this_request:click").unwrap();
-    assert_eq!(click.attribute("data-testid"), click.attribute("id"));
     assert_eq!(click.attribute("data-testid"), Some("bails-page:this_request:click"));
+    assert_eq!(click.attribute("id"), None, "the link needs no id of its own");
 
     let mut production = Tester::new(app(Mode::Production));
     production.start::<LifecyclePage>(()).await;

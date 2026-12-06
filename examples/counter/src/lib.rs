@@ -80,7 +80,7 @@ impl Page for CounterPage {
         Box::new(PageView {
             site_bar: SiteBar::new(),
             plain: panel(Counter::Plain),
-            ajax: panel(Counter::Ajax),
+            ajax: panel(Counter::Ajax).with_markup_id(),
         })
     }
 }

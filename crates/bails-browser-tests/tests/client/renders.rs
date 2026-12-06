@@ -121,7 +121,7 @@ async fn without_the_client_a_form_sent_twice_runs_once_and_shows_what_the_first
     // first is on its way sends nothing more.
     store.armed.store(true, Ordering::SeqCst);
     tab.run(
-        "const form = document.getElementById('bails-form'), save = document.getElementById('bails-form:save');
+        "const form = byPath('form'), save = byPath('form:save');
          form.requestSubmit(save);
          const again = () => fetch('/saving').then(answer => answer.text())
              .then(saving => saving === 'yes' ? form.requestSubmit(save) : setTimeout(again, 10));
@@ -130,7 +130,7 @@ async fn without_the_client_a_form_sent_twice_runs_once_and_shows_what_the_first
     .await;
 
     next_version(&tab, &first).await;
-    tab.wait_for(&format!("{} === '1'", text_of("bails-count"))).await;
+    tab.wait_for(&format!("{} === '1'", text_of("count"))).await;
     let sent = events(&server);
     assert_eq!(sent.len(), 2, "both submits were sent: {sent:#?}");
     assert_eq!(runs.0.load(Ordering::SeqCst), 1);

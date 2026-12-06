@@ -79,7 +79,9 @@ impl Page for GuardedPage {
 
     fn build(_state: &Count) -> Box<dyn Component<Count>> {
         Box::new(GuardedView {
-            count: Label::new(|state: &Count| state.count).subscribe("counts"),
+            count: Label::new(|state: &Count| state.count)
+                .subscribe("counts")
+                .with_markup_id(),
             add: Link::new(|state: &mut Count, cx| {
                 state.count += 1;
                 cx.add("count");

@@ -3,7 +3,9 @@
 //! writes the one chosen by Ajax and renders the themed element again.
 
 use antilia_widgets::{Theme, ThemeChoice, ThemeExt, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, Container, HeadItem, Label, Mode, Page, PageContext, Result, Texts, lens, template};
+use bails::{
+    App, Component, ComponentExt, Container, HeadItem, Label, Mode, Page, PageContext, Result, Texts, lens, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -31,7 +33,8 @@ impl Page for ThemesPage {
                 theme: ThemeChoice::new(lens!(Settings => theme), "page"),
                 chosen: Label::new(|settings: &Settings| settings.theme.name().to_owned()),
             })
-            .theme(|settings: &Settings| settings.theme.clone()),
+            .theme(|settings: &Settings| settings.theme.clone())
+            .with_markup_id(),
         })
     }
 }

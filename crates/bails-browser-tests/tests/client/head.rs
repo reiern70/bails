@@ -111,7 +111,8 @@ impl Page for BoardPage {
                 board.map = true;
                 cx.add("map");
                 cx.call("drawMap", vec![json!("bails-map")]);
-            }),
+            })
+            .with_markup_id(),
             map: Drawn("map").visible_when(|board: &Board| board.map).with_placeholder(),
         })
     }

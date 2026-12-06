@@ -404,6 +404,11 @@ where
         Ok(())
     }
 
+    /// Opening and closing the dialog renders it again (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     /// The components of the dialog's content, while it is open.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         if !self.is_open(state) {

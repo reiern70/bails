@@ -91,8 +91,8 @@ impl Page for AttachPage {
 
     fn build(_state: &Attach) -> Box<dyn Component<Attach>> {
         Box::new(AttachView {
-            got: Label::new(|attach: &Attach| attach.got.clone()),
-            sent: Label::new(|attach: &Attach| attach.sent.clone()),
+            got: Label::new(|attach: &Attach| attach.got.clone()).with_markup_id(),
+            sent: Label::new(|attach: &Attach| attach.sent.clone()).with_markup_id(),
             form: Form::new(fields!()),
         })
     }
@@ -111,8 +111,8 @@ impl Page for PlainPage {
 
     fn build(_state: &Attach) -> Box<dyn Component<Attach>> {
         Box::new(AttachView {
-            got: Label::new(|attach: &Attach| attach.got.clone()),
-            sent: Label::new(|attach: &Attach| attach.sent.clone()),
+            got: Label::new(|attach: &Attach| attach.got.clone()).with_markup_id(),
+            sent: Label::new(|attach: &Attach| attach.sent.clone()).with_markup_id(),
             form: Form::new(fields!()).set_attribute("enctype", Constant("application/x-www-form-urlencoded")),
         })
     }

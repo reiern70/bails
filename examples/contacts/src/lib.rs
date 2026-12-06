@@ -131,7 +131,8 @@ impl Page for ContactsPage {
                             }),
                         },
                     ),
-                }),
+                })
+                .with_markup_id(),
                 whose: Label::new(|contacts: &Contacts| {
                     chosen(contacts).map(|contact| contact.name.clone()).unwrap_or_default()
                 }),
@@ -188,7 +189,8 @@ impl Page for ContactsPage {
                                 yes: Link::new(|contacts: &mut Contacts, cx| contacts.add(cx)),
                             }),
                     }),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

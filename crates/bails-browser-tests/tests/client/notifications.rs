@@ -14,9 +14,9 @@ use axum::http::HeaderValue;
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::form::Level;
-use bails::{App, Component, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chromiumoxide::layout::Point;
 use serde::{Deserialize, Serialize};
 
@@ -61,7 +61,7 @@ impl Page for NoticesPage {
         Box::new(NoticesView {
             page: Container::new(notices_view::Page {
                 notifications: Notifications::new().feedback().timeout(timeout),
-                count: Label::new(|notices: &Notices| notices.count),
+                count: Label::new(|notices: &Notices| notices.count).with_markup_id(),
                 feedback: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
                     cx.info(format!("Feedback {}.", notices.count));
@@ -88,7 +88,8 @@ impl Page for NoticesPage {
                     cx.info(format!("Whole {}.", notices.count));
                     cx.add("page");
                 }),
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }
@@ -154,7 +155,7 @@ async fn a_notification_closes_after_its_time_unless_the_pointer_is_over_it_and_
     let tab = open(&browser, &server, "/notices?quick=true").await;
 
     // The feedback message of the event comes in the stack of the render, and goes into the one the user sees.
-    tab.click(&by_id("bails-page:feedback")).await;
+    tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 1."]).await;
     assert_eq!(
         tab.eval::<usize>("document.querySelector('[data-antilia-notifications-incoming]').children.length")
@@ -188,9 +189,9 @@ async fn a_notification_closes_after_its_time_unless_the_pointer_is_over_it_and_
     showing(&tab, &[]).await;
 
     // An error stays; while the pointer is over a notification, it waits, and goes once the pointer leaves.
-    tab.click(&by_id("bails-page:fail")).await;
+    tab.click(&by_path("page:fail")).await;
     showing(&tab, &["Broken."]).await;
-    tab.click(&by_id("bails-page:feedback")).await;
+    tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 2.", "Broken."]).await;
     tab.page()
         .find_element("[data-antilia-notifications-live] > .antilia-notification-info")
@@ -246,7 +247,7 @@ async fn the_close_button_and_escape_close_a_notification_and_the_focus_moves_on
 
     // The handlers' notifications, from the page's templates, the newest first at the top.
     for count in 1..=3 {
-        tab.click(&by_id("bails-page:notify")).await;
+        tab.click(&by_path("page:notify")).await;
         tab.wait_for(&format!("{}.includes('Notice {count}.')", texts())).await;
     }
     showing(&tab, &["Notice 3.", "Notice 2.", "Notice 1."]).await;
@@ -305,13 +306,13 @@ async fn a_stack_shows_as_many_as_its_maximum_and_closes_the_oldest() {
     let browser = Browser::launch().await;
     let tab = open(&browser, &server, "/notices").await;
 
-    tab.click(&by_id("bails-page:many")).await;
+    tab.click(&by_path("page:many")).await;
     showing(&tab, &["Many 7.", "Many 6.", "Many 5.", "Many 4.", "Many 3."]).await;
 
-    tab.click(&by_id("bails-page:notify")).await;
+    tab.click(&by_path("page:notify")).await;
     showing(&tab, &["Notice 1.", "Many 7.", "Many 6.", "Many 5.", "Many 4."]).await;
 
-    tab.click(&by_id("bails-page:feedback")).await;
+    tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 2.", "Notice 1.", "Many 7.", "Many 6.", "Many 5."]).await;
     browser.close().await;
 }
@@ -323,9 +324,9 @@ async fn an_ajax_update_even_of_the_whole_body_keeps_the_notifications_shown() {
     let browser = Browser::launch().await;
     let tab = open(&browser, &server, "/notices").await;
 
-    tab.click(&by_id("bails-page:notify")).await;
+    tab.click(&by_path("page:notify")).await;
     showing(&tab, &["Notice 1."]).await;
-    tab.click(&by_id("bails-page:feedback")).await;
+    tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 2.", "Notice 1."]).await;
     tab.run(&format!(
         "window.live = document.querySelector('[data-antilia-notifications-live]'); window.first = {SHOWN}[1]"
@@ -333,9 +334,8 @@ async fn an_ajax_update_even_of_the_whole_body_keeps_the_notifications_shown() {
     .await;
 
     // The whole body is updated: what it shows changes, the notifications stay, and the new one comes on top.
-    tab.click(&by_id("bails-page:whole")).await;
-    tab.wait_for("document.getElementById('bails-page:count')?.textContent === '3'")
-        .await;
+    tab.click(&by_path("page:whole")).await;
+    tab.wait_for("byPath('page:count')?.textContent === '3'").await;
     showing(&tab, &["Whole 3.", "Feedback 2.", "Notice 1."]).await;
     assert!(
         tab.eval::<bool>(
@@ -347,7 +347,7 @@ async fn an_ajax_update_even_of_the_whole_body_keeps_the_notifications_shown() {
     );
 
     // The stack goes on: a notification of a call, and one of the feedback.
-    tab.click(&by_id("bails-page:notify")).await;
+    tab.click(&by_path("page:notify")).await;
     showing(&tab, &["Notice 4.", "Whole 3.", "Feedback 2.", "Notice 1."]).await;
     tab.click(&close_of("bails-page:notifications~1")).await;
     showing(&tab, &["Notice 4.", "Whole 3.", "Feedback 2."]).await;
@@ -371,7 +371,7 @@ async fn without_javascript_the_page_shows_the_notifications_and_their_button_lo
     assert!(tab.eval::<bool>("window.Bails === undefined").await);
     let first = tab.eval::<String>("location.href").await;
 
-    tab.click(&by_id("bails-page:feedback")).await;
+    tab.click(&by_path("page:feedback")).await;
     let shown = next_version(&tab, &first).await;
     let incoming = "[...document.querySelectorAll('[data-antilia-notifications-incoming] > .antilia-notification')]";
     tab.wait_for(&format!(
@@ -396,8 +396,7 @@ async fn without_javascript_the_page_shows_the_notifications_and_their_button_lo
     next_version(&tab, &shown).await;
     tab.wait_for(&format!("{incoming}.length === 0")).await;
     assert_eq!(
-        tab.eval::<String>("document.getElementById('bails-page:count').textContent")
-            .await,
+        tab.eval::<String>("byPath('page:count').textContent").await,
         "1",
         "the button changed nothing but the notifications"
     );

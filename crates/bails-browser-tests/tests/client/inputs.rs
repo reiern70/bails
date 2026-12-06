@@ -5,18 +5,18 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_id};
+use bails_browser_tests::{Browser, Tab, by_id, by_path};
 
 /// The selector of the wrapper of the booking form's input `field`.
 fn input(field: &str) -> String {
-    by_id(&format!("bails-page:form:{field}"))
+    by_path(&format!("page:form:{field}"))
 }
 
 /// Clicks the option of the open list of the input `field` whose text is `text`, once it is there.
 async fn choose(tab: &Tab, field: &str, text: &str) {
     let options = format!(
         "Array.from(document.querySelectorAll('{} [role=\"option\"]'))",
-        input(field).replace('\'', "\\'")
+        input(field).replace('\\', "\\\\").replace('\'', "\\'")
     );
     tab.wait_for(&format!(
         "{options}.some((option) => option.textContent.trim() === '{text}')"
@@ -43,10 +43,10 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     choose(&tab, "guest", "Mariana Paz").await;
     let guest = format!(
         "document.querySelector('{} input[name]').value",
-        input("guest").replace('\'', "\\'")
+        input("guest").replace('\\', "\\\\").replace('\'', "\\'")
     );
     assert_eq!(tab.eval::<String>(&guest).await, r#"["16"]"#);
-    tab.click(&by_id("bails-page:form:book")).await;
+    tab.click(&by_path("page:form:book")).await;
     tab.wait_for("document.querySelectorAll('[id=\"bails-page:messages\"] li').length === 2")
         .await;
     assert_eq!(
@@ -58,7 +58,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     );
     tab.wait_for(&format!(
         "document.querySelector('{} [data-id=\"16\"]')?.textContent.includes('Mariana Paz')",
-        input("guest").replace('\'', "\\'")
+        input("guest").replace('\\', "\\\\").replace('\'', "\\'")
     ))
     .await;
 
@@ -68,7 +68,7 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     tab.click("[role=\"dialog\"] [data-value=\"2027-01-14\"]").await;
     let arrival = format!(
         "document.querySelector('{} input[name]').value",
-        input("arrival").replace('\'', "\\'")
+        input("arrival").replace('\\', "\\\\").replace('\'', "\\'")
     );
     assert_eq!(tab.eval::<String>(&arrival).await, "2027-01-14");
 
@@ -78,11 +78,11 @@ async fn the_inputs_pick_a_date_and_a_guest_the_server_finds_and_the_form_books_
     assert_eq!(tab.value(&by_id("bails-page:form:country-control")).await, "PA");
 
     // The form books what each input holds.
-    tab.click(&by_id("bails-page:form:book")).await;
-    tab.wait_for("document.getElementById('bails-page:summary').textContent.startsWith('Mariana Paz')")
+    tab.click(&by_path("page:form:book")).await;
+    tab.wait_for("byPath('page:summary').textContent.startsWith('Mariana Paz')")
         .await;
     assert_eq!(
-        tab.text(&by_id("bails-page:summary")).await,
+        tab.text(&by_path("page:summary")).await,
         "Mariana Paz; from Panama; arriving 2027-01-14; extras: Breakfast"
     );
 

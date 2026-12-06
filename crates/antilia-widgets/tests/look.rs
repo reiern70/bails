@@ -177,10 +177,10 @@ async fn desk<const LOOK: u8>() -> Tester {
 }
 
 /// The page as `tester` shows it, without what two pages built alike differ in: the renders' ids, the state's id,
-/// the page's token, the links' keys and the nonce.
+/// the page's token, the instance's public id (#180), the links' keys and the nonce.
 fn written(tester: &Tester) -> String {
     let mut html = without_renders(tester.html());
-    for name in ["bails-state", "bails-token"] {
+    for name in ["bails-state", "bails-token", "bails-page"] {
         let meta = format!("<meta name=\"{name}\" content=\"");
         let at = html.find(&meta).expect("the page has its meta") + meta.len();
         let value = html[at..at + html[at..].find('"').expect("the meta ends")].to_owned();

@@ -55,8 +55,9 @@ the browser download without leaving the page (#179). The names are constants in
     `timeout`; `0` for no time limit. It bounds the call's download too.
   - `sel` (string): a CSS selector: the element takes the events of the children inside it that match it, the
     closest one from the event's target up, and of no other: the client sends the event with the field `bails-child`,
-    the child's `id`, empty for one without. An event of no child that matches goes on to the element around it with
-    the event's attribute. A selector the browser does not take matches nothing, which the client logs.
+    the child's `id`, empty for one without: rows that are components carry theirs with `with_markup_id()` (#140). An
+    event of no child that matches goes on to the element around it with the event's attribute. A selector the browser
+    does not take matches nothing, which the client logs.
   - `ep` (array of `[name, value]` pairs of strings): parameters the call sends after the event's own fields, as a
     row's id on a button all the rows share (`AjaxAttributes::param`). A name may repeat; none is the client's own (see
     [Request](#request)), and a value has at most 4096 bytes: `param` panics at one that breaks either, a mistake of
@@ -134,6 +135,10 @@ the browser download without leaving the page (#179). The names are constants in
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
   them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
   `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
+- A page whose second tab goes elsewhere (#180, `AppBuilder::duplicate_tabs`) holds `<meta name="bails-page"
+  content="<public id>">`, its instance's public id, and `<meta name="bails-away" content="<url>">`, where the client
+  sends a second tab that shows it (see [A page in a second tab](#a-page-in-a-second-tab)). A page whose duplicates
+  stay (`DuplicateTabs::Allow`) has neither.
 - After the client come the page's head items, each once: the application's (#182, `AppBuilder::head`), then those
   the page's components asked for (#60), in the order first asked, then the application's that go after them, as the
   application's decorators (`AppBuilder::head_decorator`) left them. A style sheet is
@@ -146,8 +151,20 @@ the browser download without leaving the page (#179). The names are constants in
   They are URLs of the web, `http` or `https` or relative, and typed values, never inline code. Modules are deferred,
   so they run once the page is read, and find the client. The items a decorator moved to the end of the `<body>` are
   written before its last `</body>`.
-- A component that Ajax can update has `id="<markup id>"`: its path with the prefix `bails-`, as in `bails-form:name`.
-  A hidden component that Ajax may show later renders a placeholder element with the same id.
+- An element carries its component's markup id, `id="<markup id>"`, its path with the prefix `bails-`, as in
+  `bails-form:name`, only where it is needed (#140): on the components an Ajax answer updates or focuses, or that
+  another element points at. Those are forms and fields; the components that render a placeholder, which while hidden
+  render a placeholder element with the same id; a `FeedbackPanel`; the components that render themselves again, a
+  data table, or one with `self_updating`; one with a handler of a download's outcome or of the client's information;
+  one whose render asks for its markup id before it writes its tag; and the components the application declares with
+  `with_markup_id()`, as Wicket's `setOutputMarkupId(true)`. An id written in the template is the element's, in place
+  of the markup id. Any other element carries no id of Bails': labels, containers, a list's rows, links and buttons.
+  Which elements carry one depends on the components and their markup alone, so a component's update has the id its
+  element has in the page.
+- An update or a focus names an element by its id, so a handler may add or focus only a component whose element
+  carries one. In development, one that has none is an error that names its path, its type and its place in its
+  template. In production, an update of it updates the nearest component around it that has an id, or renders the
+  whole page when none has, and a focus focuses nothing; the server logs a warning, once for each place in a template.
 - An element with `bails:enclosure` (#158), which shows while a component inside it is visible, has the id written in
   its template, or `id="<markup id>~enclosure"`, its child's markup id followed by `~enclosure`, as in
   `bails-page:email~enclosure`. While its child is hidden it renders `<template id="…" data-bails-placeholder>` with
@@ -375,6 +392,58 @@ application, for a store that does not spend them, as the `SealedStore`, the las
 in each server's memory. The guards against requests from other sites stay the request token, the links' keys, the
 checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
 
+## A page in a second tab
+
+A page instance belongs to the browser tab that opened it (#180). A duplicated tab, or a page's `?s=` URL opened in a new
+tab or window, would show the same instance: both tabs would number its versions, spend its renders and get its pushes.
+With the client, the second tab finds out as it loads, before it sends any event, and goes elsewhere. Without the
+client nothing is found out, and each render's events still count once (see above).
+
+The server writes two meta elements into each page (see [Markup](#markup)), unless the application or the page keeps
+duplicates (`DuplicateTabs::Allow`):
+
+- `bails-page`: the instance's public id, 22 characters of base64url, the same over its versions: an HMAC of the
+  session's key and the instance, with a key derived from the application's secret for this purpose alone. It tells
+  nothing of the instance, the state or the session, and differs in each session.
+- `bails-away`: where a second tab goes. By default (`DuplicateTabs::Home`) the application's home page; with
+  `DuplicateTabs::Recreate`, the page's bookmarkable URL, without `s`, a fresh visit that makes an instance of its own;
+  and the latter for `Home` too when the application has no home page, or its URL listeners fail to write it. It is
+  written as every URL of Bails, as the URL listeners map it, with the language the page's path began with (`/es/`),
+  and escaped. The client follows it only when it is of the page's own origin.
+
+Each top-level document of the client keeps, in the tab's `sessionStorage` under `bails-tab`, `{ "id", "pages",
+"doc" }`: the tab's random id, the public ids of the last 64 instances the tab opened, and the id of its document that
+started last. A frame takes no part: it shares the tab of the page around it. The documents of the origin speak on a
+`BroadcastChannel` named `bails-tabs <origin>`, or, where there is none, through the `storage` events of the key
+`bails-tabs` of `localStorage`, which a document writes and takes out again at once. A message is
+`{ "v": 1, "t", "tab", "doc", "born", "page"?, "to"? }`: random ids, the document's `performance.timeOrigin` and a page's
+public id, never a state token, the request token or anything of the session.
+
+- A document starts: it tells the others with `hello`, its tab's id and its page.
+- A document answers with `here`, to the `hello`'s `doc`, when the `hello` holds its tab's id, or names a page of its
+  tab's, or, while both wait, the page it shows itself; it names the page when its tab has it, or shows it. A document
+  that another of its tab followed, as a reload, answers no more: the tab's storage names the newer.
+- Of two that both wait and hold one id or show one page, the older (`born`, then `doc`) answers, and the newer, which
+  hears the older's `hello`, takes itself for the copy.
+- A document answered for its tab's id is a copy of another tab, as a duplicated tab or a window opened without
+  `noopener` is, which copy the opener's `sessionStorage`: it takes an id of its own, with none of the other's pages.
+  One answered for its page shows a duplicate.
+
+A page opened without its state token, a fresh visit, is the tab's own at once: its instance is new. One opened with
+it, `?s=`, a reload, the back button, a bookmark, waits 150 ms (`TAB_CHECK_WAIT`) for an answer: its events, its calls,
+its connection for pushes and its timers wait meanwhile, and go once it is the tab's own, when no answer came. A page
+shown again from the browser's cache asks again, as the tab's documents close their channel while the browser hides
+them. A reload or the back button are never a duplicate: their earlier document is gone, or followed by the new one in
+the same tab, and no other answers. A page that no live tab has is the tab's own too, whether the server made it in this
+tab, as a page started again after its state expired (#184), or a tab that had it was closed. An answer that comes
+later than the wait still makes the page a duplicate.
+
+A duplicate drops the events that wait, closes its connection, stops its timers, publishes `/tab/duplicate` with the
+URL it goes to (see [Listeners](#listeners)), and, unless a subscriber returns `false`, goes there with
+`location.replace`, so the tab's history keeps no entry of it. A page a subscriber keeps sends nothing more: its links
+and forms with events are stopped, and the page shows what it chooses. A script of the page's origin could send the
+tabs away with messages of its own; it controls the page already, so this needs no defense.
+
 ## The client
 
 The application serves the client itself, at `/_bails/client-<hash>.js` (`bails::ajax::client_url()`), where `<hash>`
@@ -458,7 +527,8 @@ them, and so only to the machines near it (#272), as any of its requests. The pa
 the page's sizes and version, and the style sheet comes. The script listens to the client's topics, as any page's
 script can (see [Listeners](#listeners)):
 
-- The log tells each call as it goes, `/ajax/call/beforeSend`: its event, its element's id, its URL and its fields;
+- The log tells each call as it goes, `/ajax/call/beforeSend`: its event, its element's id, or for an element without
+  one the path of the component whose event its URL sends (#140), its URL and its fields;
   then its answer, `/ajax/call/success`, with what it does in a few words, or its failure, `/ajax/call/failure`; each
   in a collapsed group. No token is logged whole: the values of the URLs' `s`, `t`, `k`, `mark` and `c` and the link
   keys after an event's `~`, an answer's `state` and `mark`, and the fields named `bails-…` are cut to their first 4
@@ -566,12 +636,14 @@ console, and stops neither the others nor the call.
 | `DOWNLOAD_BEFORE` | `/download/before` | `attrs`, `download` | the call's answer ordered a download, its `download`, which the client is about to fetch (#179) |
 | `DOWNLOAD_SUCCESS` | `/download/success` | `attrs`, `download` | the file came: saved, or taken by the browser |
 | `DOWNLOAD_FAILURE` | `/download/failure` | `attrs`, `download`, `status`, `text` | the download failed, and nothing was saved: `status` is its answer's, or `0` for none |
+| `TAB_DUPLICATE` | `/tab/duplicate` | `url` | a second tab shows the page (#180), which sent nothing and is about to go to `url`, or `null` when the server named no URL of its origin; `false` from a subscriber keeps the page, which sends nothing more; Bails' own |
 
 The attributes of a call, `attrs`, are one object from its `init` to its `done`:
 
 - `u`: the URL the call posts to.
 - `e`: the event's name: `click`, `submit`, a script's, `push`.
-- `c`: the id of the element that sends the event; empty when it has none.
+- `c`: the id of the element that sends the event; empty when it has none, as a component's element that needs no id
+  (#140).
 - `f`: the id of the form a submit sends, or whose fields a call with the attribute `f` sends (#186); absent for
   another event.
 - `ep`: the fields the call sends after the page's tokens, read when the event happened, as `{ name, value }` objects:
