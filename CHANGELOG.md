@@ -585,6 +585,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
   `antilia_widgets::bootstrap_mode` gives the `data-bs-theme` a theme and a look call for, for a component that writes
   it on an element of its own, as the examples' bar does on `<html>` (#222).
+- **Theme editor** (#231): `antilia_widgets::theme_editor::ThemeEditor`, Advanced Widgets' theme editor as a plain
+  component rendered on the server, with no script of its own: it starts from a built-in theme, light or dark, and
+  changes each of its colors with an `<input type="color">` and a text field, which take only what a strict grammar of
+  CSS colors (`#rgb` to `#rrggbbaa`, `rgb()`, `hsl()`, `transparent`) and of shadows reads, a value out of range
+  refused, not clamped, so nothing typed reaches a style sheet. The theme being edited is the editor's own resource, a
+  style sheet named after the theme's version, linked with the page's nonce, never an inline style; its preview is the
+  application's own panel under it. It warns of text whose contrast is below WCAG's 4.5:1, and gives the theme's CSS
+  and the Rust of its `Theme::custom` to read and to download. The theme stays in the page's state, never in a cookie.
+  Its texts are in the widgets' four languages; without the client, «Apply» and «Start again» post its forms.
 - **Widget texts from the request** (#224): `Widget::localize` fills in the options a `WidgetComponent` read from the
   page state what comes from the request, such as a text in the page's language. A copy button tells screen readers
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a

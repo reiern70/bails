@@ -1,0 +1,177 @@
+/*
+ * The theme editor (#231), this crate's own: its settings, the properties in as many columns as fit, each with its
+ * picker and its text, the contrast warnings, the preview under the theme being edited, and the export. Its parts take
+ * the classes of Advanced Widgets' look parts (`theme-editor-*`), which Bootstrap's and daisyUI's looks add to.
+ */
+
+.antilia-theme-editor {
+	display: flex;
+	flex-direction: column;
+	gap: 1em;
+}
+
+.theme-editor-properties {
+	font-size: 0.9em;
+}
+
+.antilia-theme-editor-settings {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.6em 1.2em;
+	margin-bottom: 0.8em;
+}
+
+.antilia-theme-editor-restart {
+	display: flex;
+	align-items: flex-end;
+	gap: 0.6em;
+}
+
+.antilia-theme-editor-setting {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2em;
+}
+
+.antilia-theme-editor-setting label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2em;
+}
+
+.antilia-theme-editor-label {
+	font-weight: 600;
+}
+
+.antilia-theme-editor-setting .antilia-dropdown {
+	min-width: 10em;
+}
+
+/* the properties, in as many columns as fit, each with its name and what it colors above its picker and its text */
+.theme-editor-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(17em, 1fr));
+	gap: 0.3em 1.5em;
+}
+
+.theme-editor-property {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3em;
+	min-width: 0;
+	padding: 0.5em 0;
+	border-bottom: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.theme-editor-property-text {
+	display: flex;
+	flex-direction: column;
+	gap: 0.1em;
+}
+
+.theme-editor-property-text code {
+	overflow-wrap: anywhere;
+}
+
+.theme-editor-property-text small {
+	opacity: 0.75;
+	line-height: 1.25;
+}
+
+.theme-editor-property-input {
+	display: flex;
+	align-items: center;
+	gap: 0.4em;
+	/* at the bottom of its cell, in line with its neighbours' whose descriptions take more lines */
+	margin-top: auto;
+}
+
+.theme-editor-property-input input[type="text"] {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-family: monospace;
+}
+
+.theme-editor-property-input input[type="color"] {
+	flex: none;
+	width: 2.4em;
+	height: 1.9em;
+	padding: 0;
+}
+
+.antilia-theme-editor-error:empty {
+	display: none;
+}
+
+.antilia-theme-editor-error {
+	color: var(--antilia-theme-error, #c53030);
+}
+
+.antilia-theme-editor-error ul,
+.antilia-theme-editor-contrast ul {
+	margin: 0;
+	padding-left: 1.2em;
+}
+
+.antilia-theme-editor-buttons {
+	margin-top: 0.8em;
+}
+
+.antilia-theme-editor-contrast-low {
+	color: var(--antilia-theme-warning, #d97706);
+}
+
+.antilia-theme-editor-sample {
+	padding: 1em;
+	border: 1px solid var(--antilia-theme-border, #d0d0d0);
+	border-radius: 6px;
+	background-color: var(--antilia-theme-page);
+	color: var(--antilia-theme-text);
+}
+
+/* the style sheet and the Rust of the theme, each above its button, side by side when there is room */
+.theme-editor-output {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.8em 1.5em;
+}
+
+.antilia-theme-editor-file {
+	display: flex;
+	flex: 1 1 28em;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.4em;
+	min-width: 0;
+}
+
+.theme-editor-output-css {
+	display: flex;
+	flex-direction: column;
+	align-self: stretch;
+	gap: 0.2em;
+}
+
+.theme-editor-css {
+	width: 100%;
+	box-sizing: border-box;
+	font-family: monospace;
+	font-size: 0.9em;
+}
+
+/* the text fields and the texts to take away, in the colors of the page's theme, which a look's own classes override,
+ * this rule weighing nothing */
+:where(.antilia-theme-editor-form, .theme-editor-output) :where(input[type="text"], textarea) {
+	box-sizing: border-box;
+	padding: 0.3em 0.45em;
+	border: 1px solid var(--antilia-theme-border, #c4c9d4);
+	border-radius: var(--antilia-look-radius, 0.3em);
+	background: var(--antilia-theme-surface, #ffffff);
+	color: var(--antilia-theme-text, inherit);
+	font: inherit;
+}
+
+:where(.antilia-theme-editor-form) :where(input[aria-invalid="true"]) {
+	border-color: var(--antilia-theme-error, #c53030);
+}
