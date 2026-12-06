@@ -254,8 +254,8 @@ impl fmt::Debug for Theme {
 }
 
 impl AttributeValue for Theme {
-    fn into_attribute(self) -> Option<String> {
-        Some(self.classes())
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> bails::Result<Option<String>> {
+        Ok(Some(self.classes()))
     }
 }
 
