@@ -1,4 +1,4 @@
-error: `../assets/look.css` is not a path below the folder of this file: write its segments with `/`, without `.`, `..` or a leading `/`
+error: `../assets/look.css` is not a path below the folder of this file: write its segments of ASCII letters, digits, `.`, `-` and `_` with `/`, without `.`, `..` or a leading `/`
  --> tests/ui/asset_outside_folder.rs:1:51
   |
 1 | static STYLE: bails::asset::Asset = bails::asset!("../assets/look.css");

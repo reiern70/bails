@@ -79,7 +79,12 @@ use proc_macro::TokenStream;
 /// many times the template renders. It holds plain HTML and `<bails:message>`s, texts of the template's component. A
 /// plain `<link rel="stylesheet" href="…">` and `<script type="module" src="…"></script>` in it are asked for as
 /// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
-/// rest only the page writes.
+/// rest only the page writes. With `bails:asset="cart.css"` in the place of `href` or `src`, the style sheet or module
+/// is the file next to the template, compiled in as an asset as by [`asset!`], named below the template's module, read
+/// again in development, and served by every application, which the macro registers it with (#255). It registers it
+/// with `inventory`, as the texts a template uses, which works on Linux, macOS, iOS, FreeBSD, Android, Windows, and
+/// WebAssembly when the module's constructors run (`__wasm_call_ctors`, as `wasm-bindgen` does); on another platform
+/// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there.
 ///
 /// # Fragments
 ///

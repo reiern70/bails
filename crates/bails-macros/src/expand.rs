@@ -9,7 +9,7 @@ use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{self, Fragment, HeadPiece, Kind, Piece, Slot};
+use bails_template::template::{self, AssetKind, Fragment, HeadPiece, Kind, Piece, Slot};
 
 /// Expands `#[template("file.html")] struct Name;`. `source_file` is the file the attribute is in, when the compiler
 /// tells it.
@@ -192,7 +192,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
     let has_messages = root.has_messages()
         || head.iter().any(|piece| match piece {
             HeadPiece::Markup { body, .. } => template::has_messages(body),
-            HeadPiece::Style(_) | HeadPiece::Script(_) => false,
+            HeadPiece::Style(_) | HeadPiece::Script(_) | HeadPiece::Asset { .. } => false,
         });
     // A template with texts is registered, so `Texts::check` finds the keys it uses.
     let registration = has_messages.then(|| {
@@ -490,6 +490,42 @@ impl Statics {
             .map(|piece| match piece {
                 HeadPiece::Style(url) => quote!(::bails::markup::HeadPart::Style(#url)),
                 HeadPiece::Script(url) => quote!(::bails::markup::HeadPart::Script(#url)),
+                HeadPiece::Asset {
+                    kind, path, template, ..
+                } => {
+                    let n = self.next;
+                    self.next += 1;
+                    let name = format_ident!("ASSET_{n}");
+                    let source = format_ident!("ASSET_SOURCE_{n}");
+                    let template = template.as_ref().expect("the merge sets the template's file");
+                    let file = template.parent().unwrap_or(Path::new("")).join(path);
+                    let file = file.canonicalize().unwrap_or(file).to_string_lossy().into_owned();
+                    let crate_dir = crate::asset::crate_dir();
+                    let (content_type, part) = match kind {
+                        AssetKind::Style => ("text/css; charset=utf-8", quote!(StyleAsset)),
+                        AssetKind::Script => ("text/javascript; charset=utf-8", quote!(ScriptAsset)),
+                    };
+                    // The file is recorded only with debug assertions, as by `asset!`; the asset is registered, so
+                    // every application serves it.
+                    self.items.push(quote! {
+                        #[cfg(debug_assertions)]
+                        pub(super) const #source: ::core::option::Option<&'static ::bails::asset::__private::File> = {
+                            static FILE: ::bails::asset::__private::File =
+                                ::bails::asset::__private::File::new(#file, #crate_dir);
+                            ::core::option::Option::Some(&FILE)
+                        };
+                        #[cfg(not(debug_assertions))]
+                        pub(super) const #source: ::core::option::Option<&'static ::bails::asset::__private::File> =
+                            ::core::option::Option::None;
+                        pub(super) static #name: ::bails::asset::Asset = ::bails::asset::Asset::__in_template(
+                            ::core::module_path!(), #path, #content_type, ::core::include_bytes!(#file), #source,
+                        );
+                        ::bails::asset::__private::inventory::submit! {
+                            ::bails::asset::__private::TemplateAsset(&#name)
+                        }
+                    });
+                    quote!(::bails::markup::HeadPart::#part(&#name))
+                }
                 HeadPiece::Markup {
                     body,
                     label,

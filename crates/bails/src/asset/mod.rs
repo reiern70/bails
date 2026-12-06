@@ -5,7 +5,10 @@
 //! An [`Asset`] is a file compiled into the binary, a `static` of the crate it belongs to, and
 //! [`AppBuilder::asset`](crate::AppBuilder::asset) adds it to an application. [`asset!`](crate::asset!) makes one of a
 //! file next to the code, as Wicket's package resources, named after the module it is in and read again in
-//! [development](#in-development). Its [`url`](Asset::url) is known
+//! [development](#in-development). A template's `<bails:head>` asks for one with
+//! `<link rel="stylesheet" bails:asset="cart.css">` or `<script type="module" bails:asset="cart.js"></script>`, which
+//! every application serves without being told: the `#[template]` macro registers it with `inventory` (#255), which
+//! registers nothing on the platforms it does not support (see [`template`](crate::template)). Its [`url`](Asset::url) is known
 //! without the application, so a component writes it into the page, or into its head items, wherever it renders. The
 //! JavaScript client is one: [`client_url`](crate::ajax::client_url).
 //!
@@ -78,8 +81,12 @@ use crate::{Answer, Body};
 /// [module](self).
 pub struct Asset {
     name: &'static str,
-    /// The module of the [`asset!`](crate::asset!) that made it, `shop::cart`, below whose path its name is.
+    /// The module of the [`asset!`](crate::asset!) that made it, `shop::cart`, below whose path its name is; or of the
+    /// statics of the template whose `<bails:head>` asked for it, `shop::cart::__bails_template_cart`, below whose
+    /// parent's path its name is.
     module: Option<&'static str>,
+    /// Whether a template's `<bails:head>` asked for it, `bails:asset="…"`.
+    template: bool,
     /// Its name below its module's path, made once.
     in_module: OnceLock<String>,
     /// Its file, read again in development, when `asset!` made it with debug assertions (#255).
@@ -105,6 +112,7 @@ impl Asset {
         Self {
             name,
             module: None,
+            template: false,
             in_module: OnceLock::new(),
             source: None,
             content_type,
@@ -123,6 +131,7 @@ impl Asset {
         Self {
             name,
             module: None,
+            template: false,
             in_module: OnceLock::new(),
             source: None,
             content_type,
@@ -146,6 +155,7 @@ impl Asset {
         Self {
             name: file,
             module: Some(module),
+            template: false,
             in_module: OnceLock::new(),
             source,
             content_type,
@@ -156,13 +166,41 @@ impl Asset {
         }
     }
 
+    /// What the `#[template]` macro writes for a `bails:asset="…"` of a `<bails:head>` (#255): the file `file`, next to
+    /// the template, with `bytes`, of `content_type`, named below the path of the module that holds the module of the
+    /// template's statics, `module`; read again from `source` in development.
+    #[doc(hidden)]
+    pub const fn __in_template(
+        module: &'static str,
+        file: &'static str,
+        content_type: &'static str,
+        bytes: &'static [u8],
+        source: Option<&'static development::File>,
+    ) -> Self {
+        let mut asset = Self::__in_module(module, file, content_type, bytes, source);
+        asset.template = true;
+        asset
+    }
+
+    /// The path of the file of an asset `asset!` or a template made, as written, relative to the folder of the code or
+    /// the template.
+    pub(crate) fn file(&self) -> &str {
+        self.name
+    }
+
     /// The asset's name, its path below `/_bails/` without the hash: `widgets/clipboard.js`. An asset
     /// [`asset!`](crate::asset!) made is named below the path of its module: `asset!("cart.css")` in the module
     /// `shop::cart` is `shop/cart/cart.css`.
     pub fn name(&self) -> &str {
         match self.module {
             None => self.name,
-            Some(module) => self.in_module.get_or_init(|| below(module, self.name)),
+            Some(module) => self.in_module.get_or_init(|| {
+                let module = match self.template {
+                    true => module.rsplit_once("::").map_or(module, |(parent, _)| parent),
+                    false => module,
+                };
+                below(module, self.name)
+            }),
         }
     }
 
@@ -235,6 +273,13 @@ fn below(module: &str, file: &str) -> String {
 #[doc(hidden)]
 pub mod __private {
     pub use super::development::File;
+    pub use inventory;
+
+    /// An asset a template's `<bails:head>` asks for, `bails:asset="…"` (#255), which every application serves: the
+    /// `#[template]` macro registers it.
+    pub struct TemplateAsset(pub &'static super::Asset);
+
+    inventory::collect!(TemplateAsset);
 }
 
 /// The URL of a file named `name` with the content `bytes`, with a hash of its content before its extension unless
@@ -287,10 +332,14 @@ struct Served {
 }
 
 impl Assets {
-    /// The assets every application serves: the JavaScript client.
+    /// The assets every application serves: the JavaScript client, and the assets the templates' `<bails:head>`s ask
+    /// for (#255).
     pub(crate) fn new() -> Self {
         let mut assets = Self::default();
         assets.add(&crate::app::client::CLIENT);
+        for asset in inventory::iter::<__private::TemplateAsset> {
+            assets.add(asset.0);
+        }
         assets
     }
 

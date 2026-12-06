@@ -60,6 +60,7 @@ templates! {
     "templates/inheritance/card.html" => Card, __bails_template_card, 1;
     "templates/inheritance/note_card.html" => NoteCard, __bails_template_note_card, 1;
     "templates/inheritance/notes.html" => Notes, __bails_template_notes, 1;
+    "templates/head_assets/page.html" => HeadAssets, __bails_template_head_assets, 1;
 }
 
 #[test]
