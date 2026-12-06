@@ -28,6 +28,7 @@ use crate::ajax::{
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::head::WrittenHead;
+use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::push::{MARK_META, Topic};
 use crate::resource::STATE_HEADER;
@@ -996,14 +997,16 @@ fn render<P: DataPage>(
         .with_listeners(&app.ajax_listeners)
         .with_feedback(feedback)
         .with_page(PageContext::new(exchange))
-        .with_nonce(exchange.nonce());
+        .with_nonce(exchange.nonce())
+        .whole_page();
     cx.render_root(root.as_ref(), page)?;
     let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
+    let html_attributes = cx.take_html_attributes();
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then_some(SOCKET_PATH);
     let mark = signed_mark(app, exchange, &urls, mark);
-    let mut html = cx.finish();
+    let mut html = with_html_attributes(cx.finish(), &html_attributes);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_finished(info, Rendered::Page);
     });
@@ -1101,31 +1104,102 @@ fn with_language(mut html: String, language: &Language) -> String {
     let Some(tag) = html_tag(&html) else {
         return html;
     };
-    if tag.lang {
+    if tag.has(&html, "lang") {
         return html;
     }
     let mut attributes = HtmlWriter::new();
     attributes.attribute("lang", &language.to_string());
-    if language.is_right_to_left() && !tag.dir {
+    if language.is_right_to_left() && !tag.has(&html, "dir") {
         attributes.attribute("dir", "rtl");
     }
     html.insert_str(tag.name_end, attributes.as_str());
     html
 }
 
-/// The `<html>` start tag that opens a page: where its name ends, and whether it has a `lang` and a `dir`.
+/// Gives the page's `<html>` the attributes its components gave it while it rendered (#262): a value set takes the
+/// place of the template's, words appended go after the template's value, but those it holds already. Each value is
+/// written escaped, between double quotes. A page without `<html>`, or whose `<html>` comes after other elements, is
+/// left as it is.
+fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String {
+    if attributes.is_empty() {
+        return html;
+    }
+    let Some(tag) = html_tag(&html) else {
+        return html;
+    };
+    // The template's attributes the components change, from the last, so the places of the others hold; then the
+    // new ones, after the element's name.
+    let mut changed: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut added = HtmlWriter::new();
+    for (name, value) in attributes.iter() {
+        let Some(own) = tag.attribute(&html, name) else {
+            match value {
+                Value::Set(value) | Value::Append(value, _) => added.attribute(name, value),
+            }
+            continue;
+        };
+        let mut written = HtmlWriter::new();
+        match value {
+            Value::Set(value) => written.attribute(name, value),
+            Value::Append(value, separator) => {
+                // The template's value is written already: only a double quote of one in single quotes, or unquoted,
+                // is escaped to go between double quotes; the words appended are escaped as any value.
+                let template = own.value.clone().map_or("", |at| &html[at]).replace('"', "&quot;");
+                let appended = html_attributes::appended(&template, value, separator);
+                written.push_raw(" ");
+                written.push_raw(name);
+                written.push_raw("=\"");
+                written.push_raw(&appended);
+                written.push_raw("\"");
+            }
+        }
+        changed.push((own.whole.clone(), written.as_str().to_owned()));
+    }
+    changed.sort_by_key(|(at, _)| std::cmp::Reverse(at.start));
+    for (at, written) in changed {
+        // The attribute's own text, without the white space before it, which the written one brings.
+        html.replace_range(at, written.trim_start());
+    }
+    html.insert_str(tag.name_end, added.as_str());
+    html
+}
+
+/// The `<html>` start tag that opens a page: where its name ends, and its attributes.
 struct HtmlTag {
     name_end: usize,
-    lang: bool,
-    dir: bool,
+    attributes: Vec<TagAttribute>,
+}
+
+/// An attribute of the page's `<html>` start tag, by where it is in the page.
+struct TagAttribute {
+    /// The attribute, from its name to the end of its value.
+    whole: std::ops::Range<usize>,
+    name: std::ops::Range<usize>,
+    /// Its value, without the quotes around it; `None` for an attribute without one.
+    value: Option<std::ops::Range<usize>>,
+}
+
+impl HtmlTag {
+    /// The first attribute named `name`, in ASCII letters of either case, as a browser takes it.
+    fn attribute(&self, html: &str, name: &str) -> Option<&TagAttribute> {
+        self.attributes
+            .iter()
+            .find(|attribute| html[attribute.name.clone()].eq_ignore_ascii_case(name))
+    }
+
+    /// Whether the tag has an attribute named `name`.
+    fn has(&self, html: &str, name: &str) -> bool {
+        self.attribute(html, name).is_some()
+    }
 }
 
 /// The `<html>` start tag of `html`, when nothing but white space, the doctype and comments comes before it (#252); its
 /// attributes read as a browser reads them, so a `>` in a quoted value does not end it.
 fn html_tag(html: &str) -> Option<HtmlTag> {
+    let blank = |c: char| c.is_ascii_whitespace();
     let mut at = 0;
     loop {
-        let rest = html[at..].trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{feff}');
+        let rest = html[at..].trim_start_matches(|c: char| blank(c) || c == '\u{feff}');
         at = html.len() - rest.len();
         if rest.starts_with("<!--") {
             at += rest.find("-->")? + "-->".len();
@@ -1139,37 +1213,50 @@ fn html_tag(html: &str) -> Option<HtmlTag> {
         return None;
     }
     let name_end = at + "<html".len();
-    let after = &html[name_end..];
-    if !after.starts_with(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/') {
+    if !html[name_end..].starts_with(|c: char| blank(c) || c == '>' || c == '/') {
         return None;
     }
-    let (mut lang, mut dir) = (false, false);
-    let mut rest = after;
+    // Where `from` goes on past the characters `skip` takes.
+    let past = |from: usize, skip: &dyn Fn(char) -> bool| html.len() - html[from..].trim_start_matches(skip).len();
+    let mut attributes = Vec::new();
+    let mut at = name_end;
     loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
-        let first = rest.chars().next()?;
+        at = past(at, &|c| blank(c) || c == '/');
+        let first = html[at..].chars().next()?;
         if first == '>' {
-            return Some(HtmlTag { name_end, lang, dir });
+            return Some(HtmlTag { name_end, attributes });
         }
         // A name is at least its first character, `=` too, as a browser reads it.
+        let rest = &html[at..];
         let length = rest[first.len_utf8()..]
-            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/'))
+            .find(|c: char| blank(c) || matches!(c, '=' | '>' | '/'))
             .map_or(rest.len(), |end| end + first.len_utf8());
-        let name = &rest[..length];
-        lang |= name.eq_ignore_ascii_case("lang");
-        dir |= name.eq_ignore_ascii_case("dir");
-        rest = rest[length..].trim_start_matches(|c: char| c.is_ascii_whitespace());
-        if let Some(value) = rest.strip_prefix('=') {
-            let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
-            rest = match value.chars().next() {
-                Some(quote @ ('"' | '\'')) => &value[1 + value[1..].find(quote)? + 1..],
-                _ => {
-                    &value[value
-                        .find(|c: char| c.is_ascii_whitespace() || c == '>')
-                        .unwrap_or(value.len())..]
+        let start = at;
+        let name = at..at + length;
+        at = past(at + length, &blank);
+        let mut value = None;
+        if html[at..].starts_with('=') {
+            let from = past(at + 1, &blank);
+            let rest = &html[from..];
+            match rest.chars().next() {
+                Some(quote @ ('"' | '\'')) => {
+                    let end = from + 1 + rest[1..].find(quote)?;
+                    value = Some(from + 1..end);
+                    at = end + 1;
                 }
-            };
+                _ => {
+                    let end = from + rest.find(|c: char| blank(c) || c == '>').unwrap_or(rest.len());
+                    value = Some(from..end);
+                    at = end;
+                }
+            }
         }
+        let end = if value.is_some() { at } else { name.end };
+        attributes.push(TagAttribute {
+            whole: start..end,
+            name,
+            value,
+        });
     }
 }
 
@@ -1553,6 +1640,71 @@ mod tests {
         ] {
             assert_eq!(lang(page, &es), page);
         }
+    }
+
+    #[test]
+    fn the_html_tag_gets_the_attributes_its_components_gave_it() {
+        let write = |page: &str, give: &dyn Fn(&mut HtmlAttributes)| {
+            let mut attributes = HtmlAttributes::default();
+            give(&mut attributes);
+            with_html_attributes(page.to_owned(), &attributes)
+        };
+        // New attributes after the element's name, escaped; the template's are kept.
+        assert_eq!(
+            write(
+                "<!DOCTYPE html>\n<html class=\"page\">\n<head></head></html>",
+                &|html| {
+                    html.set("data-theme", "a\"<b>&", crate::Mode::Development);
+                }
+            ),
+            "<!DOCTYPE html>\n<html data-theme=\"a&quot;&lt;b&gt;&amp;\" class=\"page\">\n<head></head></html>"
+        );
+        // Words appended to the template's value, each once; a value set takes the place of the template's.
+        assert_eq!(
+            write(
+                "<html class=\"page dark\" data-x='old' hidden><body></body></html>",
+                &|html| {
+                    html.append("class", "dark theme", " ");
+                    html.set("data-x", "new", crate::Mode::Development);
+                    html.append("hidden", "yes", " ");
+                }
+            ),
+            "<html class=\"page dark theme\" data-x=\"new\" hidden=\"yes\"><body></body></html>"
+        );
+        // An unquoted value, or one in single quotes, appended to; the name matched in either case.
+        assert_eq!(
+            write("<HTML CLASS=page data-y='say \"hi\"'>", &|html| {
+                html.append("class", "x", " ");
+                html.append("data-y", "<there>", " ");
+            }),
+            "<HTML class=\"page x\" data-y=\"say &quot;hi&quot; &lt;there&gt;\">"
+        );
+        // Words after a `;`, each escaped alone, so the separator cuts no entity, neither the template's nor theirs.
+        assert_eq!(
+            write("<html data-z=\"a&amp;b; c\">", &|html| {
+                html.append("data-z", "c;d\"e&f", "; ");
+                html.append("data-w", "g&h; i\"", "; ");
+            }),
+            "<html data-w=\"g&amp;h; i&quot;\" data-z=\"a&amp;b; c; d&quot;e&amp;f\">"
+        );
+        // A `>` in a quoted value does not end the tag.
+        assert_eq!(
+            write("<html data-x=\"a>b\" class=\"c\">", &|html| html
+                .append("class", "d", " ")),
+            "<html data-x=\"a>b\" class=\"c d\">"
+        );
+        // Then the language, unless the tag has its own.
+        let es = Language::parse("es").unwrap();
+        assert_eq!(
+            with_language(write("<html>", &|html| html.append("class", "x", " ")), &es),
+            "<html lang=\"es\" class=\"x\">"
+        );
+        // No `<html>` to write them on, or one that comes too late or never ends: the page as it is.
+        for page in ["<p>x</p>", "<p></p><html>", "<html class=\"x", "<html", ""] {
+            assert_eq!(write(page, &|html| html.append("class", "y", " ")), page);
+        }
+        // Nothing given, nothing changed.
+        assert_eq!(write("<html  class=a >", &|_| {}), "<html  class=a >");
     }
 
     #[test]

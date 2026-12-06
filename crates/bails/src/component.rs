@@ -21,6 +21,7 @@ use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 use crate::html::{escape, escape_owned};
+use crate::html_attributes::{self, HtmlAttributes};
 pub use crate::markup::Markup;
 use crate::markup::{Element, ElementKind, Enclosure, HeadPart, Node};
 use crate::push::Topic;
@@ -649,6 +650,9 @@ pub struct RenderContext<'r> {
     /// The paths of the components on the way to the child of each enclosure being rendered (#158): it found them
     /// visible, so they render without being asked again, and the enclosure shows exactly when they do.
     enclosed: Vec<ComponentPath>,
+    /// The attributes the components give the page's `<html>` (#262), when a whole page renders; `None` in an Ajax
+    /// update and outside an application.
+    html: Option<HtmlAttributes>,
 }
 
 /// A form being rendered (#124).
@@ -721,6 +725,7 @@ impl<'r> RenderContext<'r> {
             ajax: Vec::new(),
             listeners: &[],
             enclosed: Vec::new(),
+            html: None,
         }
     }
 
@@ -740,6 +745,17 @@ impl<'r> RenderContext<'r> {
     pub(crate) fn with_nonce(mut self, nonce: Option<&'r str>) -> Self {
         self.nonce = nonce;
         self
+    }
+
+    /// Renders a whole page, whose `<html>` takes the attributes the components give it (#262).
+    pub(crate) fn whole_page(mut self) -> Self {
+        self.html = Some(HtmlAttributes::default());
+        self
+    }
+
+    /// The attributes the components rendered so far gave the page's `<html>` (#262).
+    pub(crate) fn take_html_attributes(&mut self) -> HtmlAttributes {
+        self.html.take().unwrap_or_default()
     }
 
     /// The nonce of the answer's `Content-Security-Policy` (#183), for a component that writes a `<script>` or a
@@ -1461,6 +1477,58 @@ impl<'r> RenderContext<'r> {
     /// Removes the attribute `name` from the next element opened.
     pub fn remove_attribute(&mut self, name: impl Into<Cow<'static, str>>) {
         self.change(name.into(), ChangeKind::Remove, false);
+    }
+
+    /// Sets the attribute `name` of the page's `<html>` to `value`, escaped (#262): for a component that styles the
+    /// whole page, as a theme does, when the page's `<body>` is no component, and a layout cannot make `<html>` one.
+    /// When two components set the same name, the last wins, with a warning in [`Mode::Development`].
+    ///
+    /// It applies when the whole page renders, to that render alone. An Ajax answer never replaces `<html>`, so in one
+    /// the call does nothing: a handler whose change the page's `<html>` shows loads the page anew, with
+    /// [`EventContext::add`](crate::EventContext::add)`("")`.
+    ///
+    /// `name` is a lowercase ASCII attribute name, letters, digits and hyphens, a letter first: no event handler
+    /// (`on…`), whose inline code a page never runs; neither `lang` nor `dir`, which Bails writes from the request's
+    /// language (#252); no `xmlns`. A refused name is an error of kind [`Internal`](crate::ErrorKind::Internal) in
+    /// [`Mode::Development`]; in production it is logged once and left out.
+    ///
+    /// ```
+    /// use bails::{Component, Markup, RenderContext, Result};
+    ///
+    /// /// Puts the whole page in the dark colours of its style sheet, wherever it sits on the page; it writes nothing
+    /// /// where it sits.
+    /// struct Dark;
+    ///
+    /// impl<S> Component<S> for Dark {
+    ///     fn render(&self, _markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+    ///         cx.append_html_attribute("class", "dark", " ")?;
+    ///         cx.html_attribute("data-scheme", "dark")
+    ///     }
+    /// }
+    /// ```
+    pub fn html_attribute(&mut self, name: &str, value: &str) -> Result<()> {
+        if html_attributes::admitted(name, self.mode)?
+            && let Some(html) = &mut self.html
+        {
+            html.set(name, value, self.mode);
+        }
+        Ok(())
+    }
+
+    /// Appends `value` to the attribute `name` of the page's `<html>`, after `separator`, as
+    /// [`append_attribute`](Self::append_attribute) does to a component's element (#262): the template's value, then
+    /// the words of each call, but those it holds already. For classes: `append_html_attribute("class", "dark", " ")`.
+    /// It sets the attribute when the page's `<html>` has none. The separator is ASCII spaces, commas and semicolons,
+    /// `" "`, `", "` or `"; "`; each word is escaped alone. Another separator is refused as a refused name is. See
+    /// [`html_attribute`](Self::html_attribute) for when it applies and the names it refuses.
+    pub fn append_html_attribute(&mut self, name: &str, value: &str, separator: &'static str) -> Result<()> {
+        if html_attributes::admitted(name, self.mode)?
+            && html_attributes::separator_admitted(separator, self.mode)?
+            && let Some(html) = &mut self.html
+        {
+            html.append(name, value, separator);
+        }
+        Ok(())
     }
 
     /// Sets the attributes of the Ajax calls of `event` of the next element opened (#186), over those set for it

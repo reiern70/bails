@@ -129,6 +129,7 @@ pub mod form;
 pub mod head;
 pub mod headers;
 pub mod html;
+mod html_attributes;
 pub mod lifecycle;
 pub mod listener;
 pub mod markup;

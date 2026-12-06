@@ -93,6 +93,12 @@ The layout above writes `<html lang="en">`, as a page that speaks English only d
 several languages, a layout leaves `lang` out, and Bails writes the language each request is answered in, with
 `dir="rtl"` for one written right to left (#252).
 
+A component gives the page's `<html>` attributes of its own with `RenderContext::html_attribute` and
+`append_html_attribute` (#262). This is how a bar on every page puts the whole page in a theme, without the layout's
+`<html>` or the page's `<body>` being a component: `cx.append_html_attribute("class", "dark", " ")?`. They are written
+when the whole page renders. An Ajax answer never replaces `<html>`, so a handler whose change shows there loads the
+page anew (`cx.add("")`).
+
 ### `<bails:head>`
 
 A `<bails:head>` adds what it holds to the `<head>` of the page: a layout's, a page's or a panel's, anywhere in the
