@@ -66,7 +66,7 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     // The invoices' tab shows the invoice the upgrade added.
     tab.click(&by_id("bails-tabs-tab-invoices")).await;
     shows(&tab, "invoices").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:invoices:rows:0:what")).await, "Pro plan");
+    assert_eq!(tab.text(&by_id("bails-tabs:invoices:rows:0:what")).await, "Pro");
 
     // Back to the plan, rendered again, by the keyboard: the arrow keys move between the tabs.
     tab.run("document.getElementById('bails-tabs-tab-invoices').focus()")

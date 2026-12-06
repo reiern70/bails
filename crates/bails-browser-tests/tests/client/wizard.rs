@@ -93,8 +93,9 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
     shows(&tab, "confirm", "Send the invitation?").await;
     assert_eq!(
         tab.text(&by_id(&wizard("body:confirm:summary"))).await,
-        "Grace Hopper <grace@example.com> as a member"
+        "Grace Hopper <grace@example.com>"
     );
+    assert_eq!(tab.text(&by_id(&wizard("body:confirm:as-member"))).await, "as a member");
 
     // Finish adds the invitee to the team, and the wizard starts again.
     tab.click(&by_id(&wizard("finish"))).await;

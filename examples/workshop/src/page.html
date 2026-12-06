@@ -3,40 +3,42 @@
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="light dark">
-<bails:head><title>A workshop</title></bails:head>
+<bails:head><title><bails:message key="title">A workshop</bails:message></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body bails:id="page">
-<h1>Rust on the web: a workshop</h1>
-<p class="clock">The workshop's clock: <time bails:id="clock">09:00:00 UTC</time></p>
+<h1><bails:message key="heading">Rust on the web: a workshop</bails:message></h1>
+<p class="clock"><bails:message key="clock">The workshop's clock:</bails:message> <time bails:id="clock">09:00:00 UTC</time></p>
 <p class="browser" role="status" bails:id="browser">Your browser has told nothing of itself yet.</p>
-<p>Two sessions, each of twelve seats. Reserve one: while the server takes it, the link's own indicator shows, and the
-rest of the page stays as it is, without the veil that covers it while other calls are on their way.</p>
+<p><bails:message key="about">Two sessions, each of twelve seats. Reserve one: while the server takes it, the link's own
+indicator shows, and the rest of the page stays as it is, without the veil that covers it while other calls are on their
+way.</bails:message></p>
 <div class="sessions">
 <article bails:id="morning">
-<h2>Morning, 9:00 to 12:00</h2>
-<p><strong bails:id="left">12</strong> seats left</p>
-<p class="reserve"><a href="#" class="button" bails:id="reserve">Reserve a seat</a>
-<span class="busy" id="reserving-morning" role="status" hidden>Reserving…</span></p>
+<h2><bails:message key="morning">Morning, 9:00 to 12:00</bails:message></h2>
+<p><strong bails:id="left">12</strong> <span bails:id="seats">seats left</span></p>
+<p class="reserve"><a href="#" class="button" bails:id="reserve"><bails:message key="reserve">Reserve a seat</bails:message></a>
+<span class="busy" id="reserving-morning" role="status" hidden><bails:message key="reserving">Reserving…</bails:message></span></p>
 </article>
 <article bails:id="afternoon">
-<h2>Afternoon, 14:00 to 17:00</h2>
-<p><strong bails:id="left">12</strong> seats left</p>
-<p class="reserve"><a href="#" class="button" bails:id="reserve">Reserve a seat</a>
-<span class="busy" id="reserving-afternoon" role="status" hidden>Reserving…</span></p>
+<h2><bails:message key="afternoon">Afternoon, 14:00 to 17:00</bails:message></h2>
+<p><strong bails:id="left">12</strong> <span bails:id="seats">seats left</span></p>
+<p class="reserve"><a href="#" class="button" bails:id="reserve"><bails:message key="reserve">Reserve a seat</bails:message></a>
+<span class="busy" id="reserving-afternoon" role="status" hidden><bails:message key="reserving">Reserving…</bails:message></span></p>
 </article>
 </div>
 <p class="said" role="status" bails:id="said">No seat reserved yet.</p>
 <form class="signup" bails:id="signup">
-<h2>Tell us about you</h2>
-<p>The form checks what you type as you go: a message shows once you stop typing, and goes once the field is right.</p>
+<h2><bails:message key="about-you">Tell us about you</bails:message></h2>
+<p><bails:message key="as-you-go">The form checks what you type as you go: a message shows once you stop typing, and goes
+once the field is right.</bails:message></p>
 <ul class="feedback" bails:id="feedback"></ul>
-<label>Your name <input type="text" bails:id="name"></label>
-<fieldset><legend>Your Rust</legend><div class="choices" bails:id="level"></div></fieldset>
-<fieldset><legend>What you want to learn</legend><div class="choices" bails:id="topics"></div></fieldset>
-<label>A note for the teacher <textarea rows="3" bails:id="note"></textarea></label>
+<label><bails:message key="name">Your name</bails:message> <input type="text" bails:id="name"></label>
+<fieldset><legend><bails:message key="level">Your Rust</bails:message></legend><div class="choices" bails:id="level"></div></fieldset>
+<fieldset><legend><bails:message key="topics">What you want to learn</bails:message></legend><div class="choices" bails:id="topics"></div></fieldset>
+<label><bails:message key="note">A note for the teacher</bails:message> <textarea rows="3" bails:id="note"></textarea></label>
 <p class="left"><span bails:id="left">140 characters left</span></p>
-<button class="button" bails:id="send">Sign up</button>
+<button class="button" bails:id="send"><bails:message key="send">Sign up</bails:message></button>
 </form>
 </body>
 </bails:extend>
