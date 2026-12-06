@@ -7,7 +7,7 @@
 //! [`sessions`](DatabaseStore::sessions) are a [`SessionStore`], so the users' sessions can live in the same database.
 //!
 //! - With SQLite and a file, the store is embedded, as H2 is in the Java world: no server, and the states survive a
-//!   restart.
+//!   restart. Under load, it is best in WAL mode: see [SQLite under load](#sqlite-under-load).
 //! - With PostgreSQL or MySQL it is shared: several servers behind one load balancer find the same states.
 //!
 //! On SQLite and PostgreSQL it also holds an application's own records, those of one table that a screen lists,
@@ -178,6 +178,45 @@
 //! [`spawn_cleanup`](DatabaseStore::spawn_cleanup) runs it every so often on Tokio. With several servers, only one
 //! cleans up at a time: it takes a lease, a row of the states' table of its own, for five minutes at most, and gives it back
 //! when it is done. The times are the servers' clocks, so they are kept in step, as with NTP.
+//!
+//! # SQLite under load
+//!
+//! SQLite lets one connection write at a time. A statement that finds another writing waits for it, within SQLite,
+//! for the pool's busy timeout, 5 seconds by default in `sqlx`, then SQLite refuses it as busy (`SQLITE_BUSY`,
+//! «database is locked»). Under load, as when each commit waits for a disk that other programs keep busy, a statement
+//! may wait longer than that: the store then runs it again, 4 times in all, after a pause of 10 to 50 milliseconds
+//! times the tries so far (#254). It is safe, a spend's included: the store runs each statement on its own, outside a
+//! transaction, and a statement SQLite refuses as busy changed nothing, as it either never took the lock to write, or
+//! could not commit, and SQLite rolled it back as a whole. The store reads every statement to its end, so it sees the
+//! error of a commit that failed, and never takes the rows of a statement rolled back (#362). No other error runs a
+//! statement again.
+//!
+//! A pool of SQLite for the store is best opened in WAL mode, where readers never wait for the writer, nor the writer
+//! for them, with `synchronous = NORMAL`, which in WAL mode writes a commit to the disk at the next checkpoint and not
+//! at once: a commit then takes the lock for a moment, and a crash of the application loses nothing, though a crash
+//! of the machine may lose the last commits. The busy timeout fits the load: a statement may wait about four times
+//! it, before it fails.
+//!
+//! ```
+//! # #[cfg(feature = "sqlite")]
+//! # async fn example() -> bails::Result<()> {
+//! use std::time::Duration;
+//!
+//! use bails_sqlx::SqliteStore;
+//! use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqliteSynchronous};
+//!
+//! let options = SqliteConnectOptions::new()
+//!     .filename("states.db")
+//!     .create_if_missing(true)
+//!     .journal_mode(SqliteJournalMode::Wal)
+//!     .synchronous(SqliteSynchronous::Normal)
+//!     .busy_timeout(Duration::from_secs(5));
+//! let pool = SqlitePool::connect_with(options).await.expect("the database opens");
+//! let store = SqliteStore::new(pool);
+//! # let _ = store;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! # Sessions that ended on their own
 //!
@@ -903,7 +942,7 @@ fn pause(tried: usize) -> Duration {
 }
 
 /// A number from the standard library's random hash keys: enough to spread spends that clash.
-fn random() -> u64 {
+pub(crate) fn random() -> u64 {
     use std::hash::{BuildHasher, Hasher};
     std::collections::hash_map::RandomState::new().build_hasher().finish()
 }

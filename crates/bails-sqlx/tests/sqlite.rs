@@ -2,16 +2,20 @@
 
 #![cfg(feature = "sqlite")]
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{
-    CachedStore, InstanceId, RenderKey, SessionId, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    CachedStore, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
 };
-use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use bails_sqlx::sqlx::Connection;
+use bails_sqlx::sqlx::sqlite::{
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
-use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite, causes};
 use bytes::Bytes;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -19,24 +23,54 @@ const HOUR: Duration = Duration::from_secs(3600);
 /// A database in a file of its own, deleted when the test ends.
 struct Database {
     path: PathBuf,
+    options: SqliteConnectOptions,
     pool: SqlitePool,
 }
 
 impl Database {
+    /// In WAL mode, on a pool of 4 connections with `sqlx`'s busy timeout, 5 seconds.
     async fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("bails-sqlx-{}.db", SessionId::generate().as_str()));
-        let pool = Self::open(&path).await;
-        Self { path, pool }
+        let path = Self::new_path();
+        let options = Self::options(&path);
+        let pool = Self::pool(options.clone(), 4).await;
+        Self { path, options, pool }
+    }
+
+    /// In the journal mode `journal`, on a pool of `connections` that wait `busy` for a lock, at most, before SQLite
+    /// answers that the database is busy.
+    async fn busy(journal: SqliteJournalMode, connections: u32, busy: Duration) -> Self {
+        let path = Self::new_path();
+        let options = Self::options(&path).journal_mode(journal).busy_timeout(busy);
+        let pool = Self::pool(options.clone(), connections).await;
+        Self { path, options, pool }
+    }
+
+    fn new_path() -> PathBuf {
+        std::env::temp_dir().join(format!("bails-sqlx-{}.db", SessionId::generate().as_str()))
+    }
+
+    fn options(path: &PathBuf) -> SqliteConnectOptions {
+        SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+    }
+
+    async fn pool(options: SqliteConnectOptions, connections: u32) -> SqlitePool {
+        SqlitePoolOptions::new()
+            .max_connections(connections)
+            .connect_with(options)
+            .await
+            .expect("the database opens")
     }
 
     async fn open(path: &PathBuf) -> SqlitePool {
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal);
-        SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(options)
+        Self::pool(Self::options(path), 4).await
+    }
+
+    /// A connection of its own, as another process would have.
+    async fn another_connection(&self) -> SqliteConnection {
+        SqliteConnection::connect_with(&self.options)
             .await
             .expect("the database opens")
     }
@@ -451,4 +485,300 @@ async fn the_spent_set_keeps_its_marks_in_a_table_of_its_own_and_the_cleanup_del
         .await
         .unwrap();
     assert_eq!(ids, [mark(9).as_str()]);
+}
+
+/// Statements SQLite refuses as busy run again (#254): a save, a spend, a keep, a session's save and a mark's spend,
+/// all at once, wait out another process that holds the database's lock past the pool's busy timeout, 50 ms, but not
+/// past the store's tries.
+#[tokio::test]
+async fn writes_wait_out_a_lock_held_past_the_busy_timeout() {
+    let database = Database::busy(SqliteJournalMode::Wal, 8, Duration::from_millis(50)).await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    store
+        .save(&key(&session, 1, 0), Bytes::from_static(b"zero"), HOUR)
+        .await
+        .unwrap();
+    let mark = SpentId::new("7".repeat(32)).unwrap();
+
+    let mut other = database.another_connection().await;
+    bails_sqlx::sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let held = async {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        bails_sqlx::sqlx::query("COMMIT").execute(&mut other).await.unwrap();
+    };
+    let (sessions, spent_set) = (store.sessions(), store.spent_set());
+    let (two, spent, ticked, zero) = (
+        key(&session, 2, 0),
+        render(&session, 1, 1),
+        render(&session, 1, 2),
+        StateToken::new("1.0"),
+    );
+    let ((), saved, spent, kept, session_saved, marked) = tokio::join!(
+        held,
+        store.save(&two, Bytes::from_static(b"two"), HOUR),
+        store.spend(&spent, HOUR),
+        store.keep(&ticked, &zero, HOUR),
+        sessions.save(&session, Bytes::from_static(b"visit"), HOUR),
+        spent_set.spend(&mark, HOUR),
+    );
+
+    let failed = |what: &str, error: bails::Error| -> ! { panic!("{what} failed: {}", causes(&error)) };
+    let saved = saved.unwrap_or_else(|error| failed("the save", error));
+    assert_eq!(saved.as_str(), "2.0");
+    let spent = spent.unwrap_or_else(|error| failed("the spend", error));
+    assert_eq!(spent, Spend::First { version: 1 });
+    let kept = kept.unwrap_or_else(|error| failed("the keep", error));
+    assert_eq!(kept.map(|token| token.as_str().to_owned()).as_deref(), Some("1.0"));
+    session_saved.unwrap_or_else(|error| failed("the session's save", error));
+    assert!(marked.unwrap_or_else(|error| failed("the mark's spend", error)));
+}
+
+/// A statement SQLite still refuses as busy after the store's tries fails with SQLite's answer as its cause, and
+/// changed nothing (#254): the render it was spending is spent first, once, when the database is free.
+#[tokio::test]
+async fn a_spend_still_refused_as_busy_spent_nothing() {
+    let database = Database::busy(SqliteJournalMode::Wal, 4, Duration::from_millis(20)).await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    store
+        .save(&key(&session, 1, 0), Bytes::from_static(b"zero"), HOUR)
+        .await
+        .unwrap();
+
+    let mut other = database.another_connection().await;
+    bails_sqlx::sqlx::query("BEGIN IMMEDIATE")
+        .execute(&mut other)
+        .await
+        .unwrap();
+    let refused = store.spend(&render(&session, 1, 1), HOUR).await;
+    bails_sqlx::sqlx::query("COMMIT").execute(&mut other).await.unwrap();
+
+    let error = refused.expect_err("a spend while another holds the lock past the tries fails");
+    assert!(causes(&error).contains("database is locked"), "{}", causes(&error));
+    assert_eq!(database.rows("bails_render").await, 0);
+    assert_eq!(
+        store.spend(&render(&session, 1, 1), HOUR).await.unwrap(),
+        Spend::First { version: 1 }
+    );
+    assert!(matches!(
+        store.spend(&render(&session, 1, 1), HOUR).await.unwrap(),
+        Spend::Spent { version: 1, .. }
+    ));
+}
+
+/// A spend whose commit fails is an error, never a first spend without its row (#362). In the rollback journal's
+/// mode a commit waits for the readers to let go, and SQLite rolls the spend back when one keeps reading past the
+/// busy timeout: the store reads each statement to its end, so it sees that, where it took the version the statement
+/// gave before its end, and spent the render first again on the next spend, which ran its event twice. Once the
+/// reader is done, the render is spent first, once.
+#[tokio::test]
+async fn a_spend_whose_commit_fails_spent_nothing() {
+    let database = Database::busy(SqliteJournalMode::Delete, 4, Duration::from_millis(20)).await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    store
+        .save(&key(&session, 1, 0), Bytes::from_static(b"zero"), HOUR)
+        .await
+        .unwrap();
+
+    let mut reader = database.another_connection().await;
+    bails_sqlx::sqlx::query("BEGIN").execute(&mut reader).await.unwrap();
+    let _: i64 = bails_sqlx::sqlx::query_scalar("SELECT COUNT(*) FROM bails_render")
+        .fetch_one(&mut reader)
+        .await
+        .unwrap();
+    let refused = store.spend(&render(&session, 1, 7), HOUR).await;
+    let rows = database.rows("bails_render").await;
+    bails_sqlx::sqlx::query("COMMIT").execute(&mut reader).await.unwrap();
+
+    match refused {
+        Err(error) => assert!(causes(&error).contains("database is locked"), "{}", causes(&error)),
+        Ok(spend) => panic!("a spend whose commit failed answered {spend:?}, with {rows} rows in the renders' table"),
+    }
+    assert_eq!(rows, 0);
+    assert_eq!(
+        store.spend(&render(&session, 1, 7), HOUR).await.unwrap(),
+        Spend::First { version: 1 }
+    );
+    assert!(matches!(
+        store.spend(&render(&session, 1, 7), HOUR).await.unwrap(),
+        Spend::Spent { version: 1, .. }
+    ));
+}
+
+/// What the rounds of the stress test found.
+#[derive(Default)]
+struct Found {
+    /// The rounds, in WAL mode and in the rollback journal's.
+    rounds: [usize; 2],
+    /// The operations, in WAL mode and in the rollback journal's.
+    operations: [usize; 2],
+    /// The failures, in WAL mode and in the rollback journal's, by the error and its causes.
+    failures: [BTreeMap<String, usize>; 2],
+    /// Renders spent first more than once, or spent first with no row in the renders' table, in either mode.
+    double_spends: usize,
+}
+
+impl Found {
+    fn failed(&mut self, journal: SqliteJournalMode, error: &bails::Error) {
+        *self.failures[mode(journal)].entry(causes(error)).or_default() += 1;
+    }
+
+    fn failures(&self, journal: SqliteJournalMode) -> usize {
+        self.failures[mode(journal)].values().sum()
+    }
+}
+
+/// The index of `journal` in [`Found`]'s counts: 0 for WAL, 1 for the rollback journal.
+fn mode(journal: SqliteJournalMode) -> usize {
+    usize::from(!matches!(journal, SqliteJournalMode::Wal))
+}
+
+/// One round of the stress test, on a database of its own in the journal mode `journal`: saves of many sessions,
+/// spends at once of each render of 8 pages, keeps, loads and sessions' saves, all at once, on a pool of 16
+/// connections whose busy timeout is `busy`.
+async fn stress_round(journal: SqliteJournalMode, busy: Duration, found: &mut Found) {
+    const PAGES: u64 = 8;
+    const SPENDS: usize = 4;
+    found.rounds[mode(journal)] += 1;
+    let database = Database::busy(journal, 16, busy).await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    for page in 1..=PAGES {
+        // Alone, the database is never busy.
+        store
+            .save(&key(&session, page, 0), Bytes::from_static(b"zero"), HOUR)
+            .await
+            .unwrap();
+    }
+
+    let mut spends = tokio::task::JoinSet::new();
+    let mut others = tokio::task::JoinSet::new();
+    for page in 1..=PAGES {
+        for _ in 0..SPENDS {
+            let (spender, spent) = (store.clone(), render(&session, page, 1));
+            spends.spawn(async move { (page, spender.spend(&spent, HOUR).await) });
+        }
+        let (keeper, kept) = (store.clone(), render(&session, page, 2));
+        others.spawn(async move {
+            keeper
+                .keep(&kept, &StateToken::new(format!("{page}.0")), HOUR)
+                .await
+                .map(drop)
+        });
+        let (loader, owner) = (store.clone(), session.clone());
+        others.spawn(async move {
+            loader
+                .load(&owner, &StateToken::new(format!("{page}.0")))
+                .await
+                .map(drop)
+        });
+    }
+    for n in 0..32u8 {
+        let store = store.clone();
+        others.spawn(async move {
+            let session = SessionId::generate();
+            store
+                .save(&key(&session, 1, 1), Bytes::from(vec![n; 4096]), HOUR)
+                .await
+                .map(drop)
+        });
+    }
+    for n in 0..8u8 {
+        let sessions = store.sessions();
+        others.spawn(async move {
+            sessions
+                .save(&SessionId::generate(), Bytes::from(vec![n; 256]), HOUR)
+                .await
+                .map(drop)
+        });
+    }
+
+    let mut firsts: BTreeMap<u64, Vec<u32>> = BTreeMap::new();
+    while let Some(spent) = spends.join_next().await {
+        let (page, spent) = spent.expect("the spend ran");
+        found.operations[mode(journal)] += 1;
+        match spent {
+            Ok(Spend::First { version }) => firsts.entry(page).or_default().push(version),
+            Ok(Spend::Spent { .. }) => {}
+            Err(error) => found.failed(journal, &error),
+        }
+    }
+    while let Some(done) = others.join_next().await {
+        found.operations[mode(journal)] += 1;
+        if let Err(error) = done.expect("the task ran") {
+            found.failed(journal, &error);
+        }
+    }
+    for (page, versions) in firsts {
+        let rows: i64 =
+            bails_sqlx::sqlx::query_scalar("SELECT COUNT(*) FROM bails_render WHERE session_id = ? AND instance = ?")
+                .bind(session.as_str())
+                .bind(i64::try_from(page).unwrap())
+                .fetch_one(&database.pool)
+                .await
+                .unwrap();
+        if versions.len() > 1 || rows != 1 {
+            found.double_spends += 1;
+        }
+    }
+}
+
+/// Saves, spends, keeps, loads and sessions' saves at once hold when SQLite is busy (#254), and a render is spent
+/// first once, with its row (#362): round after round, each on a new database, for `BAILS_STRESS_SECS` seconds, 20 by
+/// default.
+///
+/// - In WAL mode, on pools whose busy timeout is `BAILS_STRESS_BUSY_MS`, 500 ms by default, which the writes of a
+///   round outlast, now and then, without the store's tries: none fails.
+/// - In the rollback journal's mode, whose commits wait for the readers to let go, on pools whose busy timeout is
+///   10 ms: many commits fail, and many operations with them, as writers starve there under so many readers at once,
+///   which is why the store's documentation says WAL for a load; none spends a render first twice, or first without
+///   its row.
+#[tokio::test]
+#[ignore = "a stress test of some seconds: cargo test -p bails-sqlx --features sqlite --test sqlite -- --ignored"]
+async fn writes_at_once_hold_when_sqlite_is_busy() {
+    let seconds = std::env::var("BAILS_STRESS_SECS")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+        .unwrap_or(20);
+    let busy = Duration::from_millis(
+        std::env::var("BAILS_STRESS_BUSY_MS")
+            .ok()
+            .and_then(|busy| busy.parse().ok())
+            .unwrap_or(500),
+    );
+    let end = Instant::now() + Duration::from_secs(seconds);
+    let mut found = Found::default();
+    let mut rounds = 0;
+    while Instant::now() < end {
+        if rounds % 2 == 0 {
+            stress_round(SqliteJournalMode::Wal, busy, &mut found).await;
+        } else {
+            stress_round(SqliteJournalMode::Delete, Duration::from_millis(10), &mut found).await;
+        }
+        rounds += 1;
+    }
+    for journal in [SqliteJournalMode::Wal, SqliteJournalMode::Delete] {
+        eprintln!(
+            "{journal:?}: {} rounds, {} operations, {} failed: {:#?}",
+            found.rounds[mode(journal)],
+            found.operations[mode(journal)],
+            found.failures(journal),
+            found.failures[mode(journal)]
+        );
+    }
+    eprintln!(
+        "renders spent first twice or without their row: {}",
+        found.double_spends
+    );
+    assert_eq!(
+        (found.failures(SqliteJournalMode::Wal), found.double_spends),
+        (0, 0),
+        "writes at once failed in WAL mode, or spent a render twice: {:#?}",
+        found.failures[0]
+    );
 }

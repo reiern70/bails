@@ -1,5 +1,17 @@
 //! What the store asks of a database's driver: run a statement with its values, and read the kinds of rows it
 //! reads. Written once, for every `sqlx` database that handles the types the store uses.
+//!
+//! Every statement runs to its end, even one whose first row is all the store reads (#362): a database ends a
+//! statement outside a transaction by committing it, and `sqlx`'s `fetch_optional` stops after the first row and
+//! drops what the end brings, an error included. An `INSERT … RETURNING` whose commit failed, which SQLite then rolled
+//! back, would have answered with its row all the same, as if it had gone in: a render spent first with no row, then
+//! spent first again. Read to the end with `fetch_all`, such a statement fails.
+//!
+//! A statement SQLite refuses as busy, after the pool's busy timeout, runs again, a few times (#254): see
+//! [`busy`] for why it changed nothing, so running it again is running it for the first time.
+
+use std::future::Future;
+use std::time::Duration;
 
 use bails::BoxFuture;
 use sqlx::database::HasStatementCache;
@@ -95,13 +107,15 @@ where
     for<'c> &'c mut DB::Connection: Executor<'c, Database = DB>,
     for<'q> DB::Arguments<'q>: IntoArguments<'q, DB>,
     i64: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
-    String: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
-    Vec<u8>: Type<DB> + for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB>,
+    String: Type<DB> + for<'r> Decode<'r, DB>,
+    Vec<u8>: Type<DB> + for<'r> Decode<'r, DB>,
+    for<'q> &'q str: Type<DB> + Encode<'q, DB>,
+    for<'q> &'q [u8]: Type<DB> + Encode<'q, DB>,
     usize: ColumnIndex<DB::Row>,
 {
     fn execute<'a>(pool: &'a Pool<Self>, sql: &'a str, values: Vec<Value>) -> BoxFuture<'a, Result<u64, sqlx::Error>> {
         Box::pin(async move {
-            let done = bind(sqlx::query(sql), values).execute(pool).await?;
+            let done = busy_retried(|| bind(sqlx::query(sql), &values).execute(pool)).await?;
             Ok(done.rows_affected())
         })
     }
@@ -112,8 +126,8 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<Vec<u8>>, sqlx::Error>> {
         Box::pin(async move {
-            let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
-            row.map(|row| row.try_get(0)).transpose()
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            rows.first().map(|row| row.try_get(0)).transpose()
         })
     }
 
@@ -123,7 +137,7 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<(i64, i64)>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = bind(sqlx::query(sql), values).fetch_all(pool).await?;
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
             rows.iter().map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).collect()
         })
     }
@@ -134,8 +148,8 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<i64>, sqlx::Error>> {
         Box::pin(async move {
-            let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
-            row.map(|row| row.try_get(0)).transpose()
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            rows.first().map(|row| row.try_get(0)).transpose()
         })
     }
 
@@ -145,8 +159,10 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Option<(Option<i64>, Option<i64>)>, sqlx::Error>> {
         Box::pin(async move {
-            let row = bind(sqlx::query(sql), values).fetch_optional(pool).await?;
-            row.map(|row| Ok((row.try_get(0)?, row.try_get(1)?))).transpose()
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            rows.first()
+                .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+                .transpose()
         })
     }
 
@@ -156,24 +172,86 @@ where
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<String>, sqlx::Error>> {
         Box::pin(async move {
-            let rows = bind(sqlx::query(sql), values).fetch_all(pool).await?;
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
             rows.iter().map(|row| row.try_get(0)).collect()
         })
     }
 }
 
-fn bind<'q, DB>(mut query: Query<'q, DB, DB::Arguments<'q>>, values: Vec<Value>) -> Query<'q, DB, DB::Arguments<'q>>
+/// How many times a statement runs, at most, while SQLite refuses it as busy (#254).
+const BUSY_TRIES: u32 = 4;
+
+/// Runs `statement`, and runs it again while SQLite refuses it as [busy](busy), [`BUSY_TRIES`] times in all, after a
+/// pause a little longer each time, with a random part. Each try waits the pool's busy timeout within SQLite first.
+/// Any other error, and the last try's, is the statement's.
+async fn busy_retried<T, F>(mut statement: impl FnMut() -> F) -> Result<T, sqlx::Error>
+where
+    F: Future<Output = Result<T, sqlx::Error>>,
+{
+    let mut tried = 1;
+    loop {
+        match statement().await {
+            Err(error) if tried < BUSY_TRIES && busy(&error) => {
+                tracing::debug!(tried, %error, "SQLite was busy past the busy timeout; the statement runs again");
+                tokio::time::sleep(busy_pause(tried)).await;
+                tried += 1;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// How long a statement SQLite refused as busy waits before it runs again: 10 to 50 ms times the tries so far, so
+/// the statements that met do not meet again.
+fn busy_pause(tried: u32) -> Duration {
+    let tried = u64::from(tried);
+    Duration::from_millis(tried * 10 + crate::random() % (tried * 40 + 1))
+}
+
+/// Whether SQLite refused a statement as busy: its result code is `SQLITE_BUSY` (5), or one of its extended codes,
+/// `SQLITE_BUSY_RECOVERY`, `SQLITE_BUSY_SNAPSHOT` and `SQLITE_BUSY_TIMEOUT`, which keep 5 in their low byte. Never
+/// another error, and never another database's, whose codes are not SQLite's.
+///
+/// Such a statement changed nothing, which is why the store runs it again (#254). The store runs each statement on
+/// its own, outside a transaction, so SQLite opens one for it and commits it when it ends: a write that cannot take
+/// the database's lock, within the busy timeout, is refused before it writes anything, and one whose commit cannot
+/// take it, as in the rollback journal's mode, where the commit waits for the readers, is rolled back as a whole
+/// (`sqlite3VdbeHalt` → `sqlite3RollbackAll`). As every statement runs to its end, the store sees that error, and
+/// never takes the rows of a statement rolled back. A spend refused as busy spent nothing, then, and its next try
+/// is its first: a render is never spent twice.
+fn busy(error: &sqlx::Error) -> bool {
+    #[cfg(feature = "sqlite")]
+    {
+        use sqlx::error::DatabaseError;
+
+        const SQLITE_BUSY: i32 = 5;
+        error
+            .as_database_error()
+            .and_then(|error| error.try_downcast_ref::<sqlx::sqlite::SqliteError>())
+            .and_then(|error| error.code())
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xFF == SQLITE_BUSY)
+    }
+    #[cfg(not(feature = "sqlite"))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// `query` with `values` bound, borrowed, so a statement run again binds them without a copy.
+fn bind<'q, DB>(mut query: Query<'q, DB, DB::Arguments<'q>>, values: &'q [Value]) -> Query<'q, DB, DB::Arguments<'q>>
 where
     DB: Database,
     i64: Type<DB> + Encode<'q, DB>,
-    String: Type<DB> + Encode<'q, DB>,
-    Vec<u8>: Type<DB> + Encode<'q, DB>,
+    &'q str: Type<DB> + Encode<'q, DB>,
+    &'q [u8]: Type<DB> + Encode<'q, DB>,
 {
     for value in values {
         query = match value {
-            Value::Int(value) => query.bind(value),
-            Value::Text(value) => query.bind(value),
-            Value::Bytes(value) => query.bind(value),
+            Value::Int(value) => query.bind(*value),
+            Value::Text(value) => query.bind(value.as_str()),
+            Value::Bytes(value) => query.bind(value.as_slice()),
         };
     }
     query
