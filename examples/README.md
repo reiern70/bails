@@ -74,8 +74,8 @@ extend one layout, [`layout.html`](layout.html), which writes the `<html>` and t
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
 title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own, since they speak
 English, Spanish, French and German: Bails writes the `lang` of the language each request is answered in (#252), in an
-application with texts. Until they are translated too (#224), the pages of `people`, `booking`, `account`, `notes`,
-`workshop`, `tasks` and `album`, which have no texts, go without a `lang`. Run one from the workspace's root:
+application with texts. The examples not translated yet (#224) speak English alone, and Bails writes `lang="en"` for
+them; only `tasks`, which has no texts, goes without a `lang` until it has them. Run one from the workspace's root:
 
 ```sh
 cargo run --example counter
