@@ -31,6 +31,7 @@ too-small = { $label } must be at least { $min }.
 too-large = { $label } must be at most { $max }.
 out-of-range = { $label } must be between { $min } and { $max }.
 no-match = { $label } is not in the expected form.
+input-not-kept = { $label } could not be kept, as the form held too much: type it again.
 ",
     include_str!("../../texts/files/en.ftl")
 );

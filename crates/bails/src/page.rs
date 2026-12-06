@@ -514,6 +514,13 @@ impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
     fn takes_files(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Field(field)) if field.takes_files())
     }
+
+    fn max_length(&self) -> Option<usize> {
+        match self.0.form_part() {
+            Some(FormPart::Field(field)) => field.max_length(),
+            _ => None,
+        }
+    }
 }
 
 /// A button written for the state, in the tree of a [`DataPage`]: its handler changes the state.

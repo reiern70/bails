@@ -291,6 +291,9 @@ pub struct EventContext<'r> {
     failure: Option<crate::Error>,
     /// The values the components around the component it acts for give, its own included, the nearest last (#230).
     given: Gifts,
+    /// The bytes the feedback may take when a form refuses its input, within the page state's limit (#379); no limit
+    /// when unknown.
+    room: Option<usize>,
 }
 
 /// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
@@ -358,6 +361,7 @@ impl<'r> EventContext<'r> {
             announcements: Announcements::default(),
             failure: None,
             given: Gifts::new(),
+            room: None,
         }
     }
 
@@ -365,6 +369,17 @@ impl<'r> EventContext<'r> {
     pub(crate) fn for_page(mut self, instance: InstanceId) -> Self {
         self.instance = Some(instance);
         self
+    }
+
+    /// The same context, whose feedback may take `room` bytes when a form refuses its input (#379).
+    pub(crate) fn with_room(mut self, room: usize) -> Self {
+        self.room = Some(room);
+        self
+    }
+
+    /// The bytes the feedback may take when a form refuses its input (#379); `None` for no limit.
+    pub(crate) fn room(&self) -> Option<usize> {
+        self.room
     }
 
     /// The path of the component the event was sent to; while a form's button runs its handler, the button's (#9).

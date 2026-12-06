@@ -244,6 +244,24 @@ async fn a_value_longer_than_two_hundred_characters_is_refused() {
 }
 
 #[tokio::test]
+async fn a_value_larger_than_the_page_state_takes_is_refused_with_the_form_and_its_message() {
+    let mut tester = post().await;
+
+    // More than the page's state takes: the form keeps none of it, and answers with its message (#379).
+    let huge = "x".repeat(100_000);
+    tester
+        .form("form")
+        .fill("tags", &serde_json::to_string(&["rust", huge.as_str()]).unwrap())
+        .fill("topics", r#"["news"]"#)
+        .submit_with("save")
+        .await;
+    tester
+        .assert_status(bails_test::StatusCode::OK)
+        .assert_feedback("messages", &["tags must be at most 200 characters long."])
+        .assert_text("tags-shown", r#"rust | a <b> & "c""#);
+}
+
+#[tokio::test]
 async fn where_only_suggestions_go_another_value_is_refused_by_a_form_and_by_ajax() {
     let mut tester = post().await;
 

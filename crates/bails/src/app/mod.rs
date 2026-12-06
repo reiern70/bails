@@ -797,7 +797,9 @@ impl AppBuilder {
         self
     }
 
-    /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error.
+    /// The largest a page's encoded state may be, in bytes; 64 KiB by default. A larger one is an internal error; a
+    /// refused form keeps its fields' input only within the room the state leaves (#379): see
+    /// [Input size](crate::form#input-size).
     pub fn state_limit(mut self, bytes: usize) -> Self {
         self.state_limit = bytes;
         self
