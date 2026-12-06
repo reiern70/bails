@@ -249,8 +249,10 @@ pub trait RecordsSql: Database {
         arguments: Self::Arguments<'a>,
     ) -> BoxFuture<'a, sqlx::Result<Vec<Self::Row>>>;
 
+    /// The first row a statement gives, if it gives one, read to the statement's end (#362): an `INSERT …
+    /// RETURNING` whose commit fails is an error, never a key of a row rolled back.
     #[doc(hidden)]
-    fn fetch_optional<'a>(
+    fn fetch_first<'a>(
         pool: &'a Pool<Self>,
         sql: String,
         arguments: Self::Arguments<'a>,
@@ -288,12 +290,16 @@ macro_rules! records_sql {
                 Box::pin(async move { sqlx::query_with(&sql, arguments).fetch_all(pool).await })
             }
 
-            fn fetch_optional<'a>(
+            fn fetch_first<'a>(
                 pool: &'a Pool<Self>,
                 sql: String,
                 arguments: Self::Arguments<'a>,
             ) -> BoxFuture<'a, sqlx::Result<Option<Self::Row>>> {
-                Box::pin(async move { sqlx::query_with(&sql, arguments).fetch_optional(pool).await })
+                // Not `fetch_optional`, which drops what the statement's end brings, as its commit's error.
+                Box::pin(async move {
+                    let rows = sqlx::query_with(&sql, arguments).fetch_all(pool).await?;
+                    Ok(rows.into_iter().next())
+                })
             }
 
             fn execute<'a>(
@@ -485,7 +491,7 @@ where
             self.table.name,
             conditions.join(" AND ")
         ));
-        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
         row.map(|row| D::Database::first_number(&row).map_err(failed))
@@ -546,7 +552,7 @@ where
             self.table.name,
             where_clause(&conditions)
         ));
-        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
         let count = match row {
@@ -603,7 +609,7 @@ where
             self.table.name,
             where_clause(&conditions)
         ));
-        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
         let Some(row) = row else {
@@ -637,7 +643,7 @@ where
             written.join(", "),
             table.key
         ));
-        let row = D::Database::fetch_optional(&self.pool, sql, values.into_arguments()?)
+        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?
             .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;

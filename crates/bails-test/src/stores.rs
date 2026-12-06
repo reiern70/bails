@@ -213,7 +213,10 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
                 Ok(None) => {}
                 Err(error) if error.kind() == ErrorKind::Forbidden => {}
                 Ok(Some(stored)) => panic!("{CHECK}: the token {token:?} found the state of {:?}", stored.key),
-                Err(error) => panic!("{CHECK}: the token {token:?} failed other than as forbidden: {error}"),
+                Err(error) => panic!(
+                    "{CHECK}: the token {token:?} failed other than as forbidden: {}",
+                    causes(&error)
+                ),
             }
         }
     }
@@ -339,7 +342,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
 
         for session in [&ana, &ana, &SessionId::generate()] {
             if let Err(error) = self.store.remove_session(session).await {
-                panic!("{CHECK}: forgetting a session failed: {error}");
+                panic!("{CHECK}: forgetting a session failed: {}", causes(&error));
             }
         }
 
@@ -534,7 +537,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             self.store
                 .remove_session(&session)
                 .await
-                .unwrap_or_else(|error| panic!("{CHECK}: forgetting a session failed: {error}"));
+                .unwrap_or_else(|error| panic!("{CHECK}: forgetting a session failed: {}", causes(&error)));
             self.first(CHECK, &clicked, "an ended session's render").await;
         }
     }
@@ -563,7 +566,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         }
         let refused = |what: &str, spend: bails::Result<Spend>| match spend {
             Err(error) if error.kind() == ErrorKind::Expired => {}
-            Err(error) => panic!("{CHECK}: {what} failed: {error}"),
+            Err(error) => panic!("{CHECK}: {what} failed: {}", causes(&error)),
             Ok(spend) => panic!("{CHECK}: {what} was not refused as expired: {spend:?}"),
         };
         match self.store.spend(&made(1, start, 0), HOUR).await {
@@ -795,28 +798,28 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
     async fn save(&self, check: &str, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
         match self.store.save(key, state, ttl).await {
             Ok(token) => token,
-            Err(error) => panic!("{check}: saving a state failed: {error}"),
+            Err(error) => panic!("{check}: saving a state failed: {}", causes(&error)),
         }
     }
 
     async fn load(&self, check: &str, session: &SessionId, token: &StateToken) -> Option<StoredState> {
         match self.store.load(session, token).await {
             Ok(stored) => stored,
-            Err(error) => panic!("{check}: loading a state failed: {error}"),
+            Err(error) => panic!("{check}: loading a state failed: {}", causes(&error)),
         }
     }
 
     async fn spend(&self, check: &str, render: &RenderKey) -> Spend {
         match self.store.spend(render, HOUR).await {
             Ok(spend) => spend,
-            Err(error) => panic!("{check}: spending a render failed: {error}"),
+            Err(error) => panic!("{check}: spending a render failed: {}", causes(&error)),
         }
     }
 
     async fn kept(&self, check: &str, render: &RenderKey, token: &StateToken, ttl: Duration) -> Option<StateToken> {
         match self.store.keep(render, token, ttl).await {
             Ok(kept) => kept,
-            Err(error) => panic!("{check}: keeping a version failed: {error}"),
+            Err(error) => panic!("{check}: keeping a version failed: {}", causes(&error)),
         }
     }
 
@@ -835,7 +838,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
     fn all<T>(&self, check: &str, doing: &str, results: Vec<bails::Result<T>>) -> Vec<T> {
         results
             .into_iter()
-            .map(|result| result.unwrap_or_else(|error| panic!("{check}: {doing} at once failed: {error}")))
+            .map(|result| result.unwrap_or_else(|error| panic!("{check}: {doing} at once failed: {}", causes(&error))))
             .collect()
     }
 }
@@ -924,7 +927,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
 
         for id in [&ana, &ana, &SessionId::generate()] {
             if let Err(error) = self.store.remove(id).await {
-                panic!("{CHECK}: removing a session failed: {error}");
+                panic!("{CHECK}: removing a session failed: {}", causes(&error));
             }
         }
 
@@ -969,7 +972,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         let took = join_all(takes)
             .await
             .into_iter()
-            .map(|took| took.unwrap_or_else(|error| panic!("{CHECK}: taking at once failed: {error}")))
+            .map(|took| took.unwrap_or_else(|error| panic!("{CHECK}: taking at once failed: {}", causes(&error))))
             .filter(|took| *took)
             .count();
         assert_eq!(took, 1, "{CHECK}: of takes at once of one session, {took} took it");
@@ -987,7 +990,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .collect();
         for saved in join_all(saves).await {
             if let Err(error) = saved {
-                panic!("{CHECK}: saving at once failed: {error}");
+                panic!("{CHECK}: saving at once failed: {}", causes(&error));
             }
         }
         for (id, session) in ids.iter().zip(&sessions) {
@@ -1006,7 +1009,7 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .collect();
         for saved in join_all(saves).await {
             if let Err(error) = saved {
-                panic!("{CHECK}: saving the same session at once failed: {error}");
+                panic!("{CHECK}: saving the same session at once failed: {}", causes(&error));
             }
         }
         let found = self.load(CHECK, &id).await;
@@ -1078,7 +1081,9 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             let mut more = Vec::new();
             for taken in join_all(calls).await {
                 more.extend(
-                    taken.unwrap_or_else(|error| panic!("{CHECK}: taking the expired sessions failed: {error}")),
+                    taken.unwrap_or_else(|error| {
+                        panic!("{CHECK}: taking the expired sessions failed: {}", causes(&error))
+                    }),
                 );
             }
             if more.is_empty() {
@@ -1137,28 +1142,28 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.store
             .take(id)
             .await
-            .unwrap_or_else(|error| panic!("{check}: taking a session failed: {error}"))
+            .unwrap_or_else(|error| panic!("{check}: taking a session failed: {}", causes(&error)))
     }
 
     async fn take_expired(&self, check: &str, limit: usize) -> Vec<(SessionId, Forgotten)> {
         self.store
             .take_expired(limit)
             .await
-            .unwrap_or_else(|error| panic!("{check}: taking the expired sessions failed: {error}"))
+            .unwrap_or_else(|error| panic!("{check}: taking the expired sessions failed: {}", causes(&error)))
     }
 
     async fn save(&self, check: &str, id: &SessionId, session: Bytes, ttl: Duration) {
         match self.store.save(id, session, ttl).await {
             Ok(None) => {}
             Ok(Some(_)) => panic!("{check}: the store gave back a cookie, as a store in the browser does"),
-            Err(error) => panic!("{check}: saving a session failed: {error}"),
+            Err(error) => panic!("{check}: saving a session failed: {}", causes(&error)),
         }
     }
 
     async fn load(&self, check: &str, id: &SessionId) -> Option<Bytes> {
         match self.store.load(id, None).await {
             Ok(found) => found,
-            Err(error) => panic!("{check}: loading a session failed: {error}"),
+            Err(error) => panic!("{check}: loading a session failed: {}", causes(&error)),
         }
     }
 }
@@ -1324,7 +1329,7 @@ impl<S: SessionStore + Clone + 'static> SessionIdSuite<S> {
                 .store
                 .take_expired(1000)
                 .await
-                .unwrap_or_else(|error| panic!("{CHECK}: taking the expired sessions failed: {error}"));
+                .unwrap_or_else(|error| panic!("{CHECK}: taking the expired sessions failed: {}", causes(&error)));
             if taken.is_empty() {
                 break;
             }
@@ -1340,7 +1345,7 @@ impl<S: SessionStore + Clone + 'static> SessionIdSuite<S> {
             self.store
                 .take(&second)
                 .await
-                .unwrap_or_else(|error| panic!("{CHECK}: taking a session failed: {error}")),
+                .unwrap_or_else(|error| panic!("{CHECK}: taking a session failed: {}", causes(&error))),
             "{CHECK}: a session that lives was not taken"
         );
         ana.start::<IdsPage>(()).await.assert_text("visits", "0");
@@ -1363,7 +1368,7 @@ impl<S: SessionStore + Clone + 'static> SessionIdSuite<S> {
         self.store
             .load(id, None)
             .await
-            .unwrap_or_else(|error| panic!("{check}: loading a session failed: {error}"))
+            .unwrap_or_else(|error| panic!("{check}: loading a session failed: {}", causes(&error)))
     }
 }
 
@@ -1480,7 +1485,7 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
         let firsts = join_all(spends)
             .await
             .into_iter()
-            .map(|spent| spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")))
+            .map(|spent| spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {}", causes(&error))))
             .filter(|first| *first)
             .count();
         assert_eq!(
@@ -1492,7 +1497,7 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
         let spends = marks.iter().map(|mark| self.set.spend(mark, HOUR)).collect();
         for spent in join_all(spends).await {
             assert!(
-                spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")),
+                spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {}", causes(&error))),
                 "{CHECK}: a mark spent at once with others was found spent"
             );
         }
@@ -1566,13 +1571,13 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
             self.set
                 .spend(&mark, ttl)
                 .await
-                .unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")),
+                .unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {}", causes(&error))),
             "{CHECK}: a new mark was found spent"
         );
         self.set
             .note(&mark, Bytes::from_static(b"made"), ttl)
             .await
-            .unwrap_or_else(|error| panic!("{CHECK}: noting failed: {error}"));
+            .unwrap_or_else(|error| panic!("{CHECK}: noting failed: {}", causes(&error)));
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(
             !self.spend(CHECK, self.other, &mark).await,
@@ -1660,7 +1665,7 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
             let stored = opener
                 .load(&session, &StateToken::new(token))
                 .await
-                .unwrap_or_else(|error| panic!("{CHECK}: opening a version failed: {error}"))
+                .unwrap_or_else(|error| panic!("{CHECK}: opening a version failed: {}", causes(&error)))
                 .unwrap_or_else(|| panic!("{CHECK}: a version is gone"));
             versions.push(stored.key.version);
         }
@@ -1695,20 +1700,33 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
     async fn spend(&self, check: &str, set: &S, mark: &SpentId) -> bool {
         set.spend(mark, HOUR)
             .await
-            .unwrap_or_else(|error| panic!("{check}: spending a mark failed: {error}"))
+            .unwrap_or_else(|error| panic!("{check}: spending a mark failed: {}", causes(&error)))
     }
 
     async fn note(&self, check: &str, set: &S, mark: &SpentId, note: Bytes) {
         set.note(mark, note, HOUR)
             .await
-            .unwrap_or_else(|error| panic!("{check}: noting failed: {error}"));
+            .unwrap_or_else(|error| panic!("{check}: noting failed: {}", causes(&error)));
     }
 
     async fn noted(&self, check: &str, set: &S, mark: &SpentId) -> Option<Bytes> {
         set.noted(mark)
             .await
-            .unwrap_or_else(|error| panic!("{check}: reading a note failed: {error}"))
+            .unwrap_or_else(|error| panic!("{check}: reading a note failed: {}", causes(&error)))
     }
+}
+
+/// An error and its causes, each after a colon, as the application logs them: a store's failure says what the
+/// database answered, such as SQLite's «database is locked» (#254), and not only what the store was doing.
+pub fn causes(error: &bails::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 /// The `href` of the link at `path` of the tester's page: the `GET` that sends its click without the client.

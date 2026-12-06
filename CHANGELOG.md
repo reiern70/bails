@@ -205,11 +205,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   sends the browser to `P`, and the session remembers where it was going: a page's URL without Bails' own parameters,
   that of the event's page for an event, by Ajax, without the client, over the socket or by a timer, and nothing for a
   resource, a page asked by another method than `GET` or `HEAD`, or a prefetch. `EventContext::continue_to_destination`
-  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a fresh visit's `init`;
+  sends it on there once the user signed in, and `PageContext::continue_to_destination` from a page about to be shown;
   `clear_destination` forgets it. It is a path of the application's alone, of printable ASCII without a backslash or a
   control character, encoded or not, and at most 2 KiB, checked when it is remembered and when it is followed, never
   read from a query parameter; never the intercept's own page, nor followed to the page that follows it. A refused
   request keeps it, and nothing else; a login that renews the session keeps it, a logout drops it.
+- **A page sends the browser elsewhere** (#296), as Wicket's `RestartResponseException`:
+  `PageContext::redirect::<P>(params)` and `PageContext::redirect_home()`, from a fresh visit's `init`, and from `load`
+  on a fresh visit or a version shown again, answer with a `303` (`Cache-Control: no-store`), or the Ajax answer that
+  says so, to the URL the URL listeners map, with the language and the base path; the page is neither rendered nor
+  kept, a version shown again stays stored as it was, and what the page changed in the session and its cookies are
+  kept. They give `false`, with nothing done, elsewhere, in `load` before an event's handler say, and for the page
+  itself with parameters that write the URL of its visit, so a page never loops on itself. `PageContext::home_url`
+  gives the home page's URL wherever a `PageContext` is given.
 - **Authorization in one place** (#160), `bails::access`, as Wicket's `IAuthorizationStrategy` and wicket-auth-roles:
   a page says what it needs with `DataPage::access`, given its parameters (the URL's on a fresh visit, those its stored
   state gives on the other requests, never the URL's there), and a mounted resource with `Resource::access`; the
@@ -297,6 +305,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   request listener's too, is refused as an `Internal` error, while another site's URL written whole, `https://…`, is
   followed as before. The JavaScript client goes nowhere for an answer's or a push's `redirect` to such a URL, and
   logs an error.
+- **Security: a render spent in a SQL database whose commit fails is not spent** (#362). `bails-sqlx` reads every
+  statement to its end: `sqlx`'s `fetch_optional` stops after the first row and drops the error the statement's end
+  brings, and a database commits a statement outside a transaction at its end. A spend's `INSERT … RETURNING` whose
+  commit failed, as SQLite's in the rollback journal's mode, whose commit waits for the readers past the busy timeout
+  and is then rolled back, answered `Spend::First` with no row in the renders' table, and the render's next spend
+  answered `Spend::First` again, running its event twice; now the spend fails. A record's insert (#155) whose commit
+  failed gave the key of a row rolled back; now it fails too.
+- **SQLite busy, then free** (#254): a statement of `bails-sqlx` that SQLite refuses as busy (`SQLITE_BUSY` and its
+  extended codes), once the pool's busy timeout passed, runs again, 4 times in all, after a pause a little longer each
+  time, with a random part. Such a statement changed nothing, so its next run is its first, a spend's too. No other
+  error runs again, and no other database's. The crate's documentation says how to set up SQLite under load: WAL,
+  `synchronous = NORMAL`, and a busy timeout that fits. The store suite's failures name what the database answered.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline

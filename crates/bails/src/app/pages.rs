@@ -230,21 +230,27 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 );
                 ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
             }
-            let cx = PageContext::new(exchange);
-            // The page's `init` may send the browser on to where an intercept found it going (#270): nothing of the
-            // page is loaded, kept or rendered then.
+            // The page's `init` and `load` may send the browser elsewhere, to another page or on to where an intercept
+            // found it going (#270, #296): nothing of the page is kept or rendered then. Never to the page itself with
+            // the parameters of this visit, as the URL they write tells.
             let going = std::sync::Mutex::new(None);
             let page_url = exchange.page_url();
-            let initializing = cx.initializing(crate::page::Going {
+            let itself = route.url(&params).ok();
+            let cx = PageContext::new(exchange, &app.routes).showing(crate::page::Going {
                 to: &going,
                 page_url: &page_url,
                 base: exchange.base_path.as_ref(),
+                route,
+                itself: itself.as_deref(),
             });
-            let state = P::init(params, &initializing).await?;
-            if let Some(url) = going.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+            let state = P::init(params, &cx).await?;
+            if let Some(url) = sent(&going) {
                 return app.redirect(exchange, &url);
             }
             let page = load::<P>(state, &cx).await?;
+            if let Some(url) = sent(&going) {
+                return app.redirect(exchange, &url);
+            }
             let key = StateKey {
                 session: exchange.session_id(),
                 instance: InstanceId::generate(),
@@ -325,7 +331,21 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let info = PageInfo::new::<P>(route.pattern(), at, &state, &exchange.parts.extensions);
                 ask_pages(&app.page_listeners, |listener| listener.reopening(&info))?;
             }
-            let page = load::<P>(state, &PageContext::new(exchange)).await?;
+            // Its `load` may send the browser elsewhere (#296): the version stays stored as it was, and is not rendered.
+            // To the page itself with the same parameters too, which starts it again.
+            let going = std::sync::Mutex::new(None);
+            let page_url = exchange.page_url();
+            let cx = PageContext::new(exchange, &app.routes).showing(crate::page::Going {
+                to: &going,
+                page_url: &page_url,
+                base: exchange.base_path.as_ref(),
+                route,
+                itself: None,
+            });
+            let page = load::<P>(state, &cx).await?;
+            if let Some(url) = sent(&going) {
+                return app.redirect(exchange, &url);
+            }
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
@@ -368,7 +388,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
                 };
             }
-            let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
+            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -573,10 +593,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             // Before the components read the data they render: the mark of a page that subscribes only now (#139).
             let mark = app.hub.mark();
-            let page = load::<P>(page.state, &PageContext::new(exchange)).await?;
+            let page = load::<P>(page.state, &PageContext::new(exchange, &app.routes)).await?;
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
-                PageContext::new(exchange),
+                PageContext::new(exchange, &app.routes),
                 &page.state,
                 event.name(),
                 &target,
@@ -597,7 +617,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 texts: &exchange.texts,
                 language: &exchange.language,
                 feedback: &feedback,
-                page: PageContext::new(exchange),
+                page: PageContext::new(exchange, &app.routes),
                 listeners: &app.ajax_listeners,
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
@@ -664,7 +684,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let mut page = load::<P>(state, &PageContext::new(exchange)).await?;
+            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -766,6 +786,11 @@ fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state:
         Some(params) => app.routes.url(route, &params),
         None => Ok(exchange.page_url()),
     }
+}
+
+/// Where a page about to be shown sent the browser instead (#270, #296), if it did.
+fn sent(going: &std::sync::Mutex<Option<String>>) -> Option<String> {
+    going.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
@@ -1330,7 +1355,7 @@ fn render<P: DataPage>(
         .with_listeners(&app.ajax_listeners)
         .with_component_listeners(&app.component_listeners, app.forward_panics)
         .with_feedback(feedback)
-        .with_page(PageContext::new(exchange))
+        .with_page(PageContext::new(exchange, &app.routes))
         .with_nonce(exchange.nonce())
         .whole_page();
     cx.render_root(root.as_ref(), page)?;
