@@ -17,7 +17,8 @@
 //! needs it (#223), bundles (#182), the notifications, the drop-downs, the auto-completes, the chips and the date
 //! pickers rendered on the server (#229), the intercepts that send a visitor to sign in and back to where they were
 //! going (#270), and the access rule that does it, and hides what a right taken away showed (#160), the links that
-//! write their event's URL once, in their `href` (#140), and applications under base paths, two on one host (#199).
+//! write their event's URL once, in their `href` (#140), applications under base paths, two on one host (#199), and
+//! the handlers that send the browser to another site the application allows (#372).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -63,6 +64,7 @@ mod notifications;
 mod panics;
 mod push;
 mod queue;
+mod redirect_to_site;
 mod renders;
 mod socket;
 mod submit;

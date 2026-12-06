@@ -803,6 +803,37 @@ impl<'r> EventContext<'r> {
         Ok(true)
     }
 
+    /// Sends the browser to `url`, another site's, once the event is handled (#372), as Wicket's
+    /// `RedirectToUrlException`: a payment provider's hosted form, an identity provider's sign-in. Its origin is one the
+    /// application allows with [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins), so a URL taken
+    /// from the request never sends the browser to a site the application did not name: no open redirect. As
+    /// [`redirect`](Self::redirect) does, Bails answers with a `303 See Other`, or the Ajax answer that says so, and
+    /// the changes the handler made to this page's state are not kept; the calls kept for the next page are dropped, as
+    /// the browser leaves the application. The other site gets no `Referer`, so this page's URL stays here.
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// # struct Order { checkout_url: String }
+    /// /// The order's payment, on the provider's form, `https://pay.example/checkout/…`.
+    /// fn pay(order: &Order, cx: &mut EventContext<'_>) -> Result<()> {
+    ///     cx.redirect_to_site(&order.checkout_url)
+    /// }
+    /// ```
+    ///
+    /// The URL is parsed as the browser parses it, and goes as it was parsed, written anew: written whole,
+    /// `https://…`, `http://…` too in [development](crate::Mode::Development), of an allowed origin, scheme, host and
+    /// port, whole, without credentials, and of at most 8 KiB. The URL listeners do not map it (#181), and it gets no
+    /// base path and no language: it is not a URL Bails writes.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal), and the browser goes nowhere, for any other URL: a
+    /// relative one, `//…` or `/\…`, one of another scheme, `javascript:`, one with credentials, one of another origin,
+    /// or one too long. A mistake of the handler's, as the URL it sends the browser to is the application's to check.
+    pub fn redirect_to_site(&mut self, url: &str) -> Result<()> {
+        self.redirect = Some(self.routes.site(url)?);
+        self.destination = None;
+        Ok(())
+    }
+
     /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it (#181);
     /// `None` when the application has none. An error when a URL listener fails.
     pub fn home_url(&self) -> Result<Option<String>> {

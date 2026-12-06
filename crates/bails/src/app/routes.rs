@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use super::base::{self, BasePath};
 use super::pages::PageHandler;
 use super::resources::ResourceHandler;
+use super::sites::Sites;
 use crate::ajax::RESOURCES_PATH;
 use crate::lifecycle::{MappedUrl, UrlListener};
 use crate::{DataPage, Error, ErrorKind, Resource, Result};
@@ -77,6 +78,8 @@ pub(crate) struct Routes {
     /// The base path the application is served under (#199), which the URLs written outside a request begin with: set
     /// at build, once the URLs kept as paths within the application, the sign-in page's, are made.
     base: Option<BasePath>,
+    /// The other sites the browser may be sent to (#372), set at build.
+    sites: Sites,
 }
 
 /// The application's home page (#184): the page and its URL before the URL listeners map it, which they do each time it
@@ -278,6 +281,18 @@ impl Routes {
     /// Writes the URLs made outside a request with `base` in front (#199).
     pub(crate) fn set_base(&mut self, base: Option<BasePath>) {
         self.base = base;
+    }
+
+    /// Lets the browser be sent to `sites` (#372).
+    pub(crate) fn set_sites(&mut self, sites: Sites) {
+        self.sites = sites;
+    }
+
+    /// `url`, another site's, as Bails sends the browser to it (#372): parsed and written anew, when its origin is one
+    /// the application allows; else an error of kind [`Internal`](ErrorKind::Internal) that says why. See
+    /// [`sites`](super::sites).
+    pub(crate) fn site(&self, url: &str) -> Result<String> {
+        self.sites.check(url)
     }
 
     /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
@@ -937,6 +952,7 @@ mod tests {
             url_listeners: Vec::new(),
             home: None,
             base: None,
+            sites: Sites::default(),
         };
 
         let (found, params) = routes.find("/customers/new").unwrap();
@@ -963,6 +979,7 @@ mod tests {
             url_listeners: Vec::new(),
             home: None,
             base: None,
+            sites: Sites::default(),
         };
 
         assert!(routes.find("/_bails").is_none());

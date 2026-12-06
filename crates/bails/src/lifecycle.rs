@@ -247,8 +247,46 @@
 //! Two pages that send the browser to each other loop: Bails answers one request at a time, keeps no count of them, and
 //! the browser stops after some twenty redirects. A page redirects on a condition the page it sends the browser to never
 //! reverses. Each redirect is logged at the `debug` level with the paths the two pages are mounted at, never their
-//! parameters, so a loop shows in the log. Another site's URL, as Wicket's `RedirectToUrlException`, is not there yet:
-//! [#372](https://github.com/reiern70/bails/issues/372).
+//! parameters, so a loop shows in the log.
+//!
+//! ## Another site
+//!
+//! A page about to be shown, and an event's handler, send the browser to another site's URL (#372), as Wicket's
+//! `RedirectToUrlException` does: [`PageContext::redirect_to_site`](crate::PageContext::redirect_to_site), from where
+//! `redirect` goes, and [`EventContext::redirect_to_site`](crate::EventContext::redirect_to_site), to a payment
+//! provider's hosted form or an identity provider's sign-in. Only to an origin the application allows with
+//! [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins), so a URL taken from the request, a `?return=`
+//! parameter, never sends the browser to a site the application did not name: no open redirect.
+//!
+//! ```
+//! use bails::App;
+//!
+//! let app = App::builder().redirect_origins(["https://pay.example"]).build();
+//! ```
+//!
+//! The URL is parsed as the browser parses it, by the URL Standard, never matched as text, and goes as it was parsed,
+//! written anew: written whole, `https://…`, `http://…` too in [development](crate::Mode::Development), its origin,
+//! scheme, host in its ASCII form and port, equal to an allowed one, whole, with no subdomain and no wildcard, without
+//! credentials, and of at most 8 KiB. Any other is an error of kind [`Internal`](crate::ErrorKind::Internal), a mistake
+//! of the code's, and the browser goes nowhere: a relative URL, `//…` or `/\…`, one of another scheme, `javascript:`,
+//! one with credentials, one of another origin, one that only looks like an allowed one, `pay.example.evil` or a
+//! Cyrillic `а` for a Latin `a`. The URL listeners do not map it, and it gets no language and no base path: it is not a
+//! URL Bails writes.
+//!
+//! Bails answers as for a page of the application's: a `303 See Other`, which no cache keeps, or, by Ajax, the answer
+//! that says so; a double submit of the event goes there too (#176). The other site gets no `Referer`: the `303` carries
+//! `Referrer-Policy: no-referrer`, and the client makes the page send none as it leaves, whatever the application's
+//! policy, so the page's URL, with its state token, stays with the application. The calls an event's handler kept for
+//! the next page are dropped, as the browser leaves the application. A Content Security Policy with `form-action`
+//! gets the allowed origins, so a form posted without the client whose answer sends the browser there is not held:
+//! see [`headers`](crate::headers#content-security-policy).
+//!
+//! Every redirect Bails answers with is checked too, a request listener's [`Mapped::Redirect`], a resource's
+//! [`Answer::redirect`](crate::Answer::redirect) and a [push](crate::push::Push::redirect)'s: never to a URL a browser
+//! takes for another host's without a scheme (#339), nor to what is not a page, `javascript:` or `data:` (#372); one to
+//! another site sends it no `Referer` either. They take another site's URL as the application writes it, so a value of
+//! the request passed to them is the application's to check; that they too send the browser only to an allowed origin
+//! is [#374](https://github.com/reiern70/bails/issues/374).
 //!
 //! # URLs
 //!
@@ -830,8 +868,9 @@ impl FailureInfo<'_> {
 pub enum Mapped {
     /// Sends the browser to this URL: with a `303`, or, to an Ajax request, with its answer. A page's URL is
     /// [`RequestInfo::url_of`]; another site's is written whole, `https://other.example/`. A URL a browser takes for
-    /// another host's without naming a scheme, `//other.example/` or `/\other.example/`, is refused, as an error of
-    /// kind [`Internal`](crate::ErrorKind::Internal) that is logged, and the failure's own answer goes (#339).
+    /// another host's without naming a scheme, `//other.example/` or `/\other.example/` (#339), or one of what is not a
+    /// page, `javascript:` or `data:` (#372), is refused, as an error of kind [`Internal`](crate::ErrorKind::Internal)
+    /// that is logged, and the failure's own answer goes. Another site gets no `Referer` (#372).
     Redirect(String),
     /// Sends the browser to this URL, a page of the application's, as [`Redirect`](Self::Redirect) does, and
     /// remembers in the session where it was going, so the page sends it on there once it is done with it, as a login

@@ -382,6 +382,7 @@ dependencies = [
  "tracing",
  "trybuild",
  "unic-langid",
+ "url",
 ]
 
 [[package]]

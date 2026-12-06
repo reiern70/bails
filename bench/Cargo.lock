@@ -175,6 +175,7 @@ dependencies = [
  "tower-service",
  "tracing",
  "unic-langid",
+ "url",
 ]
 
 [[package]]

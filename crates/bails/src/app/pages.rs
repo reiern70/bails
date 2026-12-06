@@ -473,10 +473,18 @@ impl<P: DataPage> PageHandler for PageType<P> {
 
             if let Some(url) = redirect {
                 // The page the browser goes to makes the calls that follow it (#63), and the session remembers where it
-                // was going when the handler intercepted (#270).
+                // was going when the handler intercepted (#270). Another site's page makes none (#372): the calls
+                // would wait for the user's next page of the application's, maybe much later, so they are dropped.
                 {
                     let mut session = exchange.session.lock();
-                    session.keep_calls(kept_calls);
+                    if !crate::app::sites::is_absolute(&url) {
+                        session.keep_calls(kept_calls);
+                    } else if !kept_calls.is_empty() {
+                        tracing::debug!(
+                            calls = kept_calls.len(),
+                            "the browser leaves for another site, so the calls kept for the next page are dropped"
+                        );
+                    }
                     if let Some(destination) = destination {
                         session.remember(destination, false, exchange.base_path.as_ref());
                     }

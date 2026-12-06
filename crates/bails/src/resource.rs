@@ -82,6 +82,7 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use http::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, LOCATION,
+    REFERRER_POLICY,
 };
 use http::request::Parts;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
@@ -549,10 +550,21 @@ impl Answer {
         Self::with_body(StatusCode::NO_CONTENT, Bytes::new())
     }
 
-    /// Sends the browser to `url` with a `303 See Other`, as after a form's `POST`.
+    /// Sends the browser to `url` with a `303 See Other`, as after a form's `POST`: a page of the application's, or
+    /// another site's, written whole, `https://other.example/`, which then gets no `Referer` (#372). An error of kind
+    /// [`Internal`](ErrorKind::Internal) when the answer is made, for a URL a browser takes for another host's without
+    /// naming a scheme, `//other.example/` or `/\other.example/` (#339), and for one of what is not a page,
+    /// `javascript:` or `data:` (#372).
     pub fn redirect(url: &str) -> Self {
         let mut answer = Self::with_body(StatusCode::SEE_OTHER, Bytes::new());
+        if let Some(problem) = crate::app::sites::unfit(url) {
+            answer.fault = Some(format!("cannot redirect to `{}`: {problem}", url.escape_debug()));
+            return answer;
+        }
         answer.set(LOCATION, "redirect URL", url);
+        if crate::app::sites::is_absolute(url) {
+            answer.set(REFERRER_POLICY, "referrer policy", "no-referrer");
+        }
         answer
     }
 
@@ -935,11 +947,29 @@ mod tests {
     }
 
     #[test]
+    fn a_redirect_to_another_site_sends_it_no_referer() {
+        let away = Answer::redirect("https://other.example/a")
+            .into_response(&get(&[]))
+            .unwrap();
+        assert_eq!(away.status(), StatusCode::SEE_OTHER);
+        assert_eq!(away.headers()[LOCATION], "https://other.example/a");
+        assert_eq!(away.headers()[REFERRER_POLICY], "no-referrer");
+
+        let own = Answer::redirect("/orders").into_response(&get(&[])).unwrap();
+        assert_eq!(own.headers()[LOCATION], "/orders");
+        assert!(own.headers().get(REFERRER_POLICY).is_none());
+    }
+
+    #[test]
     fn what_cannot_be_a_header_is_an_internal_error() {
         for answer in [
             Answer::text("hi").etag("a \"b\""),
             Answer::bytes("text/plain\n", "hi"),
             Answer::redirect("/a\nb"),
+            Answer::redirect("//evil.example/"),
+            Answer::redirect("/\\evil.example/"),
+            Answer::redirect("javascript:alert(1)"),
+            Answer::redirect("data:text/html,x"),
             Answer::text("hi").cache_control("max-age=1\r\n"),
         ] {
             let error = answer.into_response(&get(&[])).unwrap_err();
