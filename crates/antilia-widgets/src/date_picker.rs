@@ -26,9 +26,11 @@
 //!
 //! The words are the language's (see the widgets' texts `antilia-datepicker-…`): the names of the months and the
 //! days, how the box writes a date (`antilia-datepicker-pattern`); and the first day of the week and whether the clock
-//! has 12 hours are the region's, from a table derived from the Unicode CLDR, the likely region of a language that has
-//! none: an English page's weeks start on Sunday, its clock has 12 hours; a Spanish page's start on Monday, of 24
-//! hours. [`configure`](DatePicker::configure) changes them through the [`DatePickerOptions`].
+//! has 12 hours are the region's of the request's [locale](bails::RenderContext::locale) (#375), as
+//! [`Language::first_day_of_week`] and [`Language::uses_12_hours`] tell, the likely region of a language that has none:
+//! an English page's weeks start on Sunday, its clock has 12 hours; a Spanish page's start on Monday, of 24 hours,
+//! unless the browser asks for `es-PA` or `es-MX`, whose start on Sunday, of 12. [`configure`](DatePicker::configure)
+//! changes them through the [`DatePickerOptions`].
 //!
 //! # In the browser
 //!
@@ -63,7 +65,8 @@ use std::future::ready;
 use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
 use bails::markup::{Element, ElementKind};
 use bails::{
-    Args, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, PageContext, RenderContext, Result,
+    Args, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Language, Lens, Markup, PageContext, RenderContext,
+    Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +121,8 @@ fn styles(head: &mut Head<'_>) {
 #[serde(rename_all = "camelCase")]
 pub struct DatePickerOptions {
     /// A language tag such as `es-PA` whose region gives the first day of the week and whether the clock has 12
-    /// hours; the page's language when `None`. The names and how a date is written are the page's language's.
+    /// hours; the request's [locale](bails::RenderContext::locale) when `None`. The names and how a date is written
+    /// are the page's language's. A tag that is no language tag fails the page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
     /// Whether it picks a time too: the template's `type="datetime-local"`. The server sets it from the template.
@@ -350,14 +354,24 @@ fn checked(bound: impl Display, name: &str) -> String {
     text
 }
 
-/// The calendar of the page's language, of the region of `options`' locale or of the page's language.
+/// The calendar of the page's language, of the region of `options`' locale, else of `locale`, the request's (#375). A
+/// locale of `options` that is no language tag is the application's mistake, which fails the page.
 fn calendar_of(
     text: impl Fn(&str, Option<&Args>) -> Result<String>,
-    language: &str,
+    locale: &Language,
     options: &DatePickerOptions,
 ) -> Result<Calendar> {
-    let tag = options.locale.as_deref().unwrap_or(language);
-    let mut calendar = Calendar::of(text, tag, options.first_day_of_week, options.hour12)?;
+    let configured = match &options.locale {
+        Some(tag) => Some(Language::parse(tag).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("a date picker's locale must be a language tag such as es-PA, not {tag:?}"),
+            )
+        })?),
+        None => None,
+    };
+    let locale = configured.as_ref().unwrap_or(locale);
+    let mut calendar = Calendar::of(text, locale, options.first_day_of_week, options.hour12)?;
     if let Some(symbols) = &options.symbols {
         let symbols: Vec<String> = symbols.split_whitespace().map(str::to_owned).collect();
         if symbols.len() != 5 {
@@ -398,6 +412,7 @@ where
         let (min, max) = bounds(&options, time)
             .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
         let language = cx.language().to_string();
+        let locale = cx.locale().clone();
         let calendar = {
             let cx = &*cx;
             calendar_of(
@@ -405,7 +420,7 @@ where
                     Some(args) => cx.text_with(key, args),
                     None => cx.text(key),
                 },
-                &language,
+                &locale,
                 &options,
             )?
         };
@@ -522,13 +537,13 @@ impl<L, T> DatePicker<L, T> {
 fn written(moment: &Moment, time: bool, options: &DatePickerOptions) -> String {
     bails::current::request()
         .and_then(|request| {
-            let language = request.language().to_string();
+            let locale = request.locale().clone();
             calendar_of(
                 |key, args| match args {
                     Some(args) => request.text_with(key, args),
                     None => request.text(key),
                 },
-                &language,
+                &locale,
                 options,
             )
             .ok()

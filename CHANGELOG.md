@@ -697,19 +697,20 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   hidden, with its header, whose title is `aria-live`, its body, empty, for a time its clock, of 12 or 24 hours and the
   minutes' step, and its buttons Today or Now, Clear and Close; and a `<template>` of the grid, the months and the
   years, with the names of the months and the days as the text of `<li>`s, from the widgets' texts. The first day of the
-  week and the clock of 12 hours are the region's, of `DatePickerOptions::locale` or the language's likely one, from a
-  table derived from the Unicode CLDR 48 (`src/calendar/cldr.rs`, under the Unicode License, whose notice it carries),
-  until the request's locale gives them (#244). Its module draws the six weeks of a month from the template, and follows
-  the ARIA date picker dialog: the button or Alt+ArrowDown opens it on the day chosen, else today, else the first day
-  the field takes; the arrows, Home and End, Page Up and Down, with Shift by a year, move the focus; Enter and Space
-  choose; Escape closes it back to the box; Tab and Shift+Tab stay in it; its title shows the months of a year, then
-  twelve years; the days out of the range are not chosen, nor is Today. A picker of a time keeps the calendar open as a
-  day is chosen, for its clock. The module reads what is typed into the box as the language writes a date, Enter that
-  reads it sending no form; writes the date into the `<input>` as ISO text and sends its `change`, the box's and the
-  clock's own events going no further; counts the days without `Date`, but for today, and with no time zone; shows again
-  the date the server took when it refuses a change; and keeps across an update the open calendar, its view and its day.
-  The server takes only strict ISO text, of a year from 0001 to 9999, at most 32 bytes (`MAX_INPUT`), and refuses a date
-  before `DatePicker::min` or after `DatePicker::max` (`DatePickerOptions::min` and `max` too) with
+  week and the clock of 12 hours are the region's of the request's locale, `cx.locale()`, as
+  `Language::first_day_of_week` and `Language::uses_12_hours` tell (#375): a Spanish page opened from a browser that
+  asks for es-PA starts its weeks on Sunday, with a clock of 12 hours, as Panama does. `DatePickerOptions::locale`
+  overrides it, and fails the page when it is no language tag. Its module draws the six weeks of a month from the
+  template, and follows the ARIA date picker dialog: the button or Alt+ArrowDown opens it on the day chosen, else today,
+  else the first day the field takes; the arrows, Home and End, Page Up and Down, with Shift by a year, move the focus;
+  Enter and Space choose; Escape closes it back to the box; Tab and Shift+Tab stay in it; its title shows the months of
+  a year, then twelve years; the days out of the range are not chosen, nor is Today. A picker of a time keeps the
+  calendar open as a day is chosen, for its clock. The module reads what is typed into the box as the language writes a
+  date, Enter that reads it sending no form; writes the date into the `<input>` as ISO text and sends its `change`, the
+  box's and the clock's own events going no further; counts the days without `Date`, but for today, and with no time
+  zone; shows again the date the server took when it refuses a change; and keeps across an update the open calendar, its
+  view and its day. The server takes only strict ISO text, of a year from 0001 to 9999, at most 32 bytes (`MAX_INPUT`),
+  and refuses a date before `DatePicker::min` or after `DatePicker::max` (`DatePickerOptions::min` and `max` too) with
   `antilia-datepicker-too-early` and `antilia-datepicker-too-late`, the date written as the page's language does, never
   moving it into the range; a day alone is the whole day as the last of a time. Without JavaScript the `<input>` is the
   browser's own (`styles/date-picker.css`). `DatePickerOptions` is no longer written into the page, the date pickers'

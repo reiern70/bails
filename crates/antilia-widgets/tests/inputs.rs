@@ -298,8 +298,8 @@ async fn the_texts_and_the_locale_are_those_of_the_pages_language() {
     assert_eq!(leaves.attribute("data-pattern"), Some("dd/MM/yyyy"));
     assert_eq!(
         leaves.attribute("data-first-day"),
-        Some("1"),
-        "a Spanish week starts on Monday"
+        Some("0"),
+        "the browser asks for es-PA: the texts are Spanish, the weeks Panama's, from Sunday (#375)"
     );
     tester
         .assert_contains(r#"placeholder="dd/mm/aaaa" lang="es""#)
