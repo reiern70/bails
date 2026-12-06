@@ -129,6 +129,8 @@ static WARNED_NO_SOURCE: AtomicBool = AtomicBool::new(false);
 
 /// What is known of a source's files.
 struct Seen {
+    /// The template's files, then its layouts'.
+    files: &'static [&'static str],
     /// When they were looked at last.
     looked: Option<Instant>,
     /// The time and size of each, when they were last read.
@@ -201,6 +203,7 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
     let label = compiled.template_file();
     let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
     let seen = sources.entry(address(source)).or_insert_with(|| Seen {
+        files: source.files,
         looked: None,
         stamps: vec![None; source.files.len()],
         built: source.hashes.to_vec(),
@@ -282,6 +285,25 @@ fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen)
     }
 }
 
+/// The files of the templates development rendered, which it may read again, each with its time and size when it was
+/// read last: what the pages' live reload looks at (#255).
+pub(crate) fn watched() -> Vec<(&'static str, Option<Stamp>)> {
+    let sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    sources
+        .values()
+        .filter(|seen| !seen.outside)
+        .flat_map(|seen| seen.files.iter().copied().zip(seen.stamps.iter().copied()))
+        .collect()
+}
+
+/// Has the next render of each template look at its files, however recently it did: one of them changed.
+pub(crate) fn look_again() {
+    let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
+    for seen in sources.values_mut() {
+        seen.looked = None;
+    }
+}
+
 /// The time and size of `file`, when it can be looked at.
 pub(crate) fn stamp(file: impl AsRef<std::path::Path>) -> Option<Stamp> {
     let metadata = std::fs::metadata(file).ok()?;
@@ -334,8 +356,16 @@ pub(crate) enum Refused {
 }
 
 /// What `file` holds, when its canonical path is inside `dir`'s and it is a file of at most `limit` bytes; else why
-/// not, without a path. The canonical path checked is the one opened.
+/// not, without a path. The canonical path checked is the one opened. Counted in [`files_read`].
 pub(crate) fn read_confined(file: &Path, dir: &Path, limit: u64) -> std::result::Result<Vec<u8>, Refused> {
+    let bytes = confined(file, dir, limit)?;
+    FILES_READ.fetch_add(1, Ordering::Relaxed);
+    Ok(bytes)
+}
+
+/// What `file` holds, as [`read_confined`] reads it, but not counted: for the files of the texts, which every mode
+/// reads (#255).
+pub(crate) fn confined(file: &Path, dir: &Path, limit: u64) -> std::result::Result<Vec<u8>, Refused> {
     let failed = |error: std::io::Error| Refused::Because(error.kind().to_string());
     let dir = dir.canonicalize().map_err(|_| Refused::Outside)?;
     let file = file.canonicalize().map_err(failed)?;
@@ -356,7 +386,6 @@ pub(crate) fn read_confined(file: &Path, dir: &Path, limit: u64) -> std::result:
     if bytes.len() as u64 > limit {
         return Err(too_large());
     }
-    FILES_READ.fetch_add(1, Ordering::Relaxed);
     Ok(bytes)
 }
 

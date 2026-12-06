@@ -59,6 +59,21 @@ impl Shelf {
         self.take(&mut watch)
     }
 
+    /// The files of the texts' directories as they are now, and as development looked at them last; `None` for texts
+    /// without directories. What the pages' live reload looks at (#255).
+    pub(crate) fn watched(&self) -> Option<(Files, Files)> {
+        let texts = self.texts();
+        let recipe = texts.recipe.as_ref().filter(|recipe| recipe.reads_dirs())?;
+        let now = recipe.files();
+        let seen = self.watch.lock().unwrap_or_else(PoisonError::into_inner).seen.clone();
+        Some((now, seen))
+    }
+
+    /// Has the next request look at the files of the texts' directories, however recently one did: one of them changed.
+    pub(crate) fn look_again(&self) {
+        self.watch.lock().unwrap_or_else(PoisonError::into_inner).looked = None;
+    }
+
     /// Looks at the files of the texts' directories, unless another request is, or it looked less than `poll` ago, and
     /// reads the texts again when they changed since it looked last.
     fn look(&self, poll: Duration) {

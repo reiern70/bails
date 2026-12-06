@@ -125,6 +125,7 @@ mod development;
 mod downloads;
 mod errors;
 mod hooks;
+pub(crate) mod live_reload;
 mod multipart;
 mod pages;
 pub(crate) mod panics;
@@ -184,6 +185,7 @@ use crate::{
     SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 use csp_reports::CspReports;
+use live_reload::LiveReload;
 use push::Hub;
 
 /// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
@@ -285,6 +287,7 @@ pub struct AppBuilder {
     mode: Mode,
     development_from_anywhere: bool,
     poll_interval: Duration,
+    live_reload: bool,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -362,6 +365,7 @@ impl Default for AppBuilder {
             mode: Mode::default(),
             development_from_anywhere: false,
             poll_interval: crate::reread::POLL_INTERVAL,
+            live_reload: false,
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -512,6 +516,20 @@ impl AppBuilder {
     /// at.
     pub fn poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval;
+        self
+    }
+
+    /// Whether the pages of an application in [`Mode::Development`] reload by themselves when a file development reads
+    /// again changes (#255): a template a page rendered, an asset a page or a browser asked for, or a `.ftl` file of
+    /// the texts' [directories](crate::TextsBuilder::dir). Off by default; [`Mode::Production`] never reloads its pages.
+    ///
+    /// Each page subscribes to the application's own topic of development, and its connection, as any page's that
+    /// subscribes to topics (#13), looks at the files at the [poll interval](Self::poll_interval), at least 100 ms
+    /// apart; when one changed, the application pushes a reload to its pages. So it needs the runtime's
+    /// [`Timer`](crate::push::Timer) in the requests' extensions, which `bails-axum` gives, and a page with an
+    /// `<html>`. An error page does not reload by itself yet (#291): reload it once the file is mended.
+    pub fn live_reload(mut self, live: bool) -> Self {
+        self.live_reload = live;
         self
     }
 
@@ -1052,6 +1070,7 @@ impl AppBuilder {
                 mode: self.mode,
                 development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
                 poll_interval: self.poll_interval,
+                live_reload: (self.mode == Mode::Development && self.live_reload).then(LiveReload::new),
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
@@ -1153,6 +1172,8 @@ pub(crate) struct Inner {
     development: development::Guard,
     /// How often, at most, the files of a template are looked at in development mode (#255).
     pub(crate) poll_interval: Duration,
+    /// The pages' live reload, in development mode when asked for (#255).
+    pub(crate) live_reload: Option<LiveReload>,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,
@@ -1411,6 +1432,19 @@ impl Inner {
     /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
     pub(crate) fn development_poll(&self) -> Option<Duration> {
         (self.mode == Mode::Development).then_some(self.poll_interval)
+    }
+
+    /// Pushes a reload to the application's pages when a file development reads again changed since the live reload
+    /// looked last (#255); what each page's connection does at the poll interval.
+    pub(crate) fn look_for_changes(&self) {
+        let Some(live) = &self.live_reload else {
+            return;
+        };
+        if live.changed(&self.texts, self.poll_interval) {
+            live_reload::look_again(&self.texts);
+            self.pusher.send(live.topic.clone(), Push::reload());
+            tracing::info!("a file the pages use changed: they reload");
+        }
     }
 
     /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and

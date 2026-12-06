@@ -151,10 +151,17 @@ that starts looks at their `.ftl` files once per poll interval at most, and when
 the texts are read again, so a translator's change shows at the next request without a restart. Each request
 answers with the texts it started with to its end. New texts that cannot be read, or in which `Texts::check` finds a
 problem the texts before did not have, such as a key added in one language only, are not taken: the texts stay as
-they were and the problem is logged, until the files are mended. Texts added to the builder from memory, such as
+they were and the problem is logged, until the files are mended. A file of texts is read, in every mode, only inside
+its directory, symbolic links resolved, and up to 4 MiB. Texts added to the builder from memory, such as
 `include_str!`, are compiled in and never change. In any mode, `App::reload_texts` reads the texts again on demand,
 with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
 would read the `.properties` again.
+
+Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reload(true)` has Bails' pages reload by
+themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
+the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
+asset or a file of the texts changed, the application pushes a reload to its pages. It needs the runtime's timer,
+which `bails-axum` gives; an error page does not reload by itself yet (#291), and production never does.
 
 ## Pages and `PageParameters`
 

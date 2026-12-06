@@ -204,3 +204,53 @@ fn sources_added_and_directories_are_read_in_the_order_given() {
     // The second definition, the directory's, is the one refused.
     assert!(error.to_string().contains("en.ftl"), "{error}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_texts_outside_its_directory_is_not_read() {
+    let dir = texts();
+    let outside = Crate::new();
+    write(&outside, "fr.ftl", "greeting = Bonjour\n");
+    std::os::unix::fs::symlink(outside.dir.join("fr.ftl"), dir.dir.join("fr.ftl")).unwrap();
+    let error = Texts::builder()
+        .dir(&dir.dir)
+        .default_language("en")
+        .build()
+        .unwrap_err();
+    let fr = dir.dir.join("fr.ftl");
+    assert!(
+        error.to_string().contains(&format!(
+            "{} is outside the texts' directory, {}, through a symbolic link, so it is not read",
+            fr.display(),
+            dir.dir.display()
+        )),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_file_of_texts_too_large_or_not_utf_8_is_not_read() {
+    let dir = texts();
+    std::fs::write(dir.dir.join("fr.ftl"), vec![b'#'; 4 * 1024 * 1024 + 1]).unwrap();
+    std::fs::write(dir.dir.join("pt.ftl"), [0xff, 0xfe, b'\n']).unwrap();
+    let error = Texts::builder()
+        .dir(&dir.dir)
+        .default_language("en")
+        .build()
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains(&format!(
+            "cannot read {}: it is larger than 4096 KiB",
+            dir.dir.join("fr.ftl").display()
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "cannot read {}: it is not UTF-8",
+            dir.dir.join("pt.ftl").display()
+        )),
+        "{message}"
+    );
+}
