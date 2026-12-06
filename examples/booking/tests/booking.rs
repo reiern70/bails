@@ -78,18 +78,22 @@ async fn the_form_has_each_input_of_advanced_widgets() {
     let tester = booking().await;
 
     for (path, widget) in [
-        ("page:form:guest", "autocomplete"),
-        ("page:form:companions", "autocomplete"),
         ("page:form:arrival", "date-picker"),
         ("page:form:pickup", "date-picker"),
         ("page:form:wishes", "chips"),
     ] {
         tester.assert_attribute(path, "data-antilia", widget);
     }
-    // The server draws the drop-downs (#229).
-    for path in ["page:form:country", "page:form:room", "page:form:extras"] {
+    // The server draws the drop-downs and the auto-completes (#229).
+    for (path, widget) in [
+        ("page:form:country", "data-antilia-dropdown"),
+        ("page:form:room", "data-antilia-dropdown"),
+        ("page:form:extras", "data-antilia-dropdown"),
+        ("page:form:guest", "data-antilia-autocomplete"),
+        ("page:form:companions", "data-antilia-autocomplete"),
+    ] {
         tester
-            .assert_attribute(path, "data-antilia-dropdown", "")
+            .assert_attribute(path, widget, "")
             .assert_no_attribute(path, "data-antilia");
     }
     tester
@@ -104,7 +108,10 @@ async fn the_form_has_each_input_of_advanced_widgets() {
 #[tokio::test]
 async fn the_guests_are_found_as_the_user_types_regardless_of_case_and_accents() {
     let mut tester = booking().await;
-    let url = options(&tester, "page:form:guest")["url"].as_str().unwrap().to_owned();
+    let url = tester
+        .element("page:form:guest")
+        .and_then(|guest| guest.attribute("data-url").map(str::to_owned))
+        .expect("the auto-complete has the URL of its choices");
 
     let fetched = tester.fetch_url(format!("{url}&s={}&term=OSCAR", state(&tester))).await;
 

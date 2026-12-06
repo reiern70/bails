@@ -1,12 +1,19 @@
-//! The auto-complete of Advanced Widgets as a form field (#64): its choices come from a provider, at the component's
-//! resource `choices`, which answers what was typed; the keys a form sends become the provider's choices in the
-//! state, or the error `not-a-choice`; and a page that refuses the form shows the choices it keeps with their labels.
+//! The auto-completes the server draws (#229) as form fields (#64): around the `<input>` the form sends, a field with
+//! a chip for each choice and a box to type in, which has no name, and an empty listbox, with their roles and ids; the
+//! labels escaped everywhere they are written; the parts in the look of Bootstrap; the module and the style sheets in
+//! the head, and no script of Advanced Widgets. The resource `choices` answers what was typed, without its control
+//! characters and trimmed, with at most the choices the field shows, as JSON no cache keeps; refuses more than 200
+//! characters; and finds nothing, without asking the provider, under the minimum. The keys a form or a change sends
+//! become the provider's choices in the state, or the error `not-a-choice`; a page that refuses the form shows the
+//! choices it keeps with their labels; a disabled auto-complete takes nothing; and the form works without the client.
 
-use antilia_widgets::{Autocomplete, ChoiceProvider, MultiAutocomplete, WidgetTextsExt, WidgetsExt};
+use std::sync::Mutex;
+
+use antilia_widgets::{Autocomplete, ChoiceProvider, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt};
 use bails::form::Length;
 use bails::{
-    App, BoxFuture, Button, Component, FeedbackPanel, Form, Label, Mode, Page, PageContext, Result, TextField, Texts,
-    lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result,
+    TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -21,13 +28,14 @@ struct Customer {
 /// The customers, as a database would find them: by a part of their names, regardless of case, and by their ids.
 struct Customers;
 
-const NAMES: [&str; 6] = [
+const NAMES: [&str; 7] = [
     "Ana Pérez",
     "Andrés Gil",
     "Juana Ríos",
     "Luis Mora",
     "Mariana Paz",
     "Pedro Ana",
+    r#"Tom & <Jerry> "T""#,
 ];
 
 fn customer(id: u32) -> Option<Customer> {
@@ -35,6 +43,10 @@ fn customer(id: u32) -> Option<Customer> {
         id,
         name: (*name).to_owned(),
     })
+}
+
+fn every() -> impl Iterator<Item = Customer> {
+    (1..=NAMES.len() as u32).filter_map(customer)
 }
 
 impl<S: Sync> ChoiceProvider<S> for Customers {
@@ -50,8 +62,7 @@ impl<S: Sync> ChoiceProvider<S> for Customers {
         Box::pin(async move {
             tokio::task::yield_now().await;
             let term = term.to_lowercase();
-            Ok((1..=NAMES.len() as u32)
-                .filter_map(customer)
+            Ok(every()
                 .filter(|customer| customer.name.to_lowercase().contains(&term))
                 .take(max)
                 .collect())
@@ -74,11 +85,48 @@ impl<S: Sync> ChoiceProvider<S> for Customers {
     }
 }
 
+/// What the agents' provider was asked to search: only one test searches the agents.
+static SEARCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The agents: every customer, whatever was typed and however many the field shows, and each search written down.
+struct Agents;
+
+impl<S: Sync> ChoiceProvider<S> for Agents {
+    type Choice = Customer;
+
+    fn search<'a>(
+        &'a self,
+        term: &'a str,
+        _max: usize,
+        _state: &'a S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<Customer>>> {
+        SEARCHED.lock().unwrap().push(term.to_owned());
+        Box::pin(async move { Ok(every().collect()) })
+    }
+
+    fn key(&self, customer: &Customer) -> String {
+        customer.id.to_string()
+    }
+
+    fn label(&self, customer: &Customer) -> String {
+        customer.name.clone()
+    }
+
+    fn choice<'a>(&'a self, key: &'a str, _state: &'a S, _cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> {
+        Box::pin(async move { key.parse().ok().and_then(customer) })
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Invoice {
     customer: Option<Customer>,
     copies: Vec<Customer>,
+    agent: Option<Customer>,
+    bootstrap: Vec<Customer>,
     note: String,
+    locked: bool,
+    changes: u32,
 }
 
 #[template("templates/invoice.html")]
@@ -93,6 +141,8 @@ impl Page for InvoicePage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Invoice> {
         Ok(Invoice {
             copies: vec![customer(4).unwrap()],
+            agent: customer(7),
+            bootstrap: vec![customer(1).unwrap()],
             ..Invoice::default()
         })
     }
@@ -101,7 +151,8 @@ impl Page for InvoicePage {
         Box::new(InvoiceView {
             customer_shown: Label::new(|invoice: &Invoice| {
                 invoice.customer.as_ref().map(|c| c.name.clone()).unwrap_or_default()
-            }),
+            })
+            .with_markup_id(),
             copies_shown: Label::new(|invoice: &Invoice| {
                 invoice
                     .copies
@@ -110,13 +161,33 @@ impl Page for InvoicePage {
                     .collect::<Vec<_>>()
                     .join(", ")
             }),
+            changes: Label::new(|invoice: &Invoice| invoice.changes.to_string()).with_markup_id(),
             messages: FeedbackPanel::new(),
+            lock: Link::new(|invoice: &mut Invoice, cx| {
+                invoice.locked = true;
+                cx.add("form:customer");
+            }),
             form: Form::new(invoice_view::Form {
                 customer: Autocomplete::new(lens!(Invoice => customer), Customers)
                     .required()
-                    .max_choices(2),
+                    .max_choices(2)
+                    .on_update("change", |invoice: &mut Invoice, cx| {
+                        invoice.changes += 1;
+                        cx.add("customer-shown");
+                        cx.add("changes");
+                    })
+                    .enabled_when(|invoice: &Invoice| !invoice.locked),
                 copies: MultiAutocomplete::new(lens!(Invoice => copies), Customers)
                     .configure(|options| options.min_length = Some(2)),
+                agent: Autocomplete::new(lens!(Invoice => agent), Agents)
+                    .max_choices(3)
+                    .configure(|options| {
+                        options.min_length = Some(3);
+                        options.highlight_match = false;
+                        options.placeholder = Some("Who sells?".into());
+                    }),
+                bootstrap: MultiAutocomplete::new(lens!(Invoice => bootstrap), Customers)
+                    .look(|_: &Invoice| Look::BOOTSTRAP),
                 note: TextField::new(lens!(Invoice => note)).validator(Length::max(3)),
                 save: Button::new(|_: &mut Invoice, cx| cx.success("Saved.")),
             }),
@@ -145,15 +216,44 @@ async fn invoice() -> Tester {
     tester
 }
 
-/// The options of the auto-complete at `path`, as JSON.
-fn options(tester: &Tester, path: &str) -> serde_json::Value {
-    let element = tester.element(path).expect("the wrapper is there");
-    serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the wrapper has options"),
-    )
-    .unwrap()
+/// The outer HTML of the auto-complete at `path`, without the paths of development.
+fn written(tester: &Tester, path: &str) -> String {
+    let html = tester
+        .element(path)
+        .expect("the auto-complete is there")
+        .html()
+        .to_owned();
+    html.replace(&format!(r#" bails:path="{path}""#), "")
+}
+
+/// The chips the auto-complete at `path` shows: the key and the text of each.
+fn chips(tester: &Tester, path: &str) -> Vec<(String, String)> {
+    const CHIP: &str = r#"<span class="antilia-chip" data-id=""#;
+    const TEXT: &str = r#""><span class="antilia-chip-text">"#;
+    let html = written(tester, path);
+    let field = &html[..html.find("<template>").expect("the auto-complete has its template")];
+    field
+        .split(CHIP)
+        .skip(1)
+        .map(|chip| {
+            let (id, rest) = chip.split_once(TEXT).expect("a chip has its text");
+            let label = &rest[..rest.find("</span>").expect("the text ends")];
+            let unescaped = |text: &str| {
+                text.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&amp;", "&")
+            };
+            (unescaped(id), unescaped(label))
+        })
+        .collect()
+}
+
+fn chosen(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(id, label)| ((*id).to_owned(), (*label).to_owned()))
+        .collect()
 }
 
 /// The token of the page's state.
@@ -165,67 +265,209 @@ fn state(tester: &Tester) -> String {
     html[start..end].to_owned()
 }
 
-/// What the auto-complete at `path` answers for `term`, as the browser side asks for it.
-async fn choices(tester: &mut Tester, path: &str, term: &str) -> (StatusCode, String) {
-    let url = options(tester, path)["url"].as_str().unwrap().to_owned();
+/// What the auto-complete at `path` answers for `term`, as its module asks for it.
+async fn choices(tester: &mut Tester, path: &str, term: &str) -> bails_test::Fetched {
+    let url = tester
+        .element(path)
+        .expect("the auto-complete is there")
+        .attribute("data-url")
+        .expect("the wrapper has the URL of its choices")
+        .to_owned();
     let state = state(tester);
-    let fetched = tester.fetch_url(format!("{url}&s={state}&term={term}")).await;
-    (fetched.status(), fetched.text().to_owned())
+    tester.fetch_url(format!("{url}&term={term}&s={state}")).await
 }
 
+// The markup.
+
 #[tokio::test]
-async fn the_auto_complete_writes_its_wrapper_with_the_url_of_its_choices_and_those_chosen() {
+async fn an_auto_complete_writes_its_input_then_a_field_with_its_chips_and_an_empty_list() {
     let tester = invoice().await;
 
-    let customer = tester.element("form:customer").unwrap();
-    assert_eq!(customer.name(), "div");
-    assert_eq!(customer.attribute("class"), Some("antilia-autocomplete"));
-    assert_eq!(customer.attribute("data-antilia"), Some("autocomplete"));
     assert_eq!(
-        options(&tester, "form:customer"),
-        serde_json::json!({
-            "url": "/invoice?r=form:customer.choices",
-            "multiple": false,
-            "chosen": [],
-            "highlightMatch": true,
-            "placeholder": "Type to search…",
-            "noMatch": "No matches",
-            "searching": "Searching…",
-            "remove": "Remove {0}",
-        })
+        written(&tester, "form:copies"),
+        concat!(
+            r#"<div class="antilia-autocomplete antilia-autocomplete-multiple" id="bails-form:copies" "#,
+            r#"data-antilia-autocomplete="" data-active-class="antilia-autocomplete-active" "#,
+            r#"data-url="/invoice?r=form:copies.choices" data-min-length="2" data-max="20" "#,
+            r#"data-placeholder="Type to search…" data-searching="Searching…" data-no-match="No matches" "#,
+            r#"data-remove="Remove {0}" data-multiple="" data-highlight="">"#,
+            // the form's control, which the module keeps out of sight: the keys chosen, apart by commas
+            r#"<input type="text" bails:id="copies" id="bails-form:copies-control" name="copies" value="4" "#,
+            r#"class="antilia-autocomplete-native">"#,
+            // the field: the chips, and the box to type in, which has no name
+            r#"<div class="antilia-autocomplete-field"><span class="antilia-autocomplete-chips">"#,
+            r#"<span class="antilia-chip" data-id="4"><span class="antilia-chip-text">Luis Mora</span>"#,
+            r#"<span class="antilia-chip-remove" role="button" tabindex="-1" aria-label="Remove Luis Mora" "#,
+            r#"title="Remove Luis Mora"></span></span></span>"#,
+            r#"<input class="antilia-autocomplete-text" id="bails-form:copies-control-text" type="text" "#,
+            r#"autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" "#,
+            r#"aria-expanded="false" aria-controls="bails-form:copies-control-list" maxlength="200" "#,
+            r#"placeholder=""></div>"#,
+            // the list, empty and hidden until the module fills it
+            r#"<div class="antilia-autocomplete-menu" hidden="" popover="manual"><div class="antilia-scrollbar">"#,
+            r#"<ul class="antilia-autocomplete-list" id="bails-form:copies-control-list" role="listbox"></ul>"#,
+            r#"</div><div class="antilia-autocomplete-status" role="status" hidden=""></div></div>"#,
+            // the parts the module copies
+            r#"<template><li class="antilia-autocomplete-option" role="option"></li>"#,
+            r#"<mark class="antilia-autocomplete-match"></mark>"#,
+            r#"<span class="antilia-chip" data-id=""><span class="antilia-chip-text"></span>"#,
+            r#"<span class="antilia-chip-remove" role="button" tabindex="-1"></span></span></template></div>"#,
+        )
     );
-    let copies = options(&tester, "form:copies");
-    assert_eq!(copies["multiple"], true);
-    assert_eq!(copies["minLength"], 2);
-    assert_eq!(
-        copies["chosen"],
-        serde_json::json!([{ "id": "4", "label": "Luis Mora" }])
-    );
-    tester
-        .assert_value("form:customer", "")
-        .assert_value("form:copies", "4")
-        .assert_contains(r#"name="customer" value="" aria-required="true""#);
 }
 
 #[tokio::test]
-async fn the_choices_answer_what_was_typed_as_json_the_first_of_them() {
-    let mut tester = invoice().await;
+async fn one_choice_hides_the_box_and_its_x_takes_the_focus_and_none_shows_the_placeholder() {
+    let tester = invoice().await;
 
-    let (status, json) = choices(&mut tester, "form:customer", "%20ANA%20").await;
-    assert_eq!(status, StatusCode::OK, "{json}");
-    assert_eq!(
-        json, r#"[{"id":"1","label":"Ana Pérez"},{"id":"3","label":"Juana Ríos"}]"#,
-        "the term trimmed, at most two"
+    let customer = written(&tester, "form:customer");
+    assert!(
+        customer.starts_with(concat!(
+            r#"<div class="antilia-autocomplete" id="bails-form:customer" data-antilia-autocomplete="" "#,
+            r#"data-active-class="antilia-autocomplete-active" data-url="/invoice?r=form:customer.choices" "#,
+            r#"data-min-length="1" data-max="2" "#,
+        )),
+        "{customer}"
+    );
+    assert!(!customer.contains("data-multiple"), "{customer}");
+    assert!(
+        customer.contains(r#"name="customer" value="" aria-required="true" class="antilia-autocomplete-native">"#),
+        "{customer}"
+    );
+    assert!(
+        customer.contains(concat!(
+            r#"<span class="antilia-autocomplete-chips"></span><input class="antilia-autocomplete-text" "#,
+            r#"id="bails-form:customer-control-text" "#
+        )),
+        "{customer}"
+    );
+    assert!(
+        customer.contains(r#"maxlength="200" aria-required="true" placeholder="Type to search…"></div>"#),
+        "{customer}"
     );
 
-    let (_, json) = choices(&mut tester, "form:copies", "ana").await;
+    let agent = written(&tester, "form:agent");
+    assert!(
+        agent.contains(r#"data-min-length="3" data-max="3" data-placeholder="Who sells?" "#),
+        "{agent}"
+    );
+    assert!(!agent.contains("data-highlight"), "{agent}");
+    assert!(
+        agent.contains(concat!(
+            r#"<span class="antilia-chip" data-id="7"><span class="antilia-chip-text">"#,
+            r#"Tom &amp; &lt;Jerry&gt; "T"</span><span class="antilia-chip-remove" role="button" tabindex="0" "#,
+            r#"aria-label="Remove Tom &amp; &lt;Jerry&gt; &quot;T&quot;" "#,
+            r#"title="Remove Tom &amp; &lt;Jerry&gt; &quot;T&quot;"></span></span></span>"#,
+        )),
+        "the label escaped in the chip and its x: {agent}"
+    );
+    assert!(
+        agent.contains(r#"maxlength="200" placeholder="" hidden=""></div>"#),
+        "the box is hidden while its one choice is chosen: {agent}"
+    );
+    tester.assert_not_contains("<Jerry>");
+}
+
+#[tokio::test]
+async fn in_bootstraps_look_the_parts_take_their_classes() {
+    let tester = invoice().await;
+
+    let bootstrap = written(&tester, "form:bootstrap");
+    for part in [
+        r#"<div class="antilia-autocomplete antilia-autocomplete-multiple" "#,
+        r#"<div class="antilia-autocomplete-field form-control">"#,
+        r#"<div class="antilia-autocomplete-menu dropdown-menu" hidden="""#,
+        r#"<li class="antilia-autocomplete-option dropdown-item" role="option">"#,
+        r#"<div class="antilia-autocomplete-status dropdown-item-text" role="status" hidden="""#,
+        r#"<span class="antilia-chip badge rounded-pill" data-id="1">"#,
+    ] {
+        assert!(bootstrap.contains(part), "{part} in {bootstrap}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
+    let tester = invoice().await;
+
+    let head = tester.head();
+    let urls: Vec<&str> = head.iter().map(|item| item.url.as_str()).collect();
+    for (part, what) in [
+        ("/widgets/modules/autocomplete-", "the module"),
+        ("/widgets/autocomplete-", "Advanced Widgets' style sheet"),
+        (
+            "/widgets/styles/autocomplete-",
+            "Bails' own style sheet, also for a browser without script",
+        ),
+    ] {
+        assert!(urls.iter().any(|url| url.contains(part)), "{what}: {urls:?}");
+    }
+    assert!(
+        !urls
+            .iter()
+            .any(|url| url.contains("/widgets/autocomplete-") && url.ends_with(".js")),
+        "the browser draws no auto-complete: {urls:?}"
+    );
+    tester.assert_not_contains("data-antilia-options");
+}
+
+// What the resource answers.
+
+#[tokio::test]
+async fn the_choices_answer_what_was_typed_trimmed_as_json_that_no_cache_keeps() {
+    let mut tester = invoice().await;
+
+    let fetched = choices(&mut tester, "form:customer", "%20ANA%20").await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
     assert_eq!(
-        json,
+        fetched.text(),
+        r#"[{"id":"1","label":"Ana Pérez"},{"id":"3","label":"Juana Ríos"}]"#,
+        "the term trimmed, at most two"
+    );
+    assert_eq!(fetched.content_type(), Some("application/json"));
+    assert_eq!(fetched.header("cache-control"), Some("no-store"));
+    assert_eq!(fetched.header("x-content-type-options"), Some("nosniff"));
+
+    let fetched = choices(&mut tester, "form:copies", "ana").await;
+    assert_eq!(
+        fetched.text(),
         r#"[{"id":"1","label":"Ana Pérez"},{"id":"3","label":"Juana Ríos"},{"id":"5","label":"Mariana Paz"},{"id":"6","label":"Pedro Ana"}]"#
     );
 
-    let (_, json) = choices(&mut tester, "form:copies", "zz").await;
-    assert_eq!(json, "[]");
+    let fetched = choices(&mut tester, "form:copies", "zz").await;
+    assert_eq!(fetched.text(), "[]");
+}
+
+#[tokio::test]
+async fn the_provider_gets_what_was_typed_without_control_characters_from_the_minimum_on_and_no_more_than_the_most() {
+    let mut tester = invoice().await;
+
+    let fetched = choices(&mut tester, "form:agent", "%20a%07b%20").await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(fetched.text(), "[]", "two characters, under the minimum of three");
+    assert!(SEARCHED.lock().unwrap().is_empty(), "the provider is not asked");
+
+    let fetched = choices(&mut tester, "form:agent", "%00%20To%0Am%20%1F").await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(*SEARCHED.lock().unwrap(), ["Tom"]);
+    assert_eq!(
+        fetched.text(),
+        r#"[{"id":"1","label":"Ana Pérez"},{"id":"2","label":"Andrés Gil"},{"id":"3","label":"Juana Ríos"}]"#,
+        "the provider found seven, the field shows three"
+    );
+}
+
+#[tokio::test]
+async fn what_was_typed_is_refused_past_two_hundred_characters() {
+    let mut tester = invoice().await;
+
+    // "é", escaped, is two bytes, and one character.
+    let most = "%C3%A9".repeat(200);
+    let fetched = choices(&mut tester, "form:customer", &most).await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+    assert_eq!(fetched.text(), "[]");
+
+    let fetched = choices(&mut tester, "form:customer", &format!("{most}a")).await;
+    assert_eq!(fetched.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -237,6 +479,8 @@ async fn an_auto_complete_has_no_other_resource() {
 
     assert_eq!(fetched.status(), StatusCode::NOT_FOUND);
 }
+
+// What the server takes.
 
 #[tokio::test]
 async fn a_submit_writes_the_choices_of_the_keys_into_the_state() {
@@ -255,9 +499,10 @@ async fn a_submit_writes_the_choices_of_the_keys_into_the_state() {
         .assert_text("copies-shown", "Luis Mora, Ana Pérez")
         .assert_value("form:customer", "5")
         .assert_value("form:copies", "4, 1");
+    assert_eq!(chips(&tester, "form:customer"), chosen(&[("5", "Mariana Paz")]));
     assert_eq!(
-        options(&tester, "form:copies")["chosen"],
-        serde_json::json!([{ "id": "4", "label": "Luis Mora" }, { "id": "1", "label": "Ana Pérez" }])
+        chips(&tester, "form:copies"),
+        chosen(&[("4", "Luis Mora"), ("1", "Ana Pérez")])
     );
 }
 
@@ -277,9 +522,19 @@ async fn a_key_of_no_choice_is_refused_and_a_required_one_must_be_chosen() {
             "messages",
             &["customer is required.", "copies must be one of the choices."],
         )
-        .assert_text("copies-shown", "Luis Mora")
-        .assert_contains(r#"aria-invalid="true" class="bails-invalid" bails:path="form:customer">"#)
-        .assert_contains(r#"aria-invalid="true" class="bails-invalid" bails:path="form:copies">"#);
+        .assert_text("copies-shown", "Luis Mora");
+    for path in ["form:customer", "form:copies"] {
+        let html = written(&tester, path);
+        assert!(
+            html.contains(r#"class="antilia-autocomplete-native bails-invalid" aria-invalid="true">"#),
+            "the input is invalid: {html}"
+        );
+        assert!(
+            html.contains(r#"maxlength="200" aria-required="true" aria-invalid="true""#)
+                || html.contains(r#"maxlength="200" aria-invalid="true""#),
+            "and so is the box: {html}"
+        );
+    }
 
     tester
         .form("form")
@@ -291,13 +546,51 @@ async fn a_key_of_no_choice_is_refused_and_a_required_one_must_be_chosen() {
 }
 
 #[tokio::test]
+async fn a_change_by_ajax_chooses_and_a_forged_key_is_refused() {
+    let mut tester = invoice().await;
+
+    tester
+        .fire_with(
+            "form:customer",
+            "change",
+            &[("customer", r#"[{"id":"3","label":"Juana Ríos"}]"#)],
+        )
+        .await;
+    tester
+        .assert_updated("customer-shown")
+        .assert_text("customer-shown", "Juana Ríos")
+        .assert_text("changes", "1");
+
+    // A key the provider has no choice of, as a forged request or an edited page sends it: the state keeps its choice.
+    tester
+        .fire_with(
+            "form:customer",
+            "change",
+            &[("customer", r#"[{"id":"99","label":"Juana Ríos"}]"#)],
+        )
+        .await;
+    tester
+        .assert_text("customer-shown", "Juana Ríos")
+        .assert_text("changes", "1");
+    tester
+        .fire_with("form:customer", "change", &[("customer", r#"["<b>"]"#)])
+        .await;
+    tester.assert_text("changes", "1");
+
+    tester.fire_with("form:customer", "change", &[("customer", "2")]).await;
+    tester
+        .assert_text("customer-shown", "Andrés Gil")
+        .assert_text("changes", "2");
+}
+
+#[tokio::test]
 async fn a_refused_form_shows_the_choices_it_keeps_with_their_labels() {
     let mut tester = invoice().await;
 
     tester
         .form("form")
         .fill("customer", r#"[{"id":"2","label":"Andrés Gil"}]"#)
-        .fill("copies", r#"["4",{"id":"6","label":"Pedro Ana"},"3"]"#)
+        .fill("copies", r#"["4",{"id":"6","label":"Pedro <Ana>"},"3"]"#)
         .fill("note", "too long")
         .submit_with("save")
         .await;
@@ -305,20 +598,57 @@ async fn a_refused_form_shows_the_choices_it_keeps_with_their_labels() {
     tester
         .assert_feedback("messages", &["note must be at most 3 characters long."])
         .assert_text("customer-shown", "")
-        .assert_value("form:customer", "2");
+        .assert_value("form:customer", "2")
+        .assert_value("form:copies", "4, 6, 3");
+    assert_eq!(chips(&tester, "form:customer"), chosen(&[("2", "Andrés Gil")]));
     assert_eq!(
-        options(&tester, "form:customer")["chosen"],
-        serde_json::json!([{ "id": "2", "label": "Andrés Gil" }])
-    );
-    assert_eq!(
-        options(&tester, "form:copies")["chosen"],
-        serde_json::json!([
-            { "id": "4", "label": "Luis Mora" },
-            { "id": "6", "label": "Pedro Ana" },
-            { "id": "3", "label": "3" },
-        ]),
+        chips(&tester, "form:copies"),
+        chosen(&[("4", "Luis Mora"), ("6", "Pedro <Ana>"), ("3", "3")]),
         "the label the form sent, else that of the state's choice, else the key"
     );
+    tester.assert_not_contains("<Ana>");
+}
+
+#[tokio::test]
+async fn a_disabled_auto_complete_disables_its_input_and_its_box_and_takes_no_event() {
+    let mut tester = invoice().await;
+    tester
+        .form("form")
+        .fill("customer", "1")
+        .fill("copies", "")
+        .submit_with("save")
+        .await;
+
+    tester.click("lock").await;
+    tester.assert_updated("form:customer");
+    let customer = written(&tester, "form:customer");
+    assert!(
+        customer.starts_with(r#"<div class="antilia-autocomplete antilia-autocomplete-disabled" "#),
+        "{customer}"
+    );
+    assert!(
+        customer.contains(r#"name="customer" value="1" disabled="" aria-required="true" "#),
+        "{customer}"
+    );
+    assert!(
+        customer.contains(r#"placeholder="" hidden="" disabled=""></div>"#),
+        "{customer}"
+    );
+    assert!(
+        customer.contains(r#"<span class="antilia-chip-text">Ana Pérez</span></span>"#),
+        "a chip without its x: {customer}"
+    );
+    assert!(!customer.contains("antilia-chip-remove"), "{customer}");
+    assert!(
+        !customer.contains("data-bails-on-change"),
+        "it takes no change: {customer}"
+    );
+
+    // The form leaves it out, as the browser does a disabled field.
+    tester.form("form").fill("copies", "2").submit_with("save").await;
+    tester
+        .assert_text("customer-shown", "Ana Pérez")
+        .assert_text("changes", "0");
 }
 
 #[tokio::test]
@@ -336,5 +666,6 @@ async fn the_form_works_without_the_client_with_the_keys_typed() {
     tester
         .assert_feedback("messages", &["Saved."])
         .assert_text("customer-shown", "Juana Ríos")
-        .assert_text("copies-shown", "Ana Pérez, Andrés Gil");
+        .assert_text("copies-shown", "Ana Pérez, Andrés Gil")
+        .assert_value("form:copies", "1, 2");
 }
