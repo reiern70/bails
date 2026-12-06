@@ -42,6 +42,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) components: &'a [crate::lifecycle::Named<dyn crate::lifecycle::ComponentListener>],
     /// Whether their panics go to the hook before Bails' too (#156).
     pub(crate) forward_panics: bool,
+    /// How often, at most, the files of a template are looked at in development mode (#255).
+    pub(crate) poll: std::time::Duration,
 }
 
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
@@ -189,6 +191,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
     walk(root, state, target, true, &mut |reached| {
         let base = |at: ComponentPath| {
             RenderContext::new(at, rendering.mode, rendering.urls)
+                .with_poll(rendering.poll)
                 .with_texts(rendering.texts, rendering.language.clone())
                 .with_routes(rendering.routes)
                 .with_listeners(rendering.listeners)

@@ -8,8 +8,8 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr};
 
-use crate::html;
-use crate::template::{self, Fragment, HeadPiece, Kind, Piece, Slot, Template};
+use bails_template::layouts::{self, Read};
+use bails_template::template::{self, Fragment, HeadPiece, Kind, Piece, Slot};
 
 /// Expands `#[template("file.html")] struct Name;`. `source_file` is the file the attribute is in, when the compiler
 /// tells it.
@@ -67,146 +67,31 @@ fn find(path: &LitStr, source_file: Option<PathBuf>) -> syn::Result<PathBuf> {
         })
 }
 
-/// A template file, read.
-struct Read {
-    /// The file.
-    file: PathBuf,
-    /// The file as errors and locations name it: the path `#[template]` names, and each layout's next to it.
-    label: String,
-    source: String,
-    template: Template,
-}
-
-impl Read {
-    /// An error at `offset` of the file, as `home.html:3:5: message`.
-    fn error(&self, span: &LitStr, offset: usize, message: impl std::fmt::Display) -> syn::Error {
-        let (line, column) = html::line_column(&self.source, offset);
-        syn::Error::new(span.span(), format!("{}:{line}:{column}: {message}", self.label))
-    }
-}
-
-/// Reads the template `file`, named `label`.
-fn load(path: &LitStr, file: PathBuf, label: String) -> syn::Result<Read> {
-    let source = std::fs::read_to_string(&file)
-        .map_err(|error| syn::Error::new(path.span(), format!("cannot read {}: {error}", file.display())))?;
-    let template = template::read(&source, &label).map_err(|error| {
-        let (line, column) = html::line_column(&source, error.offset);
-        syn::Error::new(path.span(), format!("{label}:{line}:{column}: {}", error.message))
-    })?;
-    Ok(Read {
-        file,
-        label,
-        source,
-        template,
-    })
-}
-
-/// The template at `file` and the layouts it extends: the one it names, then the one that one extends, and so on.
+/// The template `file` and the layouts it extends, read from their files; an error is at `path`, the attribute.
 fn chain(path: &LitStr, file: PathBuf) -> syn::Result<Vec<Read>> {
-    let mut chain = vec![load(path, file, path.value())?];
-    loop {
-        let current = chain.last().expect("the chain starts with the template");
-        let Some((layout, offset)) = &current.template.layout else {
-            break;
-        };
-        let candidate = current.file.parent().unwrap_or(Path::new("")).join(layout);
-        if !candidate.is_file() {
-            return Err(current.error(
-                path,
-                *offset,
-                format_args!("cannot find the layout `{layout}`; looked for {}", candidate.display()),
-            ));
-        }
-        let file = candidate.canonicalize().unwrap_or(candidate);
-        let label = next_to(&current.label, layout);
-        if let Some(first) = chain.iter().position(|read| read.file == file) {
-            let message = if first + 1 == chain.len() {
-                format!("`{}` extends itself", current.label)
-            } else {
-                let circle: Vec<&str> = chain[first..].iter().map(|read| read.label.as_str()).collect();
-                format!(
-                    "the layouts extend each other in a circle: {} extends {}",
-                    circle.join(" extends "),
-                    chain[first].label
-                )
-            };
-            return Err(current.error(path, *offset, message));
-        }
-        let read = load(path, file, label)?;
-        if read.template.child.is_none() {
-            return Err(current.error(
-                path,
-                *offset,
-                format_args!(
-                    "the layout `{}` holds no <bails:child/>, where the content of the templates that extend it goes",
-                    read.label
-                ),
-            ));
-        }
-        chain.push(read);
-    }
-    Ok(chain)
-}
-
-/// The label of the file at `relative` next to the file labelled `label`: `templates/layout.html` next to
-/// `templates/home.html`.
-fn next_to(label: &str, relative: &str) -> String {
-    let mut parts: Vec<&str> = label.split(['/', '\\']).collect();
-    parts.pop();
-    for part in relative.split(['/', '\\']) {
-        match part {
-            "" | "." => {}
-            ".." if parts.last().is_some_and(|last| !last.is_empty() && *last != "..") => {
-                parts.pop();
-            }
-            _ => parts.push(part),
-        }
-    }
-    parts.join("/")
-}
-
-/// The markup of the template `chain` starts with: the body of its outermost layout, with each template's body where
-/// the layout it extends holds `<bails:child/>`. Gives the body, and whether the layouts have ids.
-fn merge(path: &LitStr, chain: &mut [Read]) -> syn::Result<(Vec<Piece>, bool)> {
-    let (outermost, extending) = chain.split_last_mut().expect("the chain starts with the template");
-    let mut body = std::mem::take(&mut outermost.template.root.body);
-    let mut layouts_have_ids = false;
-    for read in extending.iter_mut().rev() {
-        let layout_ids = template::slots(&body);
-        layouts_have_ids = !layout_ids.is_empty();
-        let own = std::mem::take(&mut read.template.root.body);
-        for slot in template::slots(&own) {
-            if let Some(other) = layout_ids.iter().find(|other| other.id == slot.id) {
-                return Err(syn::Error::new(
-                    path.span(),
-                    format!(
-                        "{}:{}:{}: bails:id `{}` is the layout's too, at {}:{}:{}: a template and the layouts it \
-                         extends have ids of their own",
-                        slot.label, slot.line, slot.column, slot.id, other.label, other.line, other.column
-                    ),
+    let at = |message: String| syn::Error::new(path.span(), message);
+    let source = read_file(&file).map_err(at)?;
+    let first = Read::new(file, path.value(), source).map_err(at)?;
+    layouts::chain(
+        first,
+        |file, layout| {
+            let candidate = file.parent().unwrap_or(Path::new("")).join(layout);
+            if !candidate.is_file() {
+                return Err(format!(
+                    "cannot find the layout `{layout}`; looked for {}",
+                    candidate.display()
                 ));
             }
-        }
-        let at = body
-            .iter()
-            .position(|piece| matches!(piece, Piece::Child))
-            .expect("a layout holds <bails:child/>");
-        body.splice(at..=at, own);
-        body = join_texts(body);
-    }
-    Ok((body, layouts_have_ids))
+            Ok(candidate.canonicalize().unwrap_or(candidate))
+        },
+        |file, _| read_file(file),
+    )
+    .map_err(at)
 }
 
-/// `pieces` with the texts next to each other joined.
-fn join_texts(pieces: Vec<Piece>) -> Vec<Piece> {
-    let mut joined: Vec<Piece> = Vec::with_capacity(pieces.len());
-    for piece in pieces {
-        match (joined.last_mut(), piece) {
-            (Some(Piece::Text(last)), Piece::Text(text)) => last.push_str(&text),
-            (_, piece) => joined.push(piece),
-        }
-    }
-    joined
+/// What `file` holds.
+fn read_file(file: &Path) -> Result<String, String> {
+    std::fs::read_to_string(file).map_err(|error| format!("cannot read {}: {error}", file.display()))
 }
 
 /// The key of a layout's file, which the struct of the layout and those of the templates that extend it agree on
@@ -263,7 +148,7 @@ struct LayoutField {
     key: u64,
 }
 
-fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Result<TokenStream> {
+fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result<TokenStream> {
     let ident = &input.ident;
     let vis = &input.vis;
     let attrs = &input.attrs;
@@ -271,31 +156,27 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
     let statics_module = format_ident!("__bails_template_{}", module);
 
     let own_ids: Vec<String> = chain[0].template.root.children().map(|slot| slot.id.clone()).collect();
-    // The fragments of the template's own file: a layout's are the layout's struct's.
-    let fragments = std::mem::take(&mut chain[0].template.fragments);
     let is_layout = chain[0].template.child.is_some();
     let own_key = layout_key(&chain[0].file);
     let layout = (chain.len() > 1).then(|| layout_key(&chain[1].file));
-    let (body, layouts_have_ids) = merge(path, &mut chain)?;
     let label = chain[0].label.clone();
-    let root = Slot {
-        id: String::new(),
-        element: None,
-        body,
-        label: label.as_str().into(),
-        line: 1,
-        column: 1,
-    };
-    let head: Vec<HeadPiece> = chain
-        .iter_mut()
-        .rev()
-        .flat_map(|read| std::mem::take(&mut read.template.head))
-        .collect();
-    let layout_labels: Vec<&str> = chain[1..].iter().map(|read| read.label.as_str()).collect();
-    let files: Vec<String> = chain
+    // What each file held, which development mode compares with what it holds when it renders the template (#255).
+    let hashes: Vec<u64> = chain
         .iter()
-        .map(|read| read.file.to_string_lossy().into_owned())
+        .map(|read| bails_template::content_hash(read.source.as_bytes()))
         .collect();
+    let merged = layouts::merge(chain).map_err(|message| syn::Error::new(path.span(), message))?;
+    let layouts::Merged {
+        root,
+        head,
+        layouts: layout_labels,
+        files,
+        // The fragments of the template's own file: a layout's are the layout's struct's.
+        fragments,
+        layouts_have_ids,
+    } = merged;
+    let layout_labels: Vec<&str> = layout_labels.iter().map(String::as_str).collect();
+    let files: Vec<String> = files.iter().map(|file| file.to_string_lossy().into_owned()).collect();
 
     let mut statics = Statics {
         items: Vec::new(),
@@ -303,6 +184,7 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         template: format_ident!("TEMPLATE"),
         fragment: false,
         enclosure: None,
+        fragment_roots: Vec::new(),
     };
     let root_markup = statics.markup(&root);
     let head_items = statics.head(&head);
@@ -351,6 +233,26 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         &mut impls,
     )?;
     let statics_items = &statics.items;
+    // The files the template was read from, which development mode reads again when they change (#255), in a build
+    // with debug assertions alone.
+    let crate_dir = std::env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .and_then(|dir| Path::new(&dir).canonicalize().ok())
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let fragment_roots = statics.fragment_roots.iter().map(|(markup, _)| markup);
+    let fragment_names = statics.fragment_roots.iter().map(|(_, name)| name);
+    let source = quote! {
+        #[cfg(debug_assertions)]
+        pub(super) static SOURCE: ::bails::markup::__private::Source = ::bails::markup::__private::Source::new(
+            &[#(#files),*],
+            &[#(#hashes),*],
+            #crate_dir,
+            &[&#root_markup #(, &#fragment_roots)*],
+            &[#(#fragment_names),*],
+        );
+    };
+    let markup_body = markup_body(&statics_module, &root_markup);
     let generics = level.generics();
     let fields = level.field_idents();
     // The generics as the struct and its impls declare them: the layout's bound to the layout's struct.
@@ -393,6 +295,11 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
         #[doc(hidden)]
         mod #statics_module {
             #(const _: &[u8] = include_bytes!(#files);)*
+            #source
+            #[cfg(debug_assertions)]
+            pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).read_from(&SOURCE, 0);
+            #[cfg(not(debug_assertions))]
             pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
                 ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD);
             pub(super) static HEAD: [::bails::markup::HeadPart; #head_count] = [#(#head_items),*];
@@ -402,7 +309,7 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
 
         impl<#(#params),*> ::bails::Template for #ident<#(#generics),*> {
             fn markup() -> &'static ::bails::Markup {
-                &#statics_module::#root_markup
+                #markup_body
             }
         }
 
@@ -410,6 +317,18 @@ fn generate(input: &DeriveInput, mut chain: Vec<Read>, path: &LitStr) -> syn::Re
 
         #(#impls)*
     })
+}
+
+/// The body of a `Template::markup` that gives the root `markup` of `statics_module`: in a build with debug
+/// assertions, as development mode read it again, when it did (#255).
+fn markup_body(statics_module: &Ident, markup: &Ident) -> TokenStream {
+    quote! {
+        if ::core::cfg!(debug_assertions) {
+            ::bails::markup::__private::current(&#statics_module::#markup)
+        } else {
+            &#statics_module::#markup
+        }
+    }
 }
 
 /// The `static` items of the markup.
@@ -422,6 +341,8 @@ struct Statics {
     fragment: bool,
     /// The `static` of the enclosure whose body is being written, which its ids sit in (#158).
     enclosure: Option<Ident>,
+    /// The `static`s of the roots of the fragments, in the order of the file, and their names (#157).
+    fragment_roots: Vec<(Ident, String)>,
 }
 
 impl Statics {
@@ -651,8 +572,14 @@ fn fragment_structs(
 
         let info = format_ident!("FRAGMENT_{k}");
         let label = root.label.as_ref();
-        // A `static`, never a `const`: its address tells the fragment's markup from the template's (`Scope::down`).
+        let place = k + 1;
+        // A `static`, never a `const`: its address tells the fragment's markup from the template's (`Scope::down`). In a
+        // build with debug assertions it knows its files, which development mode reads again (#255).
         statics.items.push(quote! {
+            #[cfg(debug_assertions)]
+            pub(super) static #info: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).read_from(&SOURCE, #place);
+            #[cfg(not(debug_assertions))]
             pub(super) static #info: ::bails::markup::TemplateInfo =
                 ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD);
         });
@@ -661,6 +588,7 @@ fn fragment_structs(
         let markup = statics.markup(root);
         statics.fragment = false;
         statics.template = template;
+        statics.fragment_roots.push((markup.clone(), fragment.name.clone()));
         if root.has_messages() {
             statics.items.push(quote! {
                 ::bails::text::__private::inventory::submit! {
@@ -689,6 +617,7 @@ fn fragment_structs(
         )?;
         let generics = level.generics();
         let fields = level.field_idents();
+        let markup_body = markup_body(&statics_module, &markup);
         let doc = format!(
             "The fragment `{}` of `{label}`, at line {}, column {} (#157): a component that renders it in the slot \
              it is put in.",
@@ -699,7 +628,7 @@ fn fragment_structs(
             impls.push(quote! {
                 impl ::bails::Template for #module::#ident {
                     fn markup() -> &'static ::bails::Markup {
-                        &#statics_module::#markup
+                        #markup_body
                     }
                 }
             });
@@ -708,7 +637,7 @@ fn fragment_structs(
             impls.push(quote! {
                 impl<#(#generics),*> ::bails::Template for #module::#ident<#(#generics),*> {
                     fn markup() -> &'static ::bails::Markup {
-                        &#statics_module::#markup
+                        #markup_body
                     }
                 }
             });

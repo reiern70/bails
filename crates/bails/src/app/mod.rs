@@ -261,6 +261,7 @@ pub struct AppBuilder {
     store: Option<Box<dyn StateStore>>,
     mode: Mode,
     development_from_anywhere: bool,
+    poll_interval: Duration,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -335,6 +336,7 @@ impl Default for AppBuilder {
             store: None,
             mode: Mode::default(),
             development_from_anywhere: false,
+            poll_interval: crate::reread::POLL_INTERVAL,
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -473,6 +475,14 @@ impl AppBuilder {
     /// without one is answered, with a warning logged once. [`Mode::Production`] answers anyone either way.
     pub fn development_from_anywhere(mut self, from_anywhere: bool) -> Self {
         self.development_from_anywhere = from_anywhere;
+        self
+    }
+
+    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, to
+    /// read it again when they changed (#255); 250 milliseconds by default, and every render with
+    /// [`Duration::ZERO`]. As Wicket's resource poll frequency. In [`Mode::Production`] the files are never looked at.
+    pub fn poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval;
         self
     }
 
@@ -966,6 +976,7 @@ impl AppBuilder {
                 renders,
                 mode: self.mode,
                 development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
+                poll_interval: self.poll_interval,
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
@@ -1061,6 +1072,8 @@ pub(crate) struct Inner {
     pub(crate) mode: Mode,
     /// What refuses the public peers of an application in development mode (#272).
     development: development::Guard,
+    /// How often, at most, the files of a template are looked at in development mode (#255).
+    pub(crate) poll_interval: Duration,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,

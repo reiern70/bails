@@ -40,9 +40,13 @@ pub enum HeadPiece {
     Script(String),
     /// The rest: static chunks and `<bails:message>`s, starting at `line` and `column` of the template `label`.
     Markup {
+        /// The pieces.
         body: Vec<Piece>,
+        /// The template it is in.
         label: Rc<str>,
+        /// The line it starts at.
         line: usize,
+        /// The column it starts at.
         column: usize,
     },
 }
@@ -50,12 +54,17 @@ pub enum HeadPiece {
 /// The markup of one `bails:id`, or of the whole template (with an empty id and no element).
 #[derive(Debug)]
 pub struct Slot {
+    /// The `bails:id`; empty for the root.
     pub id: String,
+    /// The element that holds the `bails:id`; `None` for the root.
     pub element: Option<SlotElement>,
+    /// What it holds.
     pub body: Vec<Piece>,
     /// The template the slot is in, as errors and locations name it.
     pub label: Rc<str>,
+    /// The line its element starts at.
     pub line: usize,
+    /// The column its element starts at.
     pub column: usize,
 }
 
@@ -69,23 +78,32 @@ pub struct Enclosure {
     pub element: Option<SlotElement>,
     /// What it holds, whose ids belong to the level around it.
     pub body: Vec<Piece>,
+    /// The template it is in.
     pub label: Rc<str>,
+    /// The line it starts at.
     pub line: usize,
+    /// The column it starts at.
     pub column: usize,
 }
 
 /// A piece of a body.
 #[derive(Debug)]
 pub enum Piece {
+    /// HTML written as it is.
     Text(String),
+    /// The markup of a `bails:id`.
     Slot(Slot),
     /// An enclosure (#158), whose ids belong to the level around it.
     Enclosure(Enclosure),
     /// A `<bails:message key="…">`: the text `key`, where the element starts.
     Message {
+        /// The key of the text.
         key: String,
+        /// The template it is in.
         label: Rc<str>,
+        /// The line it starts at.
         line: usize,
+        /// The column it starts at.
         column: usize,
     },
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
@@ -97,16 +115,24 @@ pub enum Piece {
 /// The element of a slot, with its attributes ready to be written between double quotes.
 #[derive(Debug)]
 pub struct SlotElement {
+    /// The name as written.
     pub name: String,
+    /// The attributes, names and values, in the order written.
     pub attributes: Vec<(String, Option<String>)>,
+    /// What kind of element it is.
     pub kind: Kind,
 }
 
+/// What kind of element a slot's is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// An element with a body and an end tag.
     Normal,
+    /// A void element, with no body and no end tag.
     Void,
+    /// An element written without a body, `<span bails:id="x"/>`.
     SelfClosing,
+    /// `<bails:container>`, whose body renders without an element.
     Container,
 }
 

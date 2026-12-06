@@ -302,6 +302,7 @@ name = "bails"
 version = "0.1.0"
 dependencies = [
  "bails-macros",
+ "bails-template",
  "bails-test",
  "base64 0.23.1",
  "bytes",
@@ -391,6 +392,7 @@ dependencies = [
 name = "bails-macros"
 version = "0.1.0"
 dependencies = [
+ "bails-template",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -461,6 +463,10 @@ dependencies = [
  "tokio",
  "tracing",
 ]
+
+[[package]]
+name = "bails-template"
+version = "0.1.0"
 
 [[package]]
 name = "bails-test"

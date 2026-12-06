@@ -1,7 +1,7 @@
 # Changelog
 
-What changes in each version of Bails' crates: `bails`, `bails-macros`, `bails-axum`, `bails-test`, `bails-sqlx`,
-`bails-redis` and `antilia-widgets`, which are released together, with one version.
+What changes in each version of Bails' crates: `bails`, `bails-template`, `bails-macros`, `bails-axum`, `bails-test`,
+`bails-sqlx`, `bails-redis` and `antilia-widgets`, which are released together, with one version.
 
 Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor version (0.1 to 0.2) may change
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
@@ -17,6 +17,8 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
 ### Crates
 
 - `bails`: components, pages, state, forms, texts, sessions, resources, push, the data table.
+- `bails-template`: the reader of templates and of the layouts they extend, which `bails-macros` uses at compile
+  time and `bails` in development (#255).
 - `bails-macros`: `#[template]` and `lens!`.
 - `bails-axum`: mounts an application in Axum.
 - `bails-test`: the headless tester, and the test suite every state store passes.
@@ -27,8 +29,8 @@ JavaScript. Rust 1.88 or later (edition 2024). Licensed under the Apache License
   `bails-widgets` until 0.1: depend on `antilia-widgets` and `use antilia_widgets::…` in its place. The core crates
   above never depend on it nor name it, which CI checks (`scripts/check-layers.sh`).
 
-They are published in the order of their dependencies: `bails-macros`, `bails`, `bails-test`, `bails-axum`,
-`bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
+They are published in the order of their dependencies: `bails-template`, `bails-macros`, `bails`, `bails-test`,
+`bails-axum`, `bails-sqlx`, `bails-redis`, and `antilia-widgets` last.
 
 ### What is in it
 
@@ -202,6 +204,13 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **Templates read again in development** (#255): in `Mode::Development` a template whose file, or a layout's,
+  changed is read again on its next render, looked at once per `AppBuilder::poll_interval` (250 ms by default), and
+  renders its new markup without a rebuild. A change to its components (its `bails:id`s, their kinds, enclosures,
+  fragments or layouts) is an error page that asks for a rebuild. Only builds with debug assertions record the files,
+  and only files under the crate's directory are read, up to 1 MiB each; `Mode::Production` never reads them. The
+  template parser and the layouts' merge moved from `bails-macros` into the new crate `bails-template`, which both
+  use.
 - **Content Security Policy** (#183): a strict `Content-Security-Policy` on HTML answers by default, enforced in
   development too, with a nonce of 128 bits per answer on the client, the head items and the plain `<script>` and
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
