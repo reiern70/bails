@@ -67,6 +67,15 @@ pub(crate) struct Routes {
     by_type: HashMap<TypeId, usize>,
     /// The listeners of the URLs written for them (#181), in order.
     url_listeners: Vec<Box<dyn UrlListener>>,
+    /// The application's home page (#184).
+    home: Option<Home>,
+}
+
+/// The application's home page (#184): the page and its URL before the URL listeners map it, which they do each time it
+/// is read, as for every URL Bails writes.
+pub(crate) struct Home {
+    route: usize,
+    url: String,
 }
 
 /// A page or a resource mounted at a path.
@@ -229,6 +238,42 @@ impl Routes {
                 format!("{} is not mounted as {kind}", type_name::<T>()),
             )
         })
+    }
+
+    /// The home page (#184): page `P` with `params`. An error of kind [`Internal`](ErrorKind::Internal) when `P` is not
+    /// mounted or `params` do not fit its path.
+    pub(crate) fn home_of<P: DataPage>(&self, params: &P::Params) -> Result<Home> {
+        let route = self.mounted::<P>(false)?;
+        let url = route.url(params)?;
+        Ok(Home {
+            route: self.by_type[&TypeId::of::<P>()],
+            url,
+        })
+    }
+
+    /// The page mounted at `/`, as the home page when the application names none (#184).
+    pub(crate) fn root_home(&self) -> Option<Home> {
+        let route = self
+            .routes
+            .iter()
+            .position(|route| route.segments.is_empty() && !route.is_resource())?;
+        Some(Home {
+            route,
+            url: "/".to_owned(),
+        })
+    }
+
+    /// Makes `home` the application's home page (#184).
+    pub(crate) fn set_home(&mut self, home: Option<Home>) {
+        self.home = home;
+    }
+
+    /// The URL of the home page (#184), as the URL listeners map it (#181); `None` when the application has none.
+    pub(crate) fn home_url(&self) -> Result<Option<String>> {
+        match &self.home {
+            Some(home) => self.mapped(&self.routes[home.route], home.url.clone()).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// The parameters of page `P` in `url`, a path with its query, as a request for `url` would give them to `P`. An
@@ -716,6 +761,7 @@ mod tests {
             ],
             by_type: HashMap::new(),
             url_listeners: Vec::new(),
+            home: None,
         };
 
         let (found, params) = routes.find("/customers/new").unwrap();
@@ -739,6 +785,7 @@ mod tests {
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
             url_listeners: Vec::new(),
+            home: None,
         };
 
         assert!(routes.find("/_bails").is_none());

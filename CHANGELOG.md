@@ -178,6 +178,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
   its render panics in a debug build). The pushes' connection is not asked yet (#297).
+- **The home page** (#184), as Wicket's `getHomePage`: `AppBuilder::home::<P>()` names it, page `P` with its default
+  parameters; without it, it is the page mounted at `/`, if one is. `EventContext::redirect_home` sends the browser
+  there, as a sign-in does when nothing was remembered of where the user was going; `App::home_url`,
+  `EventContext::home_url`, `RenderContext::home_url` and `RequestInfo::home_url` give its URL, which the URL listeners
+  map as every URL Bails writes; and the default error pages link to it (`ErrorPage::home_url`). A home page that is
+  not mounted, or whose default parameters do not fit its path, panics in `build`.
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those

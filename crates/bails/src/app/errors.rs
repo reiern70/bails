@@ -31,6 +31,7 @@ pub struct ErrorPage<'a> {
     pub(crate) kind: ErrorKind,
     pub(crate) details: Option<&'a str>,
     pub(crate) restart: Option<&'a str>,
+    pub(crate) home: Option<&'a str>,
     pub(crate) nonce: Option<&'a str>,
 }
 
@@ -54,6 +55,12 @@ impl<'a> ErrorPage<'a> {
     /// For an expired page: the page's bookmarkable URL, where it starts again.
     pub fn restart_url(&self) -> Option<&'a str> {
         self.restart
+    }
+
+    /// The URL of the application's [home page](crate::AppBuilder::home) (#184), where a user goes from any error;
+    /// `None` when the application has none.
+    pub fn home_url(&self) -> Option<&'a str> {
+        self.home
     }
 
     /// The nonce of the answer's `Content-Security-Policy` (#183), which an error page's own `<script>` and `<style>`
@@ -98,6 +105,11 @@ impl ErrorPages for DefaultErrorPages {
             out.attribute("href", restart);
             out.markup(">Start the page again</a></p>\n");
         }
+        if let Some(home) = page.home {
+            out.markup("<p><a");
+            out.attribute("href", home);
+            out.markup(">Go to the home page</a></p>\n");
+        }
         if let Some(details) = page.details {
             out.markup("<pre>");
             out.text(details);
@@ -118,6 +130,7 @@ mod tests {
             kind,
             details: None,
             restart: None,
+            home: None,
             nonce: None,
         }
     }
@@ -160,6 +173,28 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<pre>&lt;b&gt;no state&lt;/b&gt;</pre>"), "{html}");
+    }
+
+    #[test]
+    fn every_page_links_to_the_home_page_when_there_is_one() {
+        for (status, kind) in [
+            (StatusCode::NOT_FOUND, ErrorKind::NotFound),
+            (StatusCode::GONE, ErrorKind::Expired),
+            (StatusCode::FORBIDDEN, ErrorKind::Forbidden),
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorKind::Internal),
+        ] {
+            let without = DefaultErrorPages.render(&page(status, kind));
+            assert!(!without.contains("home page"), "{without}");
+
+            let html = DefaultErrorPages.render(&ErrorPage {
+                home: Some("/start?from=\"x\""),
+                ..page(status, kind)
+            });
+            assert!(
+                html.contains("<a href=\"/start?from=&quot;x&quot;\">Go to the home page</a>"),
+                "{html}"
+            );
+        }
     }
 
     #[test]

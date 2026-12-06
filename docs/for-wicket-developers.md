@@ -22,6 +22,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Wicket | Bails |
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
+| `getHomePage()`, `setResponsePage(getHomePage())` | `AppBuilder::home::<P>()`, or the page mounted at `/`; `cx.redirect_home()` (#184) |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
@@ -98,6 +99,12 @@ let router = Router::new().bails(app);
 ```
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
+
+Wicket's `getHomePage()` is abstract: every application names its home page. In Bails the home page is the page mounted
+at `/`, or the one `AppBuilder::home::<P>()` names, with its default parameters (#184). The error pages link to it, a
+handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and a
+component links to it with `cx.home_url()`. An application with neither has no home page, and the error pages no such
+link.
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
 gets its path, and error pages show details. `Mode::Production`, the default, strips them. See [Development

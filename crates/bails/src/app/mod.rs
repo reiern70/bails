@@ -74,7 +74,8 @@
 //! `reload`, and other errors with their status and a line of text, which in [`Mode::Development`] holds the details.
 //!
 //! A page whose state is gone, expired or evicted, answers with the "page expired" page, which links to the page's
-//! bookmarkable URL to start again. The error pages can be replaced with [`AppBuilder::error_pages`].
+//! bookmarkable URL to start again. Every error page links to the application's [home page](AppBuilder::home) too, when
+//! it has one (#184). The error pages can be replaced with [`AppBuilder::error_pages`].
 //!
 //! Files, images, downloads and JSON are [resources](crate::resource) mounted at paths of their own, in the same
 //! table as the pages, with [`AppBuilder::mount_resource`] (#26). A resource makes no session, and its errors are
@@ -245,6 +246,14 @@ impl App {
         self.inner.routes.params_of::<P>(url)
     }
 
+    /// The URL of the application's [home page](AppBuilder::home) (#184), as the URL listeners map it (#181): `/`, or
+    /// `None` when the application has none.
+    ///
+    /// An error when a URL listener fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.inner.routes.home_url()
+    }
+
     /// What sends pushes to the pages (#13), from anywhere: a background task, or a request's code, whose extensions
     /// hold it too. A handler pushes with [`EventContext::push`](crate::EventContext::push) instead.
     pub fn pusher(&self) -> Pusher {
@@ -285,6 +294,8 @@ impl fmt::Debug for App {
 /// Builds an [`App`].
 pub struct AppBuilder {
     routes: Routes,
+    /// The home page the application names (#184), found once every page is mounted.
+    home: Option<fn(&Routes) -> Result<routes::Home>>,
     store: Option<Box<dyn StateStore>>,
     mode: Mode,
     development_from_anywhere: bool,
@@ -368,6 +379,7 @@ impl Default for AppBuilder {
     fn default() -> Self {
         Self {
             routes: Routes::default(),
+            home: None,
             store: None,
             mode: Mode::default(),
             development_from_anywhere: false,
@@ -456,6 +468,28 @@ impl AppBuilder {
     pub fn mount_resource<R: Resource>(mut self, path: &str) -> Self {
         self.routes
             .mount::<R>(path, Target::Resource(Box::new(ResourceType::<R>::new())));
+        self
+    }
+
+    /// Makes page `P`, with its default parameters, the application's home page (#184), as Wicket's `getHomePage`: where
+    /// the error pages' link goes, where a handler sends the browser with
+    /// [`EventContext::redirect_home`](crate::EventContext::redirect_home), as a sign-in page does when nothing was
+    /// remembered of where the user was going, and what components link to with
+    /// [`RenderContext::home_url`](crate::RenderContext::home_url). `P` may be mounted before or after.
+    ///
+    /// Without it, the home page is the page mounted at `/`, if one is; else the application has none.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page, or its default parameters do not fit its path: a
+    /// mistake of the code, found at startup.
+    pub fn home<P>(mut self) -> Self
+    where
+        P: DataPage,
+        P::Params: Default,
+    {
+        let home: fn(&Routes) -> Result<routes::Home> = |routes| routes.home_of::<P>(&P::Params::default());
+        self.home = Some(home);
         self
     }
 
@@ -1065,6 +1099,11 @@ impl AppBuilder {
             self.page_state_format
         );
         panics::install();
+        let home = match self.home {
+            Some(home) => Some(home(&self.routes).unwrap_or_else(|error| panic!("cannot make the home page: {error}"))),
+            None => self.routes.root_home(),
+        };
+        self.routes.set_home(home);
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
         self.head.bundles.finish(bundling, integrity);
@@ -2207,11 +2246,13 @@ impl Inner {
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             response
         } else {
+            let home = self.error_home();
             let page = ErrorPage {
                 status,
                 kind: error.kind(),
                 details: (self.mode == Mode::Development).then_some(details.as_str()),
                 restart: (error.kind() == ErrorKind::Expired && !exchange.resource).then_some(exchange.base.as_str()),
+                home: home.as_deref(),
                 nonce: exchange.nonce(),
             };
             html_response(status, self.error_page(&page))
@@ -2291,14 +2332,36 @@ impl Inner {
             headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             return response;
         }
+        let home = self.error_home();
         let page = ErrorPage {
             status,
             kind,
             details: development.then_some(details),
             restart: None,
+            home: home.as_deref(),
             nonce: asks.nonce.as_ref().map(CspNonce::value),
         };
         html_response(status, self.error_page(&page))
+    }
+
+    /// The URL of the home page for an error page (#184): none when a URL listener fails or panics while it maps it,
+    /// which is logged, so an error page is always answered.
+    fn error_home(&self) -> Option<String> {
+        match panics::catch_now(|| self.routes.home_url(), self.forward_panics) {
+            Ok(Ok(home)) => home,
+            Ok(Err(error)) => {
+                tracing::error!("the error page links to no home page, as its URL could not be written: {error}");
+                None
+            }
+            Err(panic) => {
+                tracing::error!(
+                    location = panic.location.as_deref(),
+                    "the error page links to no home page, as a URL listener panicked while writing its URL: {}",
+                    panic.message
+                );
+                None
+            }
+        }
     }
 
     /// The application's error page for `page`; the default one when the application's panics (#156).

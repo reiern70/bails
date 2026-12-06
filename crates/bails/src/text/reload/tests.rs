@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::Shelf;
 use crate::reread::tests::Crate;
@@ -87,12 +87,18 @@ fn a_file_added_or_removed_is_a_change() {
 fn files_are_looked_at_once_per_poll_interval() {
     let dir = texts();
     let shelf = shelf(&dir);
-    let hour = Some(Duration::from_secs(3600));
-    // The first look starts the interval.
-    shelf.current(hour);
+    let hour = Duration::from_secs(3600);
+    // The test moves the clock itself, so it does not depend on how fast it runs. The first look starts the interval.
+    let start = Instant::now();
+    shelf.look(hour, start);
     write(&dir, "en.ftl", "greeting = Good morning\n");
-    assert_eq!(text(&shelf.current(hour), "en", "greeting"), "Hello");
-    assert_eq!(text(&shelf.current(EVERY_TIME), "en", "greeting"), "Good morning");
+    shelf.look(hour, start + hour / 2);
+    assert_eq!(text(&shelf.texts(), "en", "greeting"), "Hello");
+    shelf.look(hour, start + hour);
+    assert_eq!(text(&shelf.texts(), "en", "greeting"), "Good morning");
+    // A poll interval of zero looks every time.
+    write(&dir, "en.ftl", "greeting = Good evening\n");
+    assert_eq!(text(&shelf.current(EVERY_TIME), "en", "greeting"), "Good evening");
 }
 
 #[test]
