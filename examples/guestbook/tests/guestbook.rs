@@ -1,6 +1,6 @@
 //! The guestbook, driven with the tester as a browser would drive it: its entries newest first, a page at a time,
 //! signing it with the form and the form's checks, removing entries, by Ajax and without JavaScript, its texts in English
-//! and Spanish, the language chosen, the name the session keeps, and the entries as JSON.
+//! and Spanish, French and German, the language chosen, the name the session keeps, and the entries as JSON.
 
 use bails::{ComponentPath, Mode};
 use bails_test::{StatusCode, Tester};
@@ -216,7 +216,7 @@ async fn the_page_speaks_spanish_to_who_asks_for_it() {
 async fn a_language_it_does_not_speak_gets_english() {
     let book = book_of(1);
     let mut tester = tester(&book);
-    tester.set_header(ACCEPT_LANGUAGE, "de-DE,de;q=0.9");
+    tester.set_header(ACCEPT_LANGUAGE, "pt-BR,pt;q=0.9");
 
     tester.start::<GuestbookPage>(()).await;
 
@@ -450,7 +450,26 @@ async fn the_entries_download_as_json() {
     tester.assert_page::<GuestbookPage>();
 }
 
+#[tokio::test]
+async fn the_guestbook_speaks_french_and_german_too() {
+    let book = book_of(2);
+    let mut tester = tester(&book);
+    tester.start::<GuestbookPage>(()).await;
+
+    tester.click("languages:fr").await;
+    tester
+        .assert_contains("<title>Livre d’or</title>")
+        .assert_text("book:count", "2 messages")
+        .assert_text("book:entries:1:remove", "Supprimer");
+
+    tester.click("languages:de").await;
+    tester
+        .assert_contains("<title>Gästebuch</title>")
+        .assert_text("book:count", "2 Einträge")
+        .assert_text("book:entries:1:remove", "Entfernen");
+}
+
 #[test]
-fn both_languages_have_every_text() {
+fn every_language_has_every_text() {
     texts().check().unwrap();
 }

@@ -5,7 +5,8 @@
 
 use bails::Mode;
 use bails_test::Tester;
-use contacts::{ContactsPage, app};
+use contacts::{ContactsPage, app, texts};
+use http::header::ACCEPT_LANGUAGE;
 use serde_json::{Value, json};
 
 async fn contacts() -> Tester {
@@ -61,7 +62,7 @@ async fn a_contact_is_added_in_the_dialog_which_shows_what_it_refuses_and_closes
         .assert_not_updated("page:edit")
         .assert_feedback(
             "page:edit:form:messages",
-            &["name is required.", "That is not an email address."],
+            &["Please write a name.", "That is not an email address."],
         );
     assert!(open(&tester, "page:edit"), "refused, it stays open");
 
@@ -164,7 +165,7 @@ async fn without_javascript_the_pages_show_the_dialog_and_the_notification() {
 
     tester.form("page:edit:form").fill("name", "").submit_with("save").await;
     assert!(open(&tester, "page:edit"));
-    tester.assert_feedback("page:edit:form:messages", &["name is required."]);
+    tester.assert_feedback("page:edit:form:messages", &["Please write a name."]);
 
     tester
         .form("page:edit:form")
@@ -222,4 +223,75 @@ async fn removing_the_chosen_contact_hides_its_email() {
     tester
         .assert_invisible("page:chosen")
         .assert_not_contains("The email of");
+}
+
+#[tokio::test]
+async fn the_contacts_speak_english_spanish_french_and_german() {
+    for (language, title, required, not_email, added, nobody) in [
+        (
+            "en",
+            "Contacts",
+            "Please write a name.",
+            "That is not an email address.",
+            "Grace Hopper was added.",
+            "Nobody was added.",
+        ),
+        (
+            "es",
+            "Contactos",
+            "Escriba un nombre.",
+            "Esa no es una dirección de correo electrónico.",
+            "Se ha añadido a Grace Hopper.",
+            "No se ha añadido a nadie.",
+        ),
+        (
+            "fr",
+            "Contacts",
+            "Indiquez un nom.",
+            "Ce n’est pas une adresse e-mail.",
+            "Contact ajouté\u{a0}: Grace Hopper.",
+            "Aucun contact n’a été ajouté.",
+        ),
+        (
+            "de",
+            "Kontakte",
+            "Bitte geben Sie einen Namen ein.",
+            "Das ist keine E-Mail-Adresse.",
+            "Grace Hopper wurde hinzugefügt.",
+            "Es wurde niemand hinzugefügt.",
+        ),
+    ] {
+        let mut tester = Tester::new(app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<ContactsPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\""))
+            .assert_contains(&format!("<title>{title}</title>"));
+
+        tester.click("page:add").await;
+        tester
+            .form("page:edit:form")
+            .fill("name", "")
+            .fill("email", "grace")
+            .submit_with("save")
+            .await;
+        tester.assert_feedback("page:edit:form:messages", &[required, not_email]);
+
+        tester
+            .form("page:edit:form")
+            .fill("name", "Grace Hopper")
+            .fill("email", "grace@example.com")
+            .submit_with("save")
+            .await;
+        assert_eq!(notified(&tester), [json!({"type": "success", "body": added})]);
+
+        tester.click("page:add").await;
+        tester.fire("page:edit", "close").await;
+        assert_eq!(notified(&tester), [json!({"type": "info", "body": nobody})]);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

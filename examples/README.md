@@ -4,13 +4,15 @@ Small applications that show Bails at work, and act as the acceptance test of ea
 rest of the workspace's.
 
 - [`counter`](counter/): a number, a label that shows it and links that change it, as a panel the page shows twice:
-  over plain `POST` and over Ajax.
+  over plain `POST` and over Ajax. In English, Spanish, French and German.
 - [`guestbook`](guestbook/): the messages visitors left, a page at a time, loaded for each request from a store the
-  application does not own, signed with a form that checks what it is sent, added, removed and paged through by Ajax, in English and Spanish, the language chosen kept in the
-  session, and the entries as JSON from a resource of their own.
+  application does not own, signed with a form that checks what it is sent, added, removed and paged through by Ajax,
+  in English, Spanish, French and German, the language chosen kept in the session, and the entries as JSON from a
+  resource of their own.
 - [`coupons`](coupons/): discount codes, each with a button that copies it, the first widget of Advanced Widgets
   (`antilia-widgets`): the buttons start when the page loads, a code added by Ajax comes with its button, one removed
-  takes its button with it, and the page's look, light, dark or the browser's, is changed by Ajax.
+  takes its button with it, and the page's look, light, dark or the browser's, is changed by Ajax. In English, Spanish,
+  French and German, with the widgets' own texts, such as what screen readers hear once a code is copied.
 - [`people`](people/): a thousand people in the data table of Advanced Widgets: the browser loads their rows as JSON
   a page at a time, its navigation turns the pages, its headers sort them by name or city, a form searches them, a
   row's button greets its person, the rows' check boxes select them, kept in the page's state, and the footer tells
@@ -19,7 +21,8 @@ rest of the workspace's.
 - [`contacts`](contacts/): an address book whose contacts are added in a dialog of Advanced Widgets, opened and closed
   by the server and kept open in the page's state: its form refuses what it must by Ajax, in the dialog, which stays
   open; a name the book has opens a second dialog over the first; Escape, the close buttons, «Cancel» and «Back»
-  close them, and the server follows; and notifications say what was added, removed, or not.
+  close them, and the server follows; and notifications say what was added, removed, or not. In English, Spanish,
+  French and German: the page, the form's labels and messages, and what the handlers say.
 - [`booking`](booking/): a booking form with the inputs of Advanced Widgets: the guest and the companions, chosen in
   auto-completes among those the server finds as the user types; the country, in a drop-down of choices in groups;
   the room, the extras, in a drop-down of several; the arrival and the airport pickup, in date pickers; and the wishes,
@@ -55,7 +58,7 @@ rest of the workspace's.
   drop-down and date picker, and one deleted after a question. Each is saved at the version it was read at, so an edit does not overwrite what
   another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
   showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
-  rest. In English and Spanish.
+  rest. In English, Spanish, French and German.
 - [`workshop`](workshop/): a workshop's two sessions, each with its seats and a link that reserves one by Ajax, with
   the attributes of its calls (#186): while a reservation waits or is on its way, the link's own indicator shows in
   place of the veil over the page, and the call sends the visitor's time zone, which a function of the page's script
@@ -69,9 +72,10 @@ Each is a crate of the workspace, in a folder of its own: the application in `sr
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
 extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
-title. The guestbook's page and the CRUD example's have an `<html>` of their own, without `lang`, since they speak English
-and Spanish: Bails writes the `lang` of the language each request is answered in (#252). Run one from the workspace's
-root:
+title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own, since they speak
+English, Spanish, French and German: Bails writes the `lang` of the language each request is answered in (#252), in an
+application with texts. Until they are translated too (#224), the pages of `people`, `booking`, `account`, `notes`,
+`workshop`, `tasks` and `album`, which have no texts, go without a `lang`. Run one from the workspace's root:
 
 ```sh
 cargo run --example counter

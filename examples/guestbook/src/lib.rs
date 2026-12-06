@@ -1,4 +1,5 @@
-//! The guestbook: the messages visitors left, newest first, a page of them at a time, in English and Spanish.
+//! The guestbook: the messages visitors left, newest first, a page of them at a time, in English, Spanish, French and
+//! German.
 //!
 //! The entries live in a [`Guestbook`], kept in memory, which stands for a database: the application does not own it,
 //! a layer in front of the application puts it into every request's extensions, as it would a database pool. The page
@@ -9,11 +10,11 @@
 //! shows the entries, and the answer brings it alone, rendered from the entries loaded again after the handler. The
 //! rest of the page stays as it is. Without JavaScript the same links load the page's new version whole.
 //!
-//! Its texts are in Fluent bundles, in `texts/`: the application's in `en.ftl` and `es.ftl`, and those of the
-//! template `guestbook.html` in `en/guestbook.ftl` and `es/guestbook.ftl`. The template writes most of them with
-//! `<bails:message>`; those with a number are written by [`Text`]. Each request gets the language the user chose with
-//! the page's links, which the session keeps, or else the one its `Accept-Language` asks for, English when it asks for
-//! neither.
+//! Its texts are in Fluent bundles, in `texts/`: the application's in `en.ftl`, `es.ftl`, `fr.ftl` and `de.ftl`, and
+//! those of the template `guestbook.html` in `en/guestbook.ftl` and the other languages' folders. The template writes
+//! most of them with `<bails:message>`; those with a number are written by [`Text`]. Each request gets the language the
+//! user chose with the page's links, which the session keeps, or else the one its `Accept-Language` asks for, English
+//! when it asks for none of them.
 //!
 //! Visitors sign the guestbook with a form: their name and their message, both required and not too long. A submit the
 //! form refuses shows what is wrong next to what they typed; one it takes adds the entry, thanks them, and is answered
@@ -123,6 +124,8 @@ impl DataPage for GuestbookPage {
             languages: Container::new(guestbook_view::Languages {
                 en: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("en"))),
                 es: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("es"))),
+                fr: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("fr"))),
+                de: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("de"))),
             }),
             feedback: FeedbackPanel::new(),
             // The fields write into the draft; once both passed their checks, the button adds the entry. A submit
@@ -231,7 +234,7 @@ fn no_guestbook() -> Error {
     )
 }
 
-/// The application's texts, in English and Spanish, English being the default.
+/// The application's texts, in English, Spanish, French and German, English being the default.
 ///
 /// # Panics
 ///
@@ -240,8 +243,12 @@ pub fn texts() -> Texts {
     Texts::builder()
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
         .add_template("guestbook", "en", include_str!("../texts/en/guestbook.ftl"))
         .add_template("guestbook", "es", include_str!("../texts/es/guestbook.ftl"))
+        .add_template("guestbook", "fr", include_str!("../texts/fr/guestbook.ftl"))
+        .add_template("guestbook", "de", include_str!("../texts/de/guestbook.ftl"))
         .default_language("en")
         .build()
         .expect("the guestbook's texts read")

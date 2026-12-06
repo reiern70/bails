@@ -5,7 +5,8 @@
 use antilia_widgets::{Clipboard, Theme, Widget};
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
-use coupons::{CouponsPage, ORDER, STYLE, app, code};
+use coupons::{CouponsPage, ORDER, STYLE, app, code, texts};
+use http::header::ACCEPT_LANGUAGE;
 
 async fn coupons() -> Tester {
     let mut tester = Tester::new(app(Mode::Development));
@@ -49,14 +50,18 @@ async fn the_buttons_name_their_widget_and_the_text_they_copy() {
         .assert_status(StatusCode::OK)
         .assert_text("page:order", ORDER)
         .assert_attribute("page:copy", "data-antilia", "clipboard")
-        .assert_attribute("page:copy", "data-antilia-options", r#"{"text":"A-1001","on":"click"}"#)
+        .assert_attribute(
+            "page:copy",
+            "data-antilia-options",
+            r#"{"text":"A-1001","on":"click","copied":"Copied"}"#,
+        )
         .assert_attribute("page:copy", "type", "button")
         .assert_text("page:codes:rows:1:code", "SAVE-1")
         .assert_attribute("page:codes:rows:1:copy", "data-antilia", "clipboard")
         .assert_attribute(
             "page:codes:rows:1:copy",
             "data-antilia-options",
-            r#"{"text":"SAVE-1","on":"click"}"#,
+            r#"{"text":"SAVE-1","on":"click","copied":"Copied"}"#,
         );
     assert_ne!(
         version(&tester, "page:copy"),
@@ -104,7 +109,7 @@ async fn a_new_code_comes_by_ajax_with_its_button() {
         .assert_attribute(
             "page:codes:rows:2:copy",
             "data-antilia-options",
-            r#"{"text":"SAVE-2","on":"click"}"#,
+            r#"{"text":"SAVE-2","on":"click","copied":"Copied"}"#,
         );
     assert_eq!(
         version(&tester, "page:codes:rows:1:copy"),
@@ -152,4 +157,36 @@ async fn the_page_takes_the_look_chosen_and_its_buttons_stay_as_they_were() {
 
     tester.click("page:light").await;
     tester.assert_attribute("page", "class", &Theme::DEFAULT.classes());
+}
+
+#[tokio::test]
+async fn the_coupons_speak_english_spanish_french_and_german() {
+    for (language, title, copy, copied, add) in [
+        ("en", "Coupons", "Copy", "Copied", "New code"),
+        ("es", "Cupones", "Copiar", "Copiado", "Nuevo código"),
+        ("fr", "Coupons", "Copier", "Copié", "Nouveau code"),
+        ("de", "Gutscheine", "Kopieren", "Kopiert", "Neuer Code"),
+    ] {
+        let mut tester = Tester::new(app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+
+        tester.start::<CouponsPage>(()).await;
+
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_text("page:copy", copy)
+            .assert_text("page:codes:rows:1:copy", copy)
+            .assert_attribute(
+                "page:copy",
+                "data-antilia-options",
+                &format!(r#"{{"text":"A-1001","on":"click","copied":"{copied}"}}"#),
+            )
+            .assert_text("page:add", add);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

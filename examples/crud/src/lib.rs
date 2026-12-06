@@ -19,8 +19,8 @@
 //! Without JavaScript, Bails' own table shows the same products, its rows' links edit and delete them, and the dialogs
 //! are forms the browser posts; the line counts the same, in the page the browser loads again.
 //!
-//! Its texts are in English and Spanish, in Fluent bundles in `texts/`; the links at the top choose one, which the
-//! session keeps, or else the browser's `Accept-Language` does.
+//! Its texts are in English, Spanish, French and German, in Fluent bundles in `texts/`; the links at the top choose
+//! one, which the session keeps, or else the browser's `Accept-Language` does.
 //!
 //! `main.rs` serves the application on Axum, and `tests/crud.rs` drives it with the tester.
 
@@ -151,6 +151,8 @@ impl DataPage for ShopPage {
             languages: Container::new(page_view::Languages {
                 en: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("en"))),
                 es: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("es"))),
+                fr: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("fr"))),
+                de: Link::new(|_page: &mut View, cx| cx.set_language(Language::parse("de"))),
             }),
             notifications: Notifications::new(),
             // Hears what the panel announces once it wrote a product, and has itself rendered again.
@@ -209,7 +211,7 @@ fn category_name(category: &Option<Category>) -> String {
     category.map(Category::name).unwrap_or_default().to_owned()
 }
 
-/// The application's texts, in English and Spanish, with the widgets' and the table's.
+/// The application's texts, in English, Spanish, French and German, with the widgets' and the table's.
 ///
 /// # Panics
 ///
@@ -218,10 +220,14 @@ pub fn texts() -> Texts {
     Texts::builder()
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
         .add_template("page", "en", include_str!("../texts/en/page.ftl"))
         .add_template("page", "es", include_str!("../texts/es/page.ftl"))
-        .widget_texts(&["en", "es"])
-        .table_texts(&["en", "es"])
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .table_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()
         .expect("the shop's texts read")

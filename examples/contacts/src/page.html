@@ -2,48 +2,53 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Contacts</title></bails:head>
+<bails:head><title><bails:message key="title">Contacts</bails:message></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body class="antilia-theme antilia-theme-browser" bails:id="page">
 <div bails:id="notifications"></div>
-<h1>Contacts</h1>
+<h1><bails:message key="title">Contacts</bails:message></h1>
 <div bails:id="people">
-<p bails:id="empty">No contacts yet.</p>
+<p bails:id="empty"><bails:message key="empty">No contacts yet.</bails:message></p>
 <ul>
 <li bails:id="rows"><span bails:id="name">Ada Lovelace</span> <span bails:id="email">ada@example.com</span>
-<a href="#" bails:id="show">Show</a> <a href="#" bails:id="remove">Remove</a></li>
+<a href="#" bails:id="show"><bails:message key="show">Show</bails:message></a>
+<a href="#" bails:id="remove"><bails:message key="remove">Remove</bails:message></a></li>
 </ul>
 </div>
-<p class="chosen" bails:enclosure="chosen">The email of <strong bails:id="whose">Ada Lovelace</strong>:
-<a bails:id="chosen" href="mailto:ada@example.com">ada@example.com</a> <a href="#" bails:id="hide">Hide</a></p>
-<p><a href="#" bails:id="add">New contact</a></p>
+<p class="chosen" bails:enclosure="chosen"><bails:message key="email-of">The email of</bails:message>
+<strong bails:id="whose">Ada Lovelace</strong><bails:message key="colon">:</bails:message>
+<a bails:id="chosen" href="mailto:ada@example.com">ada@example.com</a>
+<a href="#" bails:id="hide"><bails:message key="hide">Hide</bails:message></a></p>
+<p><a href="#" bails:id="add"><bails:message key="new-contact">New contact</bails:message></a></p>
 <div bails:id="edit">
 <div class="modal-dialog-header">
-<h2 class="modal-dialog-title">New contact</h2>
+<h2 class="modal-dialog-title"><bails:message key="new-contact">New contact</bails:message></h2>
 <button type="button" class="modal-dialog-close">×</button>
 </div>
 <form class="modal-dialog-form" bails:id="form" novalidate>
 <div class="modal-dialog-body">
 <ul bails:id="messages"></ul>
-<p><label for="contact-name">Name</label><br><input type="text" id="contact-name" bails:id="name"></p>
-<p><label for="contact-email">Email</label><br><input type="email" id="contact-email" bails:id="email"></p>
+<p><label for="contact-name"><bails:message key="name-label">Name</bails:message></label><br>
+<input type="text" id="contact-name" bails:id="name"></p>
+<p><label for="contact-email"><bails:message key="email-label">Email</bails:message></label><br>
+<input type="email" id="contact-email" bails:id="email"></p>
 </div>
 <div class="modal-dialog-footer">
-<button bails:id="save">Save</button>
-<button type="button" data-modal-close>Cancel</button>
+<button bails:id="save"><bails:message key="save">Save</bails:message></button>
+<button type="button" data-modal-close><bails:message key="cancel">Cancel</bails:message></button>
 </div>
 </form>
 <div bails:id="twice">
 <div class="modal-dialog-header">
-<h2 class="modal-dialog-title">The same name</h2>
+<h2 class="modal-dialog-title"><bails:message key="same-name">The same name</bails:message></h2>
 <button type="button" class="modal-dialog-close">×</button>
 </div>
-<p class="modal-dialog-body">There is a contact called <strong bails:id="name">Ada Lovelace</strong> already.
-Add another?</p>
+<p class="modal-dialog-body"><bails:message key="taken">There is already a contact called</bails:message>
+<strong bails:id="name">Ada Lovelace</strong>. <bails:message key="add-another-question">Add another?</bails:message></p>
 <div class="modal-dialog-footer">
-<a href="#" bails:id="yes">Add another</a>
-<button type="button" data-modal-close>Back</button>
+<a href="#" bails:id="yes"><bails:message key="add-another">Add another</bails:message></a>
+<button type="button" data-modal-close><bails:message key="back">Back</bails:message></button>
 </div>
 </div>
 </div>
