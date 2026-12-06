@@ -13,7 +13,8 @@
 //! which the browser fails a test for breaking (#183), the attributes of an element's Ajax calls: a debounce, a
 //! channel, a child selector, parameters and an indicator, timers, and a form that checks its input as the user types
 //! (#186), with groups of radio buttons and check boxes (#211), what the browser tells of itself, and the calls an
-//! answer makes before its updates (#186).
+//! answer makes before its updates (#186), and the looks of a framework of CSS, whose style sheet the page loads only
+//! while its look needs it (#223).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -32,6 +33,7 @@ mod expired;
 mod file_fields;
 mod fire;
 mod fixtures;
+mod framework_looks;
 mod head;
 mod inputs;
 mod listeners;

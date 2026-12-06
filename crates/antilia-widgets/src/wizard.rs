@@ -117,11 +117,12 @@ use std::collections::BTreeMap;
 use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator};
 use bails::{
     Announcement, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Form,
-    Head, Lens, Markup, RenderContext, Result, Template, WithChildren,
+    Head, Lens, Markup, Model, RenderContext, Result, Template, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::assets;
+use crate::look::{self, Look, Part, WidgetLook};
 
 /// The id of the wizard's form, its child.
 const FORM: &str = "form";
@@ -165,6 +166,7 @@ pub struct Wizard<S, C = ()> {
     state: Box<dyn Lens<S, Target = WizardState>>,
     validators: Vec<(Cow<'static, str>, Box<dyn Validator<S>>)>,
     on_finish: Option<Handler<S>>,
+    look: WidgetLook<S>,
     children: C,
 }
 
@@ -175,6 +177,7 @@ impl<S> Wizard<S> {
             state: Box::new(state),
             validators: Vec::new(),
             on_finish: None,
+            look: WidgetLook::default(),
             children: (),
         }
     }
@@ -187,6 +190,7 @@ impl<S, C> Wizard<S, C> {
             state: self.state,
             validators: self.validators,
             on_finish: self.on_finish,
+            look: self.look,
             children,
         }
     }
@@ -196,6 +200,14 @@ impl<S, C> Wizard<S, C> {
     /// form, or about the field of the step its [`at`](ValidationError::at) names from the step: `.at("email")`.
     pub fn validator(mut self, step: impl Into<Cow<'static, str>>, validator: impl Validator<S> + 'static) -> Self {
         self.validators.push((step.into(), Box::new(validator)));
+        self
+    }
+
+    /// The same wizard, whose buttons take the classes of the look `look` gives from the page's state, as those of the
+    /// widgets inside the element of a [`Styled`](crate::Styled) one: `btn btn-primary` for Next in Bootstrap's. Its
+    /// buttons are Antilia's without it.
+    pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
+        self.look = WidgetLook::of(look);
         self
     }
 
@@ -532,6 +544,11 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = cx.field_name();
         cx.set_attribute("name", &name);
+        let parts: &[Part] = match self.kind {
+            Kind::Previous => &[Part::BUTTON],
+            Kind::Next | Kind::Finish => &[Part::BUTTON, Part::BUTTON_PRIMARY],
+        };
+        look::add_classes(cx, &self.wizard.look.get(state), parts);
         if !cx.is_enabled() {
             cx.set_flag("disabled");
         }

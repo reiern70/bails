@@ -1,6 +1,6 @@
 [package]
 name = "booking"
-description = "A Bails example: a booking form with the inputs of Advanced Widgets, a drop-down, a date picker, chips and an auto-complete"
+description = "A Bails example: a booking form with the inputs of Advanced Widgets, a drop-down, a date picker, chips and an auto-complete, in their themes and looks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -18,6 +18,7 @@ path = "src/main.rs"
 bails.workspace = true
 antilia-widgets.workspace = true
 chrono.workspace = true
+frameworks.workspace = true
 serde.workspace = true
 
 # What serving the example on Axum needs, and its tests.

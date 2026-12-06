@@ -122,6 +122,23 @@
 //! the browser comes to prefer dark colors or light ones under [`Theme::BROWSER`]. A [`ThemeChoice`] lets the user
 //! choose the theme, as Advanced Widgets' theme choice does.
 //!
+//! # The look
+//!
+//! The widgets draw their parts, a button, a primary button, a table's header, with the classes of the [`Look`] of the
+//! element they are in, as in Advanced Widgets (#223): [`Look::ANTILIA`], their own, the default; [`Look::BOOTSTRAP`],
+//! which adds Bootstrap's classes, `btn btn-primary`; [`Look::DAISYUI`], daisyUI's; or a look made of others, aspect by
+//! aspect, `Look::BOOTSTRAP.with(Aspect::Color, Look::ANTILIA)`. [`LookExt::look`] puts a look on an element from the
+//! page's state, with its classes and its name in [`LOOK_ATTRIBUTE`](look::LOOK_ATTRIBUTE), where the widgets drawn in
+//! the browser read it, and asks for the style sheet that bridges the look's framework to the widgets; `.theme(…)`
+//! chains with it, in either order ([`Styled`]). The parts the server writes, the CRUD panel's buttons, tables and
+//! dialogs, the wizard's buttons, the data table's navigation, take the look their own `look(model)` gives, until a
+//! component can lend a value to those inside it (#230); without it they are Antilia's, written as before. A
+//! [`LookChoice`] lets the user choose the look.
+//!
+//! The application brings the framework's own style sheet, which this crate does not serve, before the others, with
+//! [`Styled::brings`]; the examples do with their crate `frameworks`. Each [`Part`] is one of Advanced Widgets'
+//! parts, and its classes in each look come from Advanced Widgets' `looks.json`, generated into the crate.
+//!
 //! # The browser side
 //!
 //! The browser side is TypeScript of Advanced Widgets, which builds it for Bails (#119): the host of `@antilia/core`
@@ -212,7 +229,9 @@ pub mod date_picker;
 pub mod dialog;
 pub mod dropdown;
 mod input;
+pub mod look;
 pub mod notifications;
+pub mod style;
 mod tables;
 pub mod theme;
 
@@ -236,10 +255,12 @@ pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
+pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use style::{LookExt, Styled, ThemeExt};
 pub use tabs::Tabs;
-pub use theme::{Theme, ThemeChoice, ThemeError, ThemeExt};
+pub use theme::{Theme, ThemeChoice, ThemeError};
 pub use wizard::Wizard;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.

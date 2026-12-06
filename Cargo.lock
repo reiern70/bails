@@ -599,6 +599,7 @@ dependencies = [
  "bails-test",
  "chrono",
  "favicon",
+ "frameworks",
  "serde",
  "serde_json",
  "tokio",
@@ -1427,6 +1428,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "frameworks"
+version = "0.1.0"
+dependencies = [
+ "antilia-widgets",
+ "bails",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

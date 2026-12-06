@@ -1,4 +1,28 @@
 /* The page of the booking form, its colors those of the theme its body is under (antilia_widgets::Theme). */
+/* A framework's style sheet, which the page loads in its look (#223), resets the page's elements: daisyUI's base layer
+   paints the root, which hides the canvas the body's colors fill, and gives the headings the text's size and no
+   margins. The page keeps its own. */
+:root:has(> body.antilia-theme) {
+	background: none;
+}
+
+h1 {
+	margin: 0.67em 0;
+	font-size: 2em;
+	font-weight: bold;
+}
+
+h2 {
+	margin: 0.83em 0;
+	font-size: 1.5em;
+	font-weight: bold;
+}
+
+p,
+.messages {
+	margin: 1em 0;
+}
+
 body {
 	max-width: 40em;
 	margin: 2em auto;

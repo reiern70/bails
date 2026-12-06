@@ -96,6 +96,16 @@ jobs:
           node-version: 24
       - run: node widgets/scripts/assets.mjs --check
 
+  frameworks:
+    name: The examples' style sheets of Bootstrap and daisyUI are those pinned
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node examples/frameworks/scripts/fetch.mjs --check
+
   browser:
     name: The JavaScript client in a browser
     runs-on: ubuntu-latest

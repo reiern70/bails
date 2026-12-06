@@ -121,10 +121,13 @@ export function files(name) {
 }
 
 /**
- * The Rust tables of the themes, from the build's looks.json: each theme's name and whether it is dark, in Advanced
- * Widgets' order.
+ * The Rust tables of the themes and the looks, from the build's looks.json, in Advanced Widgets' order: each theme's
+ * name and whether it is dark; the attribute of the look, the aspects and the parts; each look's name, its style sheet
+ * and the classes it gives each part; and a constant of `Part` for each part.
  *
- * @param {{ themes: Array<{ name: string, class: string, dark: boolean }> }} looks looks.json
+ * @param {{ themes: Array<{ name: string, class: string, dark: boolean }>, attribute: string, aspects: string[],
+ *   parts: Record<string, string>, looks: Array<{ name: string, style: string | null, classes: Record<string, string> }>
+ * }} looks looks.json
  * @param {string} name the tarball's name
  * @returns {string} tables.rs
  */
@@ -134,15 +137,69 @@ function tables(looks, name) {
 			throw new Error(`looks.json of ${name} has a theme Bails does not take: ${JSON.stringify(theme)}`);
 		}
 	}
+	const parts = Object.entries(looks.parts);
+	for (const [part, aspect] of parts) {
+		if (!/^[a-z][a-z0-9-]*$/.test(part) || !looks.aspects.includes(aspect)) {
+			throw new Error(`looks.json of ${name} has a part Bails does not take: ${part} (${aspect})`);
+		}
+	}
+	for (const look of looks.looks) {
+		if (!/^[a-z][a-z0-9-]*$/.test(look.name) || (look.style !== null && !/^[a-z0-9-]+\.css$/.test(look.style))) {
+			throw new Error(`looks.json of ${name} has a look Bails does not take: ${look.name}`);
+		}
+		for (const [part, classes] of Object.entries(look.classes)) {
+			if (!(part in looks.parts) || !/^[A-Za-z0-9_-]+( [A-Za-z0-9_-]+)*$/.test(classes)) {
+				throw new Error(`looks.json of ${name}: the look ${look.name} gives ${part} classes Bails does not take`);
+			}
+		}
+	}
+	const asset = (file) => `&crate::assets::${file.replace(/\.css$/, '_css').replace(/-/g, '_').toUpperCase()}`;
+	const constant = (part) => part.toUpperCase().replace(/-/g, '_');
 	return [
-		'// The themes of Advanced Widgets, as `widgets/scripts/assets.mjs` wrote them from `looks.json` in `dist/bails`',
-		`// of \`widgets/vendor/${name}\`.`,
+		'// The themes and looks of Advanced Widgets, as `widgets/scripts/assets.mjs` wrote them from `looks.json` in',
+		`// \`dist/bails\` of \`widgets/vendor/${name}\`.`,
 		'// Do not edit: run `node widgets/scripts/assets.mjs`.',
+		'',
+		'use bails::asset::Asset;',
+		'',
+		'use crate::look::Part;',
 		'',
 		'/// The themes of `themes.css`: each one\'s name, whose class is `antilia-theme-<name>`, and whether it is dark.',
 		`pub(crate) const THEMES: [(&str, bool); ${looks.themes.length}] = [`,
 		...looks.themes.map((theme) => `    (${JSON.stringify(theme.name)}, ${theme.dark}),`),
 		'];',
+		'',
+		`/// The attribute that names the look of an element and of what is inside it, which the widgets' scripts read.`,
+		`pub(crate) const LOOK_ATTRIBUTE: &str = ${JSON.stringify(looks.attribute)};`,
+		'',
+		'/// The aspects of the parts, by which a look made of others takes each part from one of them.',
+		`pub(crate) const ASPECTS: [&str; ${looks.aspects.length}] = [${looks.aspects.map((a) => JSON.stringify(a)).join(', ')}];`,
+		'',
+		'/// The parts of the widgets: each one\'s name and its aspect, by its place in [`ASPECTS`].',
+		`pub(crate) const PARTS: [(&str, u8); ${parts.length}] = [`,
+		...parts.map(([part, aspect]) => `    (${JSON.stringify(part)}, ${looks.aspects.indexOf(aspect)}),`),
+		'];',
+		'',
+		'/// The looks: each one\'s name, the style sheet that bridges its framework to the widgets, and the classes it gives',
+		'/// each part of [`PARTS`], by its place there, `""` for none.',
+		`pub(crate) static LOOKS: [(&str, Option<&Asset>, [&str; ${parts.length}]); ${looks.looks.length}] = [`,
+		...looks.looks.flatMap((look) => [
+			`    (`,
+			`        ${JSON.stringify(look.name)},`,
+			`        ${look.style === null ? 'None' : `Some(${asset(look.style)})`},`,
+			'        [',
+			...parts.map(([part]) => `            ${JSON.stringify(look.classes[part] ?? '')},`),
+			'        ],',
+			'    ),'
+		]),
+		'];',
+		'',
+		'impl Part {',
+		...parts.flatMap(([part, aspect], index) => [
+			`    /// \`${part}\`, of the ${aspect} aspect.`,
+			`    pub const ${constant(part)}: Part = Part(${index});`
+		]),
+		'}',
 		''
 	].join('\n');
 }
