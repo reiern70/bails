@@ -17,7 +17,7 @@ use bails::stats::{RequestKind, RequestStats};
 use bails::{Answer, App, AppBuilder, BoxFuture, Component, Label, Mode, Page, PageContext, Result, template};
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, COOKIE, HOST, LOCATION, STRICT_TRANSPORT_SECURITY};
-use http::{Method, Request, Response, StatusCode};
+use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use tower_service::Service;
 
@@ -183,6 +183,20 @@ async fn the_forwarded_protocol_is_believed_from_trusted_proxies_only() {
     assert_eq!(browsers_proto.status(), StatusCode::PERMANENT_REDIRECT);
     let (posted, _) = send(&app, Method::POST, "/account/7", Some(PROXY), &mixed, false).await;
     assert_eq!(posted.status(), StatusCode::FORBIDDEN);
+    // A header that cannot be read makes the request one over plain HTTP: it may hide what the proxy wrote.
+    let mut unreadable = Request::get("/account/7").extension(PeerAddress(PROXY.parse().unwrap()));
+    unreadable = unreadable
+        .header(
+            "forwarded",
+            HeaderValue::from_bytes(b"for=\xff, for=1.2.3.4;proto=http").unwrap(),
+        )
+        .header("x-forwarded-proto", "https");
+    let response = app
+        .clone()
+        .call(unreadable.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
     // A last element of `Forwarded` that names no protocol does not count.
     let agreeing = [
         ("forwarded", "proto=https, for=1.2.3.4"),

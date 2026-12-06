@@ -27,7 +27,8 @@
 //!   read of each header is the last one, the one the trusted proxy wrote, so the proxy must overwrite the header it
 //!   sets, or append its value to the browser's, never leave it as the browser sent it. When both headers name a
 //!   protocol, both must say `https`: a proxy that sets only `X-Forwarded-Proto` and passes on the browser's own
-//!   `Forwarded: proto=https`, or the reverse, is not fooled by it. The same headers from any other peer are ignored,
+//!   `Forwarded: proto=https`, or the reverse, is not fooled by it; and a request with one of them that cannot be read,
+//!   bytes beyond visible ASCII, is one over plain HTTP. The same headers from any other peer are ignored,
 //!   since a browser can send them over plain HTTP. By default no proxy is trusted.
 //!
 //! With [`AppBuilder::https`](crate::AppBuilder::https), that judgment is also the one of
@@ -236,9 +237,13 @@ impl Guard {
 /// Whether the proxy that reached the application says the request came over HTTPS: each of `Forwarded` and
 /// `X-Forwarded-Proto` that names a protocol in its last value, the one the proxy wrote, names `https`, and one of them
 /// at least does. A last element of `Forwarded` without `proto` names none. A browser's own header that the proxy
-/// passes on untouched, beside the one it sets, so cannot make a request over plain HTTP count as HTTPS.
+/// passes on untouched, beside the one it sets, so cannot make a request over plain HTTP count as HTTPS; nor can one
+/// whose value cannot be read, which makes the request one over plain HTTP, since it may hide what the proxy wrote.
 fn forwarded_https(headers: &HeaderMap) -> bool {
-    let forwarded = last(headers, &FORWARDED).and_then(|element| {
+    let (Some(forwarded), Some(proto)) = (last(headers, &FORWARDED), last(headers, &X_FORWARDED_PROTO)) else {
+        return false;
+    };
+    let forwarded = forwarded.and_then(|element| {
         element.split(';').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
             key.trim()
@@ -246,21 +251,18 @@ fn forwarded_https(headers: &HeaderMap) -> bool {
                 .then(|| value.trim().trim_matches('"'))
         })
     });
-    let protocols = [forwarded, last(headers, &X_FORWARDED_PROTO)];
-    let mut named = protocols.into_iter().flatten().peekable();
+    let mut named = [forwarded, proto].into_iter().flatten().peekable();
     named.peek().is_some() && named.all(|proto| proto.eq_ignore_ascii_case("https"))
 }
 
-/// The last of the comma-separated values of header `name`, the one the nearest proxy wrote.
-fn last<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<&'h str> {
-    headers
-        .get_all(name)
-        .iter()
-        .next_back()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit(',').next())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
+/// The last of the comma-separated values of header `name`, the one the nearest proxy wrote, trimmed: `Some(None)`
+/// when the request has no such header, and `None` when one of its values cannot be read as visible ASCII.
+fn last<'h>(headers: &'h HeaderMap, name: &HeaderName) -> Option<Option<&'h str>> {
+    let mut last = None;
+    for value in headers.get_all(name) {
+        last = Some(value.to_str().ok()?);
+    }
+    Some(last.map(|value| value.rsplit(',').next().unwrap_or_default().trim()))
 }
 
 #[cfg(test)]
@@ -365,6 +367,28 @@ mod tests {
             ]
         )));
         assert!(!https.over_https(&request("/", local, &[("forwarded", "proto=https, for=1.2.3.4")])));
+        // A value that names no protocol says something else than HTTPS.
+        assert!(!https.over_https(&request("/", local, &[("x-forwarded-proto", "https, ")])));
+    }
+
+    #[test]
+    fn a_forwarded_header_that_cannot_be_read_makes_the_request_plain() {
+        let https = behind_loopback();
+        for forwarded in [
+            &b"for=\xff, for=1.2.3.4;proto=http"[..],
+            b"for=\xff, for=1.2.3.4;proto=https",
+        ] {
+            let mut request = request("/", Some("127.0.0.1:4000"), &[("x-forwarded-proto", "https")]);
+            request
+                .headers_mut()
+                .insert(FORWARDED, HeaderValue::from_bytes(forwarded).unwrap());
+            assert!(!https.over_https(&request), "{forwarded:?}");
+        }
+        let mut request = request("/", Some("127.0.0.1:4000"), &[("forwarded", "proto=https")]);
+        request
+            .headers_mut()
+            .append(X_FORWARDED_PROTO, HeaderValue::from_bytes(b"\xff").unwrap());
+        assert!(!https.over_https(&request));
     }
 
     #[test]

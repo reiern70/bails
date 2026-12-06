@@ -183,7 +183,7 @@ back to plain HTTP. A request came over HTTPS when its URI says so, when the ser
 `bails::https::Tls` into its extensions, or when a proxy the application trusts, `Https::behind_proxy([…])`, says so in
 `Forwarded` or `X-Forwarded-Proto`: the last value of each, which the proxy must overwrite or append to, and each that
 names a protocol must say `https`, so a browser's own header the proxy passes on beside the one it sets is not
-believed. The same headers from any other peer are ignored, and no proxy is trusted by default.
+believed, and a header that cannot be read makes the request one over plain HTTP. The same headers from any other peer are ignored, and no proxy is trusted by default.
 `Strict-Transport-Security` follows that judgment then. The paths no page is mounted at, which Wicket leaves to a
 request mapper of one's own added after the others, go to `AppBuilder::fallback(…)`, an `async` closure that gets the
 request's method, path, query and headers but the credentials and answers with a `Mapped` redirect or answer, or with
