@@ -1,6 +1,6 @@
 [package]
 name = "antilia-widgets"
-description = "Antilia Widgets for Rust: the components of Advanced Widgets on Bails pages, drawn in the browser by @antilia/core"
+description = "Antilia Widgets for Rust: the components of Advanced Widgets on Bails pages, rendered on the server or drawn in the browser by @antilia/core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

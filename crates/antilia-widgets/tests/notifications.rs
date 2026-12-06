@@ -1,0 +1,501 @@
+//! The notifications (#63), rendered on the server (#229): their stacks, their templates and the form a browser
+//! without JavaScript posts; the page's feedback messages written as notifications, in the markup Advanced Widgets'
+//! style sheets draw, with their texts as text, in the page's language and look; an Ajax update that brings those of a
+//! new render beside those shown; the notifications handlers send, as calls of the widgets' own module; and a page
+//! without JavaScript, which shows them and loads its next version without them.
+
+use antilia_widgets::{Look, Notifications, NotifyExt, Position, WidgetTextsExt, WidgetsExt};
+use bails::form::Level;
+use bails::{App, Button, Component, Form, Link, Mode, Page, PageContext, Result, TextField, lens, template};
+use bails_test::Tester;
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[template("templates/notices.html")]
+struct NoticesView;
+
+/// How the page is set up, from its URL.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+struct Setup {
+    /// The notifications stack at the bottom.
+    #[serde(default)]
+    bottom: bool,
+    /// They take Bootstrap's look.
+    #[serde(default)]
+    bootstrap: bool,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Notices {
+    setup: Setup,
+    name: String,
+    saved: u32,
+}
+
+struct NoticesPage;
+
+impl Page for NoticesPage {
+    type Params = Setup;
+    type State = Notices;
+
+    async fn init(setup: Setup, _cx: &PageContext<'_>) -> Result<Notices> {
+        Ok(Notices {
+            setup,
+            ..Notices::default()
+        })
+    }
+
+    fn build(notices: &Notices) -> Box<dyn Component<Notices>> {
+        let position = if notices.setup.bottom {
+            Position::BottomCenter
+        } else {
+            Position::TopRight
+        };
+        Box::new(NoticesView {
+            notifications: Notifications::new()
+                .feedback()
+                .position(position)
+                .look(|notices: &Notices| {
+                    if notices.setup.bootstrap {
+                        Look::BOOTSTRAP
+                    } else {
+                        Look::ANTILIA
+                    }
+                }),
+            greet: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello <b>you</b>.");
+                cx.add("notifications");
+            }),
+            warn: Link::new(|_: &mut Notices, cx| cx.message_for(cx.path().clone(), Level::Warning, "Careful.")),
+            many: Link::new(|_: &mut Notices, cx| {
+                for at in 1..=7 {
+                    cx.success(at.to_string());
+                }
+                cx.error("Last.");
+                cx.add("notifications");
+            }),
+            notify: Link::new(|_: &mut Notices, cx| cx.notify(Level::Error, "No <b>way</b>.")),
+            order: Form::new(notices_view::Order {
+                name: TextField::new(lens!(Notices => name)).required(),
+                inside: Notifications::new().feedback_within("save"),
+                save: Button::new(|notices: &mut Notices, cx| {
+                    notices.saved += 1;
+                    cx.success("Saved.");
+                }),
+            }),
+        })
+    }
+}
+
+fn app() -> App {
+    App::builder()
+        .mode(Mode::Development)
+        .mount::<NoticesPage>("/notices")
+        .widgets()
+        .build()
+}
+
+async fn notices(setup: Setup) -> Tester {
+    let mut tester = Tester::new(app());
+    tester.start::<NoticesPage>(setup).await;
+    tester
+}
+
+/// The outer HTML of the component at `path`.
+fn html(tester: &Tester, path: &str) -> String {
+    tester
+        .element(path)
+        .unwrap_or_else(|| panic!("no element at {path}"))
+        .html()
+        .to_owned()
+}
+
+/// The HTML of the stack of the render's notifications of the component at `path`.
+fn incoming(tester: &Tester, path: &str) -> String {
+    html(tester, &format!("{path}:dismiss:incoming"))
+}
+
+/// The notifications written in `html`, outside templates: their levels and their texts, in order.
+fn written(html: &str) -> Vec<(String, String)> {
+    let html = html.split("<template").next().unwrap_or_default();
+    html.split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
+            let level = between(notification, "data-type=\"", "\"");
+            let body = between(notification, "class=\"antilia-notification-body\">", "</div>");
+            (level.to_owned(), body.to_owned())
+        })
+        .collect()
+}
+
+/// What `text` holds between `start` and the next `end`; empty when it has no `start`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    text.split_once(start)
+        .and_then(|(_, rest)| rest.split_once(end))
+        .map_or("", |(inside, _)| inside)
+}
+
+/// The version of the live stack of the component at `path`, which updates leave alone while it stays the same.
+fn live_version(tester: &Tester, path: &str) -> String {
+    let html = html(tester, path);
+    let live = between(&html, "data-antilia-notifications-live=\"\"", ">");
+    between(live, "data-bails-widget=\"", "\"").to_owned()
+}
+
+/// The notifications the calls of the answer or of the page show.
+fn shown(tester: &Tester) -> Vec<Value> {
+    tester
+        .calls()
+        .into_iter()
+        .filter(|call| call.name == "antilia.notifications.show")
+        .map(|call| {
+            assert_eq!(call.args.len(), 1);
+            call.args[0].clone()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_notifications_are_a_live_stack_a_stack_of_the_render_templates_and_a_form() {
+    let tester = notices(Setup::default()).await;
+    tester
+        .assert_attribute("notifications", "class", "antilia-notifications")
+        .assert_attribute("notifications", "data-antilia-notifications", "top-right")
+        .assert_attribute("notifications", "data-max", "5")
+        .assert_attribute("notifications", "data-pause-on-hover", "true")
+        .assert_no_attribute("notifications", "data-antilia")
+        .assert_no_attribute("notifications", "data-bails-widget");
+    let html = html(&tester, "notifications");
+
+    // The live stack, which updates leave alone, empty.
+    assert!(
+        html.contains(
+            "<section class=\"antilia-notifications-stack antilia-notifications-stack-top-right\" \
+             aria-label=\"Notifications\" aria-live=\"polite\" aria-relevant=\"additions\" \
+             data-antilia-notifications-live=\"\" data-bails-widget=\""
+        ),
+        "{html}"
+    );
+    assert_eq!(live_version(&tester, "notifications").len(), 8);
+
+    // The form a browser without JavaScript posts, with the stack of the render, empty.
+    tester
+        .assert_attribute("notifications:dismiss", "method", "post")
+        .assert_attribute(
+            "notifications:dismiss:incoming",
+            "class",
+            "antilia-notifications-stack antilia-notifications-stack-top-right",
+        )
+        .assert_attribute("notifications:dismiss:incoming", "aria-label", "Notifications")
+        .assert_attribute(
+            "notifications:dismiss:incoming",
+            "data-antilia-notifications-incoming",
+            "",
+        )
+        .assert_no_attribute("notifications:dismiss:incoming", "aria-live");
+    assert!(written(&html).is_empty(), "{html}");
+
+    // A template of each level, titled by its level, whose button submits nothing.
+    for (level, title, role, timeout) in [
+        ("success", "Success", "status", "5000"),
+        ("info", "Information", "status", "5000"),
+        ("warning", "Warning", "alert", "5000"),
+        ("error", "Error", "alert", "0"),
+    ] {
+        let template = between(
+            &html,
+            &format!("<template data-antilia-notification=\"{level}\">"),
+            "</template>",
+        );
+        assert!(
+            template.starts_with(&format!(
+                "<div class=\"antilia-notification antilia-notification-{level}\" role=\"{role}\" \
+                 aria-atomic=\"true\" data-type=\"{level}\" data-timeout=\"{timeout}\">"
+            )),
+            "{template}"
+        );
+        assert!(
+            template.contains(&format!("<span class=\"antilia-notification-title\">{title}</span>")),
+            "{template}"
+        );
+        assert!(
+            template.contains(
+                "<button type=\"button\" class=\"antilia-notification-close\" title=\"Close\" aria-label=\"Close\">\
+                 \u{d7}</button>"
+            ),
+            "{template}"
+        );
+        assert!(
+            template.contains("<div class=\"antilia-notification-body\"></div>"),
+            "{template}"
+        );
+        assert!(
+            template.contains("<svg class=\"antilia-notification-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\""),
+            "{template}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_page_asks_for_the_widgets_own_module_and_advanced_widgets_style_sheets_not_its_script() {
+    let tester = notices(Setup::default()).await;
+    let head = tester.head();
+    let asks = |start: &str, end: &str| {
+        head.iter()
+            .any(|item| item.url.starts_with(start) && item.url.ends_with(end))
+    };
+    assert!(asks("/_bails/widgets/modules/notifications-", ".js"), "{head:?}");
+    assert!(asks("/_bails/widgets/notifications-", ".css"), "{head:?}");
+    assert!(asks("/_bails/widgets/themes-", ".css"), "{head:?}");
+    assert!(asks("/_bails/widgets/look-", ".css"), "{head:?}");
+    assert!(
+        !asks("/_bails/widgets/notifications-", ".js"),
+        "Advanced Widgets' script draws them no more: {head:?}"
+    );
+    let module = head
+        .iter()
+        .find(|item| item.url.starts_with("/_bails/widgets/modules/notifications-"))
+        .unwrap();
+    let mut tester = tester;
+    let fetched = tester.fetch_url(module.url.clone()).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert!(
+        fetched.text().contains("antilia.notifications.show"),
+        "the page gets the module"
+    );
+}
+
+#[tokio::test]
+async fn the_feedback_messages_come_in_the_stack_of_the_render_as_text_and_the_live_stack_stays() {
+    let mut tester = notices(Setup::default()).await;
+    let live = live_version(&tester, "notifications");
+
+    tester.click("greet").await;
+    tester.assert_updated("notifications");
+    let first = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&first),
+        [("info".to_owned(), "Hello &lt;b&gt;you&lt;/b&gt;.".to_owned())],
+        "{first}"
+    );
+    assert!(
+        first.contains("class=\"antilia-notification antilia-notification-info\" id=\"bails-notifications~"),
+        "{first}"
+    );
+    assert!(
+        first.contains("role=\"status\" aria-atomic=\"true\" aria-labelledby=\"bails-notifications~"),
+        "{first}"
+    );
+    assert!(first.contains("data-timeout=\"5000\""), "{first}");
+    assert!(
+        first.contains("<span class=\"antilia-notification-title\" id=\"bails-notifications~"),
+        "{first}"
+    );
+    assert!(
+        first.contains("-title\">Information</span><button type=\"submit\" class=\"antilia-notification-close\""),
+        "{first}"
+    );
+    assert!(
+        first.contains("<div class=\"antilia-notification-countdown\" hidden=\"\"></div>"),
+        "{first}"
+    );
+    assert_eq!(
+        live_version(&tester, "notifications"),
+        live,
+        "the client leaves the live stack, and what it shows, alone"
+    );
+    let id = between(&first, "antilia-notification-info\" id=\"", "\"").to_owned();
+
+    tester.click("greet").await;
+    let second = incoming(&tester, "notifications");
+    assert_eq!(written(&second).len(), 1);
+    assert_ne!(
+        between(&second, "antilia-notification-info\" id=\"", "\""),
+        id,
+        "the same message of another event is another notification, which the client adds"
+    );
+    assert_eq!(live_version(&tester, "notifications"), live);
+
+    tester.reload().await;
+    assert_eq!(
+        written(&incoming(&tester, "notifications")).len(),
+        1,
+        "the version shown again shows the messages of the event that made it"
+    );
+}
+
+#[tokio::test]
+async fn a_stack_shows_the_newest_first_at_the_top_and_last_at_the_bottom_as_many_as_it_shows() {
+    let mut tester = notices(Setup::default()).await;
+    tester.click("many").await;
+    let levels_and_texts = written(&incoming(&tester, "notifications"));
+    assert_eq!(
+        levels_and_texts,
+        [
+            ("error", "Last."),
+            ("success", "7"),
+            ("success", "6"),
+            ("success", "5"),
+            ("success", "4")
+        ]
+        .map(|(level, text)| (level.to_owned(), text.to_owned()))
+    );
+    let html = incoming(&tester, "notifications");
+    assert!(
+        html.contains("role=\"alert\" aria-atomic=\"true\""),
+        "an error is an alert: {html}"
+    );
+    assert!(
+        html.contains("data-type=\"error\" data-timeout=\"0\""),
+        "an error stays: {html}"
+    );
+
+    let mut tester = notices(Setup {
+        bottom: true,
+        ..Setup::default()
+    })
+    .await;
+    tester.assert_attribute("notifications", "data-antilia-notifications", "bottom-center");
+    tester.click("many").await;
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [
+            ("success", "4"),
+            ("success", "5"),
+            ("success", "6"),
+            ("success", "7"),
+            ("error", "Last.")
+        ]
+        .map(|(level, text)| (level.to_owned(), text.to_owned()))
+    );
+    assert!(
+        self::html(&tester, "notifications")
+            .contains("antilia-notifications-stack antilia-notifications-stack-bottom-center")
+    );
+}
+
+#[tokio::test]
+async fn the_notifications_take_the_classes_of_their_look() {
+    let mut tester = notices(Setup {
+        bootstrap: true,
+        ..Setup::default()
+    })
+    .await;
+    tester.click("greet").await;
+    let html = incoming(&tester, "notifications");
+    assert!(
+        html.contains("class=\"antilia-notification alert antilia-notification-info alert-info\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"antilia-notification-title alert-heading\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("class=\"antilia-notification-close btn-close\""),
+        "{html}"
+    );
+    let all = self::html(&tester, "notifications");
+    assert!(
+        all.contains(
+            "<div class=\"antilia-notification alert antilia-notification-error alert-danger\" role=\"alert\""
+        ),
+        "the templates too: {all}"
+    );
+}
+
+#[tokio::test]
+async fn the_texts_are_in_the_page_language() {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<NoticesPage>("/notices")
+        .widgets()
+        .texts(bails::Texts::builder().widget_texts(&["es"]).build().unwrap())
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_header(http::header::ACCEPT_LANGUAGE, "es");
+    tester.start::<NoticesPage>(Setup::default()).await;
+    tester.click("greet").await;
+
+    let html = html(&tester, "notifications");
+    assert!(html.contains("aria-label=\"Notificaciones\""), "{html}");
+    assert!(html.contains("title=\"Cerrar\" aria-label=\"Cerrar\""), "{html}");
+    assert!(html.contains("-title\">Información</span>"), "{html}");
+    assert!(
+        html.contains("<span class=\"antilia-notification-title\">Éxito</span>"),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn a_handler_s_notification_is_a_call_of_the_widgets_module_with_its_texts_as_data() {
+    let mut tester = notices(Setup::default()).await;
+    tester.click("notify").await;
+    assert_eq!(
+        shown(&tester),
+        [json!({"type": "error", "body": "No <b>way</b>."})],
+        "the module sets it as text"
+    );
+    assert!(written(&incoming(&tester, "notifications")).is_empty());
+}
+
+#[tokio::test]
+async fn without_javascript_the_page_shows_them_and_their_buttons_load_its_next_version_without_them() {
+    let mut tester = notices(Setup::default()).await;
+    tester.set_javascript(false);
+
+    tester.click("warn").await;
+    assert!(tester.ajax_answer().is_none());
+    let html = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&html),
+        [("warning".to_owned(), "Careful.".to_owned())],
+        "{html}"
+    );
+    assert!(
+        html.contains("<button type=\"submit\" class=\"antilia-notification-close\""),
+        "its button posts the component's form: {html}"
+    );
+    assert!(!html.contains("formaction"), "{html}");
+
+    tester.form("notifications:dismiss").submit().await;
+    tester.assert_status(StatusCode::OK);
+    assert!(
+        written(&incoming(&tester, "notifications")).is_empty(),
+        "the page's next version shows none"
+    );
+
+    // The form takes no field: whatever comes is left alone.
+    tester.click("warn").await;
+    tester.set_javascript(true);
+    tester
+        .fire_with(
+            "notifications:dismiss",
+            "submit",
+            &[("close", "1'; drop"), ("bails-child", "x")],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.set_javascript(false);
+    tester.reload().await;
+    tester.assert_status(StatusCode::OK);
+    assert!(written(&incoming(&tester, "notifications")).is_empty());
+}
+
+#[tokio::test]
+async fn without_javascript_the_notifications_in_a_form_post_their_own_form_and_leave_the_other_alone() {
+    let mut tester = notices(Setup::default()).await;
+    tester.set_javascript(false);
+
+    tester.form("order").fill("name", "Tea").submit_with("save").await;
+    let html = incoming(&tester, "order:inside");
+    assert_eq!(written(&html), [("success".to_owned(), "Saved.".to_owned())], "{html}");
+    let element = tester.element("order:inside:dismiss").unwrap();
+    assert_eq!(element.name(), "div", "HTML has no form inside a form (#142)");
+    let action = between(&html, "formaction=\"", "\"");
+    assert!(
+        action.contains("dismiss") && action.contains("submit"),
+        "the close button posts the outer form to the notifications' own: {action}"
+    );
+}

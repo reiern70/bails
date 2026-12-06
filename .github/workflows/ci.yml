@@ -87,14 +87,24 @@ jobs:
       - run: npm test
 
   widgets:
-    name: The widgets' assets are those of the vendored tarball of a tag of Advanced Widgets
+    name: The widgets' assets are those of the vendored tarball of a tag of Advanced Widgets, and their own modules the build of their sources
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: widgets/package-lock.json
       - run: node widgets/scripts/assets.mjs --check
+      # The modules of the widgets rendered on the server (#229): committed built, and failed when stale.
+      - run: node --disable-warning=ExperimentalWarning widgets/scripts/build.mjs --check
+      - run: npm ci
+        working-directory: widgets
+      - run: npm run check
+        working-directory: widgets
+      - run: npm test
+        working-directory: widgets
 
   frameworks:
     name: The examples' style sheets of Bootstrap and daisyUI are those pinned

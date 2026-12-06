@@ -1,0 +1,15 @@
+//! The widgets' own modules (#229): the browser side Bails writes itself for the widgets the server renders, built from
+//! `widgets/src/` by `widgets/scripts/build.mjs` into `modules/`, and committed, so building this crate needs no Node.
+//! Each is one ES module that stands alone; the page loads it as a head item of its widget's component.
+
+use bails::asset::Asset;
+
+/// `modules/notifications.js`: the notifications' countdowns, their closing and the calls that show one.
+pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
+    "widgets/modules/notifications.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/notifications.js"),
+);
+
+/// All of them.
+pub(crate) static ALL: &[&Asset] = &[&NOTIFICATIONS_JS];

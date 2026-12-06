@@ -6,6 +6,10 @@
  * crates/antilia-widgets/tests/fixtures/, which the crate's test `contract` compares its options structs with. All are
  * committed, so building Bails needs no Node. It needs nothing but Node 24 itself: no dependencies, no build.
  *
+ * The widgets the server renders as Bails components (#229), in RENDERED, leave the tarball's build: their scripts and
+ * their fixtures are not copied, nor the chunks only they import; their style sheets are, which draw what the server
+ * writes. Their browser side is Bails' own, in widgets/src/, which widgets/scripts/build.mjs builds.
+ *
  *     node scripts/assets.mjs            writes the files
  *     node scripts/assets.mjs --check    fails unless they are those of the tarball, and the tarball a tag's
  */
@@ -35,6 +39,12 @@ const TAGGED = /^antilia-core-(v\d+\.\d+\.\d+(?:-RC\d+)?)\.tgz$/;
 
 /** The folder of the build in the packed @antilia/core. */
 const BUILD = 'package/dist/bails/';
+
+/**
+ * The widgets the server renders as Bails components, one by one (#229), whose scripts, fixtures and the chunks only
+ * they import are left out of the tarball's build.
+ */
+export const RENDERED = new Set(['notifications']);
 
 /**
  * @returns {string} the name of the one tarball in vendor/
@@ -98,10 +108,6 @@ export function files(name) {
 		return file;
 	};
 	const manifest = JSON.parse(built('manifest.json').toString('utf8'));
-	const out = new Map();
-	for (const file of Object.keys(manifest.files)) {
-		out.set(join(ASSETS, file), built(file));
-	}
 	for (const widget of manifest.widgets) {
 		for (const file of [widget.script, ...widget.chunks, ...widget.styles].filter(Boolean)) {
 			if (!(file in manifest.files)) {
@@ -109,15 +115,54 @@ export function files(name) {
 			}
 		}
 	}
-	for (const fixture of manifest.fixtures) {
-		out.set(join(FIXTURES, fixture.replace(/^fixtures\//, '')), built(fixture));
+	for (const widget of RENDERED) {
+		if (!manifest.widgets.some((known) => known.name === widget)) {
+			throw new Error(`the manifest of ${name} has no widget ${widget}, which RENDERED names`);
+		}
 	}
-	out.set(TABLE, Buffer.from(table(manifest.files, name)));
+	const kept = keptFiles(manifest);
+	const out = new Map();
+	for (const file of Object.keys(kept)) {
+		out.set(join(ASSETS, file), built(file));
+	}
+	for (const fixture of manifest.fixtures) {
+		const widget = fixture.replace(/^fixtures\//, '').replace(/\.json$/, '');
+		if (![...RENDERED].some((rendered) => widget === rendered || widget.startsWith(`${rendered}-`))) {
+			out.set(join(FIXTURES, fixture.replace(/^fixtures\//, '')), built(fixture));
+		}
+	}
+	out.set(TABLE, Buffer.from(table(kept, name)));
 	if (!manifest.table) {
 		throw new Error(`the manifest of ${name} has no table of the themes and looks (Advanced Widgets #210)`);
 	}
 	out.set(TABLES, Buffer.from(tables(JSON.parse(built(manifest.table).toString('utf8')), name)));
 	return out;
+}
+
+/**
+ * The files of the build the crate takes, with their kinds: all but the scripts of the widgets the server renders
+ * (RENDERED) and the chunks that only those import.
+ *
+ * @param {{ files: Record<string, string>, widgets: Array<{ name: string, script: string | null, chunks: string[] }> }}
+ *   manifest the build's manifest.json
+ * @returns {Record<string, string>} the files and their kinds
+ */
+export function keptFiles(manifest) {
+	const left = new Set();
+	const needed = new Set();
+	for (const widget of manifest.widgets) {
+		if (RENDERED.has(widget.name)) {
+			if (widget.script) {
+				left.add(widget.script);
+			}
+			widget.chunks.forEach((chunk) => left.add(chunk));
+		} else {
+			widget.chunks.forEach((chunk) => needed.add(chunk));
+		}
+	}
+	return Object.fromEntries(
+		Object.entries(manifest.files).filter(([file]) => !left.has(file) || needed.has(file))
+	);
 }
 
 /**
@@ -270,7 +315,7 @@ export function differences(out) {
 	const found = [];
 	for (const file of [...present(ASSETS), ...present(FIXTURES)]) {
 		if (!out.has(file)) {
-			found.push(`${file} is not in the tarball`);
+			found.push(`${file} is not in the tarball, or its widget is rendered by the server (RENDERED)`);
 		}
 	}
 	for (const [file, content] of out) {

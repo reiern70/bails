@@ -2,6 +2,11 @@
 //! Bails pages (#23, #225): their browser side, `@antilia/core`, draws them, and this crate brings it into the page
 //! and gives each its Rust side. It is a layer on top of Bails, which knows nothing of it.
 //!
+//! The widgets become plain Bails components one by one (#229): the server renders them, in the markup Advanced
+//! Widgets' style sheets draw, and a small module of this crate's own, written in plain TypeScript and served with it,
+//! does in the browser what only the browser can, such as a countdown or the focus. The [`notifications`] are the
+//! first; the others are still drawn by `@antilia/core`.
+//!
 //! # A widget
 //!
 //! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62) or the
@@ -68,8 +73,9 @@
 //!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
 //! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, "edit")`, kept
 //!   open in the page state; dialogs stack (#63).
-//! - [`notifications`]: messages in a corner of the window, which a handler sends, `cx.notify(Level::Success,
-//!   "Saved.")`, to the next page the browser shows, and the page's feedback messages shown so (#63).
+//! - [`notifications`]: messages in a corner of the window: the page's feedback messages, rendered on the server and
+//!   shown without JavaScript too, and those a handler sends, `cx.notify(Level::Success, "Saved.")`, to the next page
+//!   the browser shows (#63, #229).
 //! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
 //!   tus server and can resume after a break, and whose value is the finished uploads (#66).
 //! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
@@ -230,6 +236,7 @@ pub mod dialog;
 pub mod dropdown;
 mod input;
 pub mod look;
+mod modules;
 pub mod notifications;
 pub mod style;
 mod tables;
@@ -438,10 +445,17 @@ impl<W: Widget, M, C> fmt::Debug for WidgetComponent<W, M, C> {
 }
 
 /// The assets of this crate's widgets: their scripts, the chunks they share, and their style sheets with the looks';
-/// and the style sheets of this crate's own, the CRUD panel's (#155).
+/// the widgets' own modules, Bails' browser side of the widgets the server renders (#229); and the style sheets of
+/// this crate's own, the CRUD panel's (#155).
 pub fn assets() -> &'static [&'static Asset] {
-    static ALL: LazyLock<Vec<&'static Asset>> =
-        LazyLock::new(|| assets::ALL.iter().copied().chain([&crud::CRUD_CSS]).collect());
+    static ALL: LazyLock<Vec<&'static Asset>> = LazyLock::new(|| {
+        assets::ALL
+            .iter()
+            .chain(modules::ALL)
+            .copied()
+            .chain([&crud::CRUD_CSS])
+            .collect()
+    });
     &ALL
 }
 

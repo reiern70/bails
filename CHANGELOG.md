@@ -233,6 +233,19 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   Advanced Widgets from its own source and vendored from a release of it (#119). A CRUD panel built on them: records
   listed, searched, sorted and paged, created and edited in a dialog with the application's own form, and deleted
   after a question, each at the version it was read at.
+- **Widgets rendered on the server** (#229): the widgets become plain Bails components one by one, rendered on the
+  server in the markup Advanced Widgets' style sheets, themes and looks draw unchanged, with a small module of Bails'
+  own in the browser, plain TypeScript built by `widgets/scripts/build.mjs` into `crates/antilia-widgets/modules/` and
+  committed; CI fails on a stale build. The notifications are the first: `Notifications<S>` writes the page's feedback
+  messages as notifications, escaped as text, in the page's language and in the look a model gives
+  (`Notifications::look`), shown without JavaScript too, whose close buttons then post the component's own form and
+  load the page's next version without them. The module keeps those shown while Ajax updates the page, even its whole
+  body, closes each after its time, by its button, with Escape and past the stack's maximum, waits while the pointer
+  is over one or the focus in it, moves the focus on, and shows those of `cx.notify` from the page's templates.
+  `Notifications` is no longer a `Widget`: `NotificationsOptions` and `Titles` are gone, `Position::name` gives a
+  position's name, and the page no longer loads Advanced Widgets' `notifications.js`. `cx.notify` is unchanged and
+  needs JavaScript; messages that follow the browser to the next page and render on the server wait for #278. The
+  icons are Material Design's, under the Apache License, Version 2.0 (`NOTICE`).
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

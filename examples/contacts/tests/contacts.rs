@@ -33,12 +33,26 @@ fn notified(tester: &Tester) -> Vec<Value> {
         .collect()
 }
 
-/// The feedback messages the notifications show when they start.
+/// The feedback messages the notifications of the render show, written by the server: their levels and their texts.
 #[track_caller]
 fn feedback(tester: &Tester) -> Value {
-    let element = tester.element("page:notifications").unwrap();
-    let options: Value = serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
-    options.get("show").cloned().unwrap_or(json!([]))
+    let element = tester.element("page:notifications:dismiss:incoming").unwrap();
+    let between = |text: &'_ str, start: &str, end: &str| {
+        text.split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map_or(String::new(), |(inside, _)| inside.to_owned())
+    };
+    element
+        .html()
+        .split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
+            json!({
+                "type": between(notification, "data-type=\"", "\""),
+                "body": between(notification, "class=\"antilia-notification-body\">", "</div>"),
+            })
+        })
+        .collect()
 }
 
 #[tokio::test]
