@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use http::request::Parts;
 use http::{Method, Response, StatusCode};
 
+use super::base::BasePath;
 use super::routes::Route;
 use super::{Exchange, Failure, Inner, describe, security};
 use crate::current::Answering;
@@ -25,7 +26,7 @@ impl Inner {
     pub(super) async fn begun(&self, parts: &mut Parts, socket: bool) -> (Vec<tracing::Span>, Result<()>) {
         let mut spans = Vec::new();
         for listener in &self.request_listeners {
-            let mut begun = RequestBegun::new(parts, socket, &mut spans);
+            let mut begun = RequestBegun::new(parts, socket, &mut spans, self.base.as_ref().map(BasePath::as_str));
             if let Err(error) = listener.begun(&mut begun).await {
                 return (spans, Err(error));
             }
@@ -92,7 +93,10 @@ impl Inner {
             Mapped::Intercept(url) => {
                 // The session keeps where the browser was going, whatever the failure (#270).
                 if let Some(destination) = refused_destination(exchange, &tracked.resolved, &url) {
-                    exchange.session.lock().remember(destination, true);
+                    exchange
+                        .session
+                        .lock()
+                        .remember(destination, true, exchange.base_path.as_ref());
                 }
                 self.redirect(exchange, &url)
             }

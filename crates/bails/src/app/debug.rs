@@ -20,6 +20,7 @@
 
 use crate::Mode;
 use crate::ajax::DebugSizes;
+use crate::app::base::{self, BasePath};
 use crate::asset::Asset;
 use crate::html::HtmlWriter;
 
@@ -67,8 +68,8 @@ impl DebugAids {
     }
 
     /// The page's `<meta>`, script and style sheet of the aids, to write after the client's script, with the page's
-    /// `sizes` and the answer's `nonce`.
-    pub(crate) fn markup(&self, sizes: DebugSizes, nonce: Option<&str>) -> String {
+    /// `sizes` and the answer's `nonce`, below the application's `base` path (#199).
+    pub(crate) fn markup(&self, sizes: DebugSizes, nonce: Option<&str>, base: Option<&BasePath>) -> String {
         let mut writer = HtmlWriter::new();
         let content = match (self.log, self.bar) {
             (true, true) => "log bar",
@@ -87,14 +88,14 @@ impl DebugAids {
         if self.bar {
             writer.markup("<link");
             writer.attribute("rel", "stylesheet");
-            writer.attribute("href", STYLE.url());
+            writer.attribute("href", &base::join(base, STYLE.url()));
             if let Some(nonce) = nonce {
                 writer.attribute("nonce", nonce);
             }
             writer.markup(">");
         }
         writer.markup("<script");
-        writer.attribute("src", SCRIPT.url());
+        writer.attribute("src", &base::join(base, SCRIPT.url()));
         if let Some(nonce) = nonce {
             writer.attribute("nonce", nonce);
         }
@@ -163,14 +164,14 @@ mod tests {
             version: 3,
         };
 
-        let log = DebugAids { log: true, bar: false }.markup(sizes, None);
+        let log = DebugAids { log: true, bar: false }.markup(sizes, None, None);
         assert!(
             log.starts_with("<meta name=\"bails-debug\" content=\"log\"><script src=\"/_bails/debug-"),
             "{log}"
         );
         assert!(!log.contains("data-") && !log.contains("stylesheet"), "{log}");
 
-        let bar = DebugAids { log: false, bar: true }.markup(sizes, Some("n0nce"));
+        let bar = DebugAids { log: false, bar: true }.markup(sizes, Some("n0nce"), None);
         assert!(
             bar.starts_with(
                 "<meta name=\"bails-debug\" content=\"bar\" data-state=\"120\" data-session=\"7\" data-version=\"3\">\
@@ -183,5 +184,11 @@ mod tests {
             "{bar}"
         );
         assert!(bar.ends_with(".js\" nonce=\"n0nce\"></script>"), "{bar}");
+
+        // Below the application's base path (#199).
+        let shop = BasePath::new("/shop").unwrap();
+        let bar = DebugAids { log: true, bar: true }.markup(sizes, None, Some(&shop));
+        assert!(bar.contains("href=\"/shop/_bails/debug-"), "{bar}");
+        assert!(bar.contains("<script src=\"/shop/_bails/debug-"), "{bar}");
     }
 }

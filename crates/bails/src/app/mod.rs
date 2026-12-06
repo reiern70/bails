@@ -121,6 +121,7 @@
 //! `/_bails/client-<hash>.js`, which every page's `<head>` loads after the meta elements of its tokens, and those that
 //! crates built on Bails add with [`AppBuilder::asset`], such as the scripts and style sheets of their components.
 
+pub(crate) mod base;
 pub(crate) mod client;
 mod csp_reports;
 mod debug;
@@ -190,7 +191,7 @@ use crate::lifecycle::{
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
-use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionType, Sessions};
+use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionCookies, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::PAGE_STATE_FORMAT;
 use crate::text::Shelf;
@@ -199,6 +200,7 @@ use crate::{
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
     SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
 };
+use base::BasePath;
 use csp_reports::CspReports;
 use live_reload::LiveReload;
 
@@ -226,14 +228,28 @@ impl App {
         self.inner.mode
     }
 
+    /// The base path the application is served under (#199), as [`AppBuilder::base_path`] gave it: `/shop`; `None` at
+    /// the site's root.
+    pub fn base_path(&self) -> Option<&str> {
+        self.inner.base.as_ref().map(BasePath::as_str)
+    }
+
+    /// The name of the cookie of the session's id (#236): `__Host-bails-session` in production and `bails-session` in
+    /// development, with the [base path](AppBuilder::base_path) after a `.` (#199): `__Host-bails-session.shop`. For
+    /// tools and tests, such as the tester, that read or send it.
+    pub fn session_cookie_name(&self) -> &str {
+        self.inner.sessions.id_cookie()
+    }
+
     /// What the application is made of, for the tests of what reads it.
     #[cfg(test)]
     pub(crate) fn inner(&self) -> &Arc<Inner> {
         &self.inner
     }
 
-    /// The bookmarkable URL of page `P` with `params`, a path with its query: `/customers/42?tab=orders`. For tests
-    /// and tools, such as the tester (#8); a handler sends the browser to another page with
+    /// The bookmarkable URL of page `P` with `params`, a path with its query: `/customers/42?tab=orders`, and
+    /// `/shop/customers/42?tab=orders` under the [base path](AppBuilder::base_path) `/shop` (#199). For tests and
+    /// tools, such as the tester (#8); a handler sends the browser to another page with
     /// [`EventContext::redirect`](crate::EventContext::redirect).
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted or `params` do not fit its path.
@@ -250,13 +266,35 @@ impl App {
         self.inner.routes.url_of_resource::<R>(params)
     }
 
-    /// The parameters of page `P` that `url`, a path with its query, carries, as a request for `url` would give them
-    /// to `P`: Bails' own query parameters (`s`, `e`, `r`) and the query's values of the path's names are left out. The
-    /// tester (#8) reads the current page's parameters with it.
+    /// The parameters of page `P` that `url`, a path with its query and below the [base path](AppBuilder::base_path)
+    /// (#199), carries, as a request for `url` would give them to `P`: Bails' own query parameters (`s`, `e`, `r`) and
+    /// the query's values of the path's names are left out. The tester (#8) reads the current page's parameters with
+    /// it.
     ///
     /// An error of kind [`NotFound`](ErrorKind::NotFound) when a request for `url` would not go to `P`, and of kind
     /// [`BadRequest`](ErrorKind::BadRequest) when its parameters do not fit [`P::Params`](DataPage::Params).
     pub fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
+        // A URL of the application's begins with its base path (#199).
+        let stripped;
+        let url = match &self.inner.base {
+            None => url,
+            Some(base) => {
+                let (path, query) = url
+                    .split_once('?')
+                    .map_or((url, None), |(path, query)| (path, Some(query)));
+                let Some(path) = base.strip(path) else {
+                    return Err(Error::new(
+                        ErrorKind::NotFound,
+                        format!("`{url}` is not below the application's base path, `{}`", base.as_str()),
+                    ));
+                };
+                stripped = match query {
+                    Some(query) => format!("{path}?{query}"),
+                    None => path.to_owned(),
+                };
+                &stripped
+            }
+        };
         match url.split_once('?') {
             _ if !self.inner.language_prefix => self.inner.routes.params_of::<P>(url),
             Some((path, query)) => match self.inner.url_language(path) {
@@ -350,6 +388,8 @@ pub struct AppBuilder {
     language_cookie: Option<LanguageCookie>,
     /// Whether a path may begin with one of the texts' languages, `/es/…` (#184).
     language_prefix: bool,
+    /// The base path the application is served under (#199), as given, checked at build.
+    base_path: Option<String>,
     error_pages: Option<Box<dyn ErrorPages>>,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
@@ -453,6 +493,7 @@ impl Default for AppBuilder {
             cookie_domains: Vec::new(),
             language_cookie: None,
             language_prefix: false,
+            base_path: None,
             error_pages: None,
             expired_pages: ExpiredPages::default(),
             https: None,
@@ -885,6 +926,50 @@ impl AppBuilder {
         self
     }
 
+    /// Serves the application under `path` (#199), a path of the site rather than its root, as
+    /// `https://example.com/shop/` behind a reverse proxy or next to other applications on one host, as a Java web
+    /// application runs under its context path and its filter's. `path` comes from the configuration only, never from a
+    /// request: no header such as `X-Forwarded-Prefix` changes it.
+    ///
+    /// The application then answers only the requests for `path` and below it, `/shop` and `/shop/` for the page at
+    /// `/`, `/shop/orders` for the one at `/orders`, with the same bytes of the path: `/shopping`, `/shop%2Forders` and
+    /// `/SHOP` are not below `/shop`. Any other request gets a bare `404 Not Found`, which opens no session, sets no
+    /// cookie, runs no listener and no [fallback](Self::fallback), and renders no page. Pages and resources are
+    /// mounted, found, listened to and mapped (#181) by their paths within the application, which the request listeners
+    /// and the fallback see too; [`RequestInfo::base_path`](crate::lifecycle::RequestInfo::base_path) gives them the
+    /// base path, to write the request's public URL. With [`https`](Self::https), the answer to a request over plain
+    /// HTTP comes first, wherever it points.
+    ///
+    /// Every URL Bails writes begins with `path`, before the [language](Self::language_prefix) of the request's path:
+    /// links, forms, events and redirects, [`App::url_of`] and [`App::home_url`], the sign-in page and where it sends
+    /// the user on (#270), the "page expired" page's link, `/shop/es/orders/7`; and Bails' own, its JavaScript client,
+    /// the assets and the head items under `/_bails/`, the pushes' connection, the socket and its cookies, the
+    /// downloads, and the reports of the Content Security Policy, `/shop/_bails/…`. The page's `<meta
+    /// name="bails-base">` tells the client (`docs/ajax-protocol.md`, "Under a base path").
+    /// [`Asset::url`](crate::asset::Asset::url) stays the path within the application: a component that writes one into
+    /// its markup itself writes [`RenderContext::url_of_asset`](crate::RenderContext::url_of_asset). A URL the
+    /// application writes by hand, in a template or a head item, is written as it is (#331).
+    ///
+    /// The cookies of the session keep the path `/`, which the `__Host-` prefix needs in production, and take the base
+    /// path in their names, one per application of the host: `__Host-bails-session.shop` and
+    /// `__Host-bails-session-data.shop`, with `.` for `/` (`shop.admin` for `/shop/admin`), and `bails-session.shop` in
+    /// development. Every other cookie, the application's and Bails' own, has the base path as its path: a
+    /// [`Cookie`](crate::cookie::Cookie)'s path is a path within the application, `/shop` for `/`. A cookie's path is
+    /// no boundary between applications of one site: see [cookies](crate::cookie#under-a-base-path).
+    ///
+    /// A reverse proxy passes the whole path on, base path included (`proxy_pass http://app;` in nginx): one that
+    /// removes it is #330.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `path` does not start with `/`, is `/` alone, ends with `/`, has an empty
+    /// segment or a segment of anything but ASCII letters, digits, `-` and `_`, so any `.`, `..`, `%`, `\` or `~`, is
+    /// `/_bails` or below it, or is longer than 256 bytes.
+    pub fn base_path(mut self, path: impl Into<String>) -> Self {
+        self.base_path = Some(path.into());
+        self
+    }
+
     /// Writes the error pages with `pages`; [`DefaultErrorPages`] by default.
     pub fn error_pages(mut self, pages: impl ErrorPages) -> Self {
         self.error_pages = Some(Box::new(pages));
@@ -1257,8 +1342,9 @@ impl AppBuilder {
     /// otherwise. Its parts are served too. See [`Bundle`].
     ///
     /// A bundle of style sheets is joined here, once, and each sheet reads as on its own: its relative `url()`s, and
-    /// the strings of its `image-set()`s, become paths from the site's root, without `.` and `..` segments; a leading
-    /// `@charset "utf-8"` and the comments that name a source map go.
+    /// the strings of its `image-set()`s, are written relative to the bundle's folder, without `.` and `..` segments,
+    /// so they hold below a [base path](Self::base_path) too (#199); a leading `@charset "utf-8"` and the comments that
+    /// name a source map go.
     ///
     /// # Panics
     ///
@@ -1363,6 +1449,14 @@ impl AppBuilder {
                 );
             }
         }
+        let base = self.base_path.as_deref().map(|path| {
+            BasePath::new(path).unwrap_or_else(|problem| {
+                panic!(
+                    "cannot serve the application under `{}`: {problem}",
+                    path.escape_debug()
+                )
+            })
+        });
         panics::install();
         // The statistics count with listeners of their own, after the application's (#184).
         if let Some(stats) = &self.request_stats {
@@ -1409,6 +1503,14 @@ impl AppBuilder {
             type_id,
             url: url(&self.routes).unwrap_or_else(|error| panic!("the sign-in page has no URL: {error}")),
         });
+        // The URLs kept as paths within the application are made: those written from now on, outside a request, begin
+        // with the base path (#199), as those of a request do.
+        self.routes.set_base(base.clone());
+        let session_cookies = SessionCookies::new(self.mode == Mode::Production, base.as_ref());
+        self.head.base = base.clone();
+        if let Some(base) = &base {
+            self.security_headers.under(base);
+        }
         let delivered = Arc::downgrade(&hub);
         bus.listen(Arc::new(move |pushed| {
             if let Some(hub) = delivered.upgrade() {
@@ -1442,6 +1544,7 @@ impl AppBuilder {
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
                 language_prefix: self.language_prefix,
+                base,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -1479,7 +1582,7 @@ impl AppBuilder {
                     idle: self.session_idle,
                     absolute: self.session_absolute,
                     secrets: std::iter::once(secret).chain(self.previous_secrets).collect(),
-                    host_cookies: self.mode == Mode::Production,
+                    cookies: session_cookies,
                     format: self.session_format,
                     newer_found: AtomicBool::new(false),
                 },
@@ -1528,7 +1631,11 @@ where
                 Some(refused) => refused,
                 None => match inner.plain_http(&request, over_https) {
                     Some(refused) => refused,
-                    None => inner.respond(request).await,
+                    // A request outside the base path is not the application's (#199).
+                    None => match inner.within_base(request) {
+                        Ok(request) => inner.respond(request).await,
+                        Err(outside) => outside,
+                    },
                 },
             };
             inner
@@ -1576,6 +1683,8 @@ pub(crate) struct Inner {
     language_cookie: Option<Arc<LanguageCookie>>,
     /// Whether a path may begin with one of the texts' languages (#184).
     language_prefix: bool,
+    /// The base path the application is served under (#199).
+    pub(crate) base: Option<BasePath>,
     error_pages: Box<dyn ErrorPages>,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
@@ -1662,6 +1771,8 @@ pub(crate) struct Exchange {
     pub(crate) tracked: Option<Tracked>,
     /// The language the URLs it writes begin with, when its path began with one (#184).
     pub(crate) prefix: Option<prefix::UrlPrefix>,
+    /// The base path the URLs it writes begin with, before the language (#199).
+    pub(crate) base_path: Option<BasePath>,
 }
 
 impl Exchange {
@@ -1681,6 +1792,7 @@ impl Exchange {
             detached: std::sync::Mutex::new(None),
             tracked: None,
             prefix: None,
+            base_path: None,
         }
     }
 
@@ -1700,20 +1812,31 @@ impl Exchange {
             detached: std::sync::Mutex::new(None),
             tracked: None,
             prefix: None,
+            base_path: None,
         }
     }
 
-    /// `url`, a URL Bails wrote for the request, with the language its URLs begin with, when its path began with one
-    /// (#184).
+    /// `url`, a URL Bails wrote for the request as a path within the application, with the language its URLs begin
+    /// with, when its path began with one (#184), and the base path in front of it (#199): `/shop/es/orders`.
     pub(crate) fn prefixed(&self, url: &str) -> String {
-        match &self.prefix {
+        let url = match &self.prefix {
             Some(prefix) => prefix.add(url),
             None => url.to_owned(),
+        };
+        match &self.base_path {
+            Some(base) => base.join(&url),
+            None => url,
         }
     }
 
-    /// The page's URL without Bails' own parameters, as the browser is to ask for it: with the language its URLs begin
-    /// with (#184).
+    /// `url`, a path within the application Bails wrote for the request that never takes a language, as its own under
+    /// `/_bails/`, with the base path in front (#199).
+    pub(crate) fn based(&self, url: &str) -> String {
+        base::join(self.base_path.as_ref(), url)
+    }
+
+    /// The page's URL without Bails' own parameters, as the browser is to ask for it: with the base path (#199) and the
+    /// language its URLs begin with (#184).
     pub(crate) fn page_url(&self) -> String {
         self.prefixed(&self.base)
     }
@@ -1931,6 +2054,11 @@ impl Inner {
         }
     }
 
+    /// The path of the cookies that are the whole application's: its base path (#199), or `/` without one.
+    pub(crate) fn cookie_root(&self) -> &str {
+        self.base.as_ref().map_or("/", BasePath::as_str)
+    }
+
     pub(crate) fn development_poll(&self) -> Option<Duration> {
         (self.mode == Mode::Development).then_some(self.poll_interval)
     }
@@ -1955,11 +2083,33 @@ impl Inner {
         if over_https != Some(false) {
             return None;
         }
-        // A path that begins with a language is its page's too (#184).
-        let mounted = self.find(request.uri().path()).map(|(route, _)| route.type_id());
+        // The page is found by its path within the application (#199), which may begin with a language (#184); the
+        // redirect keeps the whole path.
+        let path = request.uri().path();
+        let path = match &self.base {
+            Some(base) => base.strip(path),
+            None => Some(path),
+        };
+        let mounted = path.and_then(|path| self.find(path)).map(|(route, _)| route.type_id());
         guard
             .requires(mounted)
             .then(|| guard.refuse(request.method(), request.uri()))
+    }
+
+    /// `request` with the path within the application in place of its path, when it is below the base path (#199), or
+    /// itself without one; else the bare `404 Not Found` it gets, which opens no session, sets no cookie, runs no
+    /// listener and no fallback, and renders no page.
+    fn within_base<B>(&self, mut request: Request<B>) -> Result<Request<B>, Response<Body>> {
+        let Some(base) = &self.base else {
+            return Ok(request);
+        };
+        match base.strip_uri(request.uri()) {
+            Some(uri) => {
+                *request.uri_mut() = uri;
+                Ok(request)
+            }
+            None => Err(push::plain(StatusCode::NOT_FOUND, "Not Found")),
+        }
     }
 
     /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
@@ -2165,6 +2315,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tracked,
             prefix: url_language.clone().map(prefix::UrlPrefix::new),
+            base_path: self.base.clone(),
         };
         // The language of the path is the user's choice once they navigate to it from the application's pages, or type
         // it, never by another site's link (#184).
@@ -2289,7 +2440,8 @@ impl Inner {
             accept_language(parts),
         );
         let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
-            .with_language(self.language_cookie.clone(), chosen);
+            .with_language(self.language_cookie.clone(), chosen)
+            .under(self.base.clone());
         (language, cookies)
     }
 

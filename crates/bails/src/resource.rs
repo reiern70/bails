@@ -336,8 +336,9 @@ impl<'r> ResourceContext<'r> {
         self.session.cookies().set(&cookie)
     }
 
-    /// Removes the cookie `name` of the whole site, the host's own; [`set_cookie`](Self::set_cookie) with a
-    /// [`Cookie::removal`](crate::cookie::Cookie::removal) removes one set with a path or a domain.
+    /// Removes the cookie `name` of the whole site, or of the application's base path (#199), the host's own;
+    /// [`set_cookie`](Self::set_cookie) with a [`Cookie::removal`](crate::cookie::Cookie::removal) removes one set with
+    /// a path or a domain.
     pub fn remove_cookie(&self, name: &str) -> Result<()> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
     }

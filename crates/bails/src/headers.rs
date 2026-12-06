@@ -146,11 +146,12 @@
 //!
 //! Browsers send the reports of the policy's violations two ways. Firefox and Safari post each one to the URIs of the
 //! policy's `report-uri`: those of [`Csp::report_uri`], and Bails' own endpoint, `/_bails/csp-report`, with
-//! [`Csp::log_reports`]. Chromium browsers send them through the Reporting API (#202), to the group the policy's
-//! `report-to` names, whose URL the answer's `Reporting-Endpoints` header gives: Bails' endpoint as the group
-//! `bails-csp`, with [`Csp::log_reports`], or a collector of the application's in its place, with [`Csp::report_to`].
-//! They send them as `application/reports+json`, in batches of all they hold for the group, up to a minute after the
-//! violation, and with the page's cookies when the URL is of its origin.
+//! [`Csp::log_reports`]; below the [base path](crate::AppBuilder::base_path), `/shop/_bails/csp-report`, in
+//! `report-uri` and `Reporting-Endpoints` alike (#199). Chromium browsers send them through the Reporting API (#202),
+//! to the group the policy's `report-to` names, whose URL the answer's `Reporting-Endpoints` header gives: Bails'
+//! endpoint as the group `bails-csp`, with [`Csp::log_reports`], or a collector of the application's in its place, with
+//! [`Csp::report_to`]. They send them as `application/reports+json`, in batches of all they hold for the group, up to a
+//! minute after the violation, and with the page's cookies when the URL is of its origin.
 //!
 //! Bails writes `report-to` and `Reporting-Endpoints` only on the answers to requests that came over HTTPS, as it
 //! judges them for the cookies (see [which requests came over HTTPS](crate::https#which-requests-came-over-https)),
@@ -354,6 +355,14 @@ impl SecurityHeaders {
     pub fn csp(mut self, csp: impl Into<Option<Csp>>) -> Self {
         self.csp = csp.into();
         self
+    }
+
+    /// Writes the URLs of Bails' own the headers name below the application's base path `base` (#199): the reports of
+    /// the Content Security Policy.
+    pub(crate) fn under(&mut self, base: &crate::app::base::BasePath) {
+        if let Some(csp) = &mut self.csp {
+            csp.under(base);
+        }
     }
 
     /// The `Content-Security-Policy` of HTML answers, if any.

@@ -241,6 +241,25 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   its pushes' connection, its socket's cookies and its downloads below it, `/shop/_bails/…`, so one client serves
   every application. It takes the meta element only as the server writes it; any other content turns those requests
   off rather than send them elsewhere. The page's scripts read it as `Bails.base`.
+- **An application under a base path** (#199), as a Java web application's context path and filter path:
+  `AppBuilder::base_path("/shop")`, from the configuration and never from a request, checked at `build` (a `/` and
+  segments of ASCII letters, digits, `-` and `_`, not `/_bails`, at most 256 bytes). The application answers `/shop`,
+  `/shop/` and the paths below it as its pages mounted at their paths within it, and any other request, `/shopping`
+  and `/shop%2Forders` too, with a bare `404` that opens no session, sets no cookie and runs no listener; the HTTPS
+  guard answers first. Every URL Bails writes begins with the base path, before the language: links, forms, events,
+  redirects, `App::url_of`, `App::home_url`, the sign-in page and the destination it sends the user on to, which must
+  be below the base path, the expired page's link, the JavaScript client, the assets and head items, the pushes, the
+  socket, the downloads and the CSP reports, `/shop/_bails/…`. `App::params_of` takes a URL below it.
+  `RenderContext::url_of_asset` writes an asset's URL for a component's markup; a bundle of style sheets writes its
+  `url()`s relative to its own folder. `RequestInfo::base_path`, `RequestBegun::base_path`, `Unmatched::base_path` and
+  `App::base_path` give it to the listeners, the fallback and tools. The session's cookies keep `Path=/` and the
+  `__Host-` prefix and take the base path in their names, `__Host-bails-session.shop` (`shop.admin` for
+  `/shop/admin`), so the applications of a host never share a session: `App::session_cookie_name` gives it, and the
+  tester reads it. Every other cookie, the application's, the language cookie and the downloads' outcomes, has
+  `Path=/shop`, and `Cookie::path` is a path within the application; an application's `__Host-` cookie is refused
+  under a base path. `bails-axum`'s `RouterExt::bails_at_base_path` routes the base path, `/shop/` and the paths
+  below it to the application, beside other applications and the rest of the site. A proxy that removes the base path
+  (#330) and paths written by hand relative to it (#331) are not supported yet.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline

@@ -22,6 +22,19 @@
 //! development, the cookie stays the host's own. So `example.com`, named so, keeps a choice across `shop.example.com`
 //! and `blog.example.com`.
 //!
+//! # Under a base path
+//!
+//! An application under a [base path](crate::AppBuilder::base_path) (#199), `/shop`, has only its part of the site, so
+//! a cookie's [`path`](Cookie::path) is a path of the application's: `/` is the base path itself, `Path=/shop`, and
+//! `/orders` is `Path=/shop/orders`. The language cookie and the downloads' outcomes take the base path too. A
+//! `__Host-` cookie, whose path must be the whole site's, is refused there; `__Secure-` is not.
+//!
+//! A cookie's path keeps it from the requests of other paths, not from their pages: a page of `/blog`, of the same
+//! host, can still read or set a cookie of `/shop` through a frame of it or a cookie of its own with that path. Two
+//! applications that must not trust each other belong on hosts of their own. The session's cookies stay `__Host-`, so
+//! no other host of the domain can plant one, and each application's has its own name, `__Host-bails-session.shop`,
+//! so two applications of the host never take or overwrite each other's session.
+//!
 //! The names of Bails' own cookies are refused: the session's (`bails-session…`), the downloads' outcomes
 //! (`bails-download-…`), and any `__Host-bails…` or `__Secure-bails…`. A name or a value must be what RFC 6265 allows,
 //! the two at most 4 KiB, and an answer sets at most [`MAX_COOKIES`]. A name that starts with `__Host-` or
@@ -47,6 +60,7 @@ use http::header::{COOKIE, HOST};
 use http::request::Parts;
 use http::{HeaderMap, HeaderValue};
 
+use crate::app::base::BasePath;
 use crate::session::SESSION_DATA_COOKIE;
 use crate::{Error, ErrorKind, Language, Result};
 
@@ -127,7 +141,8 @@ impl Cookie {
         &self.value
     }
 
-    /// Sent only to the URLs under `path`; `/`, the whole site, by default.
+    /// Sent only to the URLs under `path`; `/`, the whole site, by default. Under a base path (#199), `path` is below
+    /// it, and `/` is the base path itself: see [the module](self#under-a-base-path).
     pub fn path(mut self, path: impl Into<String>) -> Self {
         self.path = path.into();
         self
@@ -254,6 +269,29 @@ impl Cookie {
         header.push_str(self.same_site.as_str());
         Ok(header)
     }
+}
+
+/// `cookie`, set by an application under `base` (#199), with its path below the base path: `/shop` for `/`,
+/// `/shop/orders` for `/orders`. A path that does not start with `/` stays as it is, for [`Cookie::header`] to refuse;
+/// a `__Host-` cookie is refused, as its path must be `/`, the whole site's, of which the application has a part only.
+fn based_cookie(cookie: &Cookie, base: &BasePath) -> Result<Cookie> {
+    if cookie.name.to_ascii_lowercase().starts_with("__host-") {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the cookie `{}` cannot be set under the base path `{}`: a `__Host-` cookie's path is `/`, the whole \
+                 site's, and an application under a base path has only its own part of the site; drop the prefix, or \
+                 use `__Secure-`",
+                cookie.name,
+                base.as_str()
+            ),
+        ));
+    }
+    let mut based = cookie.clone();
+    if cookie.path.starts_with('/') {
+        based.path = base.cookie_path(&cookie.path);
+    }
+    Ok(based)
 }
 
 /// Whether `byte` may be in a token, a cookie's name: a visible character but the separators.
@@ -433,6 +471,8 @@ pub(crate) struct AnswerCookies {
     language: Option<Arc<LanguageCookie>>,
     /// The language the request's cookie holds, or the one a handler chose since.
     chosen: Mutex<Option<Language>>,
+    /// The application's base path (#199), which the cookies' paths are below.
+    base: Option<BasePath>,
 }
 
 /// A cookie set on the answer: what tells it from another, its name, domain and path, and its `Set-Cookie` header.
@@ -459,7 +499,15 @@ impl AnswerCookies {
             set: Mutex::new(Vec::new()),
             language: None,
             chosen: Mutex::new(None),
+            base: None,
         }
+    }
+
+    /// The same cookies, for an application under `base` (#199): their paths are below it, and `/` is the base path
+    /// itself.
+    pub(crate) fn under(mut self, base: Option<BasePath>) -> Self {
+        self.base = base;
+        self
     }
 
     /// The same cookies, for an application that keeps the language a user chose in `cookie` (#224), which holds
@@ -498,8 +546,17 @@ impl AnswerCookies {
     }
 
     /// Sets `cookie` on the answer, in place of one of the same name, domain and path set before; an error when it
-    /// breaks a rule, or the answer has [`MAX_COOKIES`] already.
+    /// breaks a rule, or the answer has [`MAX_COOKIES`] already. Under a base path (#199), its path is below the base
+    /// path, and a `__Host-` cookie, whose path is the whole site's, is refused.
     pub(crate) fn set(&self, cookie: &Cookie) -> Result<()> {
+        let based;
+        let cookie = match &self.base {
+            None => cookie,
+            Some(base) => {
+                based = based_cookie(cookie, base)?;
+                &based
+            }
+        };
         let header = cookie.header(&self.domains, self.host.as_deref(), self.https)?;
         let domain = cookie
             .domain
@@ -716,6 +773,75 @@ mod tests {
         assert!(error.to_string().contains("at most 16"), "{error}");
         cookies.clear();
         assert!(cookies.take().is_empty());
+    }
+
+    #[test]
+    fn under_a_base_path_a_cookies_path_is_below_it() {
+        let shop = BasePath::new("/shop").unwrap();
+        let cookies =
+            AnswerCookies::new(Arc::from([]), &parts("/shop/", Some("example.com"))).under(Some(shop.clone()));
+        cookies.set(&Cookie::new("units", "metric")).unwrap();
+        cookies.set(&Cookie::new("tab", "2").path("/orders")).unwrap();
+        cookies.set(&Cookie::removal("old")).unwrap();
+        // The same cookie again replaces the first, its path compared as the browser gets it.
+        cookies.set(&Cookie::new("units", "imperial")).unwrap();
+        assert_eq!(
+            cookies.take(),
+            [
+                "units=imperial; Path=/shop; Secure; HttpOnly; SameSite=Lax",
+                "tab=2; Path=/shop/orders; Secure; HttpOnly; SameSite=Lax",
+                "old=; Path=/shop; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+            ]
+        );
+        // A path that is no path is refused as it is, not hidden behind the base path.
+        let error = cookies.set(&Cookie::new("tab", "2").path("orders")).unwrap_err();
+        assert!(error.to_string().contains("`orders` cannot be the path"), "{error}");
+        let admin = AnswerCookies::new(Arc::from([]), &parts("/", Some("example.com")))
+            .under(Some(BasePath::new("/shop/admin").unwrap()));
+        admin.set(&Cookie::new("units", "1")).unwrap();
+        assert_eq!(
+            admin.take(),
+            ["units=1; Path=/shop/admin; Secure; HttpOnly; SameSite=Lax"]
+        );
+    }
+
+    #[test]
+    fn under_a_base_path_a_host_cookie_is_refused() {
+        let cookies = AnswerCookies::new(Arc::from([]), &parts("/", Some("example.com")))
+            .under(Some(BasePath::new("/shop").unwrap()));
+        for name in ["__Host-cart", "__host-cart", "__HOST-cart"] {
+            let error = cookies.set(&Cookie::new(name, "1")).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Internal);
+            assert!(error.to_string().contains("under the base path `/shop`"), "{error}");
+        }
+        cookies.set(&Cookie::new("__Secure-cart", "1")).unwrap();
+        assert_eq!(
+            cookies.take(),
+            ["__Secure-cart=1; Path=/shop; Secure; HttpOnly; SameSite=Lax"]
+        );
+        // Without a base path, the same cookie is the site's.
+        let site = AnswerCookies::new(Arc::from([]), &parts("/", Some("example.com")));
+        site.set(&Cookie::new("__Host-cart", "1")).unwrap();
+        assert_eq!(site.take(), ["__Host-cart=1; Path=/; Secure; HttpOnly; SameSite=Lax"]);
+    }
+
+    #[test]
+    fn under_a_base_path_the_language_cookie_is_below_it() {
+        let es = Language::parse("es").unwrap();
+        let cookies = AnswerCookies::new(
+            Arc::from(["example.com".to_owned()]),
+            &parts("/", Some("shop.example.com")),
+        )
+        .with_language(Some(Arc::new(LanguageCookie::new("lang").domain("example.com"))), None)
+        .under(Some(BasePath::new("/shop").unwrap()));
+        cookies.keep_language(Some(&es)).unwrap();
+        assert_eq!(
+            cookies.take(),
+            [
+                "lang=; Path=/shop; Max-Age=0; Secure; HttpOnly; SameSite=Lax",
+                "lang=es; Path=/shop; Domain=example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax",
+            ]
+        );
     }
 
     #[test]

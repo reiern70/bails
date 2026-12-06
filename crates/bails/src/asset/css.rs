@@ -1,9 +1,10 @@
 //! Joins the style sheets of a [`Bundle`](super::Bundle) into one (#182), so that each reads as it did on its own:
 //!
-//! - every relative URL of a `url()`, and the strings of an `image-set()` or a `src()`, becomes a path from the site's
-//!   root, resolved against the sheet's own folder and without its `.` and `..` segments, since the bundle is served
-//!   from another folder. One that climbs above `/_bails/`, and any URL with a backslash or a control character, are
-//!   refused;
+//! - every relative URL of a `url()`, and the strings of an `image-set()` or a `src()`, is resolved against the sheet's
+//!   own folder, without its `.` and `..` segments, and written relative to the bundle's folder, since the bundle may
+//!   be served from another: `../widgets/fonts/a.woff2`. It stays relative, so it holds wherever `/_bails/` is, below
+//!   an application's base path too (#199). One that climbs above `/_bails/`, and any URL with a backslash or a
+//!   control character, are refused;
 //! - a leading `@charset "utf-8";` is dropped, as the bundle is UTF-8; any other `@charset` is refused, and so are
 //!   `@import`, which cannot follow the rules of the sheets before it, and `@namespace` in any sheet but the first;
 //! - the comments that name a source map (`/*# sourceMappingURL=… */`, `/*# sourceURL=… */`) are dropped, since a map
@@ -17,17 +18,21 @@
 
 use crate::ajax::RESOURCES_PATH;
 
-/// The style sheets `sheets`, each its name below `/_bails/` and its content, joined in their order, a line apart;
-/// or what is wrong with one of them.
-pub(super) fn join(sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+/// The style sheets `sheets`, each its name below `/_bails/` and its content, joined in their order, a line apart, for
+/// the bundle named `bundle` below `/_bails/`; or what is wrong with one of them.
+pub(super) fn join(bundle: &str, sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+    let bundle: Vec<&str> = folder_of(bundle)
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
     let mut out = Vec::with_capacity(sheets.iter().map(|(_, bytes)| bytes.len() + 1).sum());
     for (index, (name, bytes)) in sheets.iter().enumerate() {
         let text = std::str::from_utf8(bytes).map_err(|_| format!("`{name}` is not UTF-8"))?;
-        let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
         Sheet {
             bytes: text.as_bytes(),
             at: 0,
-            folder,
+            folder: folder_of(name),
+            bundle: &bundle,
             first: index == 0,
             out: &mut out,
         }
@@ -44,6 +49,8 @@ struct Sheet<'a> {
     at: usize,
     /// The sheet's folder below `/_bails/`, without its last `/`: `widgets`, or empty.
     folder: &'a str,
+    /// The segments of the bundle's folder below `/_bails/`, which the URLs are written relative to.
+    bundle: &'a [&'a str],
     /// Whether it is the bundle's first.
     first: bool,
     out: &'a mut Vec<u8>,
@@ -63,7 +70,7 @@ impl<'a> Sheet<'a> {
                     let value = self.string()?;
                     if functions.last() == Some(&true) {
                         let quote = byte as char;
-                        let url = resolve(value, self.folder)?;
+                        let url = resolve(value, self.folder, self.bundle)?;
                         self.out.extend_from_slice(format!("{quote}{url}{quote}").as_bytes());
                     } else {
                         self.out.extend_from_slice(&self.bytes[start..self.at]);
@@ -263,7 +270,7 @@ impl<'a> Sheet<'a> {
             return Err(format!("has a `url({}` that does not end", url.escape_debug()));
         }
         self.at += 1;
-        let url = resolve(&url, self.folder)?;
+        let url = resolve(&url, self.folder, self.bundle)?;
         let written = match quote {
             Some(quote) => format!("url({quote}{url}{quote})"),
             None => format!("url({url})"),
@@ -310,9 +317,15 @@ fn starts_name(byte: u8) -> bool {
     byte.is_ascii_alphabetic() || matches!(byte, b'-' | b'_') || byte >= 0x80
 }
 
-/// `url`, from a sheet in `folder` below `/_bails/`, as the bundle writes it: a relative URL as a path from the site's
-/// root, without `.` and `..` segments; any other as it is.
-fn resolve(url: &str, folder: &str) -> Result<String, String> {
+/// The folder of `name`, a path below `/_bails/`, without its last `/`: `widgets` for `widgets/look.css`, or empty.
+fn folder_of(name: &str) -> &str {
+    name.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// `url`, from a sheet in `folder` below `/_bails/`, as the bundle in the folder of segments `bundle` writes it: a
+/// relative URL resolved against `folder`, without `.` and `..` segments, and relative to `bundle`; any other as it
+/// is.
+fn resolve(url: &str, folder: &str, bundle: &[&str]) -> Result<String, String> {
     if url.bytes().any(|byte| byte < b' ' || byte == 0x7f || byte == b'\\') {
         return Err(format!(
             "has the URL `{}`, with a backslash or a control character",
@@ -343,7 +356,21 @@ fn resolve(url: &str, folder: &str) -> Result<String, String> {
             segments.push(segment);
         }
     }
-    Ok(format!("{RESOURCES_PATH}{}{rest}", segments.join("/")))
+    Ok(format!("{}{rest}", relative(&segments, bundle)))
+}
+
+/// The path of `target`, the segments of a path below `/_bails/`, its last a file's name or empty for a folder,
+/// relative to the folder of segments `from`: `../widgets/a.woff2` for `widgets/a.woff2` from `site`. Never empty, and
+/// never with a `:` in its first segment, which would read as a scheme: `./` then.
+fn relative(target: &[&str], from: &[&str]) -> String {
+    let folders = &target[..target.len().saturating_sub(1)];
+    let common = folders.iter().zip(from).take_while(|(a, b)| a == b).count();
+    let mut path = "../".repeat(from.len() - common);
+    path.push_str(&target[common..].join("/"));
+    if path.is_empty() || path.split('/').next().is_some_and(|first| first.contains(':')) {
+        path.insert_str(0, "./");
+    }
+    path
 }
 
 /// Whether `url` starts with a scheme, as `https:` or `data:`.
@@ -380,7 +407,7 @@ mod tests {
 
     fn joined(sheets: &[(&str, &str)]) -> Result<String, String> {
         let sheets: Vec<(&str, &[u8])> = sheets.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
-        join(&sheets).map(|bytes| String::from_utf8(bytes).unwrap())
+        join("site/all.css", &sheets).map(|bytes| String::from_utf8(bytes).unwrap())
     }
 
     fn one(name: &str, text: &str) -> Result<String, String> {
@@ -396,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn relative_urls_become_paths_from_the_root_in_every_form() {
+    fn relative_urls_become_relative_to_the_bundle_in_every_form() {
         assert_eq!(
             one(
                 "widgets/look.css",
@@ -406,10 +433,10 @@ mod tests {
                  c { background: -webkit-image-set('z.png' 1x) }"
             )
             .unwrap(),
-            "@font-face { src: url(/_bails/widgets/fonts/a.woff2) format(\"woff2\"), url('/_bails/widgets/fonts/b.woff') }\n\
-             a { background: url(\"/_bails/widgets/img/x.svg#icon\") }\n\
-             b { background: image-set(\"/_bails/widgets/x.png\" 1x, url(/_bails/widgets/y.png) 2x) }\n\
-             c { background: -webkit-image-set('/_bails/widgets/z.png' 1x) }"
+            "@font-face { src: url(../widgets/fonts/a.woff2) format(\"woff2\"), url('../widgets/fonts/b.woff') }\n\
+             a { background: url(\"../widgets/img/x.svg#icon\") }\n\
+             b { background: image-set(\"../widgets/x.png\" 1x, url(../widgets/y.png) 2x) }\n\
+             c { background: -webkit-image-set('../widgets/z.png' 1x) }"
         );
     }
 
@@ -426,17 +453,17 @@ mod tests {
     fn dot_segments_are_removed_and_none_climbs_above_the_root() {
         assert_eq!(
             one("widgets/sub/look.css", "a { b: url(./x/../y/./z.png?v=1#f) }").unwrap(),
-            "a { b: url(/_bails/widgets/sub/y/z.png?v=1#f) }"
+            "a { b: url(../widgets/sub/y/z.png?v=1#f) }"
         );
         assert_eq!(
             one("widgets/look.css", "a { b: url(../shared/x.png) }").unwrap(),
-            "a { b: url(/_bails/shared/x.png) }"
+            "a { b: url(../shared/x.png) }"
         );
         assert_eq!(
             one("widgets/look.css", "a { b: url(%2E%2e/x.png) }").unwrap(),
-            "a { b: url(/_bails/x.png) }"
+            "a { b: url(../x.png) }"
         );
-        assert_eq!(one("look.css", "a { b: url(x/..) }").unwrap(), "a { b: url(/_bails/) }");
+        assert_eq!(one("look.css", "a { b: url(x/..) }").unwrap(), "a { b: url(../) }");
 
         for climbing in ["../../x.png", "../%2e%2e/x.png", "a/../../../x.png"] {
             let problem = one("widgets/look.css", &format!("a {{ b: url({climbing}) }}")).unwrap_err();
@@ -444,6 +471,45 @@ mod tests {
         }
         let problem = one("look.css", "a { b: image-set('../x.png' 1x) }").unwrap_err();
         assert!(problem.contains("climbs above"), "{problem}");
+    }
+
+    #[test]
+    fn a_url_is_relative_to_the_bundles_folder_wherever_it_is() {
+        let sheet: &[u8] = b"a { b: url(fonts/a.woff2) }";
+        let as_in = |bundle: &str, name: &str| {
+            String::from_utf8(join(bundle, &[(name, sheet)]).unwrap())
+                .unwrap()
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(
+            as_in("widgets/all.css", "widgets/look.css"),
+            "a { b: url(fonts/a.woff2) }"
+        );
+        assert_eq!(
+            as_in("all.css", "widgets/look.css"),
+            "a { b: url(widgets/fonts/a.woff2) }"
+        );
+        assert_eq!(
+            as_in("site/css/all.css", "widgets/look.css"),
+            "a { b: url(../../widgets/fonts/a.woff2) }"
+        );
+        assert_eq!(
+            as_in("widgets/fonts/all.css", "widgets/look.css"),
+            "a { b: url(a.woff2) }"
+        );
+        assert_eq!(
+            as_in("widgets/sub/all.css", "widgets/look.css"),
+            "a { b: url(../fonts/a.woff2) }"
+        );
+        assert_eq!(as_in("site/all.css", "look.css"), "a { b: url(../fonts/a.woff2) }");
+        // A folder is never written empty, and a first segment with a `:` never reads as a scheme.
+        let folder: &[u8] = b"a { b: url(./) } c { d: url(x/a:b.png) }";
+        let written = String::from_utf8(join("widgets/all.css", &[("widgets/look.css", folder)]).unwrap()).unwrap();
+        assert_eq!(written.trim_end(), "a { b: url(./) } c { d: url(x/a:b.png) }");
+        let colon: &[u8] = b"a { b: url(../site/a:b.png) }";
+        let written = String::from_utf8(join("site/all.css", &[("widgets/look.css", colon)]).unwrap()).unwrap();
+        assert_eq!(written.trim_end(), "a { b: url(./a:b.png) }");
     }
 
     #[test]
@@ -562,7 +628,7 @@ mod tests {
     #[test]
     fn a_sheet_that_is_not_utf8_is_refused() {
         assert_eq!(
-            join(&[("a.css", b"a { b: \xff }")]).unwrap_err(),
+            join("all.css", &[("a.css", b"a { b: \xff }")]).unwrap_err(),
             "`a.css` is not UTF-8"
         );
     }

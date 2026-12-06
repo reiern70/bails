@@ -86,7 +86,7 @@ impl Page for TalkPage {
 }
 
 /// The application's first page, at its prefix.
-struct HomePage;
+pub struct HomePage;
 
 impl Page for HomePage {
     type Params = ();
