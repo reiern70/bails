@@ -17,6 +17,10 @@
 //! This library is what the tests share: a [`Browser`] and its [`Tab`]s, which click, type and wait as a user does,
 //! and a [`Server`], which serves an Axum router, logs each request with its answer ([`Exchange`]), and holds the Ajax
 //! requests until the test lets them go, so a test sees what the page does while it waits.
+//!
+//! Since #140 a component's element carries its `id` only when it needs one, so a test finds the others of a page in
+//! development by the path the element is written with: [`by_path`] gives the selector, and the `byPath(path)` function
+//! every tab has finds the element from a script.
 
 mod browser;
 mod server;
@@ -24,7 +28,7 @@ mod server;
 use std::future::Future;
 use std::time::Duration;
 
-pub use browser::{Browser, Tab, by_id};
+pub use browser::{Browser, Tab, by_id, by_path};
 
 /// The bytes of the file `name` the browser saved into `folder` (#179), once it has saved it whole: its partial file
 /// is gone.

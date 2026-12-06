@@ -22,7 +22,11 @@ function summary(answer){if(!isObject(answer)){return'no answer of the protocol'
 if(typeof answer.redirect==='string'){return'redirect';}
 if(answer.reload===true){return'reload';}
 const count=(key,one,many)=>{const items=answer[key];return Array.isArray(items)&&items.length>0?`${items.length} ${items.length === 1 ? one : many}`:null;};const parts=[count('updates','update','updates'),count('calls','call','calls'),isObject(answer.download)?'a download':null].filter((part)=>part!==null);return parts.length>0?parts.join(', '):'nothing to apply';}
-function label(attrs){return`${attrs.e} ${attrs.c ? `#${attrs.c}` : 'of the page'}`;}
+function label(attrs){if(attrs.c){return`${attrs.e} #${attrs.c}`;}
+const path=componentOf(attrs.u);return`${attrs.e} ${path ? `of ${path}` : 'of the page'}`;}
+function componentOf(url){const query=url.indexOf('?');if(query<0){return null;}
+for(const pair of url.slice(query+1).split('&')){if(pair.startsWith('e=')){const event=decodeURIComponent(pair.slice(2)).split('~')[0]??'';const dot=event.lastIndexOf('.');return dot>0?event.slice(0,dot):null;}}
+return null;}
 function startLog(events,console){const{Topic}=events;events.subscribe(Topic.AJAX_CALL_BEFORE_SEND,(_,attrs)=>{console.groupCollapsed(`Bails ▸ ${label(attrs)} → ${cutTokens(attrs.u)}${attrs.socket ? ' (socket)' : ''}`);console.log('fields',shownFields(attrs));console.groupEnd();});events.subscribe(Topic.AJAX_CALL_SUCCESS,(_,attrs,answer,status)=>{console.groupCollapsed(`Bails ◂ ${status} ${label(attrs)}: ${summary(answer)}`);console.log('answer',shownAnswer(answer));console.groupEnd();});events.subscribe(Topic.AJAX_CALL_FAILURE,(_,attrs,error,status)=>{console.warn(`Bails ◂ ${status || 'no answer'} ${label(attrs)} failed: ${cutTokens(String(error))}`);});console.info('Bails: the Ajax calls are logged here (client_log, in development mode only)');}
 function formatBytes(bytes){if(bytes<1024){return`${bytes} B`;}
 if(bytes<1024*1024){return`${(bytes / 1024).toFixed(1)} KiB`;}

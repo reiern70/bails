@@ -94,10 +94,12 @@ impl Page for ShopPage {
                     cx.add(path);
                 }
             }),
-            form: Container::new(shop_view::Form { name: Text("label") }),
+            form: Container::new(shop_view::Form {
+                name: Text("label").with_markup_id(),
+            }),
             delivery: ParcelPanel {
                 street: Text("label"),
-                note: Text("label"),
+                note: Text("label").with_markup_id(),
                 confirm: Link::new(|shop: &mut Shop, cx: &mut EventContext<'_>| {
                     shop.message = cx.text("done").expect("the panel's text");
                 }),
@@ -105,10 +107,10 @@ impl Page for ShopPage {
             items: ListView::new(
                 |shop: &Shop| shop.items.clone(),
                 |item: String| shop_view::Items {
-                    name: Named("label", item),
+                    name: Named("label", item).with_markup_id(),
                 },
             ),
-            count: Count,
+            count: Count.with_markup_id(),
             message: Label::new(|shop: &Shop| shop.message.clone()),
         })
     }

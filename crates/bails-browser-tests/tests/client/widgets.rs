@@ -5,7 +5,7 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_id};
+use bails_browser_tests::{Browser, Tab, by_path};
 use serde::Deserialize;
 
 /// What the page's clipboard got, in order: the test stands in for the system's clipboard, which a headless browser
@@ -34,7 +34,7 @@ struct Shown {
 
 /// The JavaScript expression of how the order's copy button shows, a [`Shown`].
 const SHOWN: &str = "(() => {
-    const button = document.getElementById('bails-page:copy');
+    const button = byPath('page:copy');
     const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
     const range = document.createRange();
     range.selectNodeContents(text);
@@ -64,8 +64,8 @@ async fn copy_shows_the_mark_in_place_of_the_label(tab: &Tab) {
 
     tab.run("document.getElementById('antilia-clipboard-status')?.replaceChildren()")
         .await;
-    tab.click(&by_id("bails-page:copy")).await;
-    tab.wait_for("document.getElementById('bails-page:copy').querySelector('.antilia-clipboard-copied') !== null")
+    tab.click(&by_path("page:copy")).await;
+    tab.wait_for("byPath('page:copy').querySelector('.antilia-clipboard-copied') !== null")
         .await;
     let during: Shown = tab.eval(SHOWN).await;
     assert!(during.marked && during.inside, "{during:?}");
@@ -79,16 +79,16 @@ async fn copy_shows_the_mark_in_place_of_the_label(tab: &Tab) {
         "Copied"
     );
 
-    tab.wait_for("document.getElementById('bails-page:copy').querySelector('.antilia-clipboard-copied') === null")
+    tab.wait_for("byPath('page:copy').querySelector('.antilia-clipboard-copied') === null")
         .await;
     let after: Shown = tab.eval(SHOWN).await;
     assert!(after.seen && !after.marked, "{after:?}");
     assert_eq!(after.width, before.width);
 }
 
-/// Clicks the button with the markup id `id` and waits until the clipboard got `text`, after `before` copies.
-async fn copy(tab: &Tab, id: &str, before: usize, text: &str) {
-    tab.click(&by_id(id)).await;
+/// Clicks the button at `path` and waits until the clipboard got `text`, after `before` copies.
+async fn copy(tab: &Tab, path: &str, before: usize, text: &str) {
+    tab.click(&by_path(path)).await;
     tab.wait_for(&format!(
         "({COPIED}).length === {} && ({COPIED}).at(-1) === '{text}'",
         before + 1
@@ -121,27 +121,25 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
             .await,
         5
     );
-    copy(&tab, "bails-page:copy", 0, "A-1001").await;
-    copy(&tab, "bails-page:codes:rows:1:copy", 1, "SAVE-1").await;
+    copy(&tab, "page:copy", 0, "A-1001").await;
+    copy(&tab, "page:codes:rows:1:copy", 1, "SAVE-1").await;
     // Each shows its check mark.
-    tab.wait_for("document.getElementById('bails-page:copy').querySelector('.antilia-clipboard-copied') !== null")
+    tab.wait_for("byPath('page:copy').querySelector('.antilia-clipboard-copied') !== null")
         .await;
 
     // A code an Ajax answer brings copies too.
-    tab.run("window.marker = 'kept'; window.first = document.getElementById('bails-page:codes:rows:1:copy')")
+    tab.run("window.marker = 'kept'; window.first = byPath('page:codes:rows:1:copy')")
         .await;
-    tab.click(&by_id("bails-page:add")).await;
-    tab.wait_for("document.getElementById('bails-page:codes:rows:2:copy') !== null")
-        .await;
-    copy(&tab, "bails-page:codes:rows:2:copy", 2, "SAVE-2").await;
+    tab.click(&by_path("page:add")).await;
+    tab.wait_for("byPath('page:codes:rows:2:copy') !== null").await;
+    copy(&tab, "page:codes:rows:2:copy", 2, "SAVE-2").await;
 
     // A code an Ajax answer takes out stops: its button, put back into the page, copies nothing.
-    tab.click(&by_id("bails-page:codes:rows:1:remove")).await;
-    tab.wait_for("document.getElementById('bails-page:codes:rows:1:copy') === null")
-        .await;
+    tab.click(&by_path("page:codes:rows:1:remove")).await;
+    tab.wait_for("byPath('page:codes:rows:1:copy') === null").await;
     tab.run("document.body.append(window.first); window.first.click(); window.first.remove()")
         .await;
-    copy(&tab, "bails-page:codes:rows:2:copy", 3, "SAVE-2").await;
+    copy(&tab, "page:codes:rows:2:copy", 3, "SAVE-2").await;
     assert_eq!(
         tab.eval::<Vec<String>>(COPIED).await,
         ["A-1001", "SAVE-1", "SAVE-2", "SAVE-2"]
@@ -164,24 +162,21 @@ async fn the_page_takes_the_look_chosen_and_its_buttons_go_on_copying() {
     tab.run(
         "Object.defineProperty(navigator.clipboard, 'writeText', \
          { value: async (text) => void (window.copied ??= []).push(text) }); \
-         window.button = document.getElementById('bails-page:copy')",
+         window.button = byPath('page:copy')",
     )
     .await;
 
     // The browser's theme, light in a headless browser, then the dark one.
     assert_eq!(tab.eval::<String>(PRIMARY).await, "#c2410c");
-    tab.click(&by_id("bails-page:dark")).await;
+    tab.click(&by_path("page:dark")).await;
     tab.wait_for(&format!(
         "document.body.classList.contains('antilia-theme-dark') && {PRIMARY} === '#34557a'"
     ))
     .await;
 
     // The whole <body> was updated; the button is the same element, and still copies.
-    assert!(
-        tab.eval::<bool>("window.button === document.getElementById('bails-page:copy')")
-            .await
-    );
-    copy(&tab, "bails-page:copy", 0, "A-1001").await;
+    assert!(tab.eval::<bool>("window.button === byPath('page:copy')").await);
+    copy(&tab, "page:copy", 0, "A-1001").await;
     browser.close().await;
 }
 
@@ -199,7 +194,7 @@ async fn a_labelled_copy_button_shows_its_check_mark_in_place_of_its_label_in_ev
     .await;
 
     copy_shows_the_mark_in_place_of_the_label(&tab).await;
-    tab.click(&by_id("bails-page:dark")).await;
+    tab.click(&by_path("page:dark")).await;
     tab.wait_for("document.body.classList.contains('antilia-theme-dark')")
         .await;
     copy_shows_the_mark_in_place_of_the_label(&tab).await;

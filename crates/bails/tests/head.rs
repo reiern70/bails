@@ -80,7 +80,7 @@ impl Page for BoardPage {
 
     fn build(_board: &Board) -> Box<dyn Component<Board>> {
         Box::new(HeadView {
-            first: Chart,
+            first: Chart.with_markup_id(),
             second: Chart.set_attribute("class", |_: &Board| "wide"),
             rows: ListView::new(|_: &Board| vec![1_u32, 2], |_: u32| head_view::Rows { chart: Chart }),
             toggle: Link::new(|board: &mut Board, cx| {
@@ -89,7 +89,7 @@ impl Page for BoardPage {
             }),
             map: Map.visible_when(|board: &Board| board.map).with_placeholder(),
             again: Link::new(|_: &mut Board, cx| cx.add("first")),
-            note: Label::new(|board: &Board| format!("The map is shown: {}", board.map)),
+            note: Label::new(|board: &Board| format!("The map is shown: {}", board.map)).with_markup_id(),
             touch: Link::new(|_: &mut Board, cx| cx.add("note")),
         })
     }

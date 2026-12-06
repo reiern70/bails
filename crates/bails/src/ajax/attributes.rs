@@ -128,7 +128,9 @@ impl AjaxAttributes {
     }
 
     /// The element takes the events of its children that match `selector`, a CSS selector, as one behavior for every
-    /// row of a list: see [`child_selector`](Self::child_selector).
+    /// row of a list: see [`child_selector`](Self::child_selector). The handler tells the child by its id, with
+    /// [`EventContext::child`](crate::EventContext::child): a row that is a component writes it when it asks for it,
+    /// with [`ComponentExt::with_markup_id`](crate::ComponentExt::with_markup_id) (#140).
     ///
     /// # Panics
     ///

@@ -5,7 +5,9 @@
 //! again in its tab after its state expired.
 
 use axum::Router;
-use bails::{App, Component, DuplicateTabs, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, DuplicateTabs, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab};
 use serde::{Deserialize, Serialize};
@@ -22,11 +24,12 @@ struct Count {
 
 fn counter() -> Box<dyn Component<Count>> {
     Box::new(CounterView {
-        count: Label::new(|count: &Count| count.count),
+        count: Label::new(|count: &Count| count.count).with_markup_id(),
         increment: Link::new(|count: &mut Count, cx| {
             count.count += 1;
             cx.add("count");
-        }),
+        })
+        .with_markup_id(),
     })
 }
 

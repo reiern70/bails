@@ -4,7 +4,9 @@
 //! token of the version being rendered, which a component reads (#63).
 
 use bails::ajax::Call;
-use bails::{App, Component, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template};
+use bails::{
+    App, Component, ComponentExt, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -52,7 +54,7 @@ impl Page for SavesPage {
 
     fn build(_saves: &Saves) -> Box<dyn Component<Saves>> {
         Box::new(CallsView {
-            count: Label::new(|saves: &Saves| saves.count),
+            count: Label::new(|saves: &Saves| saves.count).with_markup_id(),
             version: Version,
             // Keeps the page: the answer makes the calls, in the order they were asked for.
             save: Link::new(|saves: &mut Saves, cx| {

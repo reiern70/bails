@@ -264,7 +264,7 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
     assert!(cookie.ends_with("; Path=/; Secure; HttpOnly; SameSite=Lax"), "{cookie}");
     assert!(
         page.body
-            .contains("<span class=\"count\" bails:id=\"count\" id=\"bails-count\" bails:path=\"count\">0</span>"),
+            .contains("<span class=\"count\" bails:id=\"count\" bails:path=\"count\">0</span>"),
         "{}",
         page.body
     );
@@ -272,7 +272,7 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
         page.body.contains(&format!(
             "href=\"/counter?s={}&amp;e=increment.click~",
             page.meta("bails-state")
-        )) && page.body.contains("data-bails-on-click id=\"bails-increment\""),
+        )) && page.body.contains("data-bails-on-click bails:path=\"increment\""),
         "{}",
         page.body
     );

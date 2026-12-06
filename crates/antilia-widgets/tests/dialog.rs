@@ -5,7 +5,9 @@
 
 use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::form::{FeedbackPanel, Level};
-use bails::{App, Button, Component, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template};
+use bails::{
+    App, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
+};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,7 +37,7 @@ impl Page for ContactsPage {
     fn build(_contacts: &Contacts) -> Box<dyn Component<Contacts>> {
         Box::new(ContactsView {
             notifications: Notifications::new().feedback_within("greet"),
-            count: Label::new(|contacts: &Contacts| contacts.names.len()),
+            count: Label::new(|contacts: &Contacts| contacts.names.len()).with_markup_id(),
             add: Link::new(|contacts: &mut Contacts, cx| contacts.edit.open(cx, "edit")),
             greet: Link::new(|_: &mut Contacts, cx| {
                 cx.info("Hello.");

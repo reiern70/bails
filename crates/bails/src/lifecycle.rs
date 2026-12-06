@@ -1300,7 +1300,8 @@ impl<'a> ComponentInfo<'a> {
         self.path
     }
 
-    /// The `id` Bails gives the component's element, unless its markup gives one of its own.
+    /// The `id` Bails gives the component's element, unless its markup gives one of its own. The element carries it
+    /// only when it needs one (#140), as [`ComponentExt::with_markup_id`](crate::ComponentExt::with_markup_id) says.
     pub fn markup_id(&self) -> String {
         self.path.markup_id()
     }

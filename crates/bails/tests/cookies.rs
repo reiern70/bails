@@ -41,7 +41,8 @@ impl Page for PrefsPage {
             panel: Container::new(prefs_view::Panel {
                 units: Label::new(|prefs: &Prefs| prefs.units.clone().unwrap_or_else(|| "none".into())),
             })
-            .on_push("prefs", |_: &mut Prefs, cx, _data| cx.add("panel")),
+            .on_push("prefs", |_: &mut Prefs, cx, _data| cx.add("panel"))
+            .with_markup_id(),
             remember: Link::new(|prefs: &mut Prefs, cx| {
                 cx.set_cookie(Cookie::new("units", "metric").max_age(Duration::from_secs(86_400)))
                     .expect("the cookie keeps the rules");

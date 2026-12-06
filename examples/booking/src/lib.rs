@@ -396,11 +396,12 @@ impl Page for BookingPage {
                         cx.success(booked);
                     }),
                 }),
-                summary: Label::new(Booking::summary),
+                summary: Label::new(Booking::summary).with_markup_id(),
             })
             .look(|booking: &Booking| booking.look)
             .theme(|booking: &Booking| booking.theme.clone())
-            .brings(Frameworks::styles),
+            .brings(Frameworks::styles)
+            .with_markup_id(),
         })
     }
 }

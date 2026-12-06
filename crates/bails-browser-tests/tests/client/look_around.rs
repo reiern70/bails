@@ -4,9 +4,9 @@
 
 use antilia_widgets::{Look, LookExt, Notifications, Part, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, Container, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
 
 #[template("look_around.html")]
@@ -43,7 +43,8 @@ impl Page for AroundPage {
                 daisyui: choose(Look::DAISYUI, "daisyUI."),
                 notifications: Notifications::new().feedback(),
             })
-            .look(|around: &Around| around.look),
+            .look(|around: &Around| around.look)
+            .with_markup_id(),
         })
     }
 }
@@ -91,15 +92,15 @@ async fn notifications_inside_a_component_whose_look_changes_by_ajax_come_in_the
     tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
         .await;
 
-    tab.click(&by_id("bails-page:bootstrap")).await;
+    tab.click(&by_path("page:bootstrap")).await;
     tab.wait_for(&format!(
         "{}.getAttribute('data-antilia-look') === 'bootstrap'",
-        format_args!("document.querySelector('{}')", by_id("bails-page"))
+        "byPath('page')"
     ))
     .await;
     shown_in(&tab, "Bootstrap.", Look::BOOTSTRAP).await;
 
-    tab.click(&by_id("bails-page:daisyui")).await;
+    tab.click(&by_path("page:daisyui")).await;
     shown_in(&tab, "daisyUI.", Look::DAISYUI).await;
     assert!(
         !tab.eval::<bool>(&format!(

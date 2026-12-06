@@ -80,7 +80,7 @@ impl Page for CounterPage {
     fn build(_state: &Tally) -> Box<dyn Component<Tally>> {
         Box::new(CounterView {
             tenant: Label::new(|tally: &Tally| tally.tenant.clone().unwrap_or_else(|| "-".to_owned())),
-            count: Label::new(|tally: &Tally| tally.count),
+            count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
             add: Link::new(|tally: &mut Tally, cx| {
                 cx.extension::<Runs>()
                     .expect("the runs")

@@ -9,8 +9,8 @@ use axum::Router;
 use axum::http::header::CONTENT_SECURITY_POLICY;
 use axum::http::{HeaderName, HeaderValue};
 use bails::{
-    Answer, App, Children, Component, Head, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Resource,
-    ResourceContext, Result, template,
+    Answer, App, Children, Component, ComponentExt, Head, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
+    Resource, ResourceContext, Result, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
@@ -70,22 +70,25 @@ impl Page for SavesPage {
 
     fn build(_saves: &Saves) -> Box<dyn Component<Saves>> {
         Box::new(CallsView {
-            notes: Notes,
-            count: Label::new(|saves: &Saves| saves.count),
+            notes: Notes.with_markup_id(),
+            count: Label::new(|saves: &Saves| saves.count).with_markup_id(),
             save: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
                 cx.add("count");
                 cx.call_on_next_page("note", vec![json!(format!("Saved {} by Ajax.", saves.count))]);
-            }),
+            })
+            .with_markup_id(),
             quiet: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
                 cx.call_on_next_page("note", vec![json!(format!("Saved {} quietly.", saves.count))]);
-            }),
+            })
+            .with_markup_id(),
             go: Link::new(|saves: &mut Saves, cx| {
                 saves.count += 1;
                 cx.call_on_next_page("note", vec![json!("Saved, and gone.")]);
                 cx.redirect::<SavesPage>(()).expect("the page is mounted");
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

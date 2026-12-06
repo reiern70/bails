@@ -11,11 +11,15 @@
 //! finds it by path ([`Component::child`]) also finds its markup, the templates it sits in, for its texts (#11), and
 //! whether a component around it is disabled.
 //!
-//! Every component that writes an element of its own gives it an `id`: the template's, when it wrote one, else the
-//! [markup id](ComponentPath::markup_id) of its path. So Ajax can update any component.
+//! A component that writes an element of its own gives it an `id` where one is needed (#140): the template's, when it
+//! wrote one, else the [markup id](ComponentPath::markup_id) of its path, on the components that
+//! [have one](Component::has_markup_id), forms and fields, and those whose render asks for it. So Ajax can update
+//! them, and the elements of the others carry no id.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::future::ready;
+use std::sync::{Mutex, PoisonError};
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
@@ -66,6 +70,17 @@ pub trait Component<S>: Send + Sync {
     /// (#10).
     fn placeholder(&self) -> bool {
         false
+    }
+
+    /// Whether the component's element carries its markup id, `id="bails-<path>"`, so an Ajax answer can update it, the
+    /// client can focus it, or another element can point at it (#140): one that renders a
+    /// [placeholder](Self::placeholder), the default, or one declared with
+    /// [`with_markup_id`](crate::ComponentExt::with_markup_id). Forms and fields, and a component whose render asks for
+    /// its [markup id](RenderContext::markup_id) before it writes its tag, carry it too, and the elements of the
+    /// others carry none: a page writes only the ids it needs. Components that wrap another, as
+    /// [`Decorated`](crate::Decorated) does, give what the wrapped one gives, or more.
+    fn has_markup_id(&self) -> bool {
+        self.placeholder()
     }
 
     /// The child with the given `bails:id` (or list key), with the markup it renders into, or `None` when there is
@@ -381,6 +396,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
         (**self).placeholder()
     }
 
+    fn has_markup_id(&self) -> bool {
+        (**self).has_markup_id()
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         (**self).child(markup, state, id)
     }
@@ -676,9 +695,17 @@ pub struct RenderContext<'r> {
     markup: usize,
     /// Where the application's pages and resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
-    /// The depth of the first element written, or placeholder, and its `id`: an Ajax update (#10) checks that it is
-    /// the updated component's own.
-    first: Option<(usize, String)>,
+    /// The depth of the first element written, or placeholder, and its `id`, when it has one (#140): an Ajax update
+    /// (#10) checks that it is the updated component's own, and that the page can find it.
+    first: Option<(usize, Option<String>)>,
+    /// Whether the element of the component being rendered writes its markup id (#140): as the component says
+    /// ([`Component::has_markup_id`]), a form or a field, or one that asked for it before its tag. A component a
+    /// context renders directly, not as a child, writes it.
+    id_wanted: Cell<bool>,
+    /// Whether the component being rendered wrote its start tag.
+    tag_written: bool,
+    /// Whether the component being rendered asked for its markup id after it wrote its tag without one (#140).
+    late_id: Cell<bool>,
     feedback: &'r Feedback,
     /// The depth of the outermost form around the component being rendered, whose fields, and those of the forms
     /// inside it, are named after their paths from it (#9), as in Wicket: the browser posts them together (#142).
@@ -783,6 +810,9 @@ impl<'r> RenderContext<'r> {
             markup: 0,
             routes: None,
             first: None,
+            id_wanted: Cell::new(true),
+            tag_written: false,
+            late_id: Cell::new(false),
             feedback: Feedback::none(),
             form: None,
             inner_form: None,
@@ -948,21 +978,24 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Renders the child `id` alone, for an Ajax update (#10): as [`render_child`](Self::render_child) does, but a
-    /// hidden child renders its placeholder even when it does not ask for one, since the page may show it. Gives the
-    /// HTML, the `id` of the child's own element, `None` when the child writes no element of its own, as a
-    /// [`ListView`](crate::ListView), which writes only its rows, and the head items the child and the components in
-    /// it asked for (#60).
+    /// hidden child renders its placeholder even when it does not ask for one, since the page may show it, if it has
+    /// an id. Gives the HTML, the `id` of the child's own element, or why there is none (#140), and the head items the
+    /// child and the components in it asked for (#60).
     pub(crate) fn render_update<S>(
         mut self,
         id: &str,
         component: &dyn Component<S>,
         markup: &Markup,
         state: &S,
-    ) -> Result<(String, Option<String>, Vec<HeadItem>)> {
+    ) -> Result<(String, OwnId, Vec<HeadItem>)> {
         let depth = self.path.depth() + 1;
         self.render_child_with(id, component, markup, state, true)?;
         self.refused.take().map_or(Ok(()), Err)?;
-        let own = self.first.take().filter(|(at, _)| *at == depth).map(|(_, id)| id);
+        let own = match self.first.take().filter(|(at, _)| *at == depth) {
+            Some((_, Some(id))) => OwnId::Id(id),
+            Some((_, None)) => OwnId::None,
+            None => OwnId::NoElement,
+        };
         let head = std::mem::take(&mut self.head).into_items();
         Ok((self.finish(), own, head))
     }
@@ -1262,13 +1295,24 @@ impl<'r> RenderContext<'r> {
 
     /// The `id` the element of `markup` gets when the component being rendered writes it: the template's own, else
     /// the markup id of the path. `None` when the markup writes no element.
+    ///
+    /// A component that asks for its own element's id before it writes its tag, to point at it from another element
+    /// or from a script, gets it written on its element (#140). One that asks after it wrote its tag without the id
+    /// fails to render in [`Mode::Development`], and logs a warning in [`Mode::Production`]: ask first, or declare it
+    /// with [`with_markup_id`](crate::ComponentExt::with_markup_id).
     pub fn markup_id(&self, markup: &Markup) -> Option<String> {
         let element = markup.element().filter(|_| markup.has_tag())?;
-        Some(
-            element
-                .attribute("id")
-                .map_or_else(|| self.path.markup_id(), str::to_owned),
-        )
+        if let Some(id) = element.attribute("id") {
+            return Some(id.to_owned());
+        }
+        if address(markup) == self.markup {
+            if !self.tag_written {
+                self.id_wanted.set(true);
+            } else if !self.id_wanted.get() {
+                self.late_id.set(true);
+            }
+        }
+        Some(self.path.markup_id())
     }
 
     /// Renders the child `id` into its `markup`: goes down to its path, renders it if it is visible (or a placeholder,
@@ -1305,7 +1349,15 @@ impl<'r> RenderContext<'r> {
         self.scope.push(address == self.markup);
         let parent = std::mem::replace(&mut self.markup, address);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || component.is_visible(state);
+        let wanted =
+            component.has_markup_id() || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
         let result = if visible {
+            let outer_id = (
+                self.id_wanted.replace(wanted),
+                self.tag_written,
+                self.late_id.replace(false),
+            );
+            self.tag_written = false;
             let enabled = self.enabled;
             self.enabled = enabled && component.is_enabled(state);
             if let Some(FormPart::Button(_)) = component.form_part()
@@ -1325,10 +1377,24 @@ impl<'r> RenderContext<'r> {
             };
             self.given.truncate(around);
             self.enabled = enabled;
-            result
+            let late = self.late_id.get();
+            let (id_wanted, tag_written, late_id) = outer_id;
+            self.id_wanted.set(id_wanted);
+            self.tag_written = tag_written;
+            self.late_id.set(late_id);
+            match result {
+                Ok(()) if late => self.late_markup_id(component.type_name(), markup),
+                result => result,
+            }
         } else {
-            if placeholder || component.placeholder() {
+            let own_id = markup
+                .element()
+                .is_some_and(|element| element.attribute("id").is_some());
+            if component.placeholder() || (placeholder && (wanted || own_id)) {
                 self.write_placeholder(markup);
+            } else if placeholder && markup.element().is_some() && markup.has_tag() && self.first.is_none() {
+                // An Ajax update of a component the page shows without an id: the answer cannot find it (#140).
+                self.first = Some((self.path.depth(), None));
             }
             Ok(())
         };
@@ -1337,6 +1403,22 @@ impl<'r> RenderContext<'r> {
         self.changes.clear();
         self.path.pop();
         result
+    }
+
+    /// What follows a component's render that asked for its markup id after it wrote its tag without one (#140): an
+    /// error in [`Mode::Development`], a warning once for each place in a template in [`Mode::Production`].
+    fn late_markup_id(&self, component: &'static str, markup: &Markup) -> Result<()> {
+        let problem = format!(
+            "`{}`, a {component} at {}, asked for its markup id after it wrote its tag without one, so its element \
+             has none: ask for it before `open_tag`, or give the component `.with_markup_id()`",
+            self.path,
+            markup.location()
+        );
+        if self.mode == Mode::Development {
+            return Err(Error::new(ErrorKind::Internal, problem));
+        }
+        warn_once("late markup id", markup.location(), || problem);
+        Ok(())
     }
 
     /// Renders `component`, visible, for the component listeners (#181): they hear it start and finish, and a change
@@ -1858,19 +1940,20 @@ impl<'r> RenderContext<'r> {
         if !self.components.is_empty() {
             self.tell_tag(name.unwrap_or(element.name()), &mut attributes, &owned);
         }
-        if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
+        if self.id_wanted.get() && !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((
                 Cow::Borrowed("id"),
                 Some(Cow::Owned(escape_owned(self.path.markup_id()))),
             ));
         }
+        self.tag_written = true;
         if self.first.is_none() {
             let id = attributes
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case("id"))
                 .and_then(|(_, value)| value.as_deref())
-                .unwrap_or_default();
-            self.first = Some((self.path.depth(), unescape(id)));
+                .map(unescape);
+            self.first = Some((self.path.depth(), id));
         }
         if self.mode == Mode::Development {
             attributes.push((
@@ -1981,7 +2064,7 @@ impl<'r> RenderContext<'r> {
             return;
         };
         if self.first.is_none() {
-            self.first = Some((self.path.depth(), unescape(&id)));
+            self.first = Some((self.path.depth(), Some(unescape(&id))));
         }
         self.out.push_raw("<template id=\"");
         self.out.text(&id);
@@ -2031,6 +2114,27 @@ struct OpenTag {
 pub(crate) const ENCLOSURE_ID_SUFFIX: &str = "~enclosure";
 
 /// The address of `markup`, to tell whether two components render into the same markup.
+/// The `id` of the element of a component an Ajax update rendered (#10), or why it has none.
+pub(crate) enum OwnId {
+    Id(String),
+    /// Its element carries no id (#140).
+    None,
+    /// It writes no element of its own, as a [`ListView`](crate::ListView), which writes only its rows.
+    NoElement,
+}
+
+/// Logs `problem` as a warning, the first time only for each `kind` of problem at each `location` of a template
+/// (#140): a page that has it would log it at each request.
+pub(crate) fn warn_once(kind: &'static str, location: &'static str, problem: impl FnOnce() -> String) {
+    static WARNED: Mutex<Vec<(&'static str, &'static str)>> = Mutex::new(Vec::new());
+    let mut warned = WARNED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !warned.contains(&(kind, location)) {
+        warned.push((kind, location));
+        drop(warned);
+        tracing::warn!("{}", problem());
+    }
+}
+
 fn address(markup: &Markup) -> usize {
     std::ptr::from_ref(markup).addr()
 }

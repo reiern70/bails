@@ -25,7 +25,7 @@ return;}
 morphElement(element,next,cx);}
 function morphElement(from,to,cx){syncAttributes(from,to);const tag=from.namespaceURI===HTML_NAMESPACE?from.localName:'';if(tag==='template'){if(from.innerHTML!==to.innerHTML){from.innerHTML=to.innerHTML;}}else if(tag==='textarea'){morphTextArea(from,to,cx);}else if(tag==='select'){morphSelect(from,to,cx);}else if((from).isContentEditable===true&&from.ownerDocument.activeElement===from){}else{morphChildren(from,to,cx);if(tag==='input'){morphInput(from,cx);}}}
 function syncAttributes(from,to){for(const attribute of Array.from(from.attributes)){if(!isNonce(attribute)&&!to.hasAttributeNS(attribute.namespaceURI,attribute.localName)){from.removeAttributeNS(attribute.namespaceURI,attribute.localName);}}
-for(const attribute of Array.from(to.attributes)){if(!isNonce(attribute)&&from.getAttributeNS(attribute.namespaceURI,attribute.localName)!==attribute.value){from.setAttributeNS(attribute.namespaceURI,attribute.name,attribute.value);}}}
+for(const attribute of Array.from(to.attributes)){if(!isNonce(attribute)&&from.getAttributeNS(attribute.namespaceURI,attribute.localName)!==attribute.value){if(attribute.namespaceURI===null){from.setAttribute(attribute.name,attribute.value);}else{from.setAttributeNS(attribute.namespaceURI,attribute.name,attribute.value);}}}}
 function isNonce(attribute){return attribute.namespaceURI===null&&attribute.localName==='nonce';}
 function morphInput(input,cx){if(input.type==='file'||cx.keeps(input)){return;}
 if(input.type==='checkbox'||input.type==='radio'){input.checked=input.defaultChecked;}else if(input.value!==input.defaultValue){input.value=input.defaultValue;}}

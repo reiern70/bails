@@ -260,4 +260,9 @@ impl<S> Component<S> for FeedbackPanel {
         cx.close_tag(markup);
         Ok(())
     }
+
+    /// A form's answer renders it again with the messages of its submit (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
 }

@@ -55,7 +55,8 @@ impl Page for ChatPage {
             .on_push("chat", |chat: &mut Chat, cx, _data| {
                 chat.count += 1;
                 cx.add("messages");
-            }),
+            })
+            .with_markup_id(),
             send: Link::new(|chat: &mut Chat, cx| {
                 chat.count += 1;
                 cx.push(Audience::topic("chat"), Push::new().message(json!("sent")));

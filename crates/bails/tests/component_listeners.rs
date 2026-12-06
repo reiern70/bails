@@ -50,7 +50,7 @@ impl Page for RenderedPage {
 
     fn build(_state: &Shown) -> Box<dyn Component<Shown>> {
         Box::new(RenderedView {
-            title: Label::new(|state: &Shown| state.clicks),
+            title: Label::new(|state: &Shown| state.clicks).with_markup_id(),
             hidden: Label::new(Constant("Hidden")).visible_when(Constant(false)),
             rows: ListView::new(Constant(vec![1_u32, 2]), |key: u32| rendered_view::Rows {
                 cell: Label::new(Constant(key)),

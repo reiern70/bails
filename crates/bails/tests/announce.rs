@@ -97,10 +97,12 @@ impl Page for AnnouncingPage {
         let view = AnnouncingView {
             feedback: FeedbackPanel::new(),
             // Changes the state and asks to be updated, without a message.
-            count: Label::new(|board: &Board| board.count).on_announce(|_: &Ping, board: &mut Board, cx| {
-                board.count += 1;
-                cx.add(cx.path().clone());
-            }),
+            count: Label::new(|board: &Board| board.count)
+                .on_announce(|_: &Ping, board: &mut Board, cx| {
+                    board.count += 1;
+                    cx.add(cx.path().clone());
+                })
+                .with_markup_id(),
             outer: Container::new(announcing_view::Outer {
                 middle: Container::new(announcing_view::outer::Middle {
                     // Announces and adds nothing: the listener of `count` keeps the page.

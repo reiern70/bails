@@ -448,6 +448,11 @@ where
         Ok(())
     }
 
+    /// The table renders itself again when its pages turn, its rows sort or filter (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         let markup = table_markup().find(id)?;
         self.parts().take(id).map(|component| Child::owned(component, markup))

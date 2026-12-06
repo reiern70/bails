@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
+use bails_browser_tests::{Browser, Server, Tab, by_path, eventually};
 use chromiumoxide::cdp::browser_protocol::emulation::{MediaFeature, SetEmulatedMediaParams};
 
 /// The JavaScript expression of what the test reads of the page: its `<body>`'s background, or its root's when the
@@ -113,12 +113,12 @@ async fn the_look_a_page_chose_paints_it_whatever_the_browser_prefers() {
 
     // The dark look in a light browser, by Ajax.
     prefer(&tab, "light").await;
-    tab.click(&by_id("bails-page:dark")).await;
+    tab.click(&by_path("page:dark")).await;
     paints(&tab, "coupons", DARK, "dark").await;
 
     // The light look in a dark browser.
     prefer(&tab, "dark").await;
-    tab.click(&by_id("bails-page:light")).await;
+    tab.click(&by_path("page:light")).await;
     paints(&tab, "coupons", LIGHT, "light").await;
     browser.close().await;
 }

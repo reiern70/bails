@@ -5,7 +5,7 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Tab, by_id};
+use bails_browser_tests::{Browser, Tab, by_path};
 
 /// The JavaScript expression of the keys of the rows the table shows, in order.
 const KEYS: &str =
@@ -75,8 +75,8 @@ async fn the_table_loads_the_rows_of_a_thousand_people_and_pages_sorts_and_searc
     );
 
     // The search keeps the people of Lima, still by name.
-    tab.type_into(&by_id("bails-search:text"), "Lima").await;
-    tab.click(&by_id("bails-search:find")).await;
+    tab.type_into(&by_path("search:text"), "Lima").await;
+    tab.click(&by_path("search:find")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 20 of 91'")).await;
     assert!(
         tab.eval::<Vec<String>>(&cells("city"))
@@ -111,7 +111,7 @@ async fn a_rows_button_greets_its_person_and_its_check_box_selects_it() {
     tab.click("#bails-people tbody tr[data-key=\"3\"] button[data-dt-action=\"greet\"]")
         .await;
     tab.wait_for(&format!(
-        "document.getElementById('bails-greeted').textContent === 'Hello, {}!'",
+        "byPath('greeted').textContent === 'Hello, {}!'",
         people::person(3).name
     ))
     .await;
@@ -123,9 +123,8 @@ async fn a_rows_button_greets_its_person_and_its_check_box_selects_it() {
         ))
         .await;
     }
-    tab.click(&by_id("bails-count")).await;
-    tab.wait_for("document.getElementById('bails-selected').textContent === '1'")
-        .await;
+    tab.click(&by_path("count")).await;
+    tab.wait_for("byPath('selected').textContent === '1'").await;
 
     // And comes back with the rows of a page shown again.
     tab.click("#bails-people [data-dt-action=\"_bails-next\"]").await;

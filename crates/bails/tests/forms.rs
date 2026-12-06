@@ -904,7 +904,8 @@ impl Page for LinesPage {
                 }),
                 save: Button::new(|_: &mut Order, _| {}),
             }),
-            total: Label::new(|order: &Order| order.lines.iter().map(|line| line.quantity).sum::<u32>()),
+            total: Label::new(|order: &Order| order.lines.iter().map(|line| line.quantity).sum::<u32>())
+                .with_markup_id(),
         })
     }
 }
@@ -964,7 +965,7 @@ impl Page for NotesPage {
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(NotesView {
             messages: FeedbackPanel::new(),
-            count: Label::new(|notes: &Notes| notes.notes.len()),
+            count: Label::new(|notes: &Notes| notes.notes.len()).with_markup_id(),
             clear: Link::new(|notes: &mut Notes, _| notes.text.clear()).on("click", |notes: &mut Notes, cx| {
                 notes.text = "cleared".into();
                 cx.add("form:text");
@@ -1044,7 +1045,7 @@ impl Page for RemarksPage {
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(NotesView {
             messages: FeedbackPanel::new(),
-            count: Label::new(|notes: &Notes| notes.notes.len()),
+            count: Label::new(|notes: &Notes| notes.notes.len()).with_markup_id(),
             clear: Link::new(|notes: &mut Notes, _| notes.text.clear()),
             form: Form::new(notes_view::Form {
                 text: TextField::new(lens!(Notes => text))
@@ -1289,7 +1290,7 @@ impl Page for BasketPage {
     fn build(_state: &Basket) -> Box<dyn Component<Basket>> {
         Box::new(BasketView {
             messages: FeedbackPanel::new(),
-            total: Label::new(|basket: &Basket| basket.quantity * 3),
+            total: Label::new(|basket: &Basket| basket.quantity * 3).with_markup_id(),
             form: Form::new(basket_view::Form {
                 line: Container::new(basket_view::form::Line {
                     quantity: TextField::new(lens!(Basket => quantity))
@@ -1446,7 +1447,8 @@ impl Page for NestedPage {
                 // The inner form's field has the id of one of the outer form's.
                 inner: Form::new(nested_view::outer::Inner {
                     name: TextField::new(lens!(Nested => note)).required(),
-                    add: Button::new(|nested: &mut Nested, _| nested.saved = format!("note {}", nested.note)),
+                    add: Button::new(|nested: &mut Nested, _| nested.saved = format!("note {}", nested.note))
+                        .with_markup_id(),
                 })
                 .on_error(|_: &mut Nested, cx| {
                     cx.add("feedback");

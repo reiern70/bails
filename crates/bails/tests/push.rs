@@ -64,7 +64,8 @@ impl Page for BoardPage {
                 cx.add("notes");
             })
             .subscribe("news")
-            .enabled_when(|board: &Board| !board.locked),
+            .enabled_when(|board: &Board| !board.locked)
+            .with_markup_id(),
             badge: Container::empty().subscribe("news").subscribe("user:42"),
             post: Link::new(|_: &mut Board, cx| {
                 let page = cx.page_key();
@@ -790,7 +791,8 @@ impl DataPage for TallyPage {
             tally: Container::new(tally_view::Tally {
                 count: Label::new(|page: &TallyLoaded| *page.data()),
             })
-            .on_push("tally", |_: &mut TallyLoaded, cx, _| cx.add("tally")),
+            .on_push("tally", |_: &mut TallyLoaded, cx, _| cx.add("tally"))
+            .with_markup_id(),
         })
     }
 }
@@ -850,7 +852,8 @@ impl Page for LatePage {
                 cx.add("notes");
             })
             .visible_when(|late: &Late| late.shown)
-            .with_placeholder(),
+            .with_placeholder()
+            .with_markup_id(),
             show: Link::new(|late: &mut Late, cx| {
                 late.shown = true;
                 cx.add("notes");

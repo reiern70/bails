@@ -68,9 +68,12 @@ fn view() -> impl Component<Contact> {
     ContactView {
         // What the page heard.
         title: Label::new(|contact: &Contact| contact.heard)
-            .on_announce(|_: &Ping, contact: &mut Contact, _: &mut EventContext<'_>| contact.heard += 1),
+            .on_announce(|_: &Ping, contact: &mut Contact, _: &mut EventContext<'_>| contact.heard += 1)
+            .with_markup_id(),
+        // An id, to show the enclosure's after it.
         phone: Label::new(|contact: &Contact| contact.phone.clone().unwrap_or_default())
-            .visible_when(|contact: &Contact| contact.phone.is_some()),
+            .visible_when(|contact: &Contact| contact.phone.is_some())
+            .with_markup_id(),
         // Visible itself: only the enclosure hides it.
         call: Link::new(|contact: &mut Contact, _: &mut EventContext<'_>| contact.calls += 1)
             .on_announce(|_: &Ping, contact: &mut Contact, _: &mut EventContext<'_>| contact.heard += 10),
@@ -80,7 +83,8 @@ fn view() -> impl Component<Contact> {
         address: Container::new(contact_view::Address {
             city: Label::new(|contact: &Contact| contact.city.clone().unwrap_or_default())
                 .visible_when(|contact: &Contact| contact.city.is_some()),
-        }),
+        })
+        .with_markup_id(),
         card: Container::new(contact_view::Card {
             note: Label::new(|contact: &Contact| contact.note.clone().unwrap_or_default())
                 .visible_when(|contact: &Contact| contact.note.is_some()),
@@ -195,22 +199,22 @@ fn an_enclosure_renders_while_its_child_is_visible_and_the_ids_inside_it_are_of_
     assert_eq!(
         lines[1],
         "<dl class=\"phone\" id=\"bails-phone~enclosure\"><dt>Telephone</dt><dd id=\"bails-phone\">555 0100</dd> \
-         <a href=\"/e/call/click\" data-bails-on-click=\"/e/call/click\" id=\"bails-call\">Call</a> \
-         <img src=\"?r=photo.data\" id=\"bails-photo\"></dl>",
+         <a href=\"/e/call/click\" data-bails-on-click=\"/e/call/click\">Call</a> \
+         <img src=\"?r=photo.data\"></dl>",
         "an element with bails:enclosure, its own id after its child's"
     );
     assert_eq!(
-        lines[2], "<p>Mail: <span id=\"bails-mail\">ana@example.com</span></p>",
+        lines[2], "<p>Mail: <span>ana@example.com</span></p>",
         "a <bails:enclosure> writes no element"
     );
     assert_eq!(
         lines[3],
-        "<div id=\"bails-address\"><p>City: <span id=\"bails-address:city\">Panama</span></p></div>"
+        "<div id=\"bails-address\"><p>City: <span>Panama</span></p></div>"
     );
     assert_eq!(
         lines[4],
-        "<section id=\"bails-card:note~enclosure\"><div id=\"bails-card\"><i id=\"bails-card:note\">After six</i></div>\
-         <span id=\"bails-badge~enclosure\"><b id=\"bails-badge\">Badge</b></span></section>",
+        "<section id=\"bails-card:note~enclosure\"><div><i>After six</i></div>\
+         <span id=\"bails-badge~enclosure\"><b>Badge</b></span></section>",
         "a path's child, and an enclosure inside another"
     );
     assert!(
@@ -267,7 +271,7 @@ fn the_visibility_of_an_enclosure_s_child_is_asked_once_per_render() {
 
     let html = common::render(&once, &(), Mode::Production);
 
-    assert_eq!(html, "<p id=\"bails-a~enclosure\"><b id=\"bails-a\">a</b></p>\n");
+    assert_eq!(html, "<p id=\"bails-a~enclosure\"><b>a</b></p>\n");
     assert_eq!(asked.load(Ordering::Relaxed), 2, "once for each child");
 }
 
@@ -279,7 +283,7 @@ fn an_enclosure_in_a_fragment_renders_with_the_fragment() {
 
     assert_eq!(
         common::render(&tag(true), &(), Mode::Production),
-        "<p class=\"tag\" id=\"bails-tag~enclosure\"><b id=\"bails-tag\">Tag</b></p>"
+        "<p class=\"tag\" id=\"bails-tag~enclosure\"><b>Tag</b></p>"
     );
     assert_eq!(
         common::render(&tag(false), &(), Mode::Production),
@@ -439,7 +443,7 @@ async fn a_field_in_a_hidden_enclosure_takes_no_input() {
 
     let (_, page) = browser.get(&location(&answer)).await;
     assert!(page.contains("value=\"Ana\""), "{page}");
-    assert!(page.contains("<output id=\"bails-saved\"></output>"), "{page}");
+    assert!(page.contains("<output></output>"), "{page}");
 }
 
 #[tokio::test]

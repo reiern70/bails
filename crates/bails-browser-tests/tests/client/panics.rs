@@ -31,18 +31,21 @@ impl Page for PanicsPage {
         Box::new(PanicsView {
             // Subscribed, so the page connects: by socket when the application takes them.
             news: Container::new(panics_view::News {
-                count: Label::new(|tally: &Tally| tally.count),
+                count: Label::new(|tally: &Tally| tally.count).with_markup_id(),
             })
-            .subscribe("news"),
+            .subscribe("news")
+            .with_markup_id(),
             more: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 1;
                 cx.add("news");
-            }),
+            })
+            .with_markup_id(),
             boom: Link::new(|tally: &mut Tally, cx| {
                 tally.count += 100;
                 cx.add("news");
                 panic!("the handler failed");
-            }),
+            })
+            .with_markup_id(),
         })
     }
 }

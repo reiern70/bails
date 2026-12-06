@@ -119,7 +119,8 @@ impl DataPage for ShopPage {
             greeting: Label::new(|_: &View| {
                 note("render");
                 greeting()
-            }),
+            })
+            .with_markup_id(),
             buy: Link::new(|_: &mut View, cx| {
                 note("buy");
                 // A context's guard of the session holds it: the current request cannot read it meanwhile.
@@ -145,11 +146,13 @@ impl DataPage for ShopPage {
                 cx.download(Download::resource("files", "list"))
                     .expect("the files have a resource");
             }),
-            pushed: Label::new(|page: &View| page.pushed).on_push("news", |page: &mut View, cx, _data| {
-                note("push");
-                page.pushed += 1;
-                cx.add("pushed");
-            }),
+            pushed: Label::new(|page: &View| page.pushed)
+                .on_push("news", |page: &mut View, cx, _data| {
+                    note("push");
+                    page.pushed += 1;
+                    cx.add("pushed");
+                })
+                .with_markup_id(),
         })
     }
 }

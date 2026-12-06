@@ -5,8 +5,8 @@
 //! of their values (`RenderContext::show_input`), after the input a form refused.
 
 use bails::{
-    App, Button, Child, Children, Component, ComponentPath, EventContext, Form, Label, Link, Markup, Mode, Page,
-    PageContext, RenderContext, Result, Template, TextField, form::FormPart, lens, template,
+    App, Button, Child, Children, Component, ComponentExt, ComponentPath, EventContext, Form, Label, Link, Markup,
+    Mode, Page, PageContext, RenderContext, Result, Template, TextField, form::FormPart, lens, template,
 };
 use bails_test::{Tester, without_renders};
 use serde::{Deserialize, Serialize};
@@ -104,13 +104,14 @@ impl Page for FinderPage {
 
     fn build(_finder: &Finder) -> Box<dyn Component<Finder>> {
         Box::new(FinderView {
-            shown: Label::new(|finder: &Finder| format!("{} {}", finder.q, finder.page)),
+            shown: Label::new(|finder: &Finder| format!("{} {}", finder.q, finder.page)).with_markup_id(),
             next: Link::new(|finder: &mut Finder, cx: &mut EventContext<'_>| {
                 finder.page += 1;
                 cx.add("shown");
                 cx.add("next");
                 cx.add("here");
-            }),
+            })
+            .with_markup_id(),
             count: Link::new(|finder: &mut Finder, cx: &mut EventContext<'_>| {
                 finder.clicks += 1;
                 cx.add("clicks");
@@ -119,8 +120,8 @@ impl Page for FinderPage {
                 finder.kept = Some("typed".into());
                 cx.add("form");
             }),
-            clicks: Label::new(|finder: &Finder| finder.clicks),
-            here: Here,
+            clicks: Label::new(|finder: &Finder| finder.clicks).with_markup_id(),
+            here: Here.with_markup_id(),
             form: Keeping(Form::new(finder_view::Form {
                 q: TextField::new(lens!(Finder => q)).required(),
                 note: TextField::new(lens!(Finder => note)),
@@ -303,7 +304,7 @@ async fn outside_a_page_the_page_url_is_empty() {
         .expect("the link's markup");
     let mut cx = RenderContext::new(ComponentPath::root(), Mode::Production, &Urls);
     cx.render_child("here", &Here, markup, &finder).unwrap();
-    assert_eq!(cx.finish(), "<a href=\"\" id=\"bails-here\">This page</a>");
+    assert_eq!(cx.finish(), "<a href=\"\">This page</a>");
 }
 
 #[tokio::test]

@@ -136,7 +136,8 @@ impl DataPage for OrdersPage {
                     .map(|order| json!({ "number": order.number, "total": order.total }))
                     .collect();
                 Answer::json(&json!({ "customer": page.customer, "page": number, "rows": rows }))
-            }),
+            })
+            .with_markup_id(),
             export: WithUrl {
                 attribute: "href",
                 resource: "csv",

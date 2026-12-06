@@ -780,6 +780,11 @@ impl<S> Component<S> for Menu<S> {
         Ok(())
     }
 
+    /// The ids of its items are made of its own (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         let chain = Self::find(&self.items, id)?;
         matches!(chain.last()?.kind, Kind::Event(_))

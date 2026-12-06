@@ -18,8 +18,8 @@ use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page, PageContext,
-    Result, Texts, lens, template,
+    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page,
+    PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -184,7 +184,7 @@ fn view(table: AntiliaTable<Shown, People>) -> Box<dyn Component<Shown>> {
         sort: Link::new(|shown: &mut Shown, _| shown.people.sort_by("name")),
         search: Link::new(|shown: &mut Shown, _| shown.people.set_filter("7".into())),
         nobody: Link::new(|shown: &mut Shown, _| shown.people.set_filter("nobody".into())),
-        greeted: Label::new(lens!(Shown => greeted?)),
+        greeted: Label::new(lens!(Shown => greeted?)).with_markup_id(),
         selected: Label::new(|shown: &Shown| shown.people.selected().len()),
     })
 }

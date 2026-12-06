@@ -40,25 +40,28 @@ impl Page for AttributesPage {
                     desk.searched = cx.params().get("search").map(str::to_owned);
                     cx.add("searched");
                 })
-                .ajax_attributes("input", AjaxAttributes::new().debounce(Duration::from_millis(400))),
-            searched: Label::new(lens!(Desk => searched?)),
+                .ajax_attributes("input", AjaxAttributes::new().debounce(Duration::from_millis(400)))
+                .with_markup_id(),
+            searched: Label::new(lens!(Desk => searched?)).with_markup_id(),
             save: Container::empty()
                 .on("click", |desk: &mut Desk, cx| {
                     desk.saved += 1;
                     cx.add("saved");
                 })
-                .ajax_attributes("click", AjaxAttributes::new().channel(Channel::active("save"))),
-            saved: Label::new(lens!(Desk => saved)),
+                .ajax_attributes("click", AjaxAttributes::new().channel(Channel::active("save")))
+                .with_markup_id(),
+            saved: Label::new(lens!(Desk => saved)).with_markup_id(),
+            // The rows carry ids, which tell the handler which was clicked.
             rows: Container::new(attributes_view::Rows {
-                first: Container::empty(),
-                second: Container::empty(),
+                first: Container::empty().with_markup_id(),
+                second: Container::empty().with_markup_id(),
             })
             .on("click", |desk: &mut Desk, cx| {
                 desk.chosen = cx.child().map(str::to_owned);
                 cx.add("chosen");
             })
             .ajax_attributes("click", AjaxAttributes::new().child_selector("li")),
-            chosen: Label::new(lens!(Desk => chosen?)),
+            chosen: Label::new(lens!(Desk => chosen?)).with_markup_id(),
             pick: Container::empty()
                 .on("click", |desk: &mut Desk, cx| {
                     match (cx.param::<u32>("row"), cx.param::<u32>("top")) {
@@ -73,8 +76,9 @@ impl Page for AttributesPage {
                         .param("row", "7")
                         .dynamic_params("scroll")
                         .indicator("picking"),
-                ),
-            picked: Label::new(lens!(Desk => picked?)),
+                )
+                .with_markup_id(),
+            picked: Label::new(lens!(Desk => picked?)).with_markup_id(),
         })
     }
 }

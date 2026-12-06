@@ -89,7 +89,9 @@ What the issue guessed, against what was measured: CPU per request 3 to 10 times
 renders, 42 times for the Ajax click on a row); memory per session 10 to 100 times smaller (measured about 100 times
 for the state, and none at all on the server with the sealed store); startup in milliseconds instead of seconds
 (16 ms against 1.5 s). The one figure against Bails: its HTML is larger, 659 KB against 412 KB, 43 KB against 31 KB
-gzipped (see [The page's HTML](#the-pages-html) and [#140](https://github.com/reiern70/bails/issues/140)).
+gzipped. Since its links work without the client ([#131](https://github.com/reiern70/bails/issues/131)) and its
+elements carry only the ids they need ([#140](https://github.com/reiern70/bails/issues/140)), it is 512 KB, 58 KB
+gzipped (see [The page's HTML](#the-pages-html)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="benchmarks/server-time-dark.svg">
@@ -250,8 +252,9 @@ Bails makes about 53 allocations for each row it renders: a `String` for each la
 its path and its id. [#141](https://github.com/reiern70/bails/issues/141) took about 26 of them off each row, mostly
 the strings that escaping and the ids grew as they filled (see
 [Escaping and the page's buffer](#escaping-and-the-pages-buffer-141));
-[#140](https://github.com/reiern70/bails/issues/140) should lower them further. Wicket's are the page's serialized bytes, the
-component tree rebuilt for each render, and the markup. Where Wicket allocates:
+[#140](https://github.com/reiern70/bails/issues/140) then left out the ids most elements do not need, whose
+allocations are not measured here. Wicket's are the page's serialized bytes, the component tree rebuilt for each
+render, and the markup. Where Wicket allocates:
 [first GET](benchmarks/flame/wicket-new-alloc.svg), [Ajax click on a row](benchmarks/flame/wicket-row-alloc.svg)
 (async-profiler, `-e alloc`).
 
@@ -481,23 +484,57 @@ without the keys the after page is 39,493 bytes gzipped, so they cost 42.5 KB of
 results, [before](../bench/results/2026-12-06-140-links/before/pages/pages.md) and
 [after](../bench/results/2026-12-06-140-links/after/pages/pages.md).
 
+## Ids only where needed (#140)
+
+Every component's element carried an `id` with the component's full path, so that Ajax could update any of them:
+10,002 ids, 41% of the big page. Since the second part of [#140](https://github.com/reiern70/bails/issues/140), an
+element carries one only when something finds it by it: a component that says so (forms and their fields,
+placeholders, the feedback panel, the data table, Antilia's widgets), a component given `with_markup_id()`, as
+Wicket's `setOutputMarkupId`, or one whose render asks for its id. The big page gives one to the two it updates by
+Ajax: the table, for the whole list, and each row's count of clicks. A link needs none: its click names its component
+by its path, never by an id.
+
+```html
+<!-- Before -->
+<tr id="bails-table:rows:0"><td id="bails-table:rows:0:name">Customer 00001</td><td id="bails-table:rows:0:city">Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?s=11111085097913671202.0~HVfoUWVUA1AlrVAxbQr6ryG8KnvTtUvO&amp;e=table:rows:0:click.click~gDWiNuNSi7mBDVGOeKtMRA" data-bails-on-click id="bails-table:rows:0:click">+1</a></td></tr>
+<!-- After -->
+<tr><td>Customer 00001</td><td>Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?s=17081747149524640630.0~FPQr37VVEc3cdLQfoNGtxIwID1C08N7e&amp;e=table:rows:0:click.click~x4yKcTZveQehDFzAb3eckw" data-bails-on-click>+1</a></td></tr>
+```
+
+Before is `main` at `67e1d6e`, after is the second part of #140 on it (`2a09fbc`), each the page of the second `GET`
+of a session (`bench/run.sh pages`).
+
+| The big page's HTML | Before | After | Less |
+|---|---:|---:|---:|
+| Bytes | 755,946 | 512,367 | 243,579 (32.2%) |
+| Gzipped (level 6) | 82,079 | 57,916 | 24,163 (29.4%) |
+| `id` attributes | 310,486 (10,002) | 66,907 (2,001) | 243,579 |
+
+Both pages' states have 20 digits, so their links have the same length. Without the links' keys, the after page is
+19,496 bytes gzipped, against 39,540 before: the keys are now 38.4 KB of its 57.9 KB. The ids that remain hold the
+component's path, so an element has the same id in every render without the page keeping a counter; Wicket's are
+short counters (`id1776`). Every number is in the results,
+[before](../bench/results/2026-12-06-140-ids/before/pages/pages.md) and
+[after](../bench/results/2026-12-06-140-ids/after/pages/pages.md).
+
 ## The page's HTML
 
-The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs.
+The page of the first GET, after the session's cookie was set, so without the session id in Wicket's URLs: Bails
+after [Ids only where needed](#ids-only-where-needed-140), Wicket as in the rest of this page.
 
 | | Bails | Wicket |
 |---|---:|---:|
-| Bytes | 658,612 | 411,698 |
-| Gzipped (level 6) | 43,405 | 31,032 |
-| `id` attributes | 310,486 | 47,958 |
-| `data-bails-on-click` attributes | 112,933 | – |
-| `href` attributes | 82,918 | 18,009 |
+| Bytes | 512,367 | 411,698 |
+| Gzipped (level 6) | 57,916 | 31,031 |
+| `id` attributes | 66,907 | 47,958 |
+| `data-bails-on-click` attributes | 40,020 | – |
+| `href` attributes | 253,003 | 18,009 |
 | Inline `<script>` | – | 193,079 |
-| The rest: tags and texts | 152,067 | 152,078 |
+| The rest: tags and texts | 152,079 | 152,078 |
 
 ```html
 <!-- A row in Bails -->
-<tr id="bails-table:rows:0"><td id="bails-table:rows:0:name">Customer 00001</td><td id="bails-table:rows:0:city">Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?e=table:rows:0:click.click" data-bails-on-click="/big?e=table:rows:0:click.click" id="bails-table:rows:0:click">+1</a></td></tr>
+<tr><td>Customer 00001</td><td>Aguadulce</td><td id="bails-table:rows:0:clicks">0</td><td><a href="/big?s=17081747149524640630.0~FPQr37VVEc3cdLQfoNGtxIwID1C08N7e&amp;e=table:rows:0:click.click~x4yKcTZveQehDFzAb3eckw" data-bails-on-click>+1</a></td></tr>
 <!-- The same row in Wicket -->
 <tr><td>Customer 00001</td><td>Aguadulce</td><td id="id1776">0</td><td><a href="#" id="idfa4">+1</a></td></tr>
 ```
@@ -507,11 +544,13 @@ The page of the first GET, after the session's cookie was set, so without the se
 Wicket.Ajax.ajax({"u":"./big?1-1.0-table-rows-0-click","c":"idfa4","e":"click","pd":true});;
 ```
 
-Bails writes an `id` with the component's full path on every component's element, so Ajax can update any of them:
-47% of the page. Wicket writes one only where `setOutputMarkupId` asks for it. And Bails' links carried their event's
-URL twice, in `href` and in `data-bails-on-click`, until [A link's URL once](#a-links-url-once-140). Wicket instead writes a script per link, 47% of its page, which a strict
-Content Security Policy allows only with its nonce. Writing the ids only where they are needed, and each URL once, is
-[#140](https://github.com/reiern70/bails/issues/140).
+Bails, as Wicket, writes an `id` only on the elements that need one, since
+[Ids only where needed](#ids-only-where-needed-140); before, it wrote one on every component's element, 41% of the
+page. Its links carry the page's state and their key in `href`, so they work without the client
+([#131](https://github.com/reiern70/bails/issues/131)), and write their event's URL once
+([A link's URL once](#a-links-url-once-140)): the keys, random, are most of what does not compress, 38 KB of the 58 KB
+gzipped. Wicket instead writes a script per link, 47% of its page, which a strict Content Security Policy allows only
+with its nonce.
 
 ## What this part does not cover yet
 

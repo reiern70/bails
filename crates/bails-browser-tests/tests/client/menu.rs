@@ -10,9 +10,9 @@
 use antilia_widgets::menu::{Design, Orientation};
 use antilia_widgets::{Menu, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -34,7 +34,7 @@ fn open(menu: &str, key: &str) -> String {
 /// Waits until the note's last command says `last`.
 async fn says(tab: &Tab, last: &str) {
     tab.wait_for(&format!(
-        "document.getElementById('bails-page:last').textContent === {}",
+        "byPath('page:last').textContent === {}",
         serde_json::to_string(last).unwrap()
     ))
     .await;
@@ -81,7 +81,7 @@ async fn the_menu_opens_its_drop_downs_and_sends_its_items_events_by_ajax() {
     .await;
     tab.press("Enter").await;
     says(&tab, "A new note.").await;
-    assert_eq!(tab.text(&by_id("bails-page:title")).await, "Untitled");
+    assert_eq!(tab.text(&by_path("page:title")).await, "Untitled");
     tab.wait_for("!document.getElementById('menu-item-save').hasAttribute('aria-disabled')")
         .await;
     started(&tab, "menu").await;
@@ -121,7 +121,7 @@ async fn the_menu_opens_its_drop_downs_and_sends_its_items_events_by_ajax() {
     // A notebook chosen down the side shows its note, and is the current one.
     tab.click(&by_id("notebooks-item-ideas")).await;
     says(&tab, "Another notebook.").await;
-    assert_eq!(tab.text(&by_id("bails-page:title")).await, "A garden");
+    assert_eq!(tab.text(&by_path("page:title")).await, "A garden");
     tab.wait_for("document.getElementById('notebooks-item-ideas').getAttribute('aria-current') === 'page'")
         .await;
     started(&tab, "notebooks").await;
@@ -177,15 +177,17 @@ impl Page for MenusPage {
             hide: Link::new(|menus: &mut Menus, cx| {
                 menus.hidden = true;
                 cx.keep_page();
-            }),
+            })
+            .with_markup_id(),
             again: Link::new(|menus: &mut Menus, cx| {
                 menus.again += 1;
                 cx.add("bar");
                 cx.add("side");
                 cx.add("count");
-            }),
-            last: Label::new(|menus: &Menus| menus.last.clone()),
-            count: Label::new(|menus: &Menus| menus.again),
+            })
+            .with_markup_id(),
+            last: Label::new(|menus: &Menus| menus.last.clone()).with_markup_id(),
+            count: Label::new(|menus: &Menus| menus.again).with_markup_id(),
             bar: Menu::new()
                 .open_on_hover()
                 .item(MenuItem::submenu(

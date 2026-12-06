@@ -5,7 +5,7 @@
 
 use bails::ajax::AJAX_HEADER;
 use bails::app::PeerAddress;
-use bails::{App, AppBuilder, Component, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, AppBuilder, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use bytes::Bytes;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, ORIGIN, SET_COOKIE};
@@ -36,7 +36,7 @@ impl Page for CounterPage {
 
     fn build(_count: &Count) -> Box<dyn Component<Count>> {
         Box::new(CounterView {
-            count: Label::new(|count: &Count| count.0),
+            count: Label::new(|count: &Count| count.0).with_markup_id(),
             add: Link::new(|count: &mut Count, cx| {
                 count.0 += 1;
                 cx.add("count");

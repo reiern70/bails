@@ -5,8 +5,8 @@
 use bails::ajax::{AJAX_HEADER, client_url};
 use bails::headers::{Csp, Directive, Framing, SecurityHeaders};
 use bails::{
-    App, AppBuilder, Component, ErrorPage, Head, Label, Link, Markup, Mode, Page, PageContext, RenderContext, Result,
-    template,
+    App, AppBuilder, Component, ComponentExt, ErrorPage, Head, Label, Link, Markup, Mode, Page, PageContext,
+    RenderContext, Result, template,
 };
 use bytes::Bytes;
 use http::header::{
@@ -60,8 +60,8 @@ impl Page for PolicyPage {
 
     fn build(_state: &Notes) -> Box<dyn Component<Notes>> {
         Box::new(PolicyView {
-            note: Label::new(|notes: &Notes| notes.count),
-            theme: Theme,
+            note: Label::new(|notes: &Notes| notes.count).with_markup_id(),
+            theme: Theme.with_markup_id(),
             more: Link::new(|notes: &mut Notes, cx| {
                 notes.count += 1;
                 cx.add("note");

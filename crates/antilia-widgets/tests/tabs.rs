@@ -73,7 +73,7 @@ impl Page for SettingsPage {
                     name: Label::new(|_: &Settings| "Ana"),
                 }),
                 billing: Container::new(settings_view::tabs::Billing {
-                    plan: Label::new(|settings: &Settings| settings.plan.clone()),
+                    plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
                     upgrade: Link::new(|settings: &mut Settings, cx| {
                         settings.plan = "Pro".into();
                         settings.visits += 1;

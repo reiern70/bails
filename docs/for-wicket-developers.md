@@ -1145,7 +1145,7 @@ it, the browser loads the page's new version whole.
 ```rust
 fn view() -> Box<dyn Component<Greeting>> {
     Box::new(HelloView {
-        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)),
+        greeting: Label::new(|greeting: &Greeting| greet(&greeting.name, greeting.times)).with_markup_id(),
         more: Link::new(|greeting: &mut Greeting, cx| {
             greeting.times = (greeting.times + 1).min(10);
             cx.add("greeting");
@@ -1156,8 +1156,12 @@ fn view() -> Box<dyn Component<Greeting>> {
 
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
-- `setOutputMarkupId(true)` is not needed: every component's element has its id today. That makes pages larger than
-  Wicket's; writing ids only where they are needed is [#140](https://github.com/reiern70/bails/issues/140).
+- `setOutputMarkupId(true)` is `.with_markup_id()`, on each component a handler adds or focuses
+  ([#140](https://github.com/reiern70/bails/issues/140)): a page writes only the ids it needs. Forms and fields,
+  `FeedbackPanel`s, data tables, components with `.with_placeholder()` and those that render themselves again carry
+  theirs without it. A handler that adds a component without an id fails in development, with an error that names it,
+  as Wicket's `AjaxRequestTarget` refuses one in every mode; in production, the component around it that has one is
+  updated in its place, and the server logs a warning.
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
 - `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
   `submit`, keys, focus, the mouse's buttons and moves over an element, the context menu and the clipboard. Several
@@ -1972,7 +1976,6 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
   feedback messages are shown on the page that renders them,
   [#278](https://github.com/reiern70/bails/issues/278).
-- Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).
 - More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,

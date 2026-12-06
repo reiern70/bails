@@ -209,7 +209,10 @@ export interface Attributes {
 	readonly u: string;
 	/** The event's name: `click`, `submit`, a script's, `push`. */
 	readonly e: string;
-	/** The id of the element that sends the event; empty when it has none. */
+	/**
+	 * The id of the element that sends the event; empty when it has none, as a component's element that needs no id
+	 * (#140).
+	 */
 	readonly c: string;
 	/**
 	 * The id of the form whose fields the call sends: a submit's, or that of an element whose attributes say so (#186);

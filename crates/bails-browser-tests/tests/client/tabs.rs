@@ -11,7 +11,7 @@ use bails::{
     App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
@@ -19,7 +19,7 @@ use crate::board::Forgetful;
 
 /// The JavaScript expression of the element of the panel of tab `key`.
 fn panel(key: &str) -> String {
-    format!("document.getElementById('bails-tabs:{key}')")
+    format!("byPath('tabs:{key}')")
 }
 
 /// Waits until the tabs show tab `key`: its link is chosen, its panel shown and rendered, the others hidden.
@@ -46,7 +46,7 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     tab.wait_for("document.querySelector('#bails-tabs .antilia-tabs-overflow-button') !== null")
         .await;
     shows(&tab, "profile").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:profile:name")).await, "Ada Lovelace");
+    assert_eq!(tab.text(&by_path("tabs:profile:name")).await, "Ada Lovelace");
     assert!(
         tab.eval::<bool>(&format!("{}.hasAttribute('data-load')", panel("plan")))
             .await
@@ -56,9 +56,9 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     // A click on the plan's tab brings its panel, and empties the profile's, without loading the page.
     tab.click(&by_id("bails-tabs-tab-plan")).await;
     shows(&tab, "plan").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:plan:current")).await, "Free");
+    assert_eq!(tab.text(&by_path("tabs:plan:current")).await, "Free");
     assert!(
-        !tab.has(&by_id("bails-tabs:profile:name")).await,
+        !tab.has(&by_path("tabs:profile:name")).await,
         "the panel left is out of the page"
     );
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
@@ -69,21 +69,20 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     );
 
     // A link in the panel updates it.
-    tab.click(&by_id("bails-tabs:plan:upgrade")).await;
-    tab.wait_for("document.getElementById('bails-tabs:plan:current').textContent === 'Pro'")
-        .await;
+    tab.click(&by_path("tabs:plan:upgrade")).await;
+    tab.wait_for("byPath('tabs:plan:current').textContent === 'Pro'").await;
 
     // The invoices' tab shows the invoice the upgrade added.
     tab.click(&by_id("bails-tabs-tab-invoices")).await;
     shows(&tab, "invoices").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:invoices:rows:0:what")).await, "Pro");
+    assert_eq!(tab.text(&by_path("tabs:invoices:rows:0:what")).await, "Pro");
 
     // Back to the plan, rendered again, by the keyboard: the arrow keys move between the tabs.
     tab.run("document.getElementById('bails-tabs-tab-invoices').focus()")
         .await;
     tab.press("ArrowLeft").await;
     shows(&tab, "plan").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:plan:current")).await, "Pro");
+    assert_eq!(tab.text(&by_path("tabs:plan:current")).await, "Pro");
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
 
     // The page loaded again opens at the tab its URL names.
@@ -91,11 +90,11 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     tab.wait_for("window.marker === undefined && window.Bails !== undefined")
         .await;
     shows(&tab, "plan").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:plan:current")).await, "Pro");
+    assert_eq!(tab.text(&by_path("tabs:plan:current")).await, "Pro");
 
     let other = browser.open(&server.url("/?tab=invoices")).await;
     shows(&other, "invoices").await;
-    assert_eq!(other.text(&by_id("bails-tabs:invoices:none")).await, "No invoices yet.");
+    assert_eq!(other.text(&by_path("tabs:invoices:none")).await, "No invoices yet.");
 }
 
 #[template("tabs_refused.html")]
@@ -190,7 +189,7 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     tab.run("Bails.configure({ veilDelay: 60000 })").await;
 
     // The server hides the billing's tab, which the page still shows.
-    tab.click(&by_id("bails-hide")).await;
+    tab.click(&by_path("hide")).await;
     server.wait_for_answers(1).await;
 
     // The keyboard chooses it: it shows at once, its panel busy until the answer.
@@ -199,9 +198,9 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     tab.press("ArrowRight").await;
     tab.wait_for(
         "document.getElementById('tabs-tab-billing').getAttribute('aria-selected') === 'true' && \
-         !document.getElementById('bails-tabs:billing').hidden && \
-         document.getElementById('bails-tabs:billing').getAttribute('aria-busy') === 'true' && \
-         document.getElementById('bails-tabs:profile').hidden",
+         !byPath('tabs:billing').hidden && \
+         byPath('tabs:billing').getAttribute('aria-busy') === 'true' && \
+         byPath('tabs:profile').hidden",
     )
     .await;
     assert_eq!(focused(&tab).await, "billing");
@@ -214,8 +213,7 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     assert_eq!(ajax[1].field("tab"), Some("billing"));
     assert_eq!(ajax[1].status, Some(StatusCode::NOT_FOUND));
     assert_eq!(
-        tab.eval::<String>("document.getElementById('bails-tabs:profile').textContent.trim()")
-            .await,
+        tab.eval::<String>("byPath('tabs:profile').textContent.trim()").await,
         "Ada",
         "the panel shown before is left as it was"
     );
@@ -223,7 +221,7 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     // The tabs it still shows are chosen as before.
     tab.click(&by_id("tabs-tab-history")).await;
     settled(&tab, "history").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+    assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -247,7 +245,7 @@ async fn a_select_for_a_page_whose_state_expired_loads_it_again_at_the_tab_befor
         Some(serde_json::json!({ "v": 1, "reload": true }))
     );
     settled(&tab, "profile").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:profile:name")).await, "Ada");
+    assert_eq!(tab.text(&by_path("tabs:profile:name")).await, "Ada");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -300,7 +298,7 @@ async fn the_menu_of_all_tabs_shows_while_they_overflow_and_chooses_a_tab() {
     assert_eq!(focused(&tab).await, "history");
     tab.press("Enter").await;
     settled(&tab, "history").await;
-    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+    assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
     assert!(
         tab.eval::<bool>("document.getElementById('tabs-all-menu').hidden")
             .await
@@ -324,7 +322,7 @@ async fn the_menu_of_all_tabs_shows_while_they_overflow_and_chooses_a_tab() {
 
     // An update of the tabs writes the menu hidden: it shows again, as they still overflow.
     let answers = server.ajax().len();
-    tab.click(&by_id("bails-again")).await;
+    tab.click(&by_path("again")).await;
     server.wait_for_answers(answers + 1).await;
     tab.wait_for(&format!("!{menu_hidden}")).await;
     settled(&tab, "history").await;
@@ -344,12 +342,12 @@ async fn home_and_end_choose_the_first_and_the_last_tab() {
     tab.press("End").await;
     settled(&tab, "history").await;
     assert_eq!(focused(&tab).await, "history");
-    assert_eq!(tab.text(&by_id("bails-tabs:history:visits")).await, "3");
+    assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
 
     tab.press("Home").await;
     settled(&tab, "profile").await;
     assert_eq!(focused(&tab).await, "profile");
-    assert_eq!(tab.text(&by_id("bails-tabs:profile:name")).await, "Ada");
+    assert_eq!(tab.text(&by_path("tabs:profile:name")).await, "Ada");
 
     // The arrows go round.
     tab.press("ArrowLeft").await;

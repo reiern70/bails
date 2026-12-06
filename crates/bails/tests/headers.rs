@@ -56,7 +56,8 @@ impl Page for CounterPage {
                 .subscribe("news")
                 .with_resource("total", |_params, counter: &mut Counter, _cx| {
                     Answer::json(&counter.count)
-                }),
+                })
+                .with_markup_id(),
             increment: Link::new(|counter: &mut Counter, cx| {
                 counter.count += 1;
                 cx.add("count");

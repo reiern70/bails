@@ -3,7 +3,7 @@
 
 mod common;
 
-use bails::{Keyed, Label, Lens, ListView, Mode, keys, lens, template};
+use bails::{ComponentExt, Keyed, Label, Lens, ListView, Mode, keys, lens, template};
 use common::render;
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -136,7 +136,8 @@ fn view() -> impl bails::Component<Order> {
         customer: Label::new(lens!(Order => customer.name)),
         nickname: Label::new(lens!(Order => customer.nickname?)),
         lines: ListView::new(keys(lens!(Order => lines)), |key: u32| order_view::Lines {
-            product: Label::new(lens!(Order => lines[key].product)),
+            // An id, to show the row's path.
+            product: Label::new(lens!(Order => lines[key].product)).with_markup_id(),
             quantity: Label::new(lens!(Order => lines[key].quantity)),
         }),
     }
@@ -148,11 +149,9 @@ fn labels_and_list_rows_bind_through_lenses() {
 
     assert_eq!(
         html,
-        "<h1 id=\"bails-customer\">Ana</h1><p id=\"bails-nickname\"></p><ul>\
-         <li id=\"bails-lines:7\"><span id=\"bails-lines:7:product\">Pears</span> × \
-         <span id=\"bails-lines:7:quantity\">2</span></li>\
-         <li id=\"bails-lines:3\"><span id=\"bails-lines:3:product\">Plums</span> × \
-         <span id=\"bails-lines:3:quantity\">5</span></li></ul>"
+        "<h1>Ana</h1><p></p><ul>\
+         <li><span id=\"bails-lines:7:product\">Pears</span> × <span>2</span></li>\
+         <li><span id=\"bails-lines:3:product\">Plums</span> × <span>5</span></li></ul>"
     );
 }
 

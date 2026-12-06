@@ -1119,6 +1119,11 @@ where
         Ok(())
     }
 
+    /// Its parts are named after its id, and its handlers render them again (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Option<Child<'a, T>> {
         self.part(markup, state, id).ok().flatten()
     }
@@ -1838,6 +1843,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
 
     fn placeholder(&self) -> bool {
         self.inner().placeholder()
+    }
+
+    fn has_markup_id(&self) -> bool {
+        self.inner().has_markup_id()
     }
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {

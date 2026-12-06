@@ -45,6 +45,11 @@ on ${event.documentURI}`);
     }
 }, true);";
 
+/// What every document of a tab defines first: `byPath(path)`, the element of the component at `path`, as
+/// [`by_path`] names it, or `null`.
+const BY_PATH: &str =
+    "globalThis.byPath = (path) => document.querySelector(`[bails\\\\:path=${JSON.stringify(path)}]`);";
+
 /// A headless browser, with a profile of its own, which it removes when it is dropped.
 ///
 /// Its tabs run under the Content Security Policy their pages send, as Bails' are by default (#183): every violation
@@ -189,6 +194,9 @@ impl Browser {
         page.evaluate_on_new_document(VIOLATION_LISTENER)
             .await
             .unwrap_or_else(|error| panic!("cannot listen to the tab's violations: {error}"));
+        page.evaluate_on_new_document(BY_PATH)
+            .await
+            .unwrap_or_else(|error| panic!("cannot give the tab its byPath: {error}"));
         self.violations.lock().unwrap().push(calls);
     }
 
@@ -492,6 +500,14 @@ impl Tab {
 /// The CSS selector of the element with the id `id`, which may hold characters such as `:`, as in `bails-form:name`.
 pub fn by_id(id: &str) -> String {
     format!("[id={}]", quoted(id))
+}
+
+/// The CSS selector of the element of the component at `path`, such as `form:name`, by its `bails:path` attribute:
+/// in [development](bails::Mode::Development) only, where every component's element carries one, as the tester finds
+/// them. A component's element carries an id only where it needs one (#140); a test of a page in production finds it
+/// by an id the page gives it. In the page's scripts, `byPath(path)` is the element, or `null`.
+pub fn by_path(path: &str) -> String {
+    format!("[bails\\:path={}]", quoted(path))
 }
 
 /// The JavaScript expression of the element `selector` names, which throws when there is none.
