@@ -9,8 +9,8 @@ function itemsOf(list){return list?Array.from(list.querySelectorAll(ITEM)):[];}
 function listOf(link){return link.parentElement?.parentElement??null;}
 function onBar(link){return listOf(link)?.classList.contains(BAR)===true;}
 function submenuOf(root,link){const id=link.getAttribute('aria-controls');const submenu=id?document.getElementById(id):null;return submenu&&root.contains(submenu)&&submenu.parentElement===link.parentElement?submenu:null;}
-function triggerOf(list){const id=list?.getAttribute('aria-labelledby');return id?document.getElementById(id):null;}
-function barItemOf(link){let item=link;while(!onBar(item)){const trigger=triggerOf(listOf(item));if(!trigger){break;}
+function triggerOf(root,list){const id=list?.getAttribute('aria-labelledby');const trigger=id?document.getElementById(id):null;return trigger&&root.contains(trigger)&&trigger.getAttribute('aria-controls')===list?.id?trigger:null;}
+function barItemOf(root,link){let item=link;while(!onBar(item)){const trigger=triggerOf(root,listOf(item));if(!trigger){break;}
 item=trigger;}
 return item;}
 function expanded(link){return link.getAttribute('aria-expanded')==='true';}
@@ -29,7 +29,7 @@ function closeAll(root){const memory=memoryOf(root);clearTimeout(memory.resting)
 const items=itemsOf(barOf(root));const openItem=items.find(expanded);if(!openItem){return;}
 const inside=submenuOf(root,openItem)?.contains(document.activeElement)===true;for(const link of items){close(root,link);}
 if(inside){openItem.focus({preventScroll:true});}}
-function place(root,submenu){const link=triggerOf(submenu);if(!link){return;}
+function place(root,submenu){const link=triggerOf(root,submenu);if(!link){return;}
 const style=submenu.style;const width=document.documentElement.clientWidth||window.innerWidth;const height=window.innerHeight;style.setProperty(MENU_MAX_HEIGHT,`${Math.max(0, height - 2 * MARGIN)}px`);style.setProperty(MENU_X,'0px');style.setProperty(MENU_Y,'0px');const size={width:submenu.offsetWidth,height:submenu.offsetHeight};const at=link.getBoundingClientRect();const backwards=rtl(link);let x;let y;if(onBar(link)&&horizontal(root)){x=backwards?at.right-size.width:at.left;if(!backwards&&x+size.width>width-MARGIN){x=at.right-size.width;}else if(backwards&&x<MARGIN){x=at.left;}
 y=at.bottom;if(y+size.height>height-MARGIN&&at.top-size.height>=MARGIN){y=at.top-size.height;}}else{const after=backwards?at.left-size.width:at.right;const before=backwards?at.right:at.left-size.width;const fits=(left)=>left>=MARGIN&&left+size.width<=width-MARGIN;x=fits(after)||!fits(before)?after:before;y=at.top-(parseFloat(getComputedStyle(submenu).paddingTop)||0);}
 x=Math.min(Math.max(x,MARGIN),Math.max(MARGIN,width-MARGIN-size.width));y=Math.min(Math.max(y,MARGIN),Math.max(MARGIN,height-MARGIN-size.height));style.setProperty(MENU_X,`${Math.round(x)}px`);style.setProperty(MENU_Y,`${Math.round(y)}px`);const landed=submenu.getBoundingClientRect();const dx=landed.left-Math.round(x);const dy=landed.top-Math.round(y);if(size.width>0&&(Math.abs(dx)>=1||Math.abs(dy)>=1)){style.setProperty(MENU_X,`${Math.round(x - dx)}px`);style.setProperty(MENU_Y,`${Math.round(y - dy)}px`);}}
@@ -41,7 +41,7 @@ cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{for(const root of A
 function moveTo(root,link){if(!link){return;}
 if(onBar(link)&&anyOpen(root)){if(submenuOf(root,link)&&!disabled(link)){open(root,link);}else{closeAll(root);}}
 link.focus();}
-function alongBar(root,link,step){const items=itemsOf(barOf(root));const at=items.indexOf(barItemOf(link));const next=items[(at+step+items.length)%items.length];if(!next){return;}
+function alongBar(root,link,step){const items=itemsOf(barOf(root));const at=items.indexOf(barItemOf(root,link));const next=items[(at+step+items.length)%items.length];if(!next){return;}
 closeAll(root);next.focus();open(root,next,'first');}
 function labelOf(link){return(link.querySelector(`.${LABEL}`)?.textContent??link.textContent??'').trim();}
 function typed(key,items,at){if([...key].length!==1||key.trim()===''){return undefined;}
@@ -50,17 +50,17 @@ return undefined;}
 function popupKey(root,link,key){const list=listOf(link);const items=itemsOf(list);const at=items.indexOf(link);const bar=onBar(link);const along=horizontal(root);const across=bar&&along;const after=rtl(link)?'ArrowLeft':'ArrowRight';const before=rtl(link)?'ArrowRight':'ArrowLeft';const submenu=submenuOf(root,link);switch(key){case across?after:'ArrowDown':moveTo(root,items[(at+1)%items.length]);return true;case across?before:'ArrowUp':moveTo(root,items[(at-1+items.length)%items.length]);return true;case'Home':moveTo(root,items[0]);return true;case'End':moveTo(root,items.at(-1));return true;case across?'ArrowDown':after:if(submenu){open(root,link,'first');}else if(!bar&&along){alongBar(root,link,1);}
 return true;case across?'ArrowUp':before:{if(across){if(submenu){open(root,link,'last');}
 return true;}
-const parent=triggerOf(list);if(parent&&onBar(parent)&&along){alongBar(root,link,-1);}else if(parent){close(root,parent);parent.focus();}
+const parent=triggerOf(root,list);if(parent&&onBar(parent)&&along){alongBar(root,link,-1);}else if(parent){close(root,parent);parent.focus();}
 return true;}
-case'Escape':{const parent=bar?(submenu&&expanded(link)?link:null):triggerOf(list);if(!parent){return false;}
+case'Escape':{const parent=bar?(submenu&&expanded(link)?link:null):triggerOf(root,list);if(!parent){return false;}
 close(root,parent);parent.focus();return true;}
 default:{const found=typed(key,items,at);moveTo(root,found);return found!==undefined;}}}
 function shownIn(root,list){const shown=[];for(const link of itemsOf(list)){shown.push(link);const submenu=submenuOf(root,link);if(submenu&&!submenu.hidden){shown.push(...shownIn(root,submenu));}}
 return shown;}
 function inlineKey(root,link,key){const shown=shownIn(root,barOf(root));const at=shown.indexOf(link);const submenu=submenuOf(root,link);const after=rtl(link)?'ArrowLeft':'ArrowRight';const before=rtl(link)?'ArrowRight':'ArrowLeft';switch(key){case'ArrowDown':shown[Math.min(at+1,shown.length-1)]?.focus();return true;case'ArrowUp':shown[Math.max(at-1,0)]?.focus();return true;case'Home':shown[0]?.focus();return true;case'End':shown.at(-1)?.focus();return true;case after:if(submenu&&!expanded(link)){open(root,link);}else if(submenu){itemsOf(submenu)[0]?.focus();}
-return true;case before:if(submenu&&expanded(link)){close(root,link);}else if(!onBar(link)){triggerOf(listOf(link))?.focus();}
+return true;case before:if(submenu&&expanded(link)){close(root,link);}else if(!onBar(link)){triggerOf(root,listOf(link))?.focus();}
 return true;default:{const found=typed(key,shown,at);found?.focus();return found!==undefined;}}}
-function rove(root,link){const roving=barItemOf(link);for(const item of itemsOf(barOf(root))){item.tabIndex=item===roving?0:-1;}
+function rove(root,link){const roving=barItemOf(root,link);for(const item of itemsOf(barOf(root))){item.tabIndex=item===roving?0:-1;}
 memoryOf(root).roving=roving.id||null;}
 function wait(root,action,delay){const memory=memoryOf(root);clearTimeout(memory.resting);memory.resting=window.setTimeout(action,delay);}
 function rest(root,link){if(!link.isConnected){return;}
@@ -69,7 +69,7 @@ const submenu=submenuOf(root,link);if(submenu&&!disabled(link)){if(!expanded(lin
 function set(element,name,value){if(element.getAttribute(name)!==value){element.setAttribute(name,value);}}
 function show(link,submenu,open){set(link,'aria-expanded',String(open));if((submenu.hidden!==false)===open){submenu.hidden=!open;}}
 function restore(root){if(!root.isConnected){return;}
-const memory=memoryOf(root);const found=(id)=>{const submenu=document.getElementById(id);const link=submenu&&root.contains(submenu)?triggerOf(submenu):null;return submenu&&link&&submenuOf(root,link)===submenu?[submenu,link]:null;};if(inline(root)){for(const[id,opened]of memory.inPlace){const parts=found(id);if(parts){show(parts[1],parts[0],opened&&!disabled(parts[1]));}else{memory.inPlace.delete(id);}}}else{let placed=false;for(const id of Array.from(memory.popups)){const parts=found(id);const list=parts&&listOf(parts[1]);if(!parts||!list||disabled(parts[1])||(!onBar(parts[1])&&list.hidden)){memory.popups.delete(id);continue;}
+const memory=memoryOf(root);const found=(id)=>{const submenu=document.getElementById(id);const link=submenu&&root.contains(submenu)?triggerOf(root,submenu):null;return submenu&&link&&submenuOf(root,link)===submenu?[submenu,link]:null;};if(inline(root)){for(const[id,opened]of memory.inPlace){const parts=found(id);if(parts){show(parts[1],parts[0],opened&&!disabled(parts[1]));}else{memory.inPlace.delete(id);}}}else{let placed=false;for(const id of Array.from(memory.popups)){const parts=found(id);const list=parts&&listOf(parts[1]);if(!parts||!list||disabled(parts[1])||(!onBar(parts[1])&&list.hidden)){memory.popups.delete(id);continue;}
 placed||=parts[0].hidden!==false;show(parts[1],parts[0],true);}
 if(memory.popups.size===0){follow(root,false);}else if(placed){placeAll(root);}}
 const roving=memory.roving?document.getElementById(memory.roving):null;const items=itemsOf(barOf(root));if(roving&&items.includes(roving)){for(const item of items){set(item,'tabindex',item===roving?'0':'-1');}}

@@ -145,17 +145,18 @@ function submenuOf(root: HTMLElement, link: HTMLElement): HTMLElement | null {
 	return submenu && root.contains(submenu) && submenu.parentElement === link.parentElement ? submenu : null;
 }
 
-/** The item whose submenu is `list`; none for the bar. */
-function triggerOf(list: HTMLElement | null): HTMLElement | null {
+/** The item of `root` whose submenu is `list`, which names it back; none for the bar. */
+function triggerOf(root: HTMLElement, list: HTMLElement | null): HTMLElement | null {
 	const id = list?.getAttribute('aria-labelledby');
-	return id ? document.getElementById(id) : null;
+	const trigger = id ? document.getElementById(id) : null;
+	return trigger && root.contains(trigger) && trigger.getAttribute('aria-controls') === list?.id ? trigger : null;
 }
 
 /** The item of the bar that holds `link`: the link itself on the bar, else the one whose submenus hold it. */
-function barItemOf(link: HTMLElement): HTMLElement {
+function barItemOf(root: HTMLElement, link: HTMLElement): HTMLElement {
 	let item = link;
 	while (!onBar(item)) {
-		const trigger = triggerOf(listOf(item));
+		const trigger = triggerOf(root, listOf(item));
 		if (!trigger) {
 			break;
 		}
@@ -272,7 +273,7 @@ function closeAll(root: HTMLElement): void {
  * fits, its first item level with it. Always inside the window, and as high as the window at most.
  */
 function place(root: HTMLElement, submenu: HTMLElement): void {
-	const link = triggerOf(submenu);
+	const link = triggerOf(root, submenu);
 	if (!link) {
 		return;
 	}
@@ -377,7 +378,7 @@ function moveTo(root: HTMLElement, link: HTMLElement | undefined): void {
 /** Goes from an item of a submenu of `root` to the next or the previous item of its bar, opening its submenu. */
 function alongBar(root: HTMLElement, link: HTMLElement, step: 1 | -1): void {
 	const items = itemsOf(barOf(root));
-	const at = items.indexOf(barItemOf(link));
+	const at = items.indexOf(barItemOf(root, link));
 	const next = items[(at + step + items.length) % items.length];
 	if (!next) {
 		return;
@@ -449,7 +450,7 @@ function popupKey(root: HTMLElement, link: HTMLElement, key: string): boolean {
 				}
 				return true;
 			}
-			const parent = triggerOf(list);
+			const parent = triggerOf(root, list);
 			if (parent && onBar(parent) && along) {
 				alongBar(root, link, -1);
 			} else if (parent) {
@@ -459,7 +460,7 @@ function popupKey(root: HTMLElement, link: HTMLElement, key: string): boolean {
 			return true;
 		}
 		case 'Escape': {
-			const parent = bar ? (submenu && expanded(link) ? link : null) : triggerOf(list);
+			const parent = bar ? (submenu && expanded(link) ? link : null) : triggerOf(root, list);
 			if (!parent) {
 				return false;
 			}
@@ -519,7 +520,7 @@ function inlineKey(root: HTMLElement, link: HTMLElement, key: string): boolean {
 			if (submenu && expanded(link)) {
 				close(root, link);
 			} else if (!onBar(link)) {
-				triggerOf(listOf(link))?.focus();
+				triggerOf(root, listOf(link))?.focus();
 			}
 			return true;
 		default: {
@@ -532,7 +533,7 @@ function inlineKey(root: HTMLElement, link: HTMLElement, key: string): boolean {
 
 /** Makes `link`, an item of `root`, the item of its bar that takes the focus with Tab. */
 function rove(root: HTMLElement, link: HTMLElement): void {
-	const roving = barItemOf(link);
+	const roving = barItemOf(root, link);
 	for (const item of itemsOf(barOf(root))) {
 		item.tabIndex = item === roving ? 0 : -1;
 	}
@@ -601,7 +602,7 @@ function restore(root: HTMLElement): void {
 	// The submenu `id` of `root` and its item.
 	const found = (id: string): [HTMLElement, HTMLElement] | null => {
 		const submenu = document.getElementById(id);
-		const link = submenu && root.contains(submenu) ? triggerOf(submenu) : null;
+		const link = submenu && root.contains(submenu) ? triggerOf(root, submenu) : null;
 		return submenu && link && submenuOf(root, link) === submenu ? [submenu, link] : null;
 	};
 	if (inline(root)) {
