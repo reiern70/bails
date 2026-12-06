@@ -714,7 +714,10 @@ impl Inner {
     /// the store fails, it is taken to live, so that a store down for a moment ends no connection: a logout ends them
     /// through the bus.
     async fn session_lives(&self, headers: &HeaderMap) -> bool {
-        let (session, opened) = self.sessions.open(headers).await;
+        let (mut session, opened) = self.sessions.open(headers).await;
+        if let Some((id, end)) = session.take_found_ended() {
+            self.tell_ended(&id, end, None);
+        }
         match opened {
             Ok(()) => session.kept(),
             Err(error) => {

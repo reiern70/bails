@@ -208,6 +208,10 @@ What works:
   work before anything of it is written, maps its failures to answers of the application's own, and logs how it ended;
   and URL listeners (`AppBuilder::url_listener`), which add to the query of every page's URL before anything is signed
   onto it.
+- **Session and application listeners** (`AppBuilder::session_listener`, `AppBuilder::application_listener`), as
+  Wicket's `ISessionListener` and `IApplicationListener`: a session created, renewed at login, its language changed,
+  and its end, once per session across servers, by logout, timeout or eviction, swept by `bails-axum`; and the
+  application's start and its stop (`app.stop().await`), within a timeout.
 - **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
   `CheckBox`, `DropDownChoice`, `RadioChoice`, `CheckBoxMultipleChoice`), conversion, validation, form validators, several buttons, feedback messages by
   component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler
