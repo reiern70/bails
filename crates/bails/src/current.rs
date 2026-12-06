@@ -211,6 +211,12 @@ pub fn language() -> Option<Language> {
     with(|scope| Some(scope.exchange.language.clone()))
 }
 
+/// The locale the request writes its numbers and dates in (#244), as [`CurrentRequest::locale`] gives it; `None`
+/// outside a request.
+pub fn locale() -> Option<Language> {
+    with(|scope| Some(scope.exchange.locale.clone()))
+}
+
 /// How the application runs; `None` outside a request.
 pub fn mode() -> Option<Mode> {
     with(|scope| Some(scope.app.mode))
@@ -261,6 +267,12 @@ impl CurrentRequest {
         &self.exchange().language
     }
 
+    /// The locale the request writes its numbers and dates in (#244): its [language](Self::language), with the region
+    /// the user chose or the browser asks for, `es-PA` where the language is `es`. See [`format`](crate::format).
+    pub fn locale(&self) -> &Language {
+        &self.exchange().locale
+    }
+
     /// How the application runs.
     pub fn mode(&self) -> Mode {
         self.0.app.mode
@@ -273,6 +285,7 @@ impl CurrentRequest {
     pub fn text(&self, key: &str) -> Result<String> {
         self.exchange().texts.find(
             &self.exchange().language,
+            &self.exchange().locale,
             &text::Scope::default(),
             &ComponentPath::root(),
             key,
@@ -284,6 +297,7 @@ impl CurrentRequest {
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
         self.exchange().texts.find(
             &self.exchange().language,
+            &self.exchange().locale,
             &text::Scope::default(),
             &ComponentPath::root(),
             key,

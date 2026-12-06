@@ -288,6 +288,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     .texts
                     .try_find(
                         &exchange.language,
+                        &exchange.locale,
                         &Default::default(),
                         &ComponentPath::root(),
                         RECREATED_KEY,
@@ -700,7 +701,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &exchange.parts,
                 &exchange.session,
                 Taken::default(),
-                &exchange.language,
+                (&exchange.language, &exchange.locale),
                 &app.routes,
                 &exchange.texts,
                 &app.uploads,
@@ -913,6 +914,7 @@ async fn stale<P: DataPage>(
                 .texts
                 .try_find(
                     &exchange.language,
+                    &exchange.locale,
                     &Default::default(),
                     &ComponentPath::root(),
                     STILL_PROCESSING_KEY,

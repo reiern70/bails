@@ -39,6 +39,12 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # An application may turn off the framework's default features, `formats` (#244) among them: it then writes
+      # numbers and dates without ICU4X's data, and still builds and passes its tests.
+      - name: The framework without its default features
+        run: |
+          cargo clippy -p bails --no-default-features --all-targets --locked -- -D warnings
+          cargo test -p bails --no-default-features --locked --lib --tests
       # The database store builds its drivers only with its features; its tests run on SQLite here, and on PostgreSQL,
       # MySQL and MariaDB only with the feature `containers`, on the owner's machine.
       - name: The database store with every dialect, tested on SQLite

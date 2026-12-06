@@ -122,6 +122,15 @@
 //! ([`AppBuilder::language_cookie`](crate::AppBuilder::language_cookie), #224), across sessions and hosts, the
 //! cookie's, when it names one of the application's languages exactly.
 //!
+//! # Numbers, amounts and dates
+//!
+//! A text writes a number or a date in the request's *locale*, its language with the region the user chose or the
+//! browser asks for, `es-PA` for `es` (#244): `{ NUMBER($count) }`, `{ NUMBER($price, style: "currency", currency:
+//! "USD") }`, `{ DATETIME($day, dateStyle: "long") }`. A decimal and a date given as arguments are written in the
+//! locale with no function; an integer or a float is written as it was, unless `NUMBER` writes it, so that a year is
+//! never `2,026`. The functions' options are checked when the texts are read. The module [`format`](crate::format)
+//! tells them all.
+//!
 //! # The page's `<html lang>`
 //!
 //! A page speaks its request's language, so its template cannot say which in `<html lang>`. In an application with
@@ -138,12 +147,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fluent_bundle::concurrent::FluentBundle;
-use fluent_bundle::{FluentArgs, FluentResource};
+use fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
 use serde::{Deserialize, Serialize};
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
+use crate::format::fluent::{FluentDecimal, FluentMoment};
+use crate::format::{DateOptions, Day, Moment};
 use crate::markup::{Element, HeadPart, Message, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
@@ -366,18 +377,19 @@ impl Texts {
         found
     }
 
-    /// The text `key` for the component at `path`, in `language`, with `args`; `scope` holds the templates the
-    /// component sits in. An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or
+    /// The text `key` for the component at `path`, in `language`, with `args`, its numbers and dates written in
+    /// `locale` (#244); `scope` holds the templates the component sits in. An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or
     /// it cannot be formatted with `args`.
     pub(crate) fn find(
         &self,
         language: &Language,
+        locale: &Language,
         scope: &Scope,
         path: &ComponentPath,
         key: &str,
         args: Option<&Args>,
     ) -> Result<String> {
-        if let Some(text) = self.try_find(language, scope, path, key, args)? {
+        if let Some(text) = self.try_find(language, locale, scope, path, key, args)? {
             return Ok(text);
         }
         let candidates = scope.candidates(path, key);
@@ -407,6 +419,7 @@ impl Texts {
     pub(crate) fn try_find(
         &self,
         language: &Language,
+        locale: &Language,
         scope: &Scope,
         path: &ComponentPath,
         key: &str,
@@ -427,7 +440,11 @@ impl Texts {
                     Some(name) => bundles.templates.get(*name),
                     None => Some(&bundles.application),
                 };
-                if let Some(text) = bundle.map(|bundle| bundle.format(key, args)).transpose()?.flatten() {
+                if let Some(text) = bundle
+                    .map(|bundle| bundle.format(key, args, locale))
+                    .transpose()?
+                    .flatten()
+                {
                     return Ok(Some(text));
                 }
             }
@@ -522,6 +539,7 @@ impl Bundle {
     ) -> Self {
         let mut fluent = FluentBundle::new_concurrent(vec![language.0.clone()]);
         fluent.set_use_isolating(false);
+        crate::format::fluent::add_functions(&mut fluent);
         for resource in inherited {
             fluent.add_resource_overriding(Arc::clone(resource));
         }
@@ -534,6 +552,7 @@ impl Bundle {
         let mut keys = BTreeSet::new();
         let mut own_names = HashSet::new();
         for (resource, origin) in own {
+            crate::format::fluent::check(resource.as_ref(), origin, problems);
             for entry in resource.entries() {
                 let Some((name, id)) = entry_name(entry) else {
                     continue;
@@ -562,8 +581,9 @@ impl Bundle {
         Self { fluent, keys }
     }
 
-    /// The text `key`, formatted with `args`; `None` when the bundle's own sources do not have it.
-    fn format(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
+    /// The text `key`, formatted with `args`, its numbers and dates written in `locale` (#244); `None` when the
+    /// bundle's own sources do not have it.
+    fn format(&self, key: &str, args: Option<&Args>, locale: &Language) -> Result<Option<String>> {
         if !self.keys.contains(key) {
             return Ok(None);
         }
@@ -582,11 +602,15 @@ impl Bundle {
         };
         let args = args.map(Args::to_fluent);
         let mut errors = Vec::new();
-        let text = self.fluent.format_pattern(pattern, args.as_ref(), &mut errors);
-        if errors.is_empty() {
-            Ok(Some(text.into_owned()))
+        let (text, problems) = crate::format::fluent::writing(locale, || {
+            self.fluent
+                .format_pattern(pattern, args.as_ref(), &mut errors)
+                .into_owned()
+        });
+        if errors.is_empty() && problems.is_empty() {
+            Ok(Some(text))
         } else {
-            let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+            let errors: Vec<String> = errors.iter().map(ToString::to_string).chain(problems).collect();
             Err(Error::new(
                 ErrorKind::Internal,
                 format!("cannot format the text `{key}`: {}", errors.join("; ")),
@@ -961,6 +985,52 @@ impl Language {
     pub fn is_right_to_left(&self) -> bool {
         self.0.character_direction() == CharacterDirection::RTL
     }
+
+    /// The first day of the week where the language is spoken, as its region counts it (#244): 0 for Sunday to 6 for
+    /// Saturday, as a date picker's options and JavaScript's `getDay` count. Sunday in `en-US` and `es-PA`, Monday in
+    /// `es`, `fr` and `de`; Monday, ISO 8601's, for a language whose region is not known, and without the feature
+    /// `formats`.
+    pub fn first_day_of_week(&self) -> u8 {
+        crate::format::first_day_of_week(self)
+    }
+
+    /// Whether the language's region tells the time on a clock of 12 hours, 2:30 PM, rather than of 24, 14:30 (#244):
+    /// `en-US`'s and `es-PA`'s do, `es`'s, `fr`'s and `de`'s do not. A clock of 24 hours, ISO 8601's, without the
+    /// feature `formats`.
+    pub fn uses_12_hours(&self) -> bool {
+        crate::format::uses_12_hours(self)
+    }
+
+    /// The locale a request in this language writes its numbers and dates in (#244): this language with the region of
+    /// `chosen`, the language the user chose, when it is this one with a region; else with the region of the first
+    /// range of `accept_language` of this language that names one; else this language alone, as it is when it names a
+    /// region already. See [`format`](crate::format).
+    pub(crate) fn locale(&self, chosen: Option<&Language>, accept_language: &str) -> Language {
+        if self.0.region.is_some() {
+            return self.clone();
+        }
+        let same = |other: &LanguageIdentifier| {
+            other.language == self.0.language && (self.0.script.is_none() || other.script == self.0.script)
+        };
+        let region = chosen
+            .map(|chosen| &chosen.0)
+            .filter(|chosen| same(chosen))
+            .and_then(|chosen| chosen.region)
+            .or_else(|| {
+                accepted(accept_language)
+                    .into_iter()
+                    .filter(|range| same(range))
+                    .find_map(|range| range.region)
+            });
+        match region {
+            Some(region) => {
+                let mut locale = self.0.clone();
+                locale.region = Some(region);
+                Language(locale)
+            }
+            None => self.clone(),
+        }
+    }
 }
 
 impl fmt::Display for Language {
@@ -1011,13 +1081,33 @@ impl Args {
             match value {
                 ArgValue::Text(text) => args.set(name.as_ref(), text.as_str()),
                 ArgValue::Number(number) => args.set(name.as_ref(), *number),
+                ArgValue::Decimal(text) => args.set(
+                    name.as_ref(),
+                    FluentValue::Custom(Box::new(FluentDecimal {
+                        text: text.clone(),
+                        options: None,
+                    })),
+                ),
+                ArgValue::Moment(text) => match Moment::parse(text) {
+                    Some(moment) => args.set(
+                        name.as_ref(),
+                        FluentValue::Custom(Box::new(FluentMoment {
+                            moment,
+                            options: DateOptions::default(),
+                        })),
+                    ),
+                    // Only an `Arg`'s constructors make a moment, which they check: one that reads back.
+                    None => args.set(name.as_ref(), text.as_str()),
+                },
             }
         }
         args
     }
 }
 
-/// The value of an argument: text, or a number, by which a text chooses its plural form (`[one]`, `[other]`).
+/// The value of an argument: text; a number, an integer or a float, by which a text chooses its plural form (`[one]`,
+/// `[other]`); an exact decimal; or a date, or a date and a time (#244). The text writes a decimal and a date in the
+/// request's locale; a number as it is, or in the locale with `NUMBER`: see [`format`](crate::format).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Arg(pub(crate) ArgValue);
@@ -1026,6 +1116,59 @@ pub struct Arg(pub(crate) ArgValue);
 pub(crate) enum ArgValue {
     Text(String),
     Number(f64),
+    /// An exact decimal, as text: `-1234.50`.
+    Decimal(String),
+    /// A date, `2026-12-31`, or a date and a time, `2026-12-31T14:30:05`, as ISO 8601 writes them.
+    Moment(String),
+}
+
+impl Arg {
+    /// The exact decimal `text`, `1234.50` or `-7`, with no exponent nor group separators; `None` when it is not one.
+    /// A `rust_decimal::Decimal` is one too, with the feature `decimal`.
+    pub fn decimal(text: &str) -> Option<Self> {
+        crate::format::is_decimal(text).then(|| Self(ArgValue::Decimal(text.to_owned())))
+    }
+
+    /// The day `day` of the month `month`, 1 to 12, of `year`; `None` when there is no such day. A `chrono::NaiveDate`
+    /// is one too, with the feature `chrono`.
+    pub fn date(year: i32, month: u8, day: u8) -> Option<Self> {
+        Day::new(year, month, day).map(|day| Self(ArgValue::Moment(Moment::Date(day).iso())))
+    }
+
+    /// The time `hour`:`minute`:`second` of the day `day` of the month `month` of `year`, with no time zone; `None`
+    /// when there is no such day or time. A `chrono::NaiveDateTime` is one too, with the feature `chrono`.
+    pub fn date_time(year: i32, month: u8, day: u8, hour: u8, minute: u8, second: u8) -> Option<Self> {
+        crate::format::DateTime::new(year, month, day, hour, minute, second)
+            .map(|moment| Self(ArgValue::Moment(moment.moment().iso())))
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl From<rust_decimal::Decimal> for Arg {
+    fn from(number: rust_decimal::Decimal) -> Self {
+        Self(ArgValue::Decimal(number.to_string()))
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl From<&rust_decimal::Decimal> for Arg {
+    fn from(number: &rust_decimal::Decimal) -> Self {
+        Self::from(*number)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveDate> for Arg {
+    fn from(date: chrono::NaiveDate) -> Self {
+        Self(ArgValue::Moment(crate::format::Date::from(date).moment().iso()))
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl From<chrono::NaiveDateTime> for Arg {
+    fn from(moment: chrono::NaiveDateTime) -> Self {
+        Self(ArgValue::Moment(crate::format::DateTime::from(moment).moment().iso()))
+    }
 }
 
 impl From<&str> for Arg {
@@ -1551,7 +1694,19 @@ title = La dirección de { -brand }
     }
 
     fn text(texts: &Texts, language: &str, key: &str, args: Option<&Args>) -> Result<String> {
-        texts.find(&lang(language), &Scope::at(0), &ComponentPath::root(), key, args)
+        text_in(texts, language, language, key, args)
+    }
+
+    /// The text `key` in `language`, its numbers and dates written in `locale` (#244).
+    fn text_in(texts: &Texts, language: &str, locale: &str, key: &str, args: Option<&Args>) -> Result<String> {
+        texts.find(
+            &lang(language),
+            &lang(locale),
+            &Scope::at(0),
+            &ComponentPath::root(),
+            key,
+            args,
+        )
     }
 
     #[test]
@@ -1604,11 +1759,16 @@ title = La dirección de { -brand }
         let texts = texts();
         let path = path("form:address:street");
 
-        let street = texts.find(&lang("es"), &in_panel(), &path, "label", None).unwrap();
+        let street = texts
+            .find(&lang("es"), &lang("es"), &in_panel(), &path, "label", None)
+            .unwrap();
         assert_eq!(street, "Calle");
-        let title = texts.find(&lang("en"), &in_panel(), &path, "title", None).unwrap();
+        let title = texts
+            .find(&lang("en"), &lang("en"), &in_panel(), &path, "title", None)
+            .unwrap();
         assert_eq!(title, "The address of Bails");
         let greeting = texts.find(
+            &lang("es"),
             &lang("es"),
             &in_panel(),
             &path,
@@ -1628,7 +1788,14 @@ title = La dirección de { -brand }
     #[test]
     fn a_missing_text_names_the_keys_looked_for() {
         let error = texts()
-            .find(&lang("es"), &in_panel(), &path("form:address:street"), "hint", None)
+            .find(
+                &lang("es"),
+                &lang("es"),
+                &in_panel(),
+                &path("form:address:street"),
+                "hint",
+                None,
+            )
             .unwrap_err();
 
         assert_eq!(error.kind(), ErrorKind::Internal);
@@ -1659,6 +1826,7 @@ title = La dirección de { -brand }
         assert_eq!(texts.negotiate("es"), Language::default());
         let error = texts
             .find(
+                &Language::default(),
                 &Language::default(),
                 &Scope::at(0),
                 &ComponentPath::root(),
@@ -1918,5 +2086,308 @@ title = La dirección de { -brand }
              `order`, `intro` in `order`, `intro` in the application's texts"
         );
         assert!(texts.missing([&NOTHING].into_iter()).is_empty());
+    }
+
+    /// The texts of #244's tests: numbers and dates in four languages.
+    fn formats() -> Texts {
+        let ftl = |items: &str, total: &str, due: &str| {
+            format!(
+                "items = {items}\nplain = #{{ $count }}\ntotal = {total}\nprice = {{ NUMBER($price, style: \"currency\", \
+                 currency: \"EUR\") }}\ndue = {due}\nday = {{ $day }}\nwhen = {{ $when }}\nat = {{ DATETIME($when, \
+                 timeStyle: \"short\") }}\nshare = {{ NUMBER($share, style: \"percent\") }}\nscore = {{ NUMBER($n, \
+                 minimumFractionDigits: 1) ->\n [one] one\n *[other] {{ NUMBER($n, minimumFractionDigits: 1) }}\n}}\n\
+                 rank = {{ NUMBER($n, type: \"ordinal\") ->\n [one] {{ $n }}st\n [two] {{ $n }}nd\n [few] {{ $n }}rd\n *[other] {{ $n }}th\n}}\n\
+                 amount = {{ $total ->\n [one] one\n *[other] {{ $total }}\n}}\n"
+            )
+        };
+        Texts::builder()
+            .add(
+                "en",
+                ftl(
+                    "{ NUMBER($count) } items",
+                    "Total: { $total }",
+                    "Due on { DATETIME($day, dateStyle: \"long\") }",
+                ),
+            )
+            .add(
+                "es",
+                ftl(
+                    "{ NUMBER($count) } artículos",
+                    "Total: { $total }",
+                    "Vence el { DATETIME($day, dateStyle: \"long\") }",
+                ),
+            )
+            .add(
+                "fr",
+                ftl(
+                    "{ NUMBER($count) } articles",
+                    "Total : { $total }",
+                    "Échéance le { DATETIME($day, dateStyle: \"long\") }",
+                ),
+            )
+            .add(
+                "de",
+                ftl(
+                    "{ NUMBER($count) } Artikel",
+                    "Summe: { $total }",
+                    "Fällig am { DATETIME($day, dateStyle: \"long\") }",
+                ),
+            )
+            .default_language("en")
+            .build()
+            .unwrap()
+    }
+
+    #[cfg(feature = "formats")]
+    #[test]
+    fn number_and_datetime_write_in_the_locale_and_plain_numbers_stay_as_they_were() {
+        let texts = formats();
+        let args = Args::new()
+            .with("count", 1234)
+            .with("total", Arg::decimal("1234.50").unwrap())
+            .with("price", 1234.5)
+            .with("day", Arg::date(2026, 12, 31).unwrap())
+            .with("when", Arg::date_time(2026, 12, 31, 14, 30, 0).unwrap())
+            .with("share", 0.25);
+        let all = |language: &str, locale: &str| -> Vec<String> {
+            ["items", "plain", "total", "price", "due", "day", "when", "at", "share"]
+                .into_iter()
+                .map(|key| text_in(&texts, language, locale, key, Some(&args)).unwrap())
+                .collect()
+        };
+
+        assert_eq!(
+            all("en", "en"),
+            [
+                "1,234 items",
+                "#1234",
+                "Total: 1,234.50",
+                "€1,234.50",
+                "Due on December 31, 2026",
+                "12/31/2026",
+                "12/31/2026, 2:30\u{202f}PM",
+                "2:30\u{202f}PM",
+                "25%"
+            ]
+        );
+        assert_eq!(
+            all("es", "es"),
+            [
+                "1234 artículos",
+                "#1234",
+                "Total: 1234,50",
+                "1234,50\u{a0}€",
+                "Vence el 31 de diciembre de 2026",
+                "31/12/2026",
+                "31/12/2026, 14:30",
+                "14:30",
+                "25\u{a0}%"
+            ]
+        );
+        assert_eq!(
+            all("es", "es-PA"),
+            [
+                "1,234 artículos",
+                "#1234",
+                "Total: 1,234.50",
+                "€1,234.50",
+                "Vence el 31 de diciembre de 2026",
+                "12/31/2026",
+                "12/31/2026, 2:30\u{202f}p.\u{202f}m.",
+                "2:30\u{202f}p.\u{202f}m.",
+                "25%"
+            ]
+        );
+        assert_eq!(
+            all("fr", "fr"),
+            [
+                "1\u{202f}234 articles",
+                "#1234",
+                "Total : 1\u{202f}234,50",
+                "1\u{202f}234,50\u{a0}€",
+                "Échéance le 31 décembre 2026",
+                "31/12/2026",
+                "31/12/2026 14:30",
+                "14:30",
+                "25\u{a0}%"
+            ]
+        );
+        assert_eq!(
+            all("de", "de"),
+            [
+                "1.234 Artikel",
+                "#1234",
+                "Summe: 1.234,50",
+                "1.234,50\u{a0}€",
+                "Fällig am 31. Dezember 2026",
+                "31.12.2026",
+                "31.12.2026, 14:30",
+                "14:30",
+                "25\u{a0}%"
+            ]
+        );
+    }
+
+    #[test]
+    fn number_s_options_choose_the_plural_form_and_a_decimal_takes_the_default_one() {
+        let texts = formats();
+        let text = |key: &str, args: Args| text_in(&texts, "en", "en", key, Some(&args)).unwrap();
+
+        assert_eq!(
+            text("score", Args::new().with("n", 2)),
+            if cfg!(feature = "formats") { "2.0" } else { "2" }
+        );
+        assert_eq!(
+            text("score", Args::new().with("n", 1)),
+            if cfg!(feature = "formats") { "1.0" } else { "1" },
+            "1.0 is `other` in English, as 1 with a digit after the point"
+        );
+        assert_eq!(text("rank", Args::new().with("n", 2)), "2nd");
+        assert_eq!(text("rank", Args::new().with("n", 23)), "23rd");
+        assert_eq!(text("rank", Args::new().with("n", 21)), "21st");
+        assert_eq!(text("rank", Args::new().with("n", 11)), "11th");
+        assert_eq!(
+            text("amount", Args::new().with("total", Arg::decimal("1").unwrap())),
+            "1",
+            "a decimal chooses no plural form: the default variant"
+        );
+    }
+
+    #[test]
+    fn a_function_bails_has_not_or_an_option_that_is_not_one_is_a_problem_of_the_texts() {
+        let problems = |ftl: &str| {
+            Texts::builder()
+                .add("en", ftl)
+                .build()
+                .map(|_| String::new())
+                .unwrap_or_else(|error| error.message().to_owned())
+        };
+
+        assert_eq!(
+            problems("ok = { NUMBER($a, minimumFractionDigits: 2) } { DATETIME($b, dateStyle: \"short\") }"),
+            ""
+        );
+        let unknown = problems("price = { NUMBER($a, minimumFractionDigit: 2) }");
+        assert!(
+            unknown.contains("en: `price`: `NUMBER`: `NUMBER` has no option `minimumFractionDigit`"),
+            "{unknown}"
+        );
+        assert!(problems("x = { UPPER($a) }").contains("`UPPER` is not a function of Bails' texts"));
+        assert!(problems("x = { DATETIME($a, timeStyle: \"long\") }").contains("names a time zone"));
+        assert!(problems("x = { DATETIME(5) }").contains("`DATETIME` is given a number, not a date"));
+        assert!(problems("x = { NUMBER(\"5\") }").contains("`NUMBER` is given a text"));
+        assert!(problems("x = { NUMBER($a, $b) }").contains("`NUMBER` takes one value, and is given 2"));
+        assert!(
+            problems("x = { NUMBER($a, style: \"currency\") }").contains("needs a `currency`"),
+            "checked together"
+        );
+        assert!(
+            problems("x = Total\n    .title = { $n ->\n        [one] { NUMBER($n, useGrouping: \"no\") }\n       *[other] x\n    }")
+                .contains("`x`: `NUMBER`: `useGrouping` is \"no\""),
+            "in attributes and variants too"
+        );
+        assert!(problems("-brand = { NUMBER($a, style: \"money\") }").contains("`-brand`: `NUMBER`"));
+    }
+
+    #[test]
+    fn a_value_number_or_datetime_cannot_write_fails_the_text() {
+        let texts = Texts::builder()
+            .add(
+                "en",
+                "n = { NUMBER($a) }\nd = { DATETIME($a) }\nt = { DATETIME($a, timeStyle: \"short\") }",
+            )
+            .build()
+            .unwrap();
+        let error = |key: &str, args: Args| {
+            text_in(&texts, "en", "en", key, Some(&args))
+                .unwrap_err()
+                .message()
+                .to_owned()
+        };
+
+        assert!(error("n", Args::new().with("a", "many")).contains("`NUMBER`: its value is not a number"));
+        assert!(error("d", Args::new().with("a", 5)).contains("`DATETIME`: its value is not a date"));
+        assert!(error("n", Args::new()).contains("Unknown variable: $a"));
+        assert!(
+            error("t", Args::new().with("a", Arg::date(2026, 12, 31).unwrap())).contains("a date has no time"),
+            "a date has no time to show"
+        );
+        assert!(
+            text_in(
+                &texts,
+                "en",
+                "en",
+                "t",
+                Some(&Args::new().with("a", Arg::date_time(2026, 1, 1, 9, 5, 0).unwrap()))
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn decimals_and_dates_are_kept_exact_in_a_page_s_state() {
+        let args = Args::new()
+            .with("name", "Eva")
+            .with("count", 3)
+            .with("total", Arg::decimal("12345678901234567890.123456789").unwrap())
+            .with("day", Arg::date(2026, 12, 31).unwrap())
+            .with("when", Arg::date_time(2026, 12, 31, 14, 30, 5).unwrap());
+
+        let bytes = postcard::to_allocvec(&args).unwrap();
+        assert_eq!(postcard::from_bytes::<Args>(&bytes).unwrap(), args);
+        let json = serde_json::to_string(&args).unwrap();
+        assert!(json.contains("\"12345678901234567890.123456789\""), "{json}");
+        assert_eq!(serde_json::from_str::<Args>(&json).unwrap(), args);
+
+        assert!(Arg::decimal("1e3").is_none());
+        assert!(Arg::date(2026, 2, 29).is_none());
+        assert!(Arg::date_time(2026, 12, 31, 14, 60, 0).is_none());
+    }
+
+    #[cfg(all(feature = "chrono", feature = "decimal"))]
+    #[test]
+    fn a_rust_decimal_and_chrono_s_dates_are_arguments() {
+        use chrono::{NaiveDate, NaiveDateTime};
+        let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let when: NaiveDateTime = day.and_hms_nano_opt(14, 30, 5, 250_000_000).unwrap();
+
+        assert_eq!(Arg::from(day), Arg::date(2026, 12, 31).unwrap());
+        assert_eq!(
+            Arg::from(rust_decimal::Decimal::new(12_350, 2)),
+            Arg::decimal("123.50").unwrap()
+        );
+        assert_eq!(
+            Arg::from(when),
+            Arg(ArgValue::Moment("2026-12-31T14:30:05.25".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_locale_is_the_language_with_the_region_chosen_or_asked_for() {
+        let locale = |language: &str, chosen: Option<&str>, accept: &str| {
+            lang(language).locale(chosen.map(lang).as_ref(), accept).to_string()
+        };
+
+        assert_eq!(locale("es", None, "es-PA,es;q=0.9,en;q=0.5"), "es-PA");
+        assert_eq!(
+            locale("es", None, "en-US, es-MX;q=0.5, es-AR;q=0.8"),
+            "es-AR",
+            "by weight"
+        );
+        assert_eq!(locale("es", None, "es, en-US"), "es", "no region for Spanish");
+        assert_eq!(locale("es", Some("es-PA"), "es-ES"), "es-PA", "the user's choice first");
+        assert_eq!(locale("es", Some("es"), "es-MX"), "es-MX");
+        assert_eq!(
+            locale("es", Some("fr-CA"), "es-CO"),
+            "es-CO",
+            "a choice of another language"
+        );
+        assert_eq!(
+            locale("pt-BR", None, "pt-PT"),
+            "pt-BR",
+            "a language with a region keeps it"
+        );
+        assert_eq!(locale("en", None, ""), "en");
+        assert_eq!(locale("und", None, "es-PA"), "und", "an application without texts");
     }
 }

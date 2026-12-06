@@ -399,6 +399,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   goes only into the attributes a template's text goes into (#242): another name, as `onclick` or `href`, panics as
   the component is built, and `value` takes one only on an `<input>` whose template's `type` is `submit`, `button` or
   `reset`. A plain string goes into any attribute, as before. A `Text`, and `Args`, can be kept in a page's state.
+- **Numbers, amounts and dates in the request's locale** (#244): a request has a locale besides its language,
+  `RenderContext::locale` and the handlers' and resources' `locale()`: its language, with the region the user chose
+  or the browser asks for, `es-PA` for `es`. The texts write numbers and dates with Fluent's `NUMBER` and `DATETIME`
+  and their options (`style: "currency"`, `currency: "USD"`, `dateStyle: "long"`, …), checked when the texts are read;
+  a decimal (`rust_decimal::Decimal`, `Arg::decimal`) and a date or a date and time (`chrono`'s, `Arg::date`,
+  `Arg::date_time`) are arguments of their own, exact, never floats, written in the locale with no function, while an
+  integer or a float is written as before unless `NUMBER` writes it. `bails::format::{Number, Date, DateTime}` write
+  them in code, and as a `Label` or an attribute in the locale of each render; `Language::first_day_of_week` and
+  `Language::uses_12_hours` tell how a locale's week and clock go. The data is the Unicode CLDR's, compiled in by
+  ICU4X, behind the default feature `formats`: without it the program is smaller, and numbers and dates are written
+  plain. Amounts and percentages use ICU4X's experimental formatters, pinned to `icu_experimental` 0.7.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
