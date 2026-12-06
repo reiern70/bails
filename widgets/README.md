@@ -14,7 +14,7 @@ The widgets become plain Bails components one by one (#229): the server renders 
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
 [The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs, the menu, the
-dialog, the drop-downs, the auto-completes and the chips so far.
+dialog, the drop-downs, the auto-completes, the chips and the date pickers so far.
 
 For the others, this folder holds no code of the widgets:
 
@@ -52,11 +52,13 @@ each built module still stands alone, with its own copy. A module reads the elem
 only moves the server's elements, sets their attributes and classes, clones its `<template>`s and sets texts with
 `textContent`, so it runs under the pages' strict Content Security Policy (#183), and a page without JavaScript still
 shows what the server rendered: the tabs' links, and their menu's, and the menu's links are followed then, a dialog open
-shows over the page, a drop-down is the `<select>` the form sends, and an auto-complete the `<input>` of its keys, which
-the crate's `styles/no-script.css` and `styles/autocomplete.css` show in place of their buttons, fields and lists under
-`@media (scripting: none)`. A dialog's width, the position of a dragged dialog and that of a list are set through the
-CSSOM too, never in a `style` attribute. An auto-complete's module asks the component's resource for its choices with
-`fetch`, at the URL the server wrote, of the page's own origin, and reads the answer as data, never as markup.
+shows over the page, a drop-down is the `<select>` the form sends, an auto-complete the `<input>` of its keys, and a
+date picker the browser's own `<input type="date">`, which the crate's `styles/no-script.css`, `styles/autocomplete.css`
+and `styles/date-picker.css` show in place of their buttons, fields, lists and calendars under
+`@media (scripting: none)`. A dialog's width, the position of a dragged dialog and that of a list or a calendar are set
+through the CSSOM too, never in a `style` attribute. An auto-complete's module asks the component's resource for its
+choices with `fetch`, at the URL the server wrote, of the page's own origin, and reads the answer as data, never as
+markup.
 
 - `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`), each import of
   `./shared/<file>.ts` replaced by that file in a function that gives back the names imported, and minified by the

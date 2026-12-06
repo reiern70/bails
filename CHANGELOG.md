@@ -638,7 +638,32 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `MultiAutocomplete::max_values` the choices, refused past it with `antilia-autocomplete-too-many` before any is
   converted or looked up, and the browser adds no more; a value of chips longer than 200 characters (`MAX_VALUE`) is
   `too-long`. The values a field of several is sent are made unique in one pass, not in a number of steps that grows as
-  their square. The page no longer loads Advanced Widgets' `chips.js`, nor the two chunks only it imported.
+  their square. The page no longer loads Advanced Widgets' `chips.js`, nor the two chunks only it imported. The date
+  pickers are the eighth: `DatePicker` writes, after the `<input>` the form sends, of `type="date"` or `datetime-local`,
+  with the same `min` and `max` the server takes, a box that shows the date as the page's language writes it, which has
+  no name, so a form never sends it; the button that opens the calendar; the calendar, a `dialog` that is `aria-modal`,
+  hidden, with its header, whose title is `aria-live`, its body, empty, for a time its clock, of 12 or 24 hours and the
+  minutes' step, and its buttons Today or Now, Clear and Close; and a `<template>` of the grid, the months and the
+  years, with the names of the months and the days as the text of `<li>`s, from the widgets' texts. The first day of the
+  week and the clock of 12 hours are the region's, of `DatePickerOptions::locale` or the language's likely one, from a
+  table derived from the Unicode CLDR 48 (`src/calendar/cldr.rs`, under the Unicode License, whose notice it carries),
+  until the request's locale gives them (#244). Its module draws the six weeks of a month from the template, and follows
+  the ARIA date picker dialog: the button or Alt+ArrowDown opens it on the day chosen, else today, else the first day
+  the field takes; the arrows, Home and End, Page Up and Down, with Shift by a year, move the focus; Enter and Space
+  choose; Escape closes it back to the box; Tab and Shift+Tab stay in it; its title shows the months of a year, then
+  twelve years; the days out of the range are not chosen, nor is Today. A picker of a time keeps the calendar open as a
+  day is chosen, for its clock. The module reads what is typed into the box as the language writes a date, Enter that
+  reads it sending no form; writes the date into the `<input>` as ISO text and sends its `change`, the box's and the
+  clock's own events going no further; counts the days without `Date`, but for today, and with no time zone; shows again
+  the date the server took when it refuses a change; and keeps across an update the open calendar, its view and its day.
+  The server takes only strict ISO text, of a year from 0001 to 9999, at most 32 bytes (`MAX_INPUT`), and refuses a date
+  before `DatePicker::min` or after `DatePicker::max` (`DatePickerOptions::min` and `max` too) with
+  `antilia-datepicker-too-early` and `antilia-datepicker-too-late`, the date written as the page's language does, never
+  moving it into the range; a day alone is the whole day as the last of a time. Without JavaScript the `<input>` is the
+  browser's own (`styles/date-picker.css`). `DatePickerOptions` is no longer written into the page, the date pickers'
+  element is no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer
+  loads Advanced Widgets' `date-picker.js`, nor the chunk only it imported. A field of a time of day alone and one of a
+  moment in a time zone wait for #370 and #371.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application

@@ -127,6 +127,7 @@ test('a change of shared code leaves stale the modules that import it', () => {
 		const found = differences(build(sources));
 		assert.deepEqual(found, [
 			`${join(OUTPUT, 'autocomplete.js')} is not the build of widgets/src/autocomplete.ts`,
+			`${join(OUTPUT, 'date-picker.js')} is not the build of widgets/src/date-picker.ts`,
 			`${join(OUTPUT, 'dropdown.js')} is not the build of widgets/src/dropdown.ts`
 		]);
 	} finally {

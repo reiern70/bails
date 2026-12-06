@@ -48,7 +48,6 @@ required = Falta { $label }.
 not-a-choice = Elija { $label } entre las opciones.
 not-a-date = Escriba { $label } como una fecha, por ejemplo 2026-12-31.
 not-a-date-time = Escriba { $label } como una fecha y una hora, por ejemplo 2026-12-31T14:30.
-too-small = Para { $label }, lo mínimo es { $min }.
 too-long = Como mucho { $max } { $max ->
         [one] carácter
        *[other] caracteres

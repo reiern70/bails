@@ -32,6 +32,7 @@ album = { path = "../../examples/album" }
 bails-axum.workspace = true
 antilia-widgets.workspace = true
 booking = { path = "../../examples/booking" }
+chrono.workspace = true
 counter = { path = "../../examples/counter" }
 crud = { path = "../../examples/crud" }
 contacts = { path = "../../examples/contacts" }

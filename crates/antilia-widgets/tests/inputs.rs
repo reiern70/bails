@@ -1,10 +1,11 @@
-//! The inputs of Advanced Widgets as form fields (#64): the drop-down of one choice and of several, which the server
-//! draws (#229), the date picker and the chips. Each writes its wrapper around the form control the form sends, with
-//! the texts of the page's language; converts and checks its input when the form is submitted, with or without the
-//! client, and by Ajax when it changes; and shows its errors on its control.
+//! The inputs of Advanced Widgets as form fields (#64), which the server draws (#229): the drop-down of one choice and
+//! of several, the date picker and the chips. Each writes its wrapper around the form control the form sends, with the
+//! texts of the page's language; converts and checks its input when the form is submitted, with or without the client,
+//! and by Ajax when it changes; and shows its errors on its control. The date picker's own tests are in
+//! `date_picker.rs`.
 
 use antilia_widgets::{Chips, DatePicker, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
-use bails::form::{Length, Range, ValidationError};
+use bails::form::{Length, ValidationError};
 use bails::{
     App, Button, Component, ComponentExt, FeedbackPanel, Form, HeadKind, Label, Mode, Page, PageContext, Result, Texts,
     lens, template,
@@ -98,10 +99,7 @@ impl Page for TripPage {
                 extras: MultiDropdown::new(lens!(Trip => extras), |_: &Trip| {
                     vec!["Insurance".to_owned(), "Car".to_owned(), "Guide".to_owned()]
                 }),
-                leaves: DatePicker::new(lens!(Trip => leaves))
-                    .required()
-                    .validator(Range::min(first_day()))
-                    .configure(|options| options.min = Some(first_day().to_string())),
+                leaves: DatePicker::new(lens!(Trip => leaves)).required().min(first_day()),
                 returns: DatePicker::new(lens!(Trip => returns)).on_update("change", |trip: &mut Trip, cx| {
                     trip.changes += 1;
                     cx.add("returns-shown");
@@ -147,17 +145,6 @@ async fn trip() -> Tester {
     tester
 }
 
-/// The options of the widget whose wrapper is the element at `path`, as JSON.
-fn options(tester: &Tester, path: &str) -> serde_json::Value {
-    let element = tester.element(path).expect("the wrapper is there");
-    serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the wrapper has options"),
-    )
-    .unwrap()
-}
-
 /// The texts of the chips of the chips at `path`.
 fn chip_texts(tester: &Tester, path: &str) -> Vec<String> {
     const TEXT: &str = r#"<span class="antilia-chip-text">"#;
@@ -169,14 +156,6 @@ fn chip_texts(tester: &Tester, path: &str) -> Vec<String> {
         .skip(1)
         .map(|chip| chip[..chip.find("</span>").expect("the text ends")].to_owned())
         .collect()
-}
-
-/// The version of the widget whose wrapper is the element at `path`.
-fn version(tester: &Tester, path: &str) -> String {
-    tester
-        .element(path)
-        .and_then(|element| element.attribute("data-bails-widget").map(str::to_owned))
-        .expect("the wrapper has a version")
 }
 
 // The markup.
@@ -223,21 +202,23 @@ async fn each_input_writes_its_wrapper_with_the_widget_around_the_control_the_fo
 
     let leaves = tester.element("form:leaves").unwrap();
     assert_eq!(leaves.attribute("class"), Some("antilia-datepicker"));
-    assert_eq!(leaves.attribute("data-antilia"), Some("date-picker"));
-    let leaves_options = options(&tester, "form:leaves");
-    assert_eq!(leaves_options["locale"], "en");
-    assert_eq!(leaves_options["time"], false);
-    assert_eq!(leaves_options["min"], "2027-01-01");
-    assert_eq!(leaves_options["open"], "Choose date");
-    assert_eq!(leaves_options["previousMonth"], "Previous month");
+    assert_eq!(leaves.attribute("data-antilia-datepicker"), Some(""));
+    assert_eq!(
+        leaves.attribute("data-antilia"),
+        None,
+        "the server draws the date picker"
+    );
+    assert_eq!(leaves.attribute("data-min"), Some("2027-01-01"));
+    assert_eq!(leaves.attribute("data-previous-month"), Some("Previous month"));
     tester
-        .assert_contains(
-            r#"<input type="date" bails:id="leaves" id="bails-form:leaves-control" name="leaves" value="""#,
-        )
-        .assert_not_contains(r#"min="2027-01-01""#);
-    let returns_options = options(&tester, "form:returns");
-    assert_eq!(returns_options["time"], true);
-    assert_eq!(returns_options["open"], "Choose date and time");
+        .assert_contains(r#"min="2027-01-01" id="bails-form:leaves-control" name="leaves" value="""#)
+        .assert_contains(r#"aria-label="Choose date" title="Choose date""#);
+    let returns = tester.element("form:returns").unwrap();
+    assert_eq!(
+        returns.attribute("class"),
+        Some("antilia-datepicker antilia-datepicker-time")
+    );
+    tester.assert_contains(r#"aria-label="Choose date and time" title="Choose date and time""#);
 
     let tags = tester.element("form:tags").unwrap();
     assert_eq!(
@@ -268,12 +249,16 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
     let head = tester.head();
     let has = |kind: HeadKind, path: &str| head.iter().any(|item| item.kind == kind && item.url.contains(path));
     assert!(
-        has(HeadKind::Script, "/widgets/date-picker-"),
-        "the script of the date picker in {head:?}"
+        has(HeadKind::Script, "/widgets/modules/date-picker-"),
+        "the date picker's module in {head:?}"
     );
     assert!(
-        has(HeadKind::Style, "/widgets/date-picker-"),
-        "the style sheet of the date picker in {head:?}"
+        has(HeadKind::Style, "/widgets/date-picker-") && has(HeadKind::Style, "/widgets/styles/date-picker-"),
+        "the date picker's style sheets in {head:?}"
+    );
+    assert!(
+        !has(HeadKind::Script, "/widgets/date-picker-"),
+        "the browser draws no date picker of Advanced Widgets: {head:?}"
     );
     assert!(
         has(HeadKind::Script, "/widgets/modules/dropdown-"),
@@ -309,9 +294,16 @@ async fn the_texts_and_the_locale_are_those_of_the_pages_language() {
         tester.element("form:extras").unwrap().attribute("data-more"),
         Some("+{0} más")
     );
-    let leaves = options(&tester, "form:leaves");
-    assert_eq!(leaves["locale"], "es");
-    assert_eq!(leaves["open"], "Elegir fecha");
+    let leaves = tester.element("form:leaves").unwrap();
+    assert_eq!(leaves.attribute("data-pattern"), Some("dd/MM/yyyy"));
+    assert_eq!(
+        leaves.attribute("data-first-day"),
+        Some("1"),
+        "a Spanish week starts on Monday"
+    );
+    tester
+        .assert_contains(r#"placeholder="dd/mm/aaaa" lang="es""#)
+        .assert_contains(r#"aria-label="Elegir fecha" title="Elegir fecha""#);
     assert_eq!(
         tester.element("form:tags").unwrap().attribute("data-remove"),
         Some("Quitar {0}")
@@ -370,7 +362,7 @@ async fn an_invalid_submit_shows_the_errors_on_the_fields_and_keeps_their_input(
             "messages",
             &[
                 "country is required.",
-                "leaves must be at least 2027-01-01.",
+                "leaves must be 01/01/2027 or later.",
                 "returns must be a date and a time, such as 2026-12-31T14:30.",
                 "tags must be at most 10 characters long.",
                 "colors must be one of the choices.",
@@ -383,7 +375,7 @@ async fn an_invalid_submit_shows_the_errors_on_the_fields_and_keeps_their_input(
         .assert_value("form:tags", "a very long tag");
     for field in ["leaves", "returns"] {
         tester.assert_contains(&format!(
-            r#"aria-invalid="true" class="bails-invalid" bails:path="form:{field}">"#
+            r#"class="antilia-datepicker-native bails-invalid" aria-invalid="true" bails:path="form:{field}">"#
         ));
     }
     for field in ["tags", "colors"] {
@@ -458,7 +450,6 @@ async fn the_form_works_without_the_client_with_the_values_of_chips_apart_by_com
 #[tokio::test]
 async fn a_change_by_ajax_writes_the_converted_value_before_the_handler_and_keeps_the_widget() {
     let mut tester = trip().await;
-    let before = version(&tester, "form:returns");
 
     tester
         .fire_with("form:returns", "change", &[("returns", "2027-04-02T09:15")])
@@ -466,9 +457,5 @@ async fn a_change_by_ajax_writes_the_converted_value_before_the_handler_and_keep
     tester
         .assert_updated("returns-shown")
         .assert_text("returns-shown", "2027-04-02 09:15:00 (1 changes)");
-    assert!(
-        tester.element("form:returns").is_some(),
-        "the change's answer leaves the picker alone"
-    );
-    assert_eq!(version(&tester, "form:returns"), before);
+    tester.assert_not_updated("form:returns");
 }

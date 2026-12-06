@@ -48,5 +48,4 @@ required = Bitte geben Sie { $label } an.
 not-a-choice = Bitte wählen Sie { $label } aus den Vorschlägen.
 not-a-date = Bitte geben Sie { $label } als Datum an, etwa 2026-12-31.
 not-a-date-time = Bitte geben Sie { $label } als Datum mit Uhrzeit an, etwa 2026-12-31T14:30.
-too-small = Für { $label } ist das Minimum { $min }.
 too-long = Höchstens { $max } Zeichen für { $label }.
