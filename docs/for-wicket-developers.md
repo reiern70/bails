@@ -51,6 +51,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
+| `findParent(Class)`, `visitParents` to read a setting of a component around | `Component::provide` gives it, `RenderContext::given::<T>()` reads the nearest (#287) |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |

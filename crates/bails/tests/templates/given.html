@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Given</title></head>
+<body>
+<div bails:id="outer">
+<i bails:id="top">top</i>
+<div bails:id="inner">
+<i bails:id="deep">deep</i>
+<div bails:id="innermost"><i bails:id="deepest">deepest</i></div>
+<i bails:id="after_innermost">after innermost</i>
+<p bails:enclosure="maybe"><i bails:id="maybe">maybe</i> <i bails:id="beside">beside</i></p>
+</div>
+<div bails:id="sibling"><i bails:id="cousin">cousin</i></div>
+<div bails:id="hidden"><i bails:id="ghost">ghost</i></div>
+<i bails:id="after">after</i>
+<i bails:id="own">own</i>
+</div>
+<i bails:id="outside">outside</i>
+<output bails:id="run"></output>
+<a bails:id="deepest_again">Deepest</a> <a bails:id="two_again">Two</a> <a bails:id="maybe_on">Maybe</a>
+<a bails:id="ghost_again">Ghost</a> <a bails:id="own_again">Own</a> <a bails:id="outside_again">Outside</a>
+<a bails:id="outer_again">Outer</a>
+</body>
+</html>

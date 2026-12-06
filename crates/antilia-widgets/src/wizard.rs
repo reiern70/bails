@@ -406,6 +406,10 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
         self.form.on_announcement(announcement);
     }
 
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.form.provide(state, given);
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Form(self))
     }
