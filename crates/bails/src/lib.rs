@@ -141,6 +141,7 @@ pub mod model;
 pub mod page;
 pub mod path;
 pub mod push;
+pub mod request_body;
 mod reread;
 pub mod resource;
 pub mod session;
@@ -177,6 +178,7 @@ pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener
 pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
+pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
     Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore,

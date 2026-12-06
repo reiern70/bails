@@ -33,7 +33,8 @@ use crate::head::WrittenHead;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
-use crate::resource::STATE_HEADER;
+use crate::request_body::Taken;
+use crate::resource::{Arrived, STATE_HEADER};
 use crate::session::SessionCell;
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after};
@@ -152,7 +153,7 @@ pub(crate) trait PageHandler: Send + Sync {
         target: ComponentPath,
         name: &'a str,
         params: Params,
-        body: Bytes,
+        body: Arrived,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 }
 
@@ -565,7 +566,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         target: ComponentPath,
         name: &'a str,
         params: Params,
-        body: Bytes,
+        body: Arrived,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
@@ -591,12 +592,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut cx = ResourceContext::new(
                 &exchange.parts,
                 &exchange.session,
-                &body,
+                Taken::default(),
                 &exchange.language,
                 &app.routes,
                 &exchange.texts,
             )
-            .at(target.clone());
+            .at(target.clone())
+            .arrived(body, app.body_limit as u64);
             let answer = dispatch_resource(
                 root.as_ref(),
                 Markup::empty(),
@@ -847,7 +849,19 @@ fn dispatch_resource<'a, S: Send + Sync>(
         return Box::pin(ready(Err(error)));
     }
     match rest.split_first() {
-        None => component.on_resource(name, params, state, cx),
+        // Everything was checked: the component says how it takes the body, which is read or streamed only now (#178).
+        None => Box::pin(async move {
+            let form = cx.take_body(component.resource_body(name)).await?;
+            if form.is_empty() {
+                return component.on_resource(name, params, state, cx).await;
+            }
+            let params: Params = params
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .chain(form)
+                .collect();
+            component.on_resource(name, &params, state, cx).await
+        }),
         Some((id, rest)) => match component.child(markup, state, id) {
             Some(child) if !shown(component, markup, child.markup(), state) => {
                 Box::pin(ready(Err(hidden_enclosure(path))))
@@ -1503,7 +1517,7 @@ impl PageHandler for () {
         _: ComponentPath,
         _: &'a str,
         _: Params,
-        _: Bytes,
+        _: Arrived,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

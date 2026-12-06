@@ -29,6 +29,23 @@
 //! default. Axum's [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) limits only Axum's extractors, so it does not
 //! apply to the application.
 //!
+//! # Uploads
+//!
+//! A resource that streams its body ([`ResourceBody::streamed`](bails::ResourceBody::streamed), #178) reads it as it
+//! comes, and asks for the next piece only once it took the last, so Hyper reads no more of the connection meanwhile.
+//! The application waits at most its [idle timeout](bails::AppBuilder::body_idle_timeout) for each piece, with Tokio's
+//! timer, which [`bails`](RouterExt::bails) gives it. A client that sends a byte now and then keeps its body open, so
+//! bound the time a whole request may take with a timeout layer (`TimeoutLayer`), and the time its head may take with
+//! the server's own read timeouts or the proxy in front of it.
+//!
+//! A request the application refuses before it reads its body, as one with a wrong request token or a `Content-Length`
+//! past the resource's limit, is answered without its body ever being asked for: Hyper sends `100 Continue` to a client
+//! that waits for it (`Expect: 100-continue`) only when the application reads the body.
+//!
+//! The application counts the bytes it is given and decodes none. Behind a layer that decompresses request bodies
+//! (`RequestDecompressionLayer`), those are the decompressed bytes, which its limits bound as they come; a layer that
+//! makes bodies larger must bound its own work.
+//!
 //! # Events
 //!
 //! Each request that may send an event to a page, a `POST` or a link's `GET` with its event in the query, runs on a
@@ -63,7 +80,8 @@
 //!
 //! [`Router::nest`] and [`Router::nest_service`] strip the prefix from the path before the service sees it, so they
 //! do not suit a Bails application. Mounted with `route_service`, the application gets no [timer](bails::push::Timer)
-//! for the heartbeats of its pages' connections (#13): mount [`with_timer`]`(app)` rather than `app`.
+//! for the heartbeats of its pages' connections (#13) and the idle timeout of request bodies (#178): mount
+//! [`with_timer`]`(app)` rather than `app`.
 //!
 //! # Server push
 //!
@@ -164,7 +182,8 @@ impl<S: Clone + Send + Sync + 'static> RouterExt for Router<S> {
 }
 
 /// `app`, with Tokio's [timer](Timer) in the extensions of each request it gets, for the heartbeats of its pages'
-/// connections (#13): for mounting it with [`Router::route_service`]. [`bails`](RouterExt::bails) does this itself.
+/// connections (#13) and the idle timeout of request bodies (#178): for mounting it with [`Router::route_service`].
+/// [`bails`](RouterExt::bails) does this itself.
 pub fn with_timer(app: App) -> WithTimer {
     let timer = Timer::new(|duration| Box::pin(tokio::time::sleep(duration)));
     app.set_timer(timer.clone());

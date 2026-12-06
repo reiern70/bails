@@ -255,6 +255,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Downloads by Ajax: a handler hands the browser a file without leaving the page, at a URL sealed to the session and
   the page and good for one use, in a blob, a hidden frame, a new window or the same window, and the component hears
   how it went; without the client, the event's answer is the file.
+- **Uploads to resources** (#178): a mounted resource (`Resource::BODY`) or a component's resource
+  (`Component::resource_body`) takes its body whole, as before, or streamed (`ResourceBody::streamed`), piece by piece
+  as the client sends it (`ResourceContext::body_stream`, a `BodyStream`), into a `FileSink` or anywhere else, with a
+  limit of its own; past it, `413`, and the sink deletes what it kept, as it does when the body breaks off. A streamed
+  body keeps the application's body limit unless its resource names a larger one. Nothing of a body is read before
+  the method, the access rule and, for the application's pages, the request token in the `Bails-Token` header were
+  checked, so a client that waits for `100 Continue` never sends a body that would be refused; a `Content-Length` past
+  the limit is refused unread; a token in a form's body is checked once the body was read, within its limit. A body
+  that stops coming for longer than `AppBuilder::body_idle_timeout`, 30 seconds by default, is answered with `408`. A
+  streamed body with a `Content-Encoding` is refused with `415` unless its resource takes it (`ResourceBody::encoded`):
+  Bails decodes nothing. The body of a `GET` is no longer read. New error kinds: `TooLarge` (413), `TimedOut` (408)
+  and `Unsupported` (415). The tester posts bodies to resources, whole or in pieces, and breaks them off
+  (`Tester::post_resource`, `Tester::post_component_resource`).
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
@@ -392,6 +405,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   chosen anywhere on the site holds on every example; the index and the bar speak the four languages, and the bar's
   texts are added to an application's with `site_bar_texts`. The index's `POST /choose` refuses a request from another
   site, by its `Sec-Fetch-Site` or its `Origin`, with `403`.
+
+### Breaking changes
+
+Changes to interfaces that were on `main` before this release, for applications that followed it:
+
+- `ResourceContext::body` gives the body borrowed from the context, `&Bytes`, no longer for the context's whole
+  lifetime (#178); it is empty for a `GET` or a `HEAD`, whose body is no longer read, and for a resource that streams
+  its body.
+- A request's body past a limit is an error of kind `ErrorKind::TooLarge`, no longer `BadRequest`; its status is
+  still `413` (#178).
 
 ### Known limitations
 

@@ -1524,6 +1524,15 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         }
     }
 
+    fn resource_body(&self, name: &str) -> crate::ResourceBody {
+        // Its own handlers take the body whole.
+        if self.resources.iter().any(|(own, _)| own == name) {
+            crate::ResourceBody::whole()
+        } else {
+            self.inner.resource_body(name)
+        }
+    }
+
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         self.inner.head(state, head)
     }

@@ -585,6 +585,10 @@ impl<S> Component<S> for Panel<'_, S> {
         }
     }
 
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        self.inner.resource_body(name)
+    }
+
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         if self.rendered {
             self.inner.head(state, head)

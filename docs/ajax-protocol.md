@@ -989,6 +989,14 @@ not an Ajax answer, and the page in the browser stays as it is.
   the state of another session is not found (`410` with the in-memory store). A hidden or disabled component, or one
   inside a hidden or disabled one, answers `403`; a path or name that names nothing, `404`; another method, `405`.
   Errors are written as the page's when the request accepts HTML, and as plain text otherwise.
+- The body of a `POST` that brings the request token in `Bails-Token` and the version in `s` is read only once
+  everything above was checked, the page's access and the application's rule among it (#160), and the component was
+  found visible and enabled (#178): then the component says how it takes it, whole, within the application's body
+  limit or its own, or streamed as it comes, such as a large upload (`Component::resource_body`). A body past its
+  limit is answered with `413`, before it is read when its `Content-Length` says so; one that stops coming, with `408`;
+  a streamed one with a `Content-Encoding`, with `415`, unless the component takes it. A `POST` that brings either token
+  in a form's body is read first, within the application's body limit, and checked then; a component that streams its
+  body refuses it with `400`. The body of a `GET` is never read.
 
 ## Downloads
 

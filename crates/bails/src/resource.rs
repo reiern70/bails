@@ -35,6 +35,15 @@
 //! body, in the `bails-token` field. A resource for other clients, such as a webhook or an API with its own
 //! credentials, takes them from anyone instead ([`Callers::Anyone`]) and checks the credentials itself.
 //!
+//! # Bodies
+//!
+//! The body of a request is read whole, up to the application's [body limit](crate::AppBuilder::body_limit), and
+//! given as [`ResourceContext::body`]; a resource that takes uploads streams it instead, with a limit of its own
+//! ([`Resource::BODY`], #178): see [`request_body`]. Nothing of a body is read before the method,
+//! the resource's [`access`](Resource::access), the application's rule and, for the application's pages, the request
+//! token in the [`TOKEN_HEADER`] header were checked; a token in a form's body is checked once the body was read. The
+//! body of a `GET` or a `HEAD` is never read.
+//!
 //! ```
 //! use bails::{Answer, ErrorKind, Error, Resource, ResourceContext, Result};
 //! use serde::{Deserialize, Serialize};
@@ -66,6 +75,7 @@
 //! ```
 
 use std::future::Future;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -80,6 +90,7 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
+use crate::request_body::{self, BodyStream, ResourceBody, Taken, Unread};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{
@@ -131,6 +142,11 @@ pub trait Resource: Send + Sync + 'static {
     /// pages by default.
     const CALLERS: Callers = Callers::Pages;
 
+    /// How the resource takes the body of a request (#178): whole, up to the application's
+    /// [body limit](crate::AppBuilder::body_limit), by default; or [streamed](ResourceBody::streamed), with a limit of
+    /// its own, for uploads. See [`request_body`].
+    const BODY: ResourceBody = ResourceBody::whole();
+
     /// The answer to a request with `params`. An error of kind [`NotFound`](ErrorKind::NotFound) when they point at
     /// nothing, as for a page; every error is answered with its status.
     fn respond(params: Self::Params, cx: &ResourceContext<'_>) -> impl Future<Output = Result<Answer>> + Send;
@@ -151,11 +167,13 @@ pub trait Resource: Send + Sync + 'static {
 pub enum Callers {
     /// The application's own pages, as events: the request comes from the page's own site (`Origin`), with the
     /// request's session and its request token, in the [`TOKEN_HEADER`] header or the `bails-token` field of a form's
-    /// body. Others are answered with `403 Forbidden`.
+    /// body; a [streamed](ResourceBody::streamed) body only in the header, which is checked before any of the body is
+    /// read. Others are answered with `403 Forbidden`.
     #[default]
     Pages,
-    /// Any client, such as a webhook or an API's: Bails checks nothing, and the resource checks the credentials the
-    /// request brings, such as a signature.
+    /// Any client, such as a webhook or an API's: Bails checks neither its origin, nor its session, nor a request
+    /// token, and the resource checks the credentials the request brings, such as a signature. The opt-out of a
+    /// resource that the application's pages do not call.
     Anyone,
 }
 
@@ -166,7 +184,10 @@ pub struct ResourceContext<'r> {
     session: &'r SessionCell,
     /// The id of the session the request brings.
     id: Option<SessionId>,
-    body: &'r Bytes,
+    body: Taken,
+    /// The body of a component's resource as it arrived, with the application's limit, until the component says how it
+    /// takes it (#178); in a mutex, as the body is no `Sync`.
+    arrived: Mutex<Option<(Arrived, u64)>>,
     language: &'r Language,
     routes: &'r Routes,
     texts: &'r Texts,
@@ -180,7 +201,7 @@ impl<'r> ResourceContext<'r> {
     pub(crate) fn new(
         parts: &'r Parts,
         session: &'r SessionCell,
-        body: &'r Bytes,
+        body: Taken,
         language: &'r Language,
         routes: &'r Routes,
         texts: &'r Texts,
@@ -194,6 +215,7 @@ impl<'r> ResourceContext<'r> {
             session,
             id,
             body,
+            arrived: Mutex::new(None),
             language,
             routes,
             texts,
@@ -211,6 +233,68 @@ impl<'r> ResourceContext<'r> {
     /// The templates the component sits in, which the dispatch finds on its way down.
     pub(crate) fn scope_mut(&mut self) -> &mut Scope {
         &mut self.scope
+    }
+
+    /// The same context, whose body `arrived` so far, for a component's resource (#178), within the application's
+    /// `limit` unless the component has its own: the component it is for says how it takes it once it is found
+    /// ([`take_body`](Self::take_body)).
+    pub(crate) fn arrived(mut self, arrived: Arrived, limit: u64) -> Self {
+        self.arrived = Mutex::new(Some((arrived, limit)));
+        self
+    }
+
+    /// Takes the body of a component's resource as the component says, `body` (#178): reads it whole, within its limit
+    /// or else the application's, or opens its stream. The fields of a form's body read now, which the component's
+    /// parameters get too; none when the body is streamed, or was read before.
+    ///
+    /// A body read before the component was found, as its request brought its tokens in it, cannot be streamed: an
+    /// error of kind [`BadRequest`](ErrorKind::BadRequest).
+    pub(crate) async fn take_body(&mut self, body: ResourceBody) -> Result<Vec<(String, String)>> {
+        let taken = self.arrived.get_mut().unwrap_or_else(PoisonError::into_inner).take();
+        let Some((arrived, limit)) = taken else {
+            return Ok(Vec::new());
+        };
+        let limit = body.max_bytes().unwrap_or(limit);
+        match arrived {
+            Arrived::Nothing => {
+                if body.is_streamed() {
+                    self.body = Taken::streamed(BodyStream::empty());
+                }
+                Ok(Vec::new())
+            }
+            Arrived::Read(bytes) => {
+                if body.is_streamed() {
+                    return Err(Error::new(
+                        ErrorKind::BadRequest,
+                        "a resource that streams its body takes the request token in the `Bails-Token` header and the \
+                         page's state in the query",
+                    ));
+                }
+                if bytes.len() as u64 > limit {
+                    return Err(Error::new(
+                        ErrorKind::TooLarge,
+                        format!("the body is larger than its limit of {limit} bytes"),
+                    ));
+                }
+                self.body = Taken::whole(bytes);
+                Ok(Vec::new())
+            }
+            Arrived::Unread(unread) => {
+                request_body::check_encoding(&self.parts.headers, body)?;
+                if body.is_streamed() {
+                    self.body = Taken::streamed(unread.stream(limit)?);
+                    return Ok(Vec::new());
+                }
+                let bytes = unread.whole(limit).await?;
+                let form = if crate::app::is_form(self.parts) {
+                    form_urlencoded::parse(&bytes).into_owned().collect()
+                } else {
+                    Vec::new()
+                };
+                self.body = Taken::whole(bytes);
+                Ok(form)
+            }
+        }
     }
 
     /// The path of the component whose resource is asked for (#27); the root for a mounted [`Resource`].
@@ -303,10 +387,20 @@ impl<'r> ResourceContext<'r> {
         Ok(())
     }
 
-    /// The request's body, read whole up to the application's [limit](crate::AppBuilder::body_limit); empty for a
-    /// `GET`.
-    pub fn body(&self) -> &'r Bytes {
-        self.body
+    /// The request's body, read whole up to the resource's [limit](ResourceBody::limit), or else the application's
+    /// ([`body_limit`](crate::AppBuilder::body_limit)); empty for a `GET` or a `HEAD`, and for a resource that
+    /// [streams](ResourceBody::streamed) its body, which takes it with [`body_stream`](Self::body_stream).
+    pub fn body(&self) -> &Bytes {
+        &self.body.whole
+    }
+
+    /// The request's body as it comes (#178), for a resource that [streams](ResourceBody::streamed) it: see
+    /// [`request_body`]. It is taken once; it ends at once for a `GET` or a `HEAD`.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when the resource takes its body whole, or the stream was
+    /// taken already.
+    pub fn body_stream(&self) -> Result<BodyStream> {
+        self.body.take_stream()
     }
 
     /// The language the request is answered in: the one the user chose, kept in the session, or else the one its
@@ -331,6 +425,16 @@ impl<'r> ResourceContext<'r> {
     pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.routes.url_of_resource::<R>(params)
     }
+}
+
+/// How the body of a request for a component's resource arrived (#27, #178), before the component says how it takes it.
+pub(crate) enum Arrived {
+    /// None to read: a `GET`.
+    Nothing,
+    /// Read whole, within the application's limit, as the request brought its tokens in it.
+    Read(Bytes),
+    /// Not read yet: the request brought its tokens in its header and query, which were checked.
+    Unread(Unread),
 }
 
 /// The answer of a [`Resource`]: a status, a body with its content type, and the headers that say how to keep it.

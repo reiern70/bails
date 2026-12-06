@@ -1,6 +1,7 @@
 //! What the application does with a request for a mounted resource (#26): the method and the guards of requests that
 //! change things, the parameters, and the answer, with `304 Not Modified` to a conditional `GET`; and the same for a
-//! request for a component's resource, at its page's URL (#27).
+//! request for a component's resource, at its page's URL (#27). Its body is read, or streamed (#178), only once the
+//! method, the access and the guards were checked, unless the request brings its tokens in it.
 
 use std::marker::PhantomData;
 
@@ -13,9 +14,11 @@ use super::routes::{Route, STATE_PARAM};
 use super::{Exchange, Failure, Inner, is_form, parse_target, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
-use crate::resource::TOKEN_HEADER;
+use crate::request_body::{BodyStream, Taken, check_encoding};
+use crate::resource::{Arrived, TOKEN_HEADER};
 use crate::{
-    Answer, Body, BoxFuture, Callers, Error, ErrorKind, Params, Resource, ResourceContext, Result, StateToken,
+    Answer, Body, BoxFuture, Callers, Error, ErrorKind, Params, Resource, ResourceBody, ResourceContext, Result,
+    StateToken,
 };
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
@@ -25,6 +28,9 @@ pub(crate) trait ResourceHandler: Send + Sync {
 
     /// [`Resource::CALLERS`].
     fn callers(&self) -> Callers;
+
+    /// [`Resource::BODY`].
+    fn body(&self) -> ResourceBody;
 
     /// [`Resource::access`] for a request with the path's parameters and the query.
     fn access(
@@ -61,6 +67,10 @@ impl<R: Resource> ResourceHandler for ResourceType<R> {
 
     fn callers(&self) -> Callers {
         R::CALLERS
+    }
+
+    fn body(&self) -> ResourceBody {
+        R::BODY
     }
 
     fn access(
@@ -119,18 +129,38 @@ impl Inner {
         if let Some(answer) = self.access.answer_resource(self, exchange, access, &cx)? {
             return Ok(answer);
         }
-        let guarded = !reads(&parts.method) && resource.callers() == Callers::Pages;
-        if guarded && !security::is_same_origin(parts, &self.origins) {
-            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
-        }
-        let body = self.read_body(body).await?;
+        let reads = reads(&parts.method);
+        let guarded = !reads && resource.callers() == Callers::Pages;
         if guarded {
-            self.check_request_token(exchange, &body)?;
+            self.guard(exchange)?;
         }
+        let taken = resource.body();
+        // A token in the header is checked before the body is read; one in a form's body once it was (#178).
+        let header = parts.headers.contains_key(TOKEN_HEADER);
+        if guarded && (header || taken.is_streamed()) {
+            self.check_header_token(exchange)?;
+        }
+        let limit = taken.max_bytes().unwrap_or(self.body_limit as u64);
+        let body = if reads {
+            if taken.is_streamed() {
+                Taken::streamed(BodyStream::empty())
+            } else {
+                Taken::default()
+            }
+        } else if taken.is_streamed() {
+            check_encoding(&parts.headers, taken)?;
+            Taken::streamed(self.unread(parts, body).stream(limit)?)
+        } else {
+            let bytes = self.unread(parts, body).whole(limit).await?;
+            if guarded && !header {
+                self.check_request_token(exchange, &bytes)?;
+            }
+            Taken::whole(bytes)
+        };
         let cx = ResourceContext::new(
             parts,
             &exchange.session,
-            &body,
+            body,
             &exchange.language,
             &self.routes,
             &exchange.texts,
@@ -164,20 +194,29 @@ impl Inner {
             return Err(Failure::method_not_allowed(allow(methods)));
         }
         let changes = parts.method == Method::POST;
-        if changes && !security::is_same_origin(parts, &self.origins) {
-            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
-        }
-        let body = self.read_body(body).await?;
-        if exchange.new_session() {
+        if changes {
+            self.guard(exchange)?;
+        } else if exchange.new_session() {
             return Err(Error::new(ErrorKind::Forbidden, "the request brought no session").into());
         }
-        if changes {
-            self.check_request_token(exchange, &body)?;
-        }
-        let form: Vec<(String, String)> = if changes && is_form(parts) {
-            form_urlencoded::parse(&body).into_owned().collect()
+        // With the request token in the header and the page's state in the query, everything is checked before the
+        // body is read, and the component says how it takes it (#178); else the body is read first, within the
+        // application's limit, for the tokens it brings.
+        let early = parts.headers.contains_key(TOKEN_HEADER) && query.iter().any(|(name, _)| name == STATE_PARAM);
+        let (arrived, form) = if !changes {
+            (Arrived::Nothing, Vec::new())
+        } else if early {
+            self.check_header_token(exchange)?;
+            (Arrived::Unread(self.unread(parts, body)), Vec::new())
         } else {
-            Vec::new()
+            let bytes = self.read_body(parts, body).await?;
+            self.check_request_token(exchange, &bytes)?;
+            let form: Vec<(String, String)> = if is_form(parts) {
+                form_urlencoded::parse(&bytes).into_owned().collect()
+            } else {
+                Vec::new()
+            };
+            (Arrived::Read(bytes), form)
         };
         let field = |fields: &[(String, String)], name: &str| {
             fields.iter().find(|(n, _)| n == name).map(|(_, value)| value.clone())
@@ -194,8 +233,38 @@ impl Inner {
         }
         let params: Params = query.iter().chain(&form).cloned().collect();
         Ok(page
-            .resource(self, route, exchange, stored, target, name, params, body)
+            .resource(self, route, exchange, stored, target, name, params, arrived)
             .await?)
+    }
+
+    /// Checks what a request that changes things from the application's pages needs before anything of its body: that
+    /// it comes from the page's own site, and brings its session.
+    fn guard(&self, exchange: &Exchange) -> Result<(), Failure> {
+        if !security::is_same_origin(&exchange.parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        if exchange.new_session() {
+            return Err(Error::new(ErrorKind::Forbidden, "the request brought no session").into());
+        }
+        Ok(())
+    }
+
+    /// Checks that a request that changes things brings the session's request token in the `Bails-Token` header,
+    /// before anything of its body is read (#178).
+    fn check_header_token(&self, exchange: &Exchange) -> Result<(), Failure> {
+        let token = exchange
+            .parts
+            .headers
+            .get(TOKEN_HEADER)
+            .and_then(|value| value.to_str().ok());
+        if !token.is_some_and(|token| security::is_request_token(&self.secret, &exchange.session_id(), token)) {
+            return Err(Error::new(
+                ErrorKind::Forbidden,
+                "the request token in the `Bails-Token` header is missing or wrong",
+            )
+            .into());
+        }
+        Ok(())
     }
 
     /// Checks that a request that changes things brings the session's request token: in the `Bails-Token` header, or

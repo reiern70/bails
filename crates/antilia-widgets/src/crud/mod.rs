@@ -1343,6 +1343,10 @@ where
         self.0.table.on_resource(name, params, state, cx)
     }
 
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        self.0.table.resource_body(name)
+    }
+
     fn head(&self, state: &T, head: &mut Head<'_>) -> Result<()> {
         self.0.table.head(state, head)
     }
@@ -1896,6 +1900,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
             Some(record) => self.inner().on_resource(name, params, record, cx),
             None => Box::pin(ready(Err(no_draft()))),
         }
+    }
+
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        self.inner().resource_body(name)
     }
 
     fn head(&self, state: &T, head: &mut Head<'_>) -> Result<()> {

@@ -248,6 +248,10 @@ where
         self.inner.on_resource(name, params, state, cx)
     }
 
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        self.inner.resource_body(name)
+    }
+
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         let theme = self.theme.read(state);
         let look = self.look.read(state);

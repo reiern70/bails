@@ -1336,6 +1336,15 @@ let orders = Container::empty().with_resource("rows", |_params, orders: &mut Ord
 
 From the documentation of `ComponentExt::with_resource`, [`crates/bails/src/components.rs`](../crates/bails/src/components.rs).
 
+A resource that takes uploads, as the target of a JavaScript uploader, a drop zone or an API client, which Wicket
+reads with a `MultipartServletWebRequest` or the servlet's input stream, streams its body
+([`Resource::BODY`](../crates/bails/src/request_body.rs) `= ResourceBody::streamed().limit(…)`, or
+`Component::resource_body` for a component's resource, #178): `ResourceContext::body_stream` gives its pieces as the
+client sends them, and asks for the next only once the resource took the last, so a file of gigabytes never sits in
+memory. Its limit counts the bytes as they come, and a `Content-Length` past it is refused before the body is read. As
+`setMaxSize` does, but before anything of the body was read: the method, the resource's access and the application's
+rule, and the request token in the `Bails-Token` header are checked first.
+
 ### Downloads by Ajax
 
 Wicket's `AjaxDownloadBehavior` lets an Ajax handler hand the browser a file without leaving the page, and tells the

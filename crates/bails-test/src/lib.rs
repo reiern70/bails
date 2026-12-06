@@ -181,7 +181,7 @@ use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SessionId};
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
-use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
+use http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
 use http_body_util::BodyExt;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
@@ -591,6 +591,67 @@ impl Tester {
                 body,
             }
         }
+    }
+
+    /// Starts a `POST` to resource `R` with `params` (#178), as the application's JavaScript sends one: from the page's
+    /// own site, with the session's request token of the current page, if there is one, in the `Bails-Token` header.
+    /// Its body, its method and its headers are the [`ResourcePost`]'s to set; [`send`](ResourcePost::send) gives the
+    /// answer as it is, and the current page stays.
+    ///
+    /// # Panics
+    ///
+    /// When `R` is not mounted or `params` do not fit its path.
+    #[track_caller]
+    pub fn post_resource<R: Resource>(&mut self, params: R::Params) -> ResourcePost<'_> {
+        let url = match self.app.url_of_resource::<R>(&params) {
+            Ok(url) => url,
+            Err(error) => panic!("cannot post to {}: {error}", type_name::<R>()),
+        };
+        let token = self.current.as_ref().and_then(|_| self.meta(TOKEN_FIELD));
+        ResourcePost::new(self, url, token)
+    }
+
+    /// Starts a `POST` to the resource `name` of the component at `path` on the current page (#27, #178), as its
+    /// JavaScript sends one: to the page's URL with the version of its state in the query, from the page's own site,
+    /// with the session's request token in the `Bails-Token` header, so the component is asked how it takes the body
+    /// only once all of it was checked. See [`ResourcePost`].
+    ///
+    /// # Panics
+    ///
+    /// When there is no current page, or it is no page of the application.
+    #[track_caller]
+    pub fn post_component_resource(&mut self, path: &str, name: &str) -> ResourcePost<'_> {
+        let state = self.meta(STATE_FIELD).unwrap_or_else(|| {
+            panic!("the current page has no <meta name=\"{STATE_FIELD}\">, so it is no page of the application")
+        });
+        // The resource's URL names the page's version, not the render of its events (#176).
+        let state = state.split_once('~').map_or(state.as_str(), |(version, _)| version);
+        let page = &self.current().url;
+        let (base, query) = page.split_once('?').unwrap_or((page.as_str(), ""));
+        let mut pairs: Vec<&str> = query
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .filter(|pair| !["s", "e", "r"].contains(&pair.split('=').next().unwrap_or_default()))
+            .collect();
+        let state = format!("s={}", utf8_percent_encode(state, QUERY_VALUE));
+        let resource = format!("r={}", utf8_percent_encode(&format!("{path}.{name}"), QUERY_VALUE));
+        pairs.push(&state);
+        pairs.push(&resource);
+        let url = format!("{base}?{}", pairs.join("&"));
+        let token = self.meta(TOKEN_FIELD);
+        ResourcePost::new(self, url, token)
+    }
+
+    /// The `content` of the current page's `<meta name="{name}">`.
+    fn meta(&self, name: &str) -> Option<String> {
+        let document = Html::parse_document(&self.current().body);
+        document
+            .tree
+            .nodes()
+            .filter_map(ElementRef::wrap)
+            .find(|element| element.value().name() == "meta" && element.value().attr("name") == Some(name))
+            .and_then(|meta| meta.value().attr("content"))
+            .map(str::to_owned)
     }
 
     /// Starts filling the form at `path` on the current page, as a user would: see [`FormTester`].
@@ -1500,12 +1561,21 @@ impl Tester {
 
     /// Sends `request` through the application, with the extensions the test puts into every request, and keeps the
     /// cookies of its answer: the answer's head and body.
-    pub(crate) async fn call(&mut self, mut request: Request<Body>) -> (http::response::Parts, Body) {
+    pub(crate) async fn call(&mut self, request: Request<Body>) -> (http::response::Parts, Body) {
+        self.call_with(request).await
+    }
+
+    /// [`call`](Self::call), with a body of any type.
+    async fn call_with<B>(&mut self, mut request: Request<B>) -> (http::response::Parts, Body)
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<bails::BoxError>,
+    {
         for extend in &self.extensions {
             extend(request.extensions_mut());
         }
         let app = &mut self.app;
-        let response = match poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx)).await {
+        let response = match poll_fn(|cx| <App as Service<Request<B>>>::poll_ready(app, cx)).await {
             Ok(()) => app.call(request).await,
             Err(never) => match never {},
         };
@@ -2350,6 +2420,224 @@ fn resolve(from: &str, location: &str) -> String {
         }
     }
     panic!("the application sends the browser from `{from}` to `{location}`: the tester follows only its own URLs")
+}
+
+/// A request to a resource being made (#178), which [`Tester::post_resource`] and [`Tester::post_component_resource`]
+/// start: a `POST` from the page's own site with the session's request token in the `Bails-Token` header, and no body,
+/// until its methods say otherwise.
+///
+/// ```
+/// # use bails::{Answer, Resource, ResourceBody, ResourceContext, Result};
+/// # use bytes::Bytes;
+/// # struct Uploads;
+/// # impl Resource for Uploads {
+/// #     type Params = ();
+/// #     const METHODS: &'static [http::Method] = &[http::Method::POST];
+/// #     const BODY: ResourceBody = ResourceBody::streamed().limit(1 << 30);
+/// #     async fn respond(_: (), cx: &ResourceContext<'_>) -> Result<Answer> {
+/// #         let mut body = cx.body_stream()?;
+/// #         while body.chunk().await?.is_some() {}
+/// #         Ok(Answer::text(body.read().to_string()))
+/// #     }
+/// # }
+/// # async fn test(tester: &mut bails_test::Tester) {
+/// // A body of 64 MiB, made piece by piece as the application asks for it.
+/// let pieces = (0..1024).map(|_| Bytes::from(vec![7u8; 64 * 1024]));
+/// let answer = tester
+///     .post_resource::<Uploads>(())
+///     .pieces("application/octet-stream", pieces)
+///     .send()
+///     .await;
+/// assert_eq!(answer.text(), (64 * 1024 * 1024).to_string());
+/// # }
+/// ```
+#[must_use = "a request does nothing until it is sent"]
+pub struct ResourcePost<'t> {
+    tester: &'t mut Tester,
+    method: Method,
+    url: String,
+    token: Option<String>,
+    headers: Vec<(HeaderName, HeaderValue)>,
+    body: Sending,
+}
+
+/// The body a [`ResourcePost`] sends.
+enum Sending {
+    Nothing,
+    Whole(Bytes),
+    Pieces {
+        pieces: Box<dyn Iterator<Item = Bytes> + Send>,
+        breaks: bool,
+    },
+}
+
+impl<'t> ResourcePost<'t> {
+    fn new(tester: &'t mut Tester, url: String, token: Option<String>) -> Self {
+        Self {
+            tester,
+            method: Method::POST,
+            url,
+            token,
+            headers: Vec::new(),
+            body: Sending::Nothing,
+        }
+    }
+
+    /// The same request with `method`, such as `PUT`, in place of `POST`.
+    pub fn method(mut self, method: Method) -> Self {
+        self.method = method;
+        self
+    }
+
+    /// The same request with the header `name` set to `value` too, such as `Content-Encoding`, after the ones it sets
+    /// itself.
+    ///
+    /// # Panics
+    ///
+    /// When `value` cannot be a header's value.
+    #[track_caller]
+    pub fn header(mut self, name: HeaderName, value: &str) -> Self {
+        let value = HeaderValue::from_str(value).unwrap_or_else(|_| panic!("`{value}` cannot be a header's value"));
+        self.headers.push((name, value));
+        self
+    }
+
+    /// The same request with `token` as its request token, in place of the session's, as a forged request has.
+    pub fn token(mut self, token: &str) -> Self {
+        self.token = Some(token.to_owned());
+        self
+    }
+
+    /// The same request without a request token, as one from another site has.
+    pub fn without_token(mut self) -> Self {
+        self.token = None;
+        self
+    }
+
+    /// The same request with `bytes` as its body, of `content_type`, and its `Content-Length`, as a browser sends it.
+    pub fn body(mut self, content_type: &str, bytes: impl Into<Bytes>) -> Self {
+        let bytes = bytes.into();
+        self = self
+            .header(CONTENT_TYPE, content_type)
+            .header(CONTENT_LENGTH, &bytes.len().to_string());
+        self.body = Sending::Whole(bytes);
+        self
+    }
+
+    /// The same request with a body of `content_type` streamed piece by piece, with no `Content-Length`: each piece is
+    /// made only when the application asks for it, so a test can send a body larger than it could hold, and see that
+    /// the application never holds it whole.
+    pub fn pieces<I>(mut self, content_type: &str, pieces: I) -> Self
+    where
+        I: IntoIterator<Item = Bytes>,
+        I::IntoIter: Send + 'static,
+    {
+        self = self.header(CONTENT_TYPE, content_type);
+        self.body = Sending::Pieces {
+            pieces: Box::new(pieces.into_iter()),
+            breaks: false,
+        };
+        self
+    }
+
+    /// The same request, whose body breaks off after its [pieces](Self::pieces), as when the connection drops, in place
+    /// of ending.
+    ///
+    /// # Panics
+    ///
+    /// When the request has no pieces.
+    #[track_caller]
+    pub fn breaks_off(mut self) -> Self {
+        match &mut self.body {
+            Sending::Pieces { breaks, .. } => *breaks = true,
+            _ => panic!("only a body sent in pieces breaks off: give it `pieces` first"),
+        }
+        self
+    }
+
+    /// Sends the request through the application, with the cookies, and keeps the cookies of its answer: the answer, as
+    /// it is, an error or a redirect too. The current page stays.
+    pub async fn send(self) -> Fetched {
+        let Self {
+            tester,
+            method,
+            url,
+            token,
+            headers,
+            body,
+        } = self;
+        let mut request = tester.request(method, &url).header(ORIGIN, ORIGIN_URL);
+        if let Some(token) = &token {
+            request = request.header(bails::resource::TOKEN_HEADER, token.as_str());
+        }
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let body = match body {
+            Sending::Nothing => Pieces::new(Box::new(std::iter::empty()), false),
+            Sending::Whole(bytes) => Pieces::new(Box::new(std::iter::once(bytes)), false),
+            Sending::Pieces { pieces, breaks } => Pieces::new(pieces, breaks),
+        };
+        let request = request
+            .body(body)
+            .unwrap_or_else(|error| panic!("cannot send a request to `{url}`: {error}"));
+        let (parts, body) = tester.call_with(request).await;
+        let body = match body.collect().await {
+            Ok(collected) => collected.to_bytes(),
+            Err(never) => match never {},
+        };
+        Fetched {
+            url,
+            status: parts.status,
+            headers: parts.headers,
+            body: body.to_vec(),
+        }
+    }
+}
+
+impl fmt::Debug for ResourcePost<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResourcePost")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The body of a [`ResourcePost`]: its pieces, each made when the application asks for it, then its end, or an error
+/// when it breaks off.
+struct Pieces {
+    pieces: Box<dyn Iterator<Item = Bytes> + Send>,
+    breaks: bool,
+}
+
+impl Pieces {
+    fn new(pieces: Box<dyn Iterator<Item = Bytes> + Send>, breaks: bool) -> Self {
+        Self { pieces, breaks }
+    }
+}
+
+impl http_body::Body for Pieces {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        let next = match self.pieces.next() {
+            Some(piece) => Some(Ok(http_body::Frame::data(piece))),
+            None if self.breaks => {
+                self.breaks = false;
+                Some(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "the connection broke off",
+                )))
+            }
+            None => None,
+        };
+        std::task::Poll::Ready(next)
+    }
 }
 
 /// The answer to a [`fetch`](Tester::fetch): a resource's file, image or JSON, or the error it was answered with.
