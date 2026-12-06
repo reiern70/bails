@@ -425,9 +425,10 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   session's request token with a random pad of its own, the pad then the token's HMAC XOR the pad, which the server
   unmasks before it compares in constant time, and keys its links with a random nonce of its own, which the key
   carries; so no two answers hold the same bytes for either. A link's key is 30 characters, 8 more than before, which
-  cost about 0.2 KB of the big page of #38 gzipped. The push tokens and the page's public id stay the same over a
-  page's answers, as the client compares them. `docs/hosting.md` lists what a page holds of its session, why none of
-  it is given away, and what is left to the application when its pages are compressed.
+  cost the big page of #38 256 bytes gzipped, 58,157 in all (`docs/benchmarks.md`). The push tokens and the page's
+  public id stay the same over a page's answers, as the client compares them. `docs/hosting.md` lists what a page
+  holds of its session, why none of it is given away, and what is left to the application when its pages are
+  compressed.
 - **The policy's reports through the Reporting API** (#202): `Csp::report_to(group, url)` sends the reports of
   violations to a collector of the application's as the policy's group of `report-to`, with a `Reporting-Endpoints`
   header next to the policy, and `Csp::log_reports()` names Bails' own endpoint as the group `bails-csp` while keeping
