@@ -1,0 +1,48 @@
+/* The look of Bails' debug bar (#184), which an application in development mode shows with `debug_bar`, and serves
+ * only then. Apache-2.0. */
+
+.bails-debug-bar {
+	position: fixed;
+	right: 0.5rem;
+	bottom: 0.5rem;
+	z-index: 2147483647;
+	display: flex;
+	align-items: center;
+	gap: 0.75em;
+	padding: 0.3em 0.4em 0.3em 0.75em;
+	border-radius: 0.4em;
+	background: #1f2937;
+	color: #f9fafb;
+	box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+	font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.bails-debug-bar strong {
+	color: #fbbf24;
+	font-weight: 700;
+}
+
+.bails-debug-bar button {
+	margin: 0;
+	padding: 0 0.4em;
+	border: 0;
+	border-radius: 0.3em;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 14px;
+	line-height: 1.2;
+	cursor: pointer;
+}
+
+.bails-debug-bar button:hover,
+.bails-debug-bar button:focus-visible {
+	background: #374151;
+	outline: 1px solid #fbbf24;
+}
+
+@media print {
+	.bails-debug-bar {
+		display: none;
+	}
+}

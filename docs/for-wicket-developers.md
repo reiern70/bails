@@ -25,6 +25,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `getHomePage()`, `setResponsePage(getHomePage())` | `AppBuilder::home::<P>()`, or the page mounted at `/`; `cx.redirect_home()` (#184) |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
+| `DebugSettings.setAjaxDebugModeEnabled`, the Ajax debug window; `DebugBar` of `wicket-devutils` | `AppBuilder::client_log`, the calls in the browser's console; `AppBuilder::debug_bar`; in `Mode::Development` only (#184) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
@@ -147,6 +148,17 @@ path of the machine it was built on, and renders its templates as compiled in ev
 in development. Only the files under the crate's directory are read, each up to 1 MiB; one outside it, through a
 symbolic link, renders as compiled. Each change read keeps its markup until the process ends, and after 1,000 a
 warning says to restart. `Mode::Production` never looks at the files, which need not be there.
+
+Wicket's Ajax debug mode shows each call and its answer in a window of the page, and the `DebugBar` of
+`wicket-devutils` the session's size and inspectors. A Bails application in `Mode::Development` asks for their
+counterparts (#184): `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its
+answer comes, each in a collapsed group, and `AppBuilder::debug_bar(true)` shows a bar at the bottom of each page with
+the size of the page's state as the store keeps it, the size of the session's data and the page's version, after every
+event too. The log cuts every token to its first 4 characters and hides password fields; the bar shows sizes and the
+version, never an id, a token or what the session holds, so it has no inspector of the session's data. Both come from
+a script and a style sheet of Bails' own, which only such an application serves, to the machines near it; they keep
+to the default Content Security Policy. `Mode::Production` never writes nor serves them, nor the components' paths,
+even when asked: the build logs a warning. The [Ajax protocol](ajax-protocol.md#development-aids) tells what they read.
 
 The assets of `asset!` are read again the same way, as Wicket serves a changed package resource with a new version in
 its URL. Their files are looked at once per poll interval at most, and hashed only when their time or length changed; an

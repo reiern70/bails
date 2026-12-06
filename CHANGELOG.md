@@ -187,6 +187,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
   its render panics in a debug build). The pushes' connection is not asked yet (#297).
+- **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
+  `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
+  every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
+  bottom of each page the size of its state, the size of the session's data and its version, from the page's
+  `<meta name="bails-debug">` and then each event's answer, whose new `debug` field (`bails::ajax::DebugSizes`) holds
+  them. Both come from `/_bails/debug-<hash>.js` and `/_bails/debug-<hash>.css`, built from `client/src/debug.ts`
+  apart from the client and served only to such an application, so only to the machines near it (#272).
+  `Mode::Production` never writes nor serves them, even when asked, and logs a warning at `build`. The counter example
+  turns both on.
 - **The home page** (#184), as Wicket's `getHomePage`: `AppBuilder::home::<P>()` names it, page `P` with its default
   parameters; without it, it is the page mounted at `/`, if one is. `EventContext::redirect_home` sends the browser
   there, as a sign-in does when nothing was remembered of where the user was going; `App::home_url`,
