@@ -26,6 +26,14 @@
 //! # }
 //! ```
 //!
+//! The texts can change while the application runs (#246, #255). [`App::reload_texts`](crate::App::reload_texts) reads
+//! them again from their sources, and in [`Mode::Development`](crate::Mode::Development) a request does when a `.ftl`
+//! file of their directories was added, removed or changed, as Wicket's resource poll reads a changed `.properties`
+//! again, so a translator's change shows without a restart. Each request answers with the texts it started with, to its
+//! end. The new texts are taken unless they cannot be read, or [`Texts::check`] finds a problem in them that the texts
+//! before did not have, such as a key added in one language only; then the texts stay as they were, and in development
+//! the problem is logged.
+//!
 //! A text is a Fluent message, `title = Orders`, or one of its attributes, `email.placeholder`. A template's texts can
 //! refer to the application's messages and terms (`{ -brand }`). Placeables are not wrapped in Unicode isolation
 //! marks, which would end up in the page's text; `<bdi>` isolates a right-to-left name in HTML.
@@ -98,16 +106,29 @@ use fluent_syntax::ast;
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
 use crate::markup::{HeadPart, Message, Node};
+use crate::reread::{Stamp, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
-/// The application's texts, in every language it speaks: Fluent bundles read at startup by a [`TextsBuilder`].
+mod reload;
+
+pub(crate) use reload::Shelf;
+
+/// The application's texts, in every language it speaks: Fluent bundles read by a [`TextsBuilder`], at startup, and
+/// again when the application reads them again ([`App::reload_texts`](crate::App::reload_texts)).
 ///
 /// The default has no texts at all, so every text is missing.
 #[derive(Default)]
 pub struct Texts {
     /// The bundles of each language, the default language's first.
     languages: Vec<Bundles>,
+    /// What the texts were read from, to read them again (#255); none for the default.
+    recipe: Option<Arc<Recipe>>,
+    /// The files read from the recipe's directories, each with its time and size as they were just before it was read.
+    files: Files,
 }
+
+/// Files, each with its time and size, `None` when it could not be looked at.
+pub(crate) type Files = BTreeMap<PathBuf, Option<Stamp>>;
 
 /// The bundles of one language.
 struct Bundles {
@@ -126,7 +147,11 @@ struct Bundle {
     keys: BTreeSet<String>,
 }
 
-static NONE: Texts = Texts { languages: Vec::new() };
+static NONE: Texts = Texts {
+    languages: Vec::new(),
+    recipe: None,
+    files: BTreeMap::new(),
+};
 
 impl Texts {
     /// Starts reading texts.
@@ -197,12 +222,17 @@ impl Texts {
     /// or alone, then in the bundles of the layouts it extends (#36), or in the application's bundle. The texts of
     /// its `<bails:head>`s are the template's component's.
     pub fn check(&self) -> Result<()> {
+        self.problems().into_result("")
+    }
+
+    /// What [`check`](Self::check) finds.
+    pub(crate) fn problems(&self) -> Problems {
         let mut names: BTreeSet<Option<&str>> = BTreeSet::from([None]);
         for bundles in &self.languages {
             names.extend(bundles.templates.keys().map(|name| Some(name.as_str())));
         }
         let no_keys = BTreeSet::new();
-        let mut problems = Vec::new();
+        let mut different = Vec::new();
         for name in names {
             let all: BTreeSet<&String> = self
                 .languages
@@ -221,7 +251,7 @@ impl Texts {
                         None => "the application's texts".to_owned(),
                         Some(name) => format!("the texts of `{name}`"),
                     };
-                    problems.push(format!(
+                    different.push(format!(
                         "{} lacks, of {bundle}: {}",
                         bundles.language,
                         missing.join(", ")
@@ -229,26 +259,12 @@ impl Texts {
                 }
             }
         }
-        let mut report = Vec::new();
-        if !problems.is_empty() {
-            report.push(format!("the languages have different texts:\n{}", problems.join("\n")));
-        }
         let missing = self.missing(
             inventory::iter::<private::TemplateTexts>
                 .into_iter()
                 .map(|texts| texts.0),
         );
-        if !missing.is_empty() {
-            report.push(format!(
-                "the templates use texts that are missing:\n{}",
-                missing.join("\n")
-            ));
-        }
-        if report.is_empty() {
-            Ok(())
-        } else {
-            Err(Error::new(ErrorKind::Internal, report.join("\n")))
-        }
+        Problems { different, missing }
     }
 
     /// The texts `templates` use that some language lacks, one line each, by template and in the order of each
@@ -393,6 +409,55 @@ impl fmt::Debug for Texts {
             })
             .collect();
         f.debug_struct("Texts").field("languages", &languages).finish()
+    }
+}
+
+/// The problems [`Texts::check`] finds: the keys some languages lack, and the texts the templates use that are missing,
+/// one line each.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Problems {
+    different: Vec<String>,
+    missing: Vec<String>,
+}
+
+impl Problems {
+    /// The problems of these that `before` did not have.
+    pub(crate) fn since(self, before: &Problems) -> Problems {
+        Problems {
+            different: self
+                .different
+                .into_iter()
+                .filter(|line| !before.different.contains(line))
+                .collect(),
+            missing: self
+                .missing
+                .into_iter()
+                .filter(|line| !before.missing.contains(line))
+                .collect(),
+        }
+    }
+
+    /// `Ok` without problems; else an error of kind [`Internal`](ErrorKind::Internal) that lists them, after
+    /// `intro`.
+    pub(crate) fn into_result(self, intro: &str) -> Result<()> {
+        let mut report = Vec::new();
+        if !self.different.is_empty() {
+            report.push(format!(
+                "the languages have different texts:\n{}",
+                self.different.join("\n")
+            ));
+        }
+        if !self.missing.is_empty() {
+            report.push(format!(
+                "the templates use texts that are missing:\n{}",
+                self.missing.join("\n")
+            ));
+        }
+        if report.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Internal, format!("{intro}{}", report.join("\n"))))
+        }
     }
 }
 
@@ -546,12 +611,24 @@ fn accepted(header: &str) -> Vec<LanguageIdentifier> {
 /// [`build`](Self::build).
 #[derive(Default)]
 pub struct TextsBuilder {
+    recipe: Recipe,
+}
+
+/// What texts are read from, in the order the builder was given it, to read them again (#255).
+#[derive(Default)]
+struct Recipe {
     default: Option<String>,
-    sources: Vec<Source>,
-    problems: Vec<String>,
+    steps: Vec<Step>,
+}
+
+/// A source the builder was given, or a directory of sources.
+enum Step {
+    Source(Source),
+    Dir(PathBuf),
 }
 
 /// A Fluent source, for the application's bundle or a template's.
+#[derive(Clone)]
 struct Source {
     language: String,
     template: Option<String>,
@@ -564,58 +641,42 @@ impl TextsBuilder {
     /// Adds the Fluent source `ftl` to the application's texts in `language`, such as
     /// `include_str!("../texts/en.ftl")`.
     pub fn add(mut self, language: &str, ftl: impl Into<String>) -> Self {
-        self.sources.push(Source {
+        self.recipe.steps.push(Step::Source(Source {
             language: language.to_owned(),
             template: None,
             origin: format!("the texts added in {language}"),
             ftl: ftl.into(),
-        });
+        }));
         self
     }
 
     /// Adds the Fluent source `ftl` to the texts of the template `template` in `language`: `address` for
     /// `address.html`.
     pub fn add_template(mut self, template: &str, language: &str, ftl: impl Into<String>) -> Self {
-        self.sources.push(Source {
+        self.recipe.steps.push(Step::Source(Source {
             language: language.to_owned(),
             template: Some(template.to_owned()),
             origin: format!("the texts of `{template}` added in {language}"),
             ftl: ftl.into(),
-        });
+        }));
         self
     }
 
-    /// Reads the texts in `dir`: the application's in `<language>.ftl`, such as `en.ftl`, and those of the template
-    /// `<template>.html` in `<language>/<template>.ftl`. Other files and hidden ones are left alone.
+    /// Reads the texts in `dir` when the texts are built: the application's in `<language>.ftl`, such as `en.ftl`,
+    /// and those of the template `<template>.html` in `<language>/<template>.ftl`. Other files and hidden ones are left
+    /// alone.
+    ///
+    /// The directory is read again when the application's texts are ([`App::reload_texts`](crate::App::reload_texts)),
+    /// and, in [`Mode::Development`](crate::Mode::Development), when one of its `.ftl` files changes (#255).
     pub fn dir(mut self, dir: impl AsRef<Path>) -> Self {
-        let dir = dir.as_ref();
-        for path in self.list(dir) {
-            let Some(name) = visible_name(&path) else {
-                continue;
-            };
-            if path.is_dir() {
-                for file in self.list(&path) {
-                    if let Some(template) =
-                        visible_name(&file).and_then(|name| name.strip_suffix(".ftl").map(str::to_owned))
-                        && file.is_file()
-                    {
-                        self.read(&file, &name, Some(template));
-                    }
-                }
-            } else if let Some(language) = name.strip_suffix(".ftl")
-                && path.is_file()
-            {
-                let language = language.to_owned();
-                self.read(&path, &language, None);
-            }
-        }
+        self.recipe.steps.push(Step::Dir(dir.as_ref().to_owned()));
         self
     }
 
     /// Answers requests that ask for none of the application's languages in `language`; needed when there are texts
     /// in more than one language.
     pub fn default_language(mut self, language: &str) -> Self {
-        self.default = Some(language.to_owned());
+        self.recipe.default = Some(language.to_owned());
         self
     }
 
@@ -623,9 +684,38 @@ impl TextsBuilder {
     /// cannot be read, a name that is not a language, a source that does not parse, a message defined twice in a
     /// bundle, or a default language missing or without texts.
     pub fn build(self) -> Result<Texts> {
-        let mut problems = self.problems;
+        Arc::new(self.recipe).read()
+    }
+}
+
+impl Recipe {
+    /// The texts of the recipe: its sources, and those of its directories as they are now.
+    fn read(self: Arc<Self>) -> Result<Texts> {
+        let mut problems = Vec::new();
+        let mut files = Files::new();
+        let mut read = Vec::new();
+        for step in &self.steps {
+            match step {
+                Step::Source(source) => read.push(Cow::Borrowed(source)),
+                Step::Dir(dir) => {
+                    for (file, language, template) in ftl_files(dir, &mut problems) {
+                        // Looked at before it is read, so that a change while it is read is seen the next time.
+                        files.insert(file.clone(), stamp(&file));
+                        match std::fs::read_to_string(&file) {
+                            Ok(ftl) => read.push(Cow::Owned(Source {
+                                language,
+                                template,
+                                origin: file.display().to_string(),
+                                ftl,
+                            })),
+                            Err(error) => problems.push(format!("cannot read {}: {error}", file.display())),
+                        }
+                    }
+                }
+            }
+        }
         let mut by_language: Vec<(Language, Vec<&Source>)> = Vec::new();
-        for source in &self.sources {
+        for source in &read {
             let Some(language) = Language::parse(&source.language) else {
                 problems.push(format!("{}: `{}` is not a language", source.origin, source.language));
                 continue;
@@ -695,35 +785,74 @@ impl TextsBuilder {
         {
             languages[..=at].rotate_right(1);
         }
-        Ok(Texts { languages })
+        Ok(Texts {
+            languages,
+            recipe: Some(self),
+            files,
+        })
     }
 
-    /// The entries of `dir`, in the order of their names; none, and a problem, when it cannot be read.
-    fn list(&mut self, dir: &Path) -> Vec<PathBuf> {
-        match std::fs::read_dir(dir) {
-            Ok(entries) => {
-                let mut paths: Vec<PathBuf> = entries
-                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-                    .collect();
-                paths.sort();
-                paths
-            }
-            Err(error) => {
-                self.problems.push(format!("cannot read {}: {error}", dir.display()));
-                Vec::new()
+    /// Whether the recipe reads a directory.
+    fn reads_dirs(&self) -> bool {
+        self.steps.iter().any(|step| matches!(step, Step::Dir(_)))
+    }
+
+    /// The Fluent files of the recipe's directories as they are now, each with its time and size.
+    fn files(&self) -> Files {
+        let mut problems = Vec::new();
+        let mut files = Files::new();
+        for step in &self.steps {
+            if let Step::Dir(dir) = step {
+                for (file, _, _) in ftl_files(dir, &mut problems) {
+                    let stamp = stamp(&file);
+                    files.insert(file, stamp);
+                }
             }
         }
+        files
     }
+}
 
-    fn read(&mut self, file: &Path, language: &str, template: Option<String>) {
-        match std::fs::read_to_string(file) {
-            Ok(ftl) => self.sources.push(Source {
-                language: language.to_owned(),
-                template,
-                origin: file.display().to_string(),
-                ftl,
-            }),
-            Err(error) => self.problems.push(format!("cannot read {}: {error}", file.display())),
+/// The Fluent files of `dir`, in the order of their names, each with its language and its template: the application's
+/// in `<language>.ftl`, and those of the template `<template>.html` in `<language>/<template>.ftl`. Other files and
+/// hidden ones are left out. A folder that cannot be read has none, and is a problem.
+fn ftl_files(dir: &Path, problems: &mut Vec<String>) -> Vec<(PathBuf, String, Option<String>)> {
+    let mut found = Vec::new();
+    for path in list(dir, problems) {
+        let Some(name) = visible_name(&path) else {
+            continue;
+        };
+        if path.is_dir() {
+            for file in list(&path, problems) {
+                if let Some(template) =
+                    visible_name(&file).and_then(|name| name.strip_suffix(".ftl").map(str::to_owned))
+                    && file.is_file()
+                {
+                    found.push((file, name.clone(), Some(template)));
+                }
+            }
+        } else if let Some(language) = name.strip_suffix(".ftl")
+            && path.is_file()
+        {
+            found.push((path.clone(), language.to_owned(), None));
+        }
+    }
+    found
+}
+
+/// The entries of `dir`, in the order of their names; none, and a problem, when it cannot be read.
+fn list(dir: &Path, problems: &mut Vec<String>) -> Vec<PathBuf> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => {
+            let mut paths: Vec<PathBuf> = entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .collect();
+            paths.sort();
+            paths
+        }
+        Err(error) => {
+            problems.push(format!("cannot read {}: {error}", dir.display()));
+            Vec::new()
         }
     }
 }

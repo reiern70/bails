@@ -138,7 +138,8 @@ impl Inner {
         // A `GET` has no body worth reading.
         drop(body);
         let (session, opened) = self.sessions.open(&parts.headers).await;
-        let (language, cookies) = self.language_and_cookies(&parts, &session);
+        let texts = self.texts.current(self.development_poll());
+        let (language, cookies) = self.language_and_cookies(&parts, &session, &texts);
         let (tracked, opened) = match begun {
             Some(begun) => {
                 let (tracked, begun) = begun.tracked(Resolved::Download);
@@ -152,6 +153,7 @@ impl Inner {
             session: Arc::new(SessionCell::new(session).keyed(self.secret, false).answering(cookies)),
             ajax: false,
             language,
+            texts,
             resource: true,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -311,6 +313,7 @@ impl Inner {
             session: Arc::clone(&exchange.session),
             ajax: exchange.ajax,
             language: exchange.language.clone(),
+            texts: Arc::clone(&exchange.texts),
             resource: exchange.resource,
             instance: Some(instance),
             unsaved: std::sync::Mutex::new(None),

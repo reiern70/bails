@@ -319,7 +319,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     version
                 }
             };
-            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &app.texts)
+            let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
                 .for_page(stored.key.instance);
             dispatch(
                 root.as_ref(),
@@ -459,7 +459,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 mode: app.mode,
                 urls: &urls,
                 routes: &app.routes,
-                texts: &app.texts,
+                texts: &exchange.texts,
                 language: &exchange.language,
                 feedback: &feedback,
                 page: PageContext::new(exchange),
@@ -539,7 +539,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &body,
                 &exchange.language,
                 &app.routes,
-                &app.texts,
+                &exchange.texts,
             )
             .at(target.clone());
             let answer = dispatch_resource(
@@ -712,7 +712,7 @@ async fn stale<P: DataPage>(
         }
         None => {
             let (state, mut feedback, _) = open::<P>(route, &stored.state)?;
-            let text = app
+            let text = exchange
                 .texts
                 .try_find(
                     &exchange.language,
@@ -1001,7 +1001,7 @@ fn render<P: DataPage>(
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
-        .with_texts(&app.texts, exchange.language.clone())
+        .with_texts(&exchange.texts, exchange.language.clone())
         .with_routes(&app.routes)
         .with_listeners(&app.ajax_listeners)
         .with_component_listeners(&app.component_listeners, app.forward_panics)
@@ -1020,7 +1020,7 @@ fn render<P: DataPage>(
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_finished(info, Rendered::Page);
     });
-    if app.texts.default_language().is_some() {
+    if exchange.texts.default_language().is_some() {
         html = with_language(html, &exchange.language);
     }
     let html = with_meta(

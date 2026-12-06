@@ -176,6 +176,7 @@ use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::session::{RequestSession, SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
+use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
@@ -243,6 +244,27 @@ impl App {
     /// hold it too. A handler pushes with [`EventContext::push`](crate::EventContext::push) instead.
     pub fn pusher(&self) -> Pusher {
         self.inner.pusher.clone()
+    }
+
+    /// The application's texts as they are now (#11): those [`AppBuilder::texts`] gave it, or those
+    /// [`reload_texts`](Self::reload_texts) read since.
+    pub fn texts(&self) -> Arc<Texts> {
+        self.inner.texts.texts()
+    }
+
+    /// Reads the application's texts again from their sources (#246, #255): the directories of
+    /// [`TextsBuilder::dir`](crate::TextsBuilder::dir) as they are now, and the sources added to the builder as they
+    /// were. A request answers with the texts it started with to its end; those that start after get the new ones.
+    ///
+    /// In [`Mode::Development`], a request reads them again by itself when a `.ftl` file of their directories was added,
+    /// removed or changed since it looked last, once per [`AppBuilder::poll_interval`] at most.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal), and the texts stay as they were, when the new ones cannot be
+    /// read, as [`TextsBuilder::build`](crate::TextsBuilder::build) reports, or when [`Texts::check`] finds a problem
+    /// in them that the texts before did not have: a key one language lacks, or a text a template uses that is
+    /// missing. An application whose texts are not complete yet still takes changes that make nothing worse.
+    pub fn reload_texts(&self) -> Result<()> {
+        self.inner.texts.reload()
     }
 }
 
@@ -478,10 +500,11 @@ impl AppBuilder {
         self
     }
 
-    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, or
-    /// of an [`asset!`](crate::asset!) a page or a browser asks for, to read it again when they changed (#255); 250
-    /// milliseconds by default, and every time with [`Duration::ZERO`]. As Wicket's resource poll frequency. In
-    /// [`Mode::Production`] the files are never looked at.
+    /// How often, at most, an application in [`Mode::Development`] looks at the files of a template that renders, of an
+    /// [`asset!`](crate::asset!) a page or a browser asks for, or of its texts' [directories](crate::TextsBuilder::dir)
+    /// when a request starts, to read them again when they changed (#255); 250 milliseconds by default, and every time
+    /// with [`Duration::ZERO`]. As Wicket's resource poll frequency. In [`Mode::Production`] the files are never looked
+    /// at.
     pub fn poll_interval(mut self, interval: Duration) -> Self {
         self.poll_interval = interval;
         self
@@ -656,6 +679,9 @@ impl AppBuilder {
 
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
+    ///
+    /// The texts can be read again while the application runs, [`App::reload_texts`], and in [`Mode::Development`]
+    /// those of a [directory](crate::TextsBuilder::dir) are when one of its files changes (#255).
     pub fn texts(mut self, texts: Texts) -> Self {
         self.texts = texts;
         self
@@ -996,7 +1022,7 @@ impl AppBuilder {
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
-                texts: self.texts,
+                texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
                 file_parts: self.file_parts,
@@ -1097,7 +1123,9 @@ pub(crate) struct Inner {
     /// The cookie the language a user chose is kept in, besides the session (#224).
     language_cookie: Option<Arc<LanguageCookie>>,
     error_pages: Box<dyn ErrorPages>,
-    pub(crate) texts: Texts,
+    /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
+    /// start, [`Exchange::texts`].
+    texts: Shelf,
     sessions: Sessions,
     /// The assets served under `/_bails/` (#61), the JavaScript client among them.
     assets: Assets,
@@ -1153,6 +1181,9 @@ pub(crate) struct Exchange {
     /// The language the request is answered in: the one the user chose, or the one its `Accept-Language` asks for
     /// (#11, #28).
     pub(crate) language: Language,
+    /// The application's texts as they were when the request started, which it answers with to its end, should they be
+    /// read again meanwhile (#255).
+    pub(crate) texts: Arc<Texts>,
     /// The page instance a download's ticket names (#179), whose state alone the component's resource it reads may be
     /// of.
     instance: Option<InstanceId>,
@@ -1175,6 +1206,7 @@ impl Exchange {
             session: Arc::new(crate::session::for_tests::<S>()),
             ajax: false,
             language: Language::parse("en").expect("a language"),
+            texts: Arc::new(Texts::default()),
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -1328,7 +1360,7 @@ impl Asks {
 
 impl Inner {
     /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
-    fn development_poll(&self) -> Option<Duration> {
+    pub(crate) fn development_poll(&self) -> Option<Duration> {
         (self.mode == Mode::Development).then_some(self.poll_interval)
     }
 
@@ -1490,7 +1522,8 @@ impl Inner {
         let (session, opened) = self.sessions.open(&parts.headers).await;
         let ajax = parts.headers.get(AJAX_HEADER).is_some_and(|value| value == "1");
         let mut base = routes::base_url(&parts.uri);
-        let (language, cookies) = self.language_and_cookies(&parts, &session);
+        let texts = self.texts.current(self.development_poll());
+        let (language, cookies) = self.language_and_cookies(&parts, &session, &texts);
         let answering = mounted.as_ref().map(|(route, _)| answering(route, &parts));
         let (tracked, opened) = match begun {
             Some(begun) => {
@@ -1518,6 +1551,7 @@ impl Inner {
             ajax,
             base,
             language,
+            texts,
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
@@ -1618,17 +1652,20 @@ impl Inner {
         self.finish(exchange, response, kept).await
     }
 
-    /// The language the request of `parts`, whose session is `session`, is answered in, and the cookies its answer
-    /// will set: the language the application's language cookie holds, when it is one of the application's (#224); else
+    /// The language the request of `parts`, whose session is `session`, is answered in with `texts`, and the cookies its
+    /// answer will set: the language the application's language cookie holds, when it is one of the application's (#224); else
     /// the session's choice (#28); else the one its `Accept-Language` asks for (#11).
-    pub(crate) fn language_and_cookies(&self, parts: &Parts, session: &RequestSession) -> (Language, AnswerCookies) {
+    pub(crate) fn language_and_cookies(
+        &self,
+        parts: &Parts,
+        session: &RequestSession,
+        texts: &Texts,
+    ) -> (Language, AnswerCookies) {
         let chosen = self
             .language_cookie
             .as_ref()
-            .and_then(|cookie| cookie.read(&parts.headers, self.texts.languages()));
-        let language = self
-            .texts
-            .choose(chosen.as_ref().or(session.language()), accept_language(parts));
+            .and_then(|cookie| cookie.read(&parts.headers, texts.languages()));
+        let language = texts.choose(chosen.as_ref().or(session.language()), accept_language(parts));
         let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
             .with_language(self.language_cookie.clone(), chosen);
         (language, cookies)

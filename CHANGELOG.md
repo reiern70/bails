@@ -206,6 +206,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **Texts read again while the application runs** (#246, #255): `App::reload_texts` reads the application's texts
+  again from their sources, the directories of `TextsBuilder::dir` as they are now and the sources added as they
+  were, and in `Mode::Development` a request does when a `.ftl` file of those directories was added, removed or
+  changed, looked at once per `AppBuilder::poll_interval`. Each request answers with the texts it started with to its
+  end, and `App::texts` gives those of now. New texts that cannot be read, or in which `Texts::check` finds a problem
+  the texts before did not have, are not taken: the texts stay as they were, and development logs why.
+  `TextsBuilder::dir` now reads its directory when the texts are built, and reports there, as before, what it cannot
+  read.
 - **`bails:asset` in a template's `<bails:head>`** (#255): `<link rel="stylesheet" bails:asset="cart.css">` and
   `<script type="module" bails:asset="cart.js"></script>` ask for the file next to the template, or to the layout
   whose head holds them, compiled in as an asset as by `asset!`: named below the path of the template's module, read

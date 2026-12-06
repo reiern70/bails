@@ -23,7 +23,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
-| Markup read again in development, `ResourceSettings.setResourcePollFrequency` | Templates read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
+| Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
@@ -144,6 +144,16 @@ asset's URL is then that of its file as it is now, `/_bails/shop/cart/cart-<hash
 as any asset's since the URL names its content. The URL of an older version of the asset gets the file as it is now
 too, with `Cache-Control: no-cache`, and any other path under `/_bails/` is still not found. Files are read up to 16 MiB. `Asset::bytes` and the bundles, written in production,
 stay those compiled; an `Asset::new` of bytes knows no file.
+
+The texts of a directory, `TextsBuilder::dir`, are read again too, as Wicket reads a changed `.properties`: a request
+that starts looks at their `.ftl` files once per poll interval at most, and when one was added, removed or changed
+the texts are read again, so a translator's change shows at the next request without a restart. Each request
+answers with the texts it started with to its end. New texts that cannot be read, or in which `Texts::check` finds a
+problem the texts before did not have, such as a key added in one language only, are not taken: the texts stay as
+they were and the problem is logged, until the files are mended. Texts added to the builder from memory, such as
+`include_str!`, are compiled in and never change. In any mode, `App::reload_texts` reads the texts again on demand,
+with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
+would read the `.properties` again.
 
 ## Pages and `PageParameters`
 
@@ -1394,7 +1404,8 @@ From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/e
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
 Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
-keys one language has and another lacks. Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
+keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
+and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
 writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
 (#252). A tool that converts `.properties` into `.ftl` is part of
 [#35](https://github.com/reiern70/bails/issues/35).
