@@ -19,11 +19,14 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE};
 use http::request::Parts;
-use http::{HeaderMap, HeaderValue, Method, Response, StatusCode};
+use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Frame;
 
-use super::{Inner, security};
+use super::routes::{MountId, Target};
+use super::{Exchange, Inner, panics, security};
+use crate::access::{self, Access, AccessContext, Requested};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
+use crate::session::SessionCell;
 use crate::{Body, BoxFuture, InstanceId, SessionKey};
 
 /// The most pushes a connection keeps waiting for its page to read them: past it, the page is too slow, or gone, and
@@ -54,11 +57,17 @@ impl Entry {
         Self::own(Push::reload())
     }
 
+    /// The push that reloads a page whose connection the access rule refused, and ends the connection (#297).
+    fn refused() -> Self {
+        Self::own(Push::refused())
+    }
+
     fn own(push: Push) -> Self {
         Self::new(Arc::new(Pushed {
             id: String::new(),
             to: Audience::Page(PageKey::new(String::new())),
             push,
+            reconnect: false,
         }))
     }
 
@@ -199,8 +208,24 @@ impl Hub {
         }
     }
 
-    /// Hands `pushed` to the connections it is for, and keeps it for those that connect again.
+    /// Hands `pushed` to the connections it is for, and keeps it for those that connect again. A push that closes
+    /// connections (#297) closes those it is for, and is not kept: a page that connects again must not get it.
     pub(crate) fn deliver(&self, pushed: Arc<Pushed>) {
+        if pushed.reconnects() {
+            let mut state = self.lock();
+            let closed: Vec<u64> = state
+                .connections
+                .iter()
+                .filter(|(_, held)| held.subscriber.wants(&pushed.to))
+                .map(|(id, _)| *id)
+                .collect();
+            for id in closed {
+                if let Some(held) = state.connections.remove(&id) {
+                    held.mailbox.close();
+                }
+            }
+            return;
+        }
         let entry = Arc::new(Entry::new(pushed));
         let mut state = self.lock();
         state.count += 1;
@@ -388,6 +413,29 @@ impl Mailbox {
         }
     }
 
+    /// Closes the connection at once, without a push that ends it, so the page opens it again (#297): what waits is
+    /// dropped, as the page gets it when it connects again, if it is still allowed to.
+    fn close(&self) {
+        let mut state = self.lock();
+        state.waiting.clear();
+        state.ended = true;
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
+    /// Ends the connection at once with a push that reloads the page (#297): the access rule refused it, so what waits
+    /// is dropped.
+    fn refuse(&self) {
+        let mut state = self.lock();
+        state.waiting.clear();
+        state.waiting.push_back(Arc::new(Entry::refused()));
+        state.ended = true;
+        if let Some(waker) = state.waker.take() {
+            waker.wake();
+        }
+    }
+
     fn poll_next(&self, cx: &mut Context<'_>) -> Poll<Option<Arc<Entry>>> {
         let mut state = self.lock();
         if let Some(entry) = state.waiting.pop_front() {
@@ -418,6 +466,35 @@ impl Connection {
     pub(crate) fn end(&self) {
         self.mailbox.end();
     }
+
+    /// Ends the connection at once, with a push that reloads the page, and drops what waits (#297).
+    pub(crate) fn refuse(&self) {
+        self.mailbox.refuse();
+    }
+
+    /// Closes the connection at once, without a push, so the page opens it again; drops what waits (#297).
+    pub(crate) fn close(&self) {
+        self.mailbox.close();
+    }
+
+    /// Leaves the hub: the connection gets nothing more, as it is about to end.
+    fn leave(&self) {
+        if let Some(hub) = self.hub.upgrade() {
+            hub.lock().connections.remove(&self.id);
+        }
+    }
+
+    /// What the connection's [`Pulse`] found, done: a heartbeat is the transport's to send; the others end or close
+    /// the connection at once, and it leaves the hub.
+    pub(crate) fn pulsed(&self, pulsed: &Pulsed) {
+        match pulsed {
+            Pulsed::Beat => return,
+            Pulsed::Gone => self.end(),
+            Pulsed::Refused => self.refuse(),
+            Pulsed::Unknown => self.close(),
+        }
+        self.leave();
+    }
 }
 
 impl Drop for Connection {
@@ -436,37 +513,76 @@ impl fmt::Debug for Connection {
     }
 }
 
-/// Whether the session a connection was made for lives still.
-type Check = BoxFuture<'static, bool>;
+/// Who a page's connection is for, as its check asks (#297): the session its tokens were signed for, the page's mount,
+/// the parameters its tokens carry, and whether the store kept the session when the page rendered.
+#[derive(Clone)]
+pub(crate) struct Watched {
+    pub(crate) session: SessionKey,
+    pub(crate) mount: MountId,
+    /// Each set of URL-encoded parameters the tokens carry, once: the page's for the states of the renders that made
+    /// them, which a page whose parameters changed has more than one of. `None` for a page that gave none.
+    pub(crate) params: Vec<Option<String>>,
+    pub(crate) kept: bool,
+}
+
+/// What the check of a page's connection found (#297).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asked {
+    /// The session lives, and the access rule allows the page's connection.
+    Allowed,
+    /// The session is gone: the connection ends, and the page does not open it again.
+    Gone,
+    /// The access rule refused the connection, or its page is not mounted: it ends, and the page reloads.
+    Refused,
+    /// The check could not tell, as the store failed or the rule panicked: the connection closes, and the page opens
+    /// it again, which asks anew.
+    Unknown,
+}
+
+/// A check of a page's connection on its way.
+type Check = BoxFuture<'static, Asked>;
 
 /// What a page's connection checks, apart from its pushes, for both transports: a heartbeat when nothing was sent for
-/// a while, so proxies keep it open and the server finds those that broke; and at each, whether the page's session
-/// lives still, when the store kept it when the page rendered.
+/// a while, so proxies keep it open and the server finds those that broke; and at a fixed interval, whatever was sent,
+/// whether the page's session lives still and the access rule allows the connection still (#297).
 pub(crate) struct Pulse {
     beat: Option<Beat>,
-    check: Option<Check>,
-    /// The application, which checks the session, when the store kept it when the page rendered.
-    checker: Option<Weak<Inner>>,
+    /// The checks of the connection, when the runtime gives a timer.
+    checks: Option<Checks>,
     /// The application whose pages reload by themselves in development (#255), which looks at its files at each
     /// beat of this.
     watcher: Option<(Weak<Inner>, Beat)>,
 }
 
+/// The checks of a connection (#297): at a fixed interval, the first at a random moment within it, so the connections
+/// a deploy opened again together are not checked together.
+struct Checks {
+    app: Weak<Inner>,
+    watched: Watched,
+    beat: Beat,
+    check: Option<Check>,
+}
+
 /// What a [`Pulse`] found.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Pulsed {
     /// A heartbeat is due.
     Beat,
     /// The session is gone: the connection ends.
     Gone,
+    /// The access rule refused the connection: it ends, and the page reloads.
+    Refused,
+    /// The check could not tell: the connection closes, and the page opens it again.
+    Unknown,
 }
 
 impl Pulse {
-    /// A pulse of a heartbeat each `interval`, with `timer`; `checker` checks the session at each, and `watcher` looks
-    /// at its files each `look`.
+    /// A pulse of a heartbeat each `interval`, with `timer`; with `checks`, the application and who the connection is
+    /// for, its checks at the same interval (#297); and `watcher` looks at its files each `look`.
     pub(crate) fn new(
         timer: Option<Timer>,
         interval: Duration,
-        checker: Option<Weak<Inner>>,
+        checks: Option<(Weak<Inner>, Watched)>,
         watcher: Option<(Weak<Inner>, Duration)>,
     ) -> Self {
         Self {
@@ -474,23 +590,26 @@ impl Pulse {
                 .clone()
                 .zip(watcher)
                 .map(|(timer, (app, look))| (app, Beat::new(timer, look))),
+            checks: timer.clone().zip(checks).map(|(timer, (app, watched))| Checks {
+                app,
+                watched,
+                beat: Beat::jittered(timer, interval),
+                check: None,
+            }),
             beat: timer.map(|timer| Beat::new(timer, interval)),
-            check: None,
-            checker,
         }
     }
 
-    /// Something was sent: the next heartbeat waits a whole interval.
+    /// Something was sent: the next heartbeat waits a whole interval. The checks keep their time.
     pub(crate) fn sent(&mut self) {
         if let Some(beat) = &mut self.beat {
             beat.again();
         }
     }
 
-    /// Whether a heartbeat is due, or the session was found gone; the check of the session the request's `headers`
-    /// bring starts with each heartbeat. The next poll, which follows the heartbeat's frame, polls the new sleep and
-    /// the check.
-    pub(crate) fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap) -> Poll<Pulsed> {
+    /// Whether a heartbeat is due, or a check found the connection must end; a check of the request's `headers` and
+    /// `extensions`, as they are now, starts at each of its times.
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap, extensions: &Extensions) -> Poll<Pulsed> {
         let mut gone = false;
         if let Some((app, look)) = &mut self.watcher {
             while look.sleep.as_mut().poll(cx).is_ready() {
@@ -507,35 +626,62 @@ impl Pulse {
         if gone {
             self.watcher = None;
         }
-        if let Some(check) = &mut self.check
-            && let Poll::Ready(alive) = check.as_mut().poll(cx)
+        if let Some(checks) = &mut self.checks
+            && let Poll::Ready(pulsed) = checks.poll(cx, headers, extensions)
         {
-            self.check = None;
-            if !alive {
-                return Poll::Ready(Pulsed::Gone);
-            }
+            return Poll::Ready(pulsed);
         }
         if let Some(beat) = &mut self.beat
             && beat.sleep.as_mut().poll(cx).is_ready()
         {
             beat.again();
-            if self.check.is_none()
-                && let Some(checker) = &self.checker
-            {
-                self.check = Some(check(checker.clone(), headers.clone()));
-            }
             return Poll::Ready(Pulsed::Beat);
         }
         Poll::Pending
     }
 }
 
-/// Whether the session the request's `headers` bring lives still; not once the application is gone.
-fn check(inner: Weak<Inner>, headers: HeaderMap) -> Check {
+impl Checks {
+    /// Polls the check on its way, and starts one when its time came and none is on its way; ready when one found the
+    /// connection must end. Each new sleep and check is polled once, so the task wakes for it.
+    fn poll(&mut self, cx: &mut Context<'_>, headers: &HeaderMap, extensions: &Extensions) -> Poll<Pulsed> {
+        // Twice at most: a check started now is polled once, with its next sleep, so a timer that is always ready
+        // does not hold the task.
+        for _ in 0..2 {
+            if let Some(check) = &mut self.check
+                && let Poll::Ready(asked) = check.as_mut().poll(cx)
+            {
+                self.check = None;
+                match asked {
+                    Asked::Allowed => {}
+                    Asked::Gone => return Poll::Ready(Pulsed::Gone),
+                    Asked::Refused => return Poll::Ready(Pulsed::Refused),
+                    Asked::Unknown => return Poll::Ready(Pulsed::Unknown),
+                }
+            }
+            if !self.beat.sleep.as_mut().poll(cx).is_ready() {
+                return Poll::Pending;
+            }
+            self.beat.again();
+            if self.check.is_none() {
+                self.check = Some(check(self.app.clone(), self.watched.clone(), headers, extensions));
+            }
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+/// The check of the connection `watched` (#297), with the request's `headers` and `extensions` as they are now; once
+/// the application is gone, its session is too.
+fn check(app: Weak<Inner>, watched: Watched, headers: &HeaderMap, extensions: &Extensions) -> Check {
+    let mut parts = Request::new(()).into_parts().0;
+    parts.headers = headers.clone();
+    parts.extensions = extensions.clone();
     Box::pin(async move {
-        match inner.upgrade() {
-            Some(inner) => inner.session_lives(&headers).await,
-            None => false,
+        match app.upgrade() {
+            Some(app) => app.ask(&watched, parts).await,
+            None => Asked::Gone,
         }
     })
 }
@@ -552,6 +698,14 @@ impl Beat {
         Self { timer, interval, sleep }
     }
 
+    /// A beat each `interval`, the first at a random moment within the first interval, never at once.
+    fn jittered(timer: Timer, interval: Duration) -> Self {
+        let random = u64::from_le_bytes(crate::state::random_bytes::<8>());
+        let millis = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX).max(1);
+        let sleep = timer.sleep(Duration::from_millis(1 + random % millis));
+        Self { timer, interval, sleep }
+    }
+
     fn again(&mut self) {
         self.sleep = self.timer.sleep(self.interval);
     }
@@ -565,6 +719,8 @@ struct EventStream {
     pulse: Pulse,
     /// The headers of the request, whose cookies bring the session the pulse checks.
     headers: HeaderMap,
+    /// The extensions of the request, which the access rule reads at each check (#297).
+    extensions: Extensions,
 }
 
 impl http_body::Body for EventStream {
@@ -593,10 +749,10 @@ impl http_body::Body for EventStream {
                 Poll::Ready(None) => return Poll::Ready(None),
                 Poll::Pending => {}
             }
-            match this.pulse.poll(cx, &this.headers) {
-                // The session is gone: the connection ends, with a push that says so.
-                Poll::Ready(Pulsed::Gone) => this.connection.end(),
+            match this.pulse.poll(cx, &this.headers, &this.extensions) {
                 Poll::Ready(Pulsed::Beat) => return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT))))),
+                // The connection ends, or closes: what it sends last, if anything, comes next.
+                Poll::Ready(pulsed) => this.connection.pulsed(&pulsed),
                 Poll::Pending => return Poll::Pending,
             }
         }
@@ -608,8 +764,8 @@ pub(crate) struct Subscribed {
     pub(crate) subscriber: Subscriber,
     /// Where it starts, when the page brought its mark (#139).
     pub(crate) since: Option<Since>,
-    /// Whether the store kept the session when the page rendered, so the connection ends once it no longer does.
-    pub(crate) kept: bool,
+    /// What its checks ask about (#297).
+    pub(crate) watched: Watched,
 }
 
 impl Inner {
@@ -628,6 +784,7 @@ impl Inner {
             started: false,
             pulse,
             headers: parts.headers.clone(),
+            extensions: parts.extensions.clone(),
         };
         let mut response = Response::new(Body::stream(stream));
         let headers = response.headers_mut();
@@ -649,10 +806,10 @@ impl Inner {
             return Err(response);
         }
         if !security::is_same_origin(parts, &self.origins) {
-            return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
+            return Err(forbidden());
         }
         let Some(id) = self.sessions.sent(&parts.headers).map(|sent| sent.id) else {
-            return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
+            return Err(forbidden());
         };
         let session = SessionKey::new(security::session_key(&self.secret, &id));
         let query: Vec<(String, String)> = form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
@@ -667,20 +824,25 @@ impl Inner {
             return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
         }
         let mut topics = HashSet::new();
-        let mut page: Option<InstanceId> = None;
+        let mut page: Option<(InstanceId, MountId)> = None;
+        let mut params: Vec<Option<String>> = Vec::new();
         let mut kept = false;
         for token in tokens {
-            let Some((topic, instance, kept_then)) = security::read_push_token(&self.secret, &session, token) else {
-                return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
+            let Some(read) = security::read_push_token(&self.secret, &session, token) else {
+                return Err(forbidden());
             };
-            if page.is_some_and(|page| page != instance) {
+            // The tokens of one page name one instance, of one mount (#297).
+            if page.is_some_and(|page| page != (read.instance, read.mount)) {
                 return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
             }
-            page = Some(instance);
-            kept |= kept_then;
-            topics.insert(topic);
+            page = Some((read.instance, read.mount));
+            kept |= read.kept;
+            if !params.contains(&read.params) {
+                params.push(read.params);
+            }
+            topics.insert(read.topic);
         }
-        let Some(instance) = page else {
+        let Some((instance, mount)) = page else {
             return Err(plain(StatusCode::BAD_REQUEST, "Bad Request"));
         };
         let since = match query.iter().find(|(name, _)| name == MARK_PARAM) {
@@ -688,7 +850,7 @@ impl Inner {
                 let Some(mark) =
                     security::read_push_mark(&self.secret, &session, instance, signed).and_then(Mark::parse)
                 else {
-                    return Err(plain(StatusCode::FORBIDDEN, "Forbidden"));
+                    return Err(forbidden());
                 };
                 let last = query
                     .iter()
@@ -708,17 +870,23 @@ impl Inner {
         Ok(Subscribed {
             subscriber: Subscriber {
                 page: security::page_key(&self.secret, &session, instance),
-                session,
+                session: session.clone(),
                 topics,
             },
             since,
-            kept,
+            watched: Watched {
+                session,
+                mount,
+                params,
+                kept,
+            },
         })
     }
 
     /// The connection of `subscribed` to this server's hub, with its pulse, which the runtime's timer in the request's
-    /// extensions beats; `503` when the hub takes no more. A connection whose session is gone already ends at once,
-    /// with a push that says so.
+    /// extensions beats, once the access rule allowed it (#297): otherwise the same `403` as a token that is not the
+    /// session's, and `503` when the check could not tell, or the hub takes no more. A connection whose session is
+    /// gone already ends at once, with a push that says so, and gets nothing it missed.
     pub(crate) async fn connect(
         self: &Arc<Self>,
         parts: &Parts,
@@ -727,12 +895,23 @@ impl Inner {
         let Subscribed {
             subscriber,
             since,
-            kept,
+            watched,
         } = subscribed;
+        let mut asked_parts = Request::new(()).into_parts().0;
+        asked_parts.method = parts.method.clone();
+        asked_parts.headers = parts.headers.clone();
+        asked_parts.extensions = parts.extensions.clone();
+        let asked = self.ask(&watched, asked_parts).await;
+        let since = match asked {
+            Asked::Allowed => since,
+            Asked::Gone => None,
+            Asked::Refused => return Err(forbidden()),
+            Asked::Unknown => return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")),
+        };
         let Ok(connection) = self.hub.connect(subscriber, since.as_ref()) else {
             return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable"));
         };
-        if kept && !self.session_lives(&parts.headers).await {
+        if asked == Asked::Gone {
             connection.end();
         }
         let timer = parts.extensions.get::<Timer>().cloned();
@@ -741,26 +920,94 @@ impl Inner {
             let look = self.poll_interval.max(super::live_reload::LEAST);
             (Arc::downgrade(self), look)
         });
-        let pulse = Pulse::new(timer, self.push.heartbeat, kept.then(|| Arc::downgrade(self)), watcher);
+        let pulse = Pulse::new(
+            timer,
+            self.push.heartbeat,
+            Some((Arc::downgrade(self), watched)),
+            watcher,
+        );
         Ok((connection, pulse))
     }
 
-    /// Whether the session the request's cookies bring lives still: the store keeps it, and it has not timed out. When
-    /// the store fails, it is taken to live, so that a store down for a moment ends no connection: a logout ends them
-    /// through the bus.
-    async fn session_lives(&self, headers: &HeaderMap) -> bool {
-        let (mut session, opened) = self.sessions.open(headers).await;
+    /// Checks the page's connection `watched`, with the request of `parts` (#297): whether the session its cookies
+    /// bring lives still, and is the one the connection's tokens were signed for; and then, as for an event of the
+    /// page, the page's own access and the application's access rule, about the page the tokens name, with the
+    /// parameters they carry and the session as the store keeps it now. Tokens with more than one set of parameters
+    /// are allowed when each set is.
+    ///
+    /// It fails closed: a session the store cannot read, and a rule that panics, cannot tell; a page that is no
+    /// longer mounted, as after a deploy that moved it, is refused. Nothing is held across the store's answer, its only
+    /// wait: the session's lock and the rule are taken after it.
+    pub(crate) async fn ask(&self, watched: &Watched, parts: Parts) -> Asked {
+        let (mut session, opened) = self.sessions.open(&parts.headers).await;
         if let Some((id, end)) = session.take_found_ended() {
             self.tell_ended(&id, end, None);
         }
-        match opened {
-            Ok(()) => session.kept(),
-            Err(error) => {
-                tracing::debug!("the store failed to say whether a connection's session lives: {error}");
-                true
+        if let Err(error) = opened {
+            tracing::debug!("the store failed to say whether a connection's session lives: {error}");
+            return Asked::Unknown;
+        }
+        let key = SessionKey::new(security::session_key(&self.secret, session.id()));
+        if !session.brought() || key != watched.session || (watched.kept && !session.kept()) {
+            return Asked::Gone;
+        }
+        let Some(route) = self.routes.page_by_mount(watched.mount) else {
+            tracing::debug!("a connection names a page that is not mounted, so it is refused");
+            return Asked::Refused;
+        };
+        let Target::Page(handler) = &route.target else {
+            return Asked::Refused;
+        };
+        let texts = self.texts.current(self.development_poll());
+        let (language, _) = self.language_and_cookies(&parts, &session, &texts);
+        let exchange = Exchange::for_connection(
+            parts,
+            SessionCell::new(session).keyed(self.secret, false),
+            language,
+            texts,
+        );
+        let target = access::Target {
+            name: route.name(),
+            type_id: route.type_id(),
+            resource: false,
+        };
+        let sign_in = self.access.is_sign_in_page(route.type_id());
+        let decided = panics::catch_now(
+            || {
+                let cx = AccessContext::new(&exchange, Some(target), route.pattern(), Requested::Push, sign_in);
+                // Each set of parameters must be allowed; a connection without any, which has no token, is not.
+                let mut decided = Access::Deny;
+                for params in &watched.params {
+                    decided = self
+                        .access
+                        .page(handler.connection_access(route, params.as_deref(), &cx), &cx);
+                    if decided != Access::Allow {
+                        break;
+                    }
+                }
+                decided
+            },
+            self.forward_panics,
+        );
+        match decided {
+            Ok(Access::Allow) => Asked::Allowed,
+            Ok(Access::SignIn | Access::Deny) => Asked::Refused,
+            Err(panic) => {
+                tracing::error!(
+                    page = route.name(),
+                    route = route.pattern(),
+                    "the access of a page's connection for pushes {panic}: it closes"
+                );
+                Asked::Unknown
             }
         }
     }
+}
+
+/// The refusal of a connection: the same bytes whatever refused it, a token that is not the session's or the access
+/// rule (#297).
+fn forbidden() -> Response<Body> {
+    plain(StatusCode::FORBIDDEN, "Forbidden")
 }
 
 pub(crate) fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
@@ -1042,6 +1289,125 @@ mod tests {
         }
 
         assert_eq!(drain(&slow), (vec![], true));
+    }
+
+    /// The push of `Pusher::end_session` (#297): as it comes over a bus, from JSON.
+    fn reconnect(to: Audience) -> Arc<Pushed> {
+        let json = serde_json::to_value(Pushed::reconnect(to)).unwrap();
+        assert_eq!(json["reconnect"], serde_json::json!(true), "{json}");
+        let pushed: Pushed = serde_json::from_value(json).unwrap();
+        assert!(pushed.reconnects());
+        Arc::new(pushed)
+    }
+
+    #[test]
+    fn only_the_push_of_end_session_says_it_closes_connections_and_a_bus_carries_it() {
+        let pushed = Pushed::new(Audience::topic("people"), Push::new());
+        assert!(!pushed.reconnects());
+        let json = serde_json::to_value(&pushed).unwrap();
+        assert!(json.get("reconnect").is_none(), "{json}");
+        let mut json = json;
+        // As a server before #297 wrote it, and as one wrote it after.
+        assert!(!serde_json::from_value::<Pushed>(json.clone()).unwrap().reconnects());
+        json["reconnect"] = serde_json::json!(true);
+        assert!(serde_json::from_value::<Pushed>(json).unwrap().reconnects());
+    }
+
+    #[test]
+    fn a_push_that_reconnects_closes_the_connections_it_is_for_without_a_push_and_is_not_kept() {
+        let hub = Arc::new(Hub::new(8, 100, 16));
+        let mark = hub.mark();
+        let ana = hub.connect(subscriber("ana", "1", &["people"]), None).ok().unwrap();
+        let tab = hub.connect(subscriber("ana", "2", &["people"]), None).ok().unwrap();
+        let bea = hub.connect(subscriber("bea", "1", &["people"]), None).ok().unwrap();
+        hub.deliver(pushed(Audience::topic("people"), "waiting"));
+
+        hub.deliver(reconnect(SessionKey::new("ana".into()).into()));
+
+        assert_eq!(drain(&ana), (vec![], true), "closed, and what waited dropped");
+        assert_eq!(drain(&tab), (vec![], true));
+        assert_eq!(drain(&bea), (vec!["waiting".into()], false), "another session's stays");
+        assert_eq!(hub.len(), 1);
+        assert_eq!(
+            caught_up(&hub, &since(&mark, None)),
+            ["waiting"],
+            "a page that connects again gets what it missed, and not the push that closed it"
+        );
+        assert_eq!(hub.mark().count, 1, "it was not counted");
+    }
+
+    #[test]
+    fn a_refused_connection_drops_what_waits_and_reloads_the_page() {
+        let hub = Arc::new(Hub::new(8, 100, 0));
+        let ana = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
+        hub.deliver(pushed(Audience::topic("t"), "waiting"));
+
+        ana.pulsed(&Pulsed::Refused);
+
+        let woken = Arc::new(Woken(Mutex::new(0)));
+        let waker = Waker::from(woken);
+        let mut cx = Context::from_waker(&waker);
+        let Poll::Ready(Some(entry)) = ana.poll_next(&mut cx) else {
+            panic!("a push that reloads");
+        };
+        assert!(entry.pushed.push.answer.reload && entry.pushed.push.end);
+        assert!(
+            entry.pushed.id.is_empty(),
+            "made for the connection alone, without an id"
+        );
+        assert!(matches!(ana.poll_next(&mut cx), Poll::Ready(None)));
+        assert_eq!(hub.len(), 0, "it left the hub");
+        hub.deliver(pushed(Audience::topic("t"), "after"));
+        assert!(
+            matches!(ana.poll_next(&mut cx), Poll::Ready(None)),
+            "and gets nothing more"
+        );
+    }
+
+    #[test]
+    fn a_connection_that_cannot_tell_closes_without_a_push_and_one_whose_session_is_gone_ends() {
+        let hub = Arc::new(Hub::new(8, 100, 0));
+        let unknown = hub.connect(subscriber("ana", "1", &["t"]), None).ok().unwrap();
+        let gone = hub.connect(subscriber("ana", "2", &["t"]), None).ok().unwrap();
+        let beat = hub.connect(subscriber("ana", "3", &["t"]), None).ok().unwrap();
+        hub.deliver(pushed(Audience::topic("t"), "waiting"));
+
+        unknown.pulsed(&Pulsed::Unknown);
+        gone.pulsed(&Pulsed::Gone);
+        beat.pulsed(&Pulsed::Beat);
+
+        assert_eq!(drain(&unknown), (vec![], true));
+        assert_eq!(drain(&gone), (vec!["waiting".into(), "end".into()], true));
+        assert_eq!(drain(&beat), (vec!["waiting".into()], false));
+        assert_eq!(hub.len(), 1);
+    }
+
+    #[test]
+    fn the_first_check_comes_within_the_first_interval_and_never_at_once() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let timer = {
+            let asked = Arc::clone(&asked);
+            Timer::new(move |duration| {
+                asked.lock().unwrap().push(duration);
+                Box::pin(std::future::pending())
+            })
+        };
+        let interval = Duration::from_secs(30);
+        for _ in 0..64 {
+            let mut beat = Beat::jittered(timer.clone(), interval);
+            beat.again();
+        }
+        let asked = asked.lock().unwrap();
+        let firsts: Vec<Duration> = asked.iter().step_by(2).copied().collect();
+        assert!(
+            firsts.iter().all(|first| *first > Duration::ZERO && *first <= interval),
+            "{firsts:?}"
+        );
+        assert!(firsts.iter().any(|first| *first != firsts[0]), "at random moments");
+        assert!(
+            asked.iter().skip(1).step_by(2).all(|then| *then == interval),
+            "then each interval"
+        );
     }
 
     #[test]

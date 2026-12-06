@@ -186,7 +186,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   going as an intercept does, and a resource's navigation there, remembering nothing, while it refuses a resource's
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
-  its render panics in a debug build). The pushes' connection is not asked yet (#297).
+  its render panics in a debug build). A page's connection for pushes is asked too (#297), `Requested::Push`: as it
+  opens, as it opens again, and at a check each heartbeat interval whatever was pushed meanwhile, the first at a random
+  moment within it; the page's own access, with the parameters `DataPage::params` gave for the state rendered, as for
+  an event, then the rule, with the session as the store keeps it then, and the headers and extensions of the request
+  that opened it. A refusal is the `403` of a forged token as it opens; later, a push that reloads the page and ends
+  the connection, dropping what waited. A store that fails, or a rule that panics, closes it, and the page opens it
+  again. `Pusher::end_session` closes a session's connections on every server at once, and each opens again, asked
+  anew. The subscription tokens name the page's mount and carry those parameters now,
+  `<topic>~<page>~<mount>~<params>~<signature>`: the tokens of pages rendered before are refused, and their pages
+  reload once. A page whose parameters take more than 2 KiB in a token gets no token, and so no pushes. `Pushed`, the
+  bus' envelope of a push, carries the mark of `end_session`, a field of Bails' own: one is made with `Pushed::new`.
+  The client asks why its connection failed to open again after it had opened, as for a page's first failure, so a
+  page whose connection `end_session` closed reloads when the rule refuses it as it opens again.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the

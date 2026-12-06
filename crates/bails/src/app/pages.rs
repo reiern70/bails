@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 use super::downloads::ScriptlessDownload;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
-use super::routes::{EVENT_PARAM, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
-use super::security::LinkKeys;
+use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
+use super::security::{LinkKeys, MAX_PUSH_PARAMS};
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
-use crate::access::{AccessContext, Requested, Target};
+use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
     AjaxResponse, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD, VALIDATE_EVENT,
     client_url,
@@ -90,6 +90,11 @@ const RECREATED: &str = "This page had expired, so it was started again.";
 pub(crate) trait PageHandler: Send + Sync {
     /// The page's type: its name and its id, for the page listeners (#181).
     fn page_type(&self) -> (&'static str, TypeId);
+
+    /// The page's own access (#160) for its connection for pushes (#297), at `route`, with `params`, the URL-encoded
+    /// parameters its tokens carry, those [`DataPage::params`] gave for the state rendered: read as the URL's are, and
+    /// [`Deny`](Access::Deny) when they no longer fit the page's, as after a deploy that changed them.
+    fn connection_access(&self, route: &Route, params: Option<&str>, cx: &AccessContext<'_>) -> Access;
 
     /// A fresh visit to the page's URL: its state from its parameters, its data loaded, the state stored as version 0
     /// of a new instance, and the page rendered; with `notice`, the page shows the warning that it was started again
@@ -170,6 +175,22 @@ impl<P> PageType<P> {
 impl<P: DataPage> PageHandler for PageType<P> {
     fn page_type(&self) -> (&'static str, TypeId) {
         page_type::<P>()
+    }
+
+    fn connection_access(&self, route: &Route, params: Option<&str>, cx: &AccessContext<'_>) -> Access {
+        let params = match params
+            .map(|params| route.encoded_params::<P::Params>(params))
+            .transpose()
+        {
+            Ok(params) => params,
+            Err(error) => {
+                tracing::debug!(
+                    "the parameters of a page's connection no longer fit the page, so it is refused: {error}"
+                );
+                return Access::Deny;
+            }
+        };
+        P::access(params.as_ref(), cx)
     }
 
     fn fresh<'a>(
@@ -525,7 +546,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             let wanted = listened.take_wanted()?;
             let root = P::build(&page);
-            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance);
+            let pushed = PushPage::of::<P>(route, &page.state)?;
+            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -1085,6 +1107,8 @@ struct PageUrls<'a> {
     session: &'a SessionCell,
     /// The page instance, which its push tokens name (#13).
     instance: InstanceId,
+    /// The page's mount and parameters, which its push tokens name too (#297).
+    page: PushPage<'a>,
     /// The session's request token, which the forms write for a post without the client (#131).
     request: String,
     /// The keys of the page's links (#131), made at its first link and dropped with the render (#168).
@@ -1094,13 +1118,14 @@ struct PageUrls<'a> {
 }
 
 impl<'a> PageUrls<'a> {
-    fn new(base: &'a str, state: &'a str, session: &'a SessionCell, instance: InstanceId) -> Self {
+    fn new(base: &'a str, state: &'a str, session: &'a SessionCell, instance: InstanceId, page: PushPage<'a>) -> Self {
         Self {
             base,
             state,
             events: session.render_keys().event_token(state, new_render()),
             session,
             instance,
+            page,
             request: session.request_token(),
             links: OnceLock::new(),
             subscribes: AtomicBool::new(false),
@@ -1156,8 +1181,47 @@ impl EventUrls for PageUrls<'_> {
     }
 
     fn push_token(&self, topic: &Topic) -> Option<String> {
+        let Some(params) = &self.page.params else {
+            if cfg!(debug_assertions) && !self.page.told.swap(true, Ordering::Relaxed) {
+                tracing::error!(
+                    route = self.page.route,
+                    "the page's parameters take more than {MAX_PUSH_PARAMS} bytes in a push token: it subscribes to \
+                     no topic, and gets no pushes"
+                );
+            }
+            return None;
+        };
         self.subscribes.store(true, Ordering::Relaxed);
-        Some(self.session.push_token(self.instance, topic))
+        Some(self.session.push_token(self.instance, self.page.mount, params, topic))
+    }
+}
+
+/// What the push tokens of a render name of its page besides its instance (#297): its mount, and the parameters
+/// [`DataPage::params`] gives for the state rendered, never the request's, with which a connection's checks ask the
+/// page's access as an event's do.
+struct PushPage<'a> {
+    /// The page's route, for the log of parameters too long for a token.
+    route: &'a str,
+    mount: MountId,
+    /// The parameters' part of the tokens; `None` when the parameters are too long for a token.
+    params: Option<String>,
+    /// Whether the log said so already in this render.
+    told: AtomicBool,
+}
+
+impl<'a> PushPage<'a> {
+    /// What the push tokens of a render of `state`, of page `P` at `route`, name of it.
+    fn of<P: DataPage>(route: &'a Route, state: &P::State) -> Result<Self> {
+        let params = P::params(state)
+            .map(|params| serde_urlencoded::to_string(&params))
+            .transpose()
+            .map_err(|error| Error::internal(format!("cannot write the parameters of `{}`", route.pattern()), error))?;
+        Ok(Self {
+            route: route.pattern(),
+            mount: route.mount_id(),
+            params: security::push_params(params.as_deref()),
+            told: AtomicBool::new(false),
+        })
     }
 }
 
@@ -1179,7 +1243,13 @@ fn render<P: DataPage>(
     });
     let root = P::build(page);
     let base = base_url::<P>(app, route, exchange, &page.state)?;
-    let urls = PageUrls::new(&base, token.as_str(), &exchange.session, at.0);
+    let urls = PageUrls::new(
+        &base,
+        token.as_str(),
+        &exchange.session,
+        at.0,
+        PushPage::of::<P>(route, &page.state)?,
+    );
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
@@ -1512,6 +1582,10 @@ fn starts_with_ignoring_case(html: &str, prefix: &str) -> bool {
 impl PageHandler for () {
     fn page_type(&self) -> (&'static str, TypeId) {
         ("()", TypeId::of::<()>())
+    }
+
+    fn connection_access(&self, _: &Route, _: Option<&str>, _: &AccessContext<'_>) -> Access {
+        Access::Deny
     }
 
     fn fresh<'a>(
@@ -2013,7 +2087,13 @@ mod tests {
         let key = SessionKey::new(security::session_key(&secret, session.lock().id()));
         let links = LinkKeys::new(&secret, &key, instance);
         for base in ["/counter", "/customers/7?tab=orders", "/a%20b?q=x%26y"] {
-            let urls = PageUrls::new(base, "7f3a.4", &session, instance);
+            let page = PushPage {
+                route: "/",
+                mount: MountId(0),
+                params: Some("n".to_owned()),
+                told: AtomicBool::new(false),
+            };
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page);
             for (path, event) in [("increment", "click"), ("rows:1999:cells:4:link", "click"), ("a", "b")] {
                 let path: ComponentPath = path.parse().unwrap();
                 let target = format!("{path}.{event}");

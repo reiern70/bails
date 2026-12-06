@@ -159,7 +159,9 @@ async fn a_subscribed_component_writes_its_topics_tokens_signed_for_the_page_and
     assert!(notes[1].starts_with("news~"), "{notes:?}");
     let page = |token: &str| token.split('~').nth(1).unwrap().to_owned();
     assert_eq!(page(&notes[0]), page(&notes[1]), "the same page");
-    assert_eq!(notes[0].split('~').count(), 3);
+    // The topic, the page, its mount, its parameters, `n` for a page that gives none, and the signature (#297).
+    assert_eq!(notes[0].split('~').count(), 5);
+    assert_eq!(notes[0].split('~').nth(3), Some("n"), "{notes:?}");
     tester.assert_attribute("notes", "data-bails-on-push", "/board?e=notes.push");
 
     let badge = tokens(&tester, "badge");

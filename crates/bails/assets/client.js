@@ -78,7 +78,7 @@ if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
 if(this.#socketUrl!==''){this.#connectSocket(`${this.#socketUrl}?${query}`);return;}
 const url=`${PUSH_PATH}?${query}`;let source;try{source=this.#open(url);}catch(error){console.error('Bails: the connection for pushes could not be opened',error);this.#retry();return;}
 this.#source=source;let opened=false;source.addEventListener('open',()=>{if(this.#source===source){opened=true;this.#opened=true;this.#failures=0;this.#tell(Topic.PUSH_OPEN);}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
-this.#message(event.data);}});source.addEventListener('error',()=>{if(this.#source===source){const first=!opened&&this.#failures===0;this.close();this.#retry();if(first){this.#failed?.(url);}}});}
+this.#message(event.data);}});source.addEventListener('error',()=>{if(this.#source===source){const first=!opened&&this.#failures===0;this.close();this.#retry(!opened);if(first){this.#failed?.(url);}}});}
 #connectSocket(url){let socket;try{socket=this.#openSocket(url);}catch(error){console.error('Bails: the socket could not be opened',error);this.#fallBack();return;}
 this.#socket=socket;socket.addEventListener('message',(event)=>{if(this.#socket===socket){this.#frame(event.data);}});socket.addEventListener('error',()=>{if(this.#socket===socket){this.#tell(Topic.WEBSOCKET_ERROR);}});socket.addEventListener('close',()=>{if(this.#socket===socket){this.#lost();}});}
 #frame(data){let frame;try{frame=JSON.parse(String(data));}catch(error){console.error('Bails: the socket sent what is not JSON',error);return;}
@@ -86,7 +86,7 @@ if(typeof frame!=='object'||frame===null){return;}
 if(!this.#greeted){if(frame.v!==PROTOCOL_VERSION){console.error('Bails: the socket is not of this version of the protocol, so the page keeps to server-sent events');this.#fallBack();return;}
 this.#greeted=true;this.#failures=0;this.#events=frame.events===true;this.#tell(Topic.WEBSOCKET_OPEN);}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
 this.#pushed(frame.push,true);}else if(typeof frame.re==='number'){const pending=this.#pending;if(pending?.re===frame.re){this.#pending=null;pending.resolve(frame);}}else if(frame.events===false){this.#events=false;}}
-#lost(){const greeted=this.#greeted;this.close();if(greeted){this.#retry();}else{this.#fallBack();}}
+#lost(){const greeted=this.#greeted;this.close();if(greeted){this.#retry(false);}else{this.#fallBack();}}
 #fallBack(){this.close();this.#refused=true;this.#socketUrl='';this.#connect();}
 #fail(error){const pending=this.#pending;this.#pending=null;pending?.reject(error);}
 #message(data){let push;try{push=JSON.parse(String(data));}catch(error){console.error('Bails: the server pushed what is not JSON',error);return;}
@@ -95,7 +95,8 @@ this.#pushed(push,false);}
 if((push).end===true){this.#end();}
 this.#receive(push,socket);}
 #end(){this.close();this.#ended=true;}
-#retry(){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);this.#failures++;const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
+#retry(failed=true){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);if(failed){this.#failures++;}
+const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
 const COOKIE_POLL=100;const COOKIE_WAIT=65_000;const DEFAULT_FILE_NAME='download';function isDownloadUrl(url){return typeof url==='string'&&url.startsWith(`${DOWNLOAD_PATH}?`);}
 async function fetchDownload(environment,download,signal){const url=download.url;if(!isDownloadUrl(url)){throw new Error(`the download's URL, ${JSON.stringify(url)}, is not under ${DOWNLOAD_PATH}`);}
 const mode=download.mode??'blob';if(mode==='blob'){return fetchBlob(environment,url,signal);}

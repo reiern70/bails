@@ -182,10 +182,10 @@ impl Socket {
                     Poll::Pending => {}
                 }
             }
-            match self.pulse.poll(cx, &self.headers) {
-                // The session is gone: the connection ends, with a push that says so.
-                Poll::Ready(Pulsed::Gone) => self.connection.end(),
+            match self.pulse.poll(cx, &self.headers, &self.extensions) {
                 Poll::Ready(Pulsed::Beat) => return Poll::Ready(Some(Outgoing::Ping)),
+                // The connection ends, or closes: what it sends last, if anything, comes next.
+                Poll::Ready(pulsed) => self.connection.pulsed(&pulsed),
                 Poll::Pending => return Poll::Pending,
             }
         }
