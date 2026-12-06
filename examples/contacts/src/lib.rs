@@ -31,7 +31,7 @@ use bails::{
     lens, template,
 };
 use serde::{Deserialize, Serialize};
-use site_bar::{SiteBar, SiteBarExt};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 #[template("page.html")]
 struct PageView;
@@ -262,6 +262,7 @@ fn email(value: &str) -> std::result::Result<(), ValidationError> {
 /// When they do not read: a mistake of the example, which its tests find.
 pub fn texts() -> Texts {
     Texts::builder()
+        .site_bar_texts(&["en", "es", "fr", "de"])
         .add_template("page", "en", include_str!("../texts/en/page.ftl"))
         .add_template("page", "es", include_str!("../texts/es/page.ftl"))
         .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))

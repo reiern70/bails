@@ -171,7 +171,9 @@ pub async fn site(settings: Settings) -> Router {
             .session_store(MemorySessionStore::with_limit(settings.sessions))
             // Where the index is, for the bar on top of the example, and the domain of the cookie of the look a
             // visitor chose (#222).
-            .extension(settings.index.clone());
+            .extension(settings.index.clone())
+            // The language a visitor chose, in the bar or on the index, kept on the same domain (#224).
+            .language_cookie(settings.index.language_cookie());
         match settings.index.cookie_domain() {
             Some(domain) => builder.cookie_domain(domain),
             None => builder,

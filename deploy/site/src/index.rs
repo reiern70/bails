@@ -2,15 +2,19 @@
 //! the index and every example, a hero, and the examples by category, each with a preview.
 //!
 //! It is a plain page, not an application of Bails: it makes no session, and keeps nothing about its visitors but
-//! the theme and the look they chose, in the cookie [`site_bar::COOKIE`]. Its texts are in `texts/en.ftl`, read
-//! with Fluent, with the labels of the themes and the looks of Antilia Widgets.
+//! the theme and the look they chose, in the cookie [`site_bar::COOKIE`], and the language, in
+//! [`site_bar::LANGUAGE_COOKIE`] (#224), which the examples read too. Its texts are in `texts/`, in English, Spanish,
+//! French and German, read with Fluent, with the labels of the themes and the looks of Antilia Widgets. Its language
+//! is the one the cookie keeps, when it is one of [`site_bar::LANGUAGES`] exactly; else the one the request's
+//! `Accept-Language` asks for, of those; else English.
 //!
 //! - Its links lead to the examples under the domain the site was configured with, never one a request brings.
 //! - Its Content Security Policy allows nothing but its own style sheets, images and one script, which only makes
 //!   choices apply as they are made and shows the preview of the example pointed at. Without it the page works:
 //!   the form's button applies the choices, and the preview shows the first example.
 //! - A choice is a `POST` to `/choose`, so a link or a prefetch cannot make it, answered with a redirect to `/`,
-//!   never to an address the request names.
+//!   never to an address the request names. One from another site is refused ([`from_the_site`]).
+//! - The values a choice keeps are each one of a fixed list, checked when they are posted and when they are read.
 
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -24,9 +28,12 @@ use axum::routing::{get, post};
 use bails::asset::Asset;
 use fluent_bundle::FluentResource;
 use fluent_bundle::concurrent::FluentBundle;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE, X_CONTENT_TYPE_OPTIONS};
-use http::{HeaderValue, StatusCode};
-use site_bar::{COOKIE, SiteIndex, SiteLook};
+use http::header::{
+    ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_LANGUAGE, CONTENT_TYPE, LOCATION, ORIGIN, SET_COOKIE, VARY,
+    X_CONTENT_TYPE_OPTIONS,
+};
+use http::{HeaderMap, HeaderValue, StatusCode};
+use site_bar::{COOKIE, LANGUAGES, SiteIndex, SiteLook, language_named};
 
 use crate::{Category, EXAMPLES, text};
 
@@ -120,32 +127,114 @@ fn hashed(asset: &'static Asset) -> Response {
         .into_response()
 }
 
-/// The page, in the theme and the look the request's cookie names, or the default ones.
+/// The page, in the theme and the look the request's cookie names, or the default ones, and in its language
+/// ([`language`]).
 async fn page(State(site): State<SiteIndex>, request: Request) -> Response {
     let chosen = SiteLook::read(bails::cookie::value(request.headers(), COOKIE));
+    let language = language(&site, request.headers());
     let mut response = (
         [
             (CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
             (CACHE_CONTROL, HeaderValue::from_static("no-cache")),
         ],
-        written(&site, &chosen),
+        written(&site, &chosen, language),
     )
         .into_response();
     let headers = response.headers_mut();
     headers.insert("content-security-policy", HeaderValue::from_static(POLICY));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(CONTENT_LANGUAGE, HeaderValue::from_static(language));
+    headers.insert(VARY, HeaderValue::from_static("Accept-Language, Cookie"));
     response
 }
 
-/// Keeps the theme and the look the form posted in the cookie, when both are among those offered, and sends the
-/// browser back to the index: a fixed `/`, never an address the request names. Anything else changes nothing.
-async fn choose(State(site): State<SiteIndex>, body: Bytes) -> Response {
+/// The language of the index for the request of `headers`, one of [`LANGUAGES`]: the one its language cookie keeps,
+/// when it is one of them exactly; else the one its `Accept-Language` asks for, `es` for `es-PA` too; else English.
+pub fn language(site: &SiteIndex, headers: &HeaderMap) -> &'static str {
+    let languages = negotiator();
+    let chosen = site
+        .language_cookie()
+        .read(headers, languages.languages())
+        .unwrap_or_else(|| {
+            let accepted = headers
+                .get(ACCEPT_LANGUAGE)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default();
+            languages.negotiate(accepted)
+        });
+    language_named(&chosen.to_string()).unwrap_or(LANGUAGES[0].0)
+}
+
+/// The languages of the index, with no texts of their own: what finds the one a request asks for, as Bails finds an
+/// application's.
+fn negotiator() -> &'static bails::Texts {
+    static LANGUAGES_SPOKEN: OnceLock<bails::Texts> = OnceLock::new();
+    LANGUAGES_SPOKEN.get_or_init(|| {
+        LANGUAGES
+            .iter()
+            .fold(bails::Texts::builder(), |builder, (code, _)| builder.add(code, ""))
+            .default_language(LANGUAGES[0].0)
+            .build()
+            .expect("the index's languages are languages")
+    })
+}
+
+/// Whether a choice posted with `headers` comes from the site, which `POST /choose` asks before it keeps anything: when
+/// the browser says it does, with `Sec-Fetch-Site: same-origin` or `same-site`; when its `Origin` is the index's or
+/// one of its examples', at the domain the site was configured with; or when it says neither, as an older browser
+/// may. A page of another site cannot make a visitor's browser choose for them.
+pub fn from_the_site(site: &SiteIndex, headers: &HeaderMap) -> bool {
+    let fetch_site = headers.get("sec-fetch-site").map(|value| value.as_bytes());
+    let origin = headers.get(ORIGIN).map(|value| value.as_bytes());
+    if matches!(fetch_site, Some(b"same-origin" | b"same-site")) {
+        return true;
+    }
+    if origin.is_some_and(|origin| is_the_sites(site, origin)) {
+        return true;
+    }
+    fetch_site.is_none() && origin.is_none()
+}
+
+/// Whether `origin`, an `Origin` header's value, is the index's, `https://bails.example.com`, or one of its examples',
+/// `https://crud.bails.example.com`, over HTTPS or HTTP, at the domain the site was configured with.
+fn is_the_sites(site: &SiteIndex, origin: &[u8]) -> bool {
+    let Ok(origin) = std::str::from_utf8(origin) else {
+        return false;
+    };
+    let Some(host) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    host == site.domain()
+        || EXAMPLES.iter().any(|(name, _)| {
+            host.strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|rest| rest == site.domain())
+        })
+}
+
+/// Keeps what the form posted, each in its cookie: the theme and the look, when both are among those offered; the
+/// language, when it is one of [`LANGUAGES`]. Then sends the browser back to the index: a fixed `/`, never an address
+/// the request names. Anything else changes nothing; a choice from another site ([`from_the_site`]) is refused.
+async fn choose(State(site): State<SiteIndex>, headers: HeaderMap, body: Bytes) -> Response {
+    if !from_the_site(&site, &headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            [(CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+            text("A choice comes from the site's own pages.\n"),
+        )
+            .into_response();
+    }
     let mut theme = None;
     let mut look = None;
+    let mut lang = None;
     for (name, value) in form_urlencoded::parse(&body) {
         match &*name {
             "theme" if theme.is_none() => theme = Some(value.into_owned()),
             "look" if look.is_none() => look = Some(value.into_owned()),
+            "lang" if lang.is_none() => lang = Some(value.into_owned()),
             _ => {}
         }
     }
@@ -155,22 +244,28 @@ async fn choose(State(site): State<SiteIndex>, body: Bytes) -> Response {
     let mut response = (StatusCode::SEE_OTHER, [(LOCATION, HeaderValue::from_static("/"))]).into_response();
     let headers = response.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    if let Some(chosen) = chosen
-        && let Ok(cookie) = HeaderValue::from_str(&site.set_cookie(&chosen))
-    {
-        headers.insert(SET_COOKIE, cookie);
+    let cookies = [
+        chosen.map(|chosen| site.set_cookie(&chosen)),
+        lang.and_then(|lang| site.set_language_cookie(&lang)),
+    ];
+    for cookie in cookies.into_iter().flatten() {
+        if let Ok(cookie) = HeaderValue::from_str(&cookie) {
+            headers.append(SET_COOKIE, cookie);
+        }
     }
     response
 }
 
-/// The page written for `site`, in `chosen`.
-pub fn written(site: &SiteIndex, chosen: &SiteLook) -> String {
-    let texts = texts();
+/// The page written for `site`, in `chosen`, in `language`, one of [`LANGUAGES`].
+pub fn written(site: &SiteIndex, chosen: &SiteLook, language: &str) -> String {
+    let texts = texts(language);
     let fill = |key: &str| -> String {
         if let Some(key) = key.strip_prefix("t:") {
             return escaped(&texts.text(key));
         }
         match key {
+            "lang" => escaped(language),
+            "language-options" => options_of_languages(language),
             "html-class" => escaped(&chosen.theme.classes()),
             "html-scheme" => match chosen.theme.is_dark() {
                 Some(true) => " data-scheme=\"dark\"".into(),
@@ -230,6 +325,20 @@ fn options(choices: impl Iterator<Item = (String, String, bool)>) -> String {
             "<option value=\"{}\"{selected}>{}</option>",
             escaped(&value),
             escaped(&label)
+        );
+    }
+    written
+}
+
+/// The `<option>`s of the languages, each by its name in itself, `language` selected.
+fn options_of_languages(language: &str) -> String {
+    let mut written = String::new();
+    for (code, name) in LANGUAGES {
+        let selected = if code == language { " selected" } else { "" };
+        let _ = write!(
+            written,
+            "<option value=\"{code}\" lang=\"{code}\"{selected}>{}</option>",
+            escaped(name)
         );
     }
     written
@@ -301,7 +410,7 @@ fn escaped(text: &str) -> String {
     escaped
 }
 
-/// The index's texts, in English: its own, and the labels of Antilia Widgets' themes and looks.
+/// The index's texts in one language: its own, and the labels of Antilia Widgets' themes and looks.
 pub struct Texts(FluentBundle<FluentResource>);
 
 impl Texts {
@@ -319,22 +428,50 @@ impl Texts {
     }
 }
 
-/// The index's texts, read once.
-pub fn texts() -> &'static Texts {
-    static TEXTS: OnceLock<Texts> = OnceLock::new();
-    TEXTS.get_or_init(|| {
-        let english = "en".parse().expect("`en` is a language");
-        let mut bundle = FluentBundle::new_concurrent(vec![english]);
-        bundle.set_use_isolating(false);
-        for ftl in [
-            include_str!("../texts/en.ftl"),
-            include_str!("../../../crates/antilia-widgets/texts/en.ftl"),
-        ] {
-            let resource = FluentResource::try_new(ftl.to_owned()).expect("the index's texts read");
-            bundle.add_resource(resource).expect("no text is given twice");
-        }
-        Texts(bundle)
-    })
+/// The index's own texts and the widgets', by language, in the order of [`LANGUAGES`].
+const SOURCES: [(&str, &str, &str); 4] = [
+    (
+        "en",
+        include_str!("../texts/en.ftl"),
+        include_str!("../../../crates/antilia-widgets/texts/en.ftl"),
+    ),
+    (
+        "es",
+        include_str!("../texts/es.ftl"),
+        include_str!("../../../crates/antilia-widgets/texts/es.ftl"),
+    ),
+    (
+        "fr",
+        include_str!("../texts/fr.ftl"),
+        include_str!("../../../crates/antilia-widgets/texts/fr.ftl"),
+    ),
+    (
+        "de",
+        include_str!("../texts/de.ftl"),
+        include_str!("../../../crates/antilia-widgets/texts/de.ftl"),
+    ),
+];
+
+/// The index's texts in `language`, one of [`LANGUAGES`], read once; English for any other.
+pub fn texts(language: &str) -> &'static Texts {
+    static TEXTS: OnceLock<Vec<(&'static str, Texts)>> = OnceLock::new();
+    let all = TEXTS.get_or_init(|| {
+        SOURCES
+            .iter()
+            .map(|(code, own, widgets)| {
+                let mut bundle = FluentBundle::new_concurrent(vec![code.parse().expect("a language")]);
+                bundle.set_use_isolating(false);
+                for ftl in [own, widgets] {
+                    let resource = FluentResource::try_new((*ftl).to_owned()).expect("the index's texts read");
+                    bundle.add_resource(resource).expect("no text is given twice");
+                }
+                (*code, Texts(bundle))
+            })
+            .collect()
+    });
+    all.iter()
+        .find(|(code, _)| *code == language)
+        .map_or(&all[0].1, |(_, texts)| texts)
 }
 
 #[cfg(test)]
@@ -342,19 +479,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_text_of_the_index_is_there() {
+    fn every_text_of_the_index_is_there_in_every_language() {
         let site = SiteIndex::new("bails.example.com").unwrap();
-        for theme in SiteLook::themes() {
-            for look in SiteLook::looks() {
-                let page = written(
-                    &site,
-                    &SiteLook {
-                        theme: theme.clone(),
-                        look,
-                    },
-                );
-                assert!(!page.contains("{{"), "{page}");
+        for (language, _) in LANGUAGES {
+            for theme in SiteLook::themes() {
+                for look in SiteLook::looks() {
+                    let page = written(
+                        &site,
+                        &SiteLook {
+                            theme: theme.clone(),
+                            look,
+                        },
+                        language,
+                    );
+                    assert!(!page.contains("{{"), "{page}");
+                }
             }
+        }
+        assert_eq!(SOURCES.map(|(code, _, _)| code), LANGUAGES.map(|(code, _)| code));
+    }
+
+    #[test]
+    fn the_index_has_the_same_texts_in_every_language() {
+        let keys = |ftl: &str| -> Vec<String> {
+            ftl.lines()
+                .filter(|line| line.starts_with(|c: char| c.is_ascii_lowercase()))
+                .map(|line| line.split('=').next().unwrap().trim().to_owned())
+                .collect()
+        };
+        let english = keys(SOURCES[0].1);
+        for (language, own, _) in SOURCES {
+            assert_eq!(keys(own), english, "{language}");
         }
     }
 

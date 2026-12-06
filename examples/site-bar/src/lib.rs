@@ -15,6 +15,12 @@
 //! in them without its `<body>` being a component, and asks for their style sheets. A choice in the bar keeps the
 //! cookie and loads the page anew. A page that has its own choice of a theme or a look, kept in its state, keeps it
 //! ([`SiteBar::keeps`]): the bar shows the page's, and a choice in the bar changes the page's too.
+//!
+//! The bar's last choice is the language (#224), one of [`LANGUAGES`], which the application keeps with
+//! [`EventContext::set_language`](bails::EventContext::set_language). On the site it is kept in a cookie of its own,
+//! [`LANGUAGE_COOKIE`], with the same domain and rules as the look's ([`SiteIndex::language_cookie`]), so the language
+//! chosen on the index or in any example follows the visitor too. The bar's texts are in `texts/`, in the four
+//! languages, which an application adds to its own with [`SiteBarTextsExt::site_bar_texts`].
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,11 +31,12 @@ use antilia_widgets::{Look, Theme, WidgetsExt, bootstrap_mode};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::cookie::Cookie;
+use bails::cookie::LanguageCookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::Lens;
 use bails::{
-    AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Head, Markup, PageContext,
-    RenderContext, Result, Template,
+    AppBuilder, Child, Children, Component, ComponentExt, EventContext, Head, Language, Markup, PageContext,
+    RenderContext, Result, Template, TextsBuilder,
 };
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks, FrameworksExt};
 use serde::{Deserialize, Serialize};
@@ -39,6 +46,49 @@ pub const COOKIE: &str = "bails-look";
 
 /// How long the cookie keeps a choice: 180 days.
 pub const MAX_AGE: Duration = Duration::from_secs(180 * 24 * 60 * 60);
+
+/// The cookie that keeps the language a visitor chose, across the site's hosts (#224).
+pub const LANGUAGE_COOKIE: &str = "bails-lang";
+
+/// The languages a visitor chooses from, each with its name in itself: every example speaks them (#224).
+pub const LANGUAGES: [(&str, &str); 4] = [
+    ("en", "English"),
+    ("es", "Español"),
+    ("fr", "Français"),
+    ("de", "Deutsch"),
+];
+
+/// The language of [`LANGUAGES`] whose code is exactly `value`, as a form or a cookie brings it; `None` for anything
+/// else, `ES` and `es-PA` among them.
+pub fn language_named(value: &str) -> Option<&'static str> {
+    LANGUAGES.iter().map(|(code, _)| *code).find(|code| *code == value)
+}
+
+/// The bar's texts, by language.
+const TEXTS: [(&str, &str); 4] = [
+    ("en", include_str!("../texts/en.ftl")),
+    ("es", include_str!("../texts/es.ftl")),
+    ("fr", include_str!("../texts/fr.ftl")),
+    ("de", include_str!("../texts/de.ftl")),
+];
+
+/// Adds the bar's texts to an application's.
+pub trait SiteBarTextsExt {
+    /// Adds the bar's texts in each of `languages` that they are written in, of [`LANGUAGES`], to the application's
+    /// texts in that language. Without them the bar is in English, and offers no language.
+    fn site_bar_texts(self, languages: &[&str]) -> Self;
+}
+
+impl SiteBarTextsExt for TextsBuilder {
+    fn site_bar_texts(mut self, languages: &[&str]) -> Self {
+        for (language, ftl) in TEXTS {
+            if languages.contains(&language) {
+                self = self.add(language, ftl);
+            }
+        }
+        self
+    }
+}
 
 /// The theme and the look a visitor chose for every example, which the cookie keeps as `<theme>.<look>`:
 /// `dark.bootstrap`.
@@ -169,13 +219,34 @@ impl SiteIndex {
     /// The `Set-Cookie` header of [`cookie`](Self::cookie), as Bails writes it, for a page served without Bails, as the
     /// index.
     pub fn set_cookie(&self, look: &SiteLook) -> String {
+        self.header(COOKIE, &look.value())
+    }
+
+    /// The cookie that keeps the language a visitor chose, for
+    /// [`AppBuilder::language_cookie`](bails::AppBuilder::language_cookie): [`LANGUAGE_COOKIE`], on the same domain and
+    /// with the same rules as the look's, [`cookie`](Self::cookie).
+    pub fn language_cookie(&self) -> LanguageCookie {
+        let cookie = LanguageCookie::new(LANGUAGE_COOKIE).max_age(MAX_AGE);
+        match self.cookie_domain() {
+            Some(domain) => cookie.domain(domain),
+            None => cookie,
+        }
+    }
+
+    /// The `Set-Cookie` header of the [`language_cookie`](Self::language_cookie) that keeps `language`, one of
+    /// [`LANGUAGES`], for the index; `None` for any other value.
+    pub fn set_language_cookie(&self, language: &str) -> Option<String> {
+        language_named(language).map(|language| self.header(LANGUAGE_COOKIE, language))
+    }
+
+    /// The `Set-Cookie` header of the cookie `name` that keeps `value`, a value of a fixed list.
+    fn header(&self, name: &str, value: &str) -> String {
         let domain = self
             .cookie_domain()
             .map(|domain| format!("; Domain={domain}"))
             .unwrap_or_default();
         format!(
-            "{COOKIE}={}; Path=/{domain}; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
-            look.value(),
+            "{name}={value}; Path=/{domain}; Max-Age={}; Secure; HttpOnly; SameSite=Lax",
             MAX_AGE.as_secs()
         )
     }
@@ -239,7 +310,8 @@ type Parts<S> = bar_view::Bar<
 >;
 
 /// The bar on top of every example of the site (#222): a link back to the index, the theme and the look of every
-/// example, and a place for the choice of a language.
+/// example, and the choice of a language, a [`LanguageChoice`] unless [`language`](Self::language) puts another
+/// component in its place.
 ///
 /// It writes the theme and the look the visitor chose ([`COOKIE`]) on the page's `<html>`: the theme's classes, the
 /// look's classes and [`LOOK_ATTRIBUTE`], and Bootstrap's color mode ([`BOOTSTRAP_MODE_ATTRIBUTE`]); and it asks for
@@ -247,8 +319,8 @@ type Parts<S> = bar_view::Bar<
 /// the application its [`SiteIndex`], and loads the page anew: a page's `<html>` changes only when the whole page is
 /// written. Outside the site, as `cargo run -p crud`, the bar has no link to the index, and the cookie is the host's.
 ///
-/// Its texts are those of the application, `site-bar-index`, `site-bar-theme` and `site-bar-look`, and the widgets'
-/// labels of the themes and the looks; without them, English.
+/// Its texts are those of the application, `site-bar-index`, `site-bar-theme`, `site-bar-look` and `site-bar-language`
+/// ([`SiteBarTextsExt::site_bar_texts`]), and the widgets' labels of the themes and the looks; without them, English.
 pub struct SiteBar<S> {
     keeps: Arc<Keeps<S>>,
     parts: Parts<S>,
@@ -263,7 +335,7 @@ impl<S: Send + Sync + 'static> Default for SiteBar<S> {
 impl<S: Send + Sync + 'static> SiteBar<S> {
     /// The bar of a page that keeps no theme nor look of its own.
     pub fn new() -> Self {
-        Self::with(Keeps::default(), Box::new(Container::empty()))
+        Self::with(Keeps::default(), Box::new(LanguageChoice::new()))
     }
 
     /// The bar of a page that keeps its own theme and look, at `theme` and `look` of its state: the bar shows them in
@@ -613,6 +685,70 @@ fn chose<S>(aspect: Aspect, keeps: &Keeps<S>, state: &mut S, cx: &mut EventConte
     cx.add("");
 }
 
+/// The choice of a language, in the bar's place for it: a `<select name="lang">` of [`LANGUAGES`], each by its name in
+/// itself, the page's language selected. A choice keeps the language with
+/// [`EventContext::set_language`](bails::EventContext::set_language), in the session and, on the site, in the
+/// [language's cookie](SiteIndex::language_cookie), and loads the page anew; a value that is not one of
+/// [`LANGUAGES`] changes nothing.
+///
+/// It shows only in an application that has the bar's texts ([`SiteBarTextsExt::site_bar_texts`]): one without them
+/// speaks one language, and has none to offer.
+pub struct LanguageChoice;
+
+impl LanguageChoice {
+    /// The choice, which takes its `change`.
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new<S: Send + Sync + 'static>() -> impl Component<S> {
+        Languages.on("change", |_state: &mut S, cx: &mut EventContext<'_>| chose_language(cx))
+    }
+}
+
+/// The `<select>` of the languages, in its label.
+struct Languages;
+
+impl<S> Component<S> for Languages {
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let label = cx.text("site-bar-language").ok();
+        let current = cx.language().to_string();
+        cx.open_tag(markup);
+        if let Some(label) = label {
+            let out = cx.out();
+            out.markup("<label class=\"site-bar-setting\"><span>");
+            out.text(&label);
+            out.markup("</span> <select name=\"lang\">");
+            for (code, name) in LANGUAGES {
+                out.markup("<option");
+                out.attribute("value", code);
+                out.attribute("lang", code);
+                if code == current {
+                    out.markup(" selected");
+                }
+                out.markup(">");
+                out.text(name);
+                out.markup("</option>");
+            }
+            out.markup("</select></label>");
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+/// Keeps the language the event brought, when it is one of [`LANGUAGES`], and loads the page anew. Anything else
+/// changes nothing.
+fn chose_language(cx: &mut EventContext<'_>) {
+    let value = match cx.param::<String>("lang") {
+        Ok(Some(value)) => value,
+        Ok(None) => return,
+        Err(error) => return cx.fail(error),
+    };
+    let Some(language) = language_named(&value) else {
+        return;
+    };
+    cx.set_language(Language::parse(language));
+    cx.add("");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +848,47 @@ mod tests {
         );
         let cookie = index.cookie(&look);
         assert_eq!((cookie.name(), cookie.value()), (COOKIE, "navy.daisyui"));
+    }
+
+    #[test]
+    fn the_language_is_one_of_the_list_and_its_cookie_the_looks_kind() {
+        for (code, _) in LANGUAGES {
+            assert_eq!(language_named(code), Some(code));
+        }
+        for value in ["", "EN", "es-PA", "es ", "pt", "de;", "\"><script>"] {
+            assert_eq!(language_named(value), None, "{value}");
+        }
+        let index = SiteIndex::new("bails.example.com").unwrap();
+        assert_eq!(
+            index.set_language_cookie("fr").as_deref(),
+            Some("bails-lang=fr; Path=/; Domain=bails.example.com; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax")
+        );
+        assert_eq!(index.set_language_cookie("fr-FR"), None);
+        assert_eq!(
+            SiteIndex::new("localhost:3000")
+                .unwrap()
+                .set_language_cookie("de")
+                .as_deref(),
+            Some("bails-lang=de; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax")
+        );
+        let cookie = index.language_cookie().cookie(&Language::parse("es").unwrap());
+        assert_eq!((cookie.name(), cookie.value()), (LANGUAGE_COOKIE, "es"));
+    }
+
+    #[test]
+    fn the_bars_texts_have_the_same_keys_in_every_language() {
+        let keys = |ftl: &str| -> Vec<String> {
+            ftl.lines()
+                .filter(|line| line.starts_with("site-bar-"))
+                .map(|line| line.split('=').next().unwrap().trim().to_owned())
+                .collect()
+        };
+        let english = keys(TEXTS[0].1);
+        assert_eq!(english.len(), 4);
+        for (language, ftl) in TEXTS {
+            assert_eq!(keys(ftl), english, "{language}");
+        }
+        assert_eq!(TEXTS.map(|(language, _)| language), LANGUAGES.map(|(code, _)| code));
     }
 
     #[test]

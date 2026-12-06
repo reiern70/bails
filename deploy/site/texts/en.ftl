@@ -4,10 +4,11 @@ title = Bails: examples
 description = Bails is a server-side component framework for Rust. Its examples, live.
 brand = Bails
 
-# The top bar: the theme and the look chosen for the index and every example, the button that applies them without
-# JavaScript, and the project on GitHub.
+# The top bar: the theme, the look and the language chosen for the index and every example, the button that applies
+# them without JavaScript, and the project on GitHub.
 theme = Theme
 look = Look
+language = Language
 apply = Apply
 github = Bails on GitHub
 
@@ -21,11 +22,11 @@ fact-looks = looks
 fact-stores = stores: memory, SQLite, PostgreSQL, MySQL, Redis
 
 # What the site keeps.
-privacy = No account, no tracking: nothing about you is kept but a random number in a cookie, forgotten within half an hour, and the theme and look you chose, if you chose them, in a cookie of their own.
+privacy = No account, no tracking: nothing about you is kept but a random number in a cookie, forgotten within half an hour, and the theme, the look and the language you chose, if you chose them, in cookies of their own.
 
 # The examples, by category.
 examples-title = Every example, by category
-examples-lead = The examples in Bails' repository, live. Each visitor gets their own copy of the data, which starts afresh now and then. Point at one to see it.
+examples-lead = The examples in Bails' repository, live, in English, Spanish, French and German. Each visitor gets their own copy of the data, which starts afresh now and then. Point at one to see it.
 category-data = Data
 category-forms = Forms
 category-layout = Layout
@@ -35,7 +36,7 @@ preview = What it looks like
 # What each example shows.
 example-crud = A shop's products in SQLite: listed, searched, sorted, paged, created, edited and deleted.
 example-people = A thousand people in a data table loaded as JSON, and the same table rendered on the server.
-example-guestbook = Messages a page at a time, and a form that checks them, in four languages.
+example-guestbook = Messages a page at a time, and a form that checks them, with links of its own to choose the language.
 example-booking = A booking form with auto-completes, drop-downs, date pickers and chips, in every theme and look.
 example-coupons = Discount codes, each with a button that copies it, and the page's look changed by Ajax.
 example-contacts = An address book whose contacts are added in dialogs the server opens and closes.
