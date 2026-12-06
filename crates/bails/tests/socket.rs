@@ -138,11 +138,7 @@ impl Opened {
 
     /// The frame of the click on the link at `path`, with the page's tokens.
     fn click(&self, re: u64, path: &str, state: &str) -> String {
-        let url = self
-            .tester
-            .element(path)
-            .and_then(|element| element.attribute("data-bails-on-click").map(str::to_owned))
-            .expect("a link");
+        let url = self.tester.event_url(path, "click");
         event(re, &url, state, &self.meta(TOKEN_FIELD))
     }
 
@@ -406,11 +402,7 @@ async fn an_event_that_fails_is_answered_with_the_status_ajax_would_have() {
     let mut socket = page.socket(&app).await;
     frame(&mut socket).await;
     let state = page.meta(STATE_FIELD);
-    let url = page
-        .tester
-        .element("send")
-        .and_then(|element| element.attribute("data-bails-on-click").map(str::to_owned))
-        .unwrap();
+    let url = page.tester.event_url("send", "click");
 
     let failing = [
         (event(1, &url, &state, "wrong"), 403, "a wrong request token"),

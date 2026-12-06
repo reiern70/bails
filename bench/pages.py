@@ -11,6 +11,8 @@ import sys
 from collections import Counter
 
 ATTRIBUTE = re.compile(r'\s([a-zA-Z_:][-a-zA-Z0-9_:.]*)="([^"]*)"')
+# An attribute of Bails' without a value, as the click of a link whose URL is its href's (#140).
+FLAG = re.compile(r"\s(data-bails-[-a-z0-9]+)(?=[\s/>])")
 SCRIPT = re.compile(r"<script\b[^>]*>.*?</script>", re.S)
 
 
@@ -18,6 +20,8 @@ def parts(html):
     found = Counter()
     for match in ATTRIBUTE.finditer(html):
         found[f'`{match[1]}="…"`'] += len(match[0])
+    for match in FLAG.finditer(html):
+        found[f"`{match[1]}` without a value"] += len(match[0])
     found["inline `<script>` bodies"] = sum(
         len(m[0]) - len(re.match(r"<script\b[^>]*>", m[0])[0]) - len("</script>") for m in SCRIPT.finditer(html)
     )

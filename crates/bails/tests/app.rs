@@ -272,7 +272,7 @@ async fn a_fresh_visit_renders_the_page_with_its_tokens_and_a_session() {
         page.body.contains(&format!(
             "href=\"/counter?s={}&amp;e=increment.click~",
             page.meta("bails-state")
-        )) && page.body.contains("data-bails-on-click=\"/counter?e=increment.click\""),
+        )) && page.body.contains("data-bails-on-click id=\"bails-increment\""),
         "{}",
         page.body
     );
@@ -303,7 +303,7 @@ async fn a_click_changes_the_state_and_shows_its_new_version() {
     tester
         .assert_page::<CounterPage>()
         .assert_text("count", "1")
-        .assert_attribute("increment", "data-bails-on-click", "/counter?e=increment.click");
+        .assert_event_url("increment", "click", "/counter?e=increment.click");
     let once = tester.url().to_owned();
     assert!(once.starts_with("/counter?s="), "the URL names the new version: {once}");
     // The page's events bring the version with the render's id (#176), which the address bar does not show.
@@ -343,12 +343,8 @@ async fn pages_take_typed_parameters_from_the_path_and_the_query() {
         .assert_page::<CustomerPage>()
         .assert_text("name", "Customer 42")
         .assert_text("tab", "orders")
-        .assert_attribute(
-            "next",
-            "data-bails-on-click",
-            "/customers/42?tab=orders&utm_source=mail&e=next.click",
-        )
-        .assert_contains("data-bails-on-click=\"/customers/42?tab=orders&amp;utm_source=mail&amp;e=next.click\"")
+        .assert_event_url("next", "click", "/customers/42?tab=orders&utm_source=mail&e=next.click")
+        .assert_attribute("next", "data-bails-on-click", "")
         .assert_contains("href=\"/customers/42?tab=orders&amp;utm_source=mail&amp;s=");
     tester.get("/customers/7").await.assert_text("tab", "summary");
 

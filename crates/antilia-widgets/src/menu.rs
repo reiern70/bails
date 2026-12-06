@@ -774,7 +774,9 @@ impl Drawn<'_> {
             Some(Href::Page(href)) => out.attribute("href", href),
             Some(Href::Event { link, event }) => {
                 out.attribute("href", &link);
-                out.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click"), &event);
+                // In a page the link's URL holds the event's, which the client takes from it (#140).
+                let own = if link == event { event.as_str() } else { "" };
+                out.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click"), own);
             }
             None => {}
         }
