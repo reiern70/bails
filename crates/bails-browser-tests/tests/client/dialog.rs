@@ -361,15 +361,13 @@ async fn a_dialog_takes_the_focus_keeps_it_and_gives_it_back_as_it_closes() {
     tab.click("#first .modal-dialog-close").await;
     tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("byPath('said').textContent === 'closed'")
-        .await;
+    tab.wait_for("byPath('said').textContent === 'closed'").await;
     assert!(tab.eval::<bool>("document.activeElement === byPath('open')").await);
 
     // Closed by the server, too.
     open_first(&tab).await;
     tab.click(&by_path("first:shut")).await;
-    tab.wait_for("byPath('said').textContent === 'shut'")
-        .await;
+    tab.wait_for("byPath('said').textContent === 'shut'").await;
     tab.wait_for("document.querySelector('#first > .modal-dialog-overlay') === null")
         .await;
     tab.wait_for("document.activeElement === byPath('open')").await;
@@ -412,8 +410,7 @@ async fn escape_closes_the_dialog_on_top_after_a_menu_in_it_and_the_backdrop_whe
     tab.press("Escape").await;
     tab.wait_for("document.querySelector('#second > .modal-dialog-overlay') === null")
         .await;
-    tab.wait_for("document.activeElement === byPath('first:deeper')")
-        .await;
+    tab.wait_for("document.activeElement === byPath('first:deeper')").await;
     assert!(tab.eval::<bool>(&shown("first")).await);
 
     // The first's backdrop closes it, as it says so.
