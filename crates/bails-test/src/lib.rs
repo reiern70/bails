@@ -335,6 +335,8 @@ pub struct Tester {
     websocket: bool,
     /// The file the last step downloaded, or how its download failed (#179).
     downloaded: Option<Fetched>,
+    /// The URL of the other site the last step sent the browser to (#372), which the tester does not follow.
+    left: Option<String>,
     /// The `Set-Cookie` headers of the answers since the test last asked for them (#239).
     set_cookies: Vec<String>,
     /// The ids of the last Ajax answer's updates that the page had no element with (#140): a browser shows none of
@@ -438,6 +440,7 @@ impl Tester {
             websocket: true,
             set_cookies: Vec::new(),
             downloaded: None,
+            left: None,
             unmatched: Vec::new(),
         }
     }
@@ -890,6 +893,20 @@ impl Tester {
     /// answer is the file: a browser saves an attachment that a link or a form's post brings, and stays on the page.
     pub fn downloaded(&self) -> Option<&Fetched> {
         self.downloaded.as_ref()
+    }
+
+    /// The URL of the other site the last step sent the browser to (#372), as the application wrote it,
+    /// `https://pay.example/checkout/7`: with a redirect, as [`EventContext::redirect_to_site`] and
+    /// [`PageContext::redirect_to_site`] answer, with an Ajax answer, or with a push. The tester does not follow it, as
+    /// it answers only for the application. `None` when the browser stayed in the application.
+    ///
+    /// After a redirect, the current page is the redirect's answer, the `303 See Other`, whose headers the test reads;
+    /// after an Ajax answer or a push, the page it came to stays the current one, where the browser would be gone.
+    ///
+    /// [`EventContext::redirect_to_site`]: bails::EventContext::redirect_to_site
+    /// [`PageContext::redirect_to_site`]: bails::PageContext::redirect_to_site
+    pub fn left_for(&self) -> Option<&str> {
+        self.left.as_deref()
     }
 
     /// The `Set-Cookie` headers of the answers the tester got since the test last asked for them, in order and as the
@@ -1531,7 +1548,10 @@ impl Tester {
             );
         }
         let page = self.current().url.clone();
-        if let Some(location) = &ajax.redirect {
+        self.left = None;
+        if let Some(location) = ajax.redirect.as_ref().filter(|location| leaves(location)) {
+            self.left = Some(location.clone());
+        } else if let Some(location) = &ajax.redirect {
             self.navigate(Method::GET, resolve(&page, location), None).await;
         } else if ajax.reload {
             self.navigate(Method::GET, page, None).await;
@@ -1606,6 +1626,7 @@ impl Tester {
         // The page goes, and its connection with it (#13).
         self.push = None;
         self.push_last = None;
+        self.left = None;
         for _ in 0..=MAX_REDIRECTS {
             let (status, headers, body) = self.send(&method, &url, form.clone(), false).await;
             if self.current.is_some() && status.is_success() && is_attachment(&headers) {
@@ -1632,6 +1653,12 @@ impl Tester {
             let location = location
                 .to_str()
                 .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text"));
+            if leaves(location) {
+                // Another site's page (#372): the tester stops at the redirect.
+                self.left = Some(location.to_owned());
+                self.current = Some(answer);
+                return;
+            }
             url = resolve(&url, location);
             if answer.status != StatusCode::TEMPORARY_REDIRECT && answer.status != StatusCode::PERMANENT_REDIRECT {
                 method = Method::GET;
@@ -2532,6 +2559,17 @@ fn with_state(href: &str, state: &str) -> Option<String> {
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the
 /// application's own URLs.
+/// Whether a redirect to `location` leaves the application for another site (#372): a URL written whole, `https://…` or
+/// `http://…`, of another host than the tester's.
+fn leaves(location: &str) -> bool {
+    ["https://", "http://"].iter().any(|scheme| {
+        location.strip_prefix(scheme).is_some_and(|rest| {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+            host != HOST_NAME
+        })
+    })
+}
+
 fn resolve(from: &str, location: &str) -> String {
     if location.starts_with('/') && !location.starts_with("//") {
         return location.to_owned();
@@ -2969,6 +3007,29 @@ mod tests {
         assert_eq!(resolve("/a", "http://bails.test/b?c=d"), "/b?c=d");
         assert_eq!(resolve("/a", "https://bails.test"), "/");
         assert_eq!(resolve("/a", "https://bails.test?x=1"), "/?x=1");
+    }
+
+    #[test]
+    fn a_redirect_to_another_hosts_url_written_whole_leaves_the_application() {
+        for location in [
+            "https://pay.example/checkout",
+            "https://bails.test.evil/b",
+            "http://localhost:8107/",
+            "https://pay.example?a=b",
+            "https://bails.test:8443/a",
+        ] {
+            assert!(leaves(location), "{location}");
+        }
+        for location in [
+            "/a",
+            "?s=1",
+            "https://bails.test/a",
+            "http://bails.test",
+            "//pay.example/",
+            "/\\pay.example/",
+        ] {
+            assert!(!leaves(location), "{location}");
+        }
     }
 
     #[test]
