@@ -541,6 +541,15 @@ impl Tab {
         self.press_with(key, 8).await;
     }
 
+    /// Presses and lets go of `key` with Alt held, as Alt+ArrowDown, where the focus is.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such key.
+    pub async fn press_alt(&self, key: &str) {
+        self.press_with(key, 1).await;
+    }
+
     async fn press_with(&self, key: &str, modifiers: i64) {
         let definition = USKEYBOARD_LAYOUT
             .iter()

@@ -10,31 +10,10 @@ use bails_test::Tester;
 use booking::{BookingPage, texts};
 use http::header::ACCEPT_LANGUAGE;
 
-/// The version of the widget at `path`.
-#[track_caller]
-fn version(tester: &Tester, path: &str) -> String {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
-    element
-        .attribute("data-bails-widget")
-        .expect("a widget's version")
-        .to_owned()
-}
-
 async fn booking() -> Tester {
     let mut tester = Tester::new(booking::app(Mode::Development));
     tester.start::<BookingPage>(()).await;
     tester
-}
-
-/// The options of the input at `path`, as JSON.
-fn options(tester: &Tester, path: &str) -> serde_json::Value {
-    let element = tester.element(path).expect("the input is there");
-    serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the input has options"),
-    )
-    .unwrap()
 }
 
 /// The classes of the page's `<body>` under `theme` and in `look`.
@@ -77,13 +56,7 @@ fn state(tester: &Tester) -> String {
 async fn the_form_has_each_input_of_advanced_widgets() {
     let tester = booking().await;
 
-    for (path, widget) in [
-        ("page:form:arrival", "date-picker"),
-        ("page:form:pickup", "date-picker"),
-    ] {
-        tester.assert_attribute(path, "data-antilia", widget);
-    }
-    // The server draws the drop-downs, the auto-completes and the chips (#229).
+    // The server draws them all (#229).
     for (path, widget) in [
         ("page:form:country", "data-antilia-dropdown"),
         ("page:form:room", "data-antilia-dropdown"),
@@ -91,6 +64,8 @@ async fn the_form_has_each_input_of_advanced_widgets() {
         ("page:form:guest", "data-antilia-autocomplete"),
         ("page:form:companions", "data-antilia-autocomplete"),
         ("page:form:wishes", "data-antilia-autocomplete"),
+        ("page:form:arrival", "data-antilia-datepicker"),
+        ("page:form:pickup", "data-antilia-datepicker"),
     ] {
         tester
             .assert_attribute(path, widget, "")
@@ -101,8 +76,10 @@ async fn the_form_has_each_input_of_advanced_widgets() {
         .assert_contains(r#"<optgroup label="Asia"><option value="JP">Japan</option>"#)
         .assert_contains(r#"<option value="sea">Sea suite</option>"#)
         .assert_text("page:summary", "Nothing yet.");
-    assert_eq!(options(&tester, "page:form:arrival")["min"], "2027-01-01");
-    assert_eq!(options(&tester, "page:form:pickup")["minuteStep"], 15);
+    tester
+        .assert_attribute("page:form:arrival", "data-min", "2027-01-01")
+        .assert_contains(r#"min="2027-01-01" id="bails-page:form:arrival-control" name="arrival""#)
+        .assert_attribute("page:form:pickup", "data-step", "15");
 }
 
 #[tokio::test]
@@ -159,12 +136,33 @@ async fn a_refused_booking_shows_the_errors_on_the_inputs() {
             &[
                 "Guest must be one of the choices.",
                 "Country is required.",
-                "Arrival must be at least 1/1/2027.",
+                "Arrival must be 01/01/2027 or later.",
             ],
         )
         .assert_text("page:summary", "Nothing yet.")
         .assert_value("page:form:arrival", "2026-12-24")
-        .assert_contains(r#"aria-invalid="true" class="bails-invalid" bails:path="page:form:arrival">"#);
+        .assert_contains(
+            r#"class="antilia-datepicker-native bails-invalid" aria-invalid="true" bails:path="page:form:arrival">"#,
+        );
+}
+
+#[tokio::test]
+async fn an_arrival_that_is_no_iso_date_is_refused_with_an_example() {
+    let mut tester = booking().await;
+
+    // Refused by the converter, by the date picker's strict reading, and as longer than any date.
+    let long = format!("2027-01-05{}", "é".repeat(40));
+    for sent in ["01/05/2027", "0000-01-01", long.as_str()] {
+        tester.form("page:form").fill("arrival", sent).submit_with("book").await;
+        tester.assert_feedback(
+            "page:messages",
+            &[
+                "Guest is required.",
+                "Country is required.",
+                "Arrival must be a date, such as 2026-12-31.",
+            ],
+        );
+    }
 }
 
 #[tokio::test]
@@ -204,7 +202,7 @@ async fn the_form_works_without_the_client() {
 async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
     let mut tester = booking().await;
     tester.assert_attribute("page", "class", &classes(&Theme::BROWSER, &Look::ANTILIA));
-    let arrival = version(&tester, "page:form:arrival");
+    let arrival = tester.element("page:form:arrival").unwrap().html().to_owned();
     let country = tester.element("page:form:country").unwrap().html().to_owned();
 
     tester
@@ -223,11 +221,15 @@ async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_we
         tester.ajax_answer().expect("an Ajax answer").redirect.is_none(),
         "the page is not loaded again"
     );
-    assert_eq!(version(&tester, "page:form:arrival"), arrival);
     assert_eq!(
         tester.element("page:form:country").unwrap().html(),
         country,
         "the drop-down the server draws is written as it was"
+    );
+    assert_eq!(
+        tester.element("page:form:arrival").unwrap().html(),
+        arrival,
+        "the date picker the server draws is written as it was"
     );
 }
 
@@ -327,7 +329,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Guest must be one of the choices.",
                 "Country is required.",
-                "Arrival must be at least 1/1/2027.",
+                "Arrival must be 01/01/2027 or later.",
             ],
             "Booked.",
             "Ana Pérez; from Spain; in the Sea suite; arriving January 1, 2027; extras: Breakfast",
@@ -341,7 +343,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Elija el huésped entre las opciones.",
                 "Falta el país.",
-                "Para la llegada, lo mínimo es 1/1/2027.",
+                "Para la llegada, lo más pronto es el 01/01/2027.",
             ],
             "Reserva hecha.",
             "Ana Pérez; de España; habitación: Suite con vista al mar; llega el 1 de enero de 2027; extras: Desayuno",
@@ -355,7 +357,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Choisissez le client parmi les choix proposés.",
                 "Indiquez le pays.",
-                "Pour l’arrivée, le minimum est 01/01/2027.",
+                "Pour l’arrivée, le plus tôt est le 01/01/2027.",
             ],
             "Réservation faite.",
             // The tester's text collapses white space, the no-break spaces of French too.
@@ -370,7 +372,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Bitte wählen Sie den Gast aus den Vorschlägen.",
                 "Bitte geben Sie das Land an.",
-                "Für die Ankunft ist das Minimum 01.01.2027.",
+                "Für die Ankunft ist der früheste Tag der 01.01.2027.",
             ],
             "Gebucht.",
             "Ana Pérez; aus Spanien; Zimmer: Suite mit Meerblick; Ankunft am 1. Januar 2027; Extras: Frühstück",

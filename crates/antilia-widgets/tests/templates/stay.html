@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><title>Stay</title></head>
+<body>
+<p>Arrival: <span bails:id="arrival-shown"></span></p>
+<p>Departure: <span bails:id="departure-shown"></span> (<span bails:id="changes"></span> changes)</p>
+<p>Birthday: <span bails:id="birthday-shown"></span></p>
+<ul bails:id="messages"></ul>
+<a bails:id="lock">Lock the birthday</a>
+<form bails:id="form">
+  <label for="bails-form:arrival-control">Arrival</label>
+  <input type="date" bails:id="arrival">
+  <label>Departure <input type="datetime-local" bails:id="departure"></label>
+  <label>Birthday <input bails:id="birthday"></label>
+  <button bails:id="save">Save</button>
+</form>
+</body>
+</html>

@@ -1,6 +1,5 @@
 //! The booking form: a hotel's guests book a room in one form whose inputs are those of Advanced Widgets in Bails
-//! (#64): the auto-completes, the chips and the drop-downs drawn by the server, with Bails' own modules (#229), the
-//! date pickers in the browser by `@antilia/core`, over the form controls the server writes:
+//! (#64), drawn by the server, with Bails' own modules (#229):
 //!
 //! - the guest, an auto-complete whose choices the server finds among the hotel's guests as the user types, and the
 //!   companions, an auto-complete of several;
@@ -34,7 +33,7 @@ use antilia_widgets::{
 };
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{Range, ValidationError};
+use bails::form::ValidationError;
 use bails::{
     App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
     Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, current, lens,
@@ -375,10 +374,7 @@ impl Page for BookingPage {
                         EXTRAS.iter().map(|extra| (*extra).to_owned()).collect::<Vec<_>>()
                     })
                     .renderer((|extra: &String| extra.clone(), |extra: &String| worded("extra", extra))),
-                    arrival: DatePicker::new(lens!(Booking => arrival))
-                        .required()
-                        .validator(Range::min(opening()))
-                        .configure(|options| options.min = Some(opening().to_string())),
+                    arrival: DatePicker::new(lens!(Booking => arrival)).required().min(opening()),
                     pickup: DatePicker::new(lens!(Booking => pickup))
                         .configure(|options| options.minute_step = Some(15))
                         .on_update("change", |_: &mut Booking, cx| cx.add("page:summary")),

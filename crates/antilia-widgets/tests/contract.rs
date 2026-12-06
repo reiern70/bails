@@ -10,7 +10,7 @@ use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
-use antilia_widgets::{ClipboardOptions, CopyOn, DatePickerOptions};
+use antilia_widgets::{ClipboardOptions, CopyOn};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -19,7 +19,6 @@ const FIXTURES: &[(&str, &str)] = &[
     ("clipboard", include_str!("fixtures/clipboard.json")),
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
-    ("date-picker", include_str!("fixtures/date-picker.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
@@ -202,45 +201,6 @@ fn data_table_rows() {
                     top: false,
                     footer: None,
                     navigation: None,
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn date_picker() {
-    agrees(
-        "date-picker",
-        &[
-            ("date", DatePickerOptions::default()),
-            (
-                "time",
-                DatePickerOptions {
-                    locale: text("es-PA"),
-                    time: true,
-                    min: text("2026-01-01T08:00"),
-                    max: text("2026-12-31T18:00"),
-                    minute_step: Some(15),
-                    first_day_of_week: Some(1),
-                    hour12: Some(false),
-                    placeholder: text("dd/mm/aaaa hh:mm"),
-                    symbols: text("d m a h min"),
-                    open: text("Elegir fecha y hora"),
-                    previous_month: text("Mes anterior"),
-                    next_month: text("Mes siguiente"),
-                    previous_year: text("Año anterior"),
-                    next_year: text("Año siguiente"),
-                    previous_years: text("Años anteriores"),
-                    next_years: text("Años siguientes"),
-                    choose_month: text("Elegir mes"),
-                    choose_year: text("Elegir año"),
-                    today: text("Hoy"),
-                    now: text("Ahora"),
-                    clear: text("Borrar"),
-                    close: text("Cerrar"),
-                    hour: text("Hora"),
-                    minute: text("Minuto"),
                 },
             ),
         ],

@@ -48,7 +48,7 @@ a {
 
 .bails-invalid,
 .antilia-dropdown:has(.bails-invalid) button,
-.antilia-datepicker:has(.bails-invalid) input,
+.antilia-datepicker:has(.bails-invalid) .antilia-datepicker-field,
 .antilia-autocomplete:has(.bails-invalid) .antilia-autocomplete-field {
 	outline: 2px solid #c62828;
 }

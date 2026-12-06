@@ -24,3 +24,7 @@ page-form-extras-label = die Extras
 page-form-arrival-label = die Ankunft
 page-form-pickup-label = die Abholung am Flughafen
 page-form-wishes-label = einen Wunsch
+
+## The widgets' messages, in words that take the labels above.
+
+antilia-datepicker-too-early = Für { $label } ist der früheste Tag der { $min }.
