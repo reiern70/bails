@@ -267,6 +267,13 @@ impl Routes {
         self.by_mount.get(&id).map(|index| &self.routes[*index])
     }
 
+    /// Whether the type of `type_id` is mounted as a page.
+    pub(crate) fn mounts_page(&self, type_id: TypeId) -> bool {
+        self.by_type
+            .get(&type_id)
+            .is_some_and(|index| !self.routes[*index].is_resource())
+    }
+
     /// Where `T` is mounted, as a resource or as a page.
     fn mounted<T: 'static>(&self, resource: bool) -> Result<&Route> {
         let route = self.by_type.get(&TypeId::of::<T>()).map(|index| &self.routes[*index]);

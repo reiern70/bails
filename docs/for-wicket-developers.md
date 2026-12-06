@@ -290,6 +290,15 @@ as any fresh visit, with a warning that says so when `notice`. An event of an ex
 Wicket's `callListenerAfterExpiry` off, its default: without the client it goes to the page started again, by Ajax it
 reloads the page.
 
+Wicket 1.4's automatic multi-window support gave a page opened in a new window, found by its `window.name`, a page of
+its own. In Bails the client finds a page instance that a second tab shows, a duplicated tab or a `?s=` URL opened in a
+new tab while the tab that has it is open, from an id each tab keeps in its `sessionStorage`, and sends the second tab
+to the home page before it sends any event (#180). `AppBuilder::duplicate_tabs` chooses: `DuplicateTabs::Home`, the
+default, `Recreate`, a fresh visit of the same page, or `Allow`, both tabs on one instance; `duplicate_tabs_of::<P>`
+chooses for one page. A reload and the back button stay, and the topic `/tab/duplicate` lets the page's script show a
+message in place of leaving. The duplicate gets no copy of the page's state, as Wicket's did:
+[#318](https://github.com/reiern70/bails/issues/318).
+
 `setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
 `BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
 component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
@@ -1870,6 +1879,8 @@ says how Bails names them, and how inheritance maps to Rust.
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- A duplicated tab that keeps a copy of the page it shows, as Wicket 1.4's multi-window support gave a new window,
+  [#318](https://github.com/reiern70/bails/issues/318).
 - Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:
   until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
   feedback messages are shown on the page that renders them,

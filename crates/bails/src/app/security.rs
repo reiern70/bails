@@ -154,6 +154,27 @@ pub(crate) fn push_params(params: Option<&str>) -> Option<String> {
     (part.len() <= MAX_PUSH_PARAMS).then_some(part)
 }
 
+/// What the key of the pages' public ids (#180) is derived for, apart from every other MAC's.
+const TAB_PAGE_ID_PURPOSE: &[u8] = b"bails tab page id 1\0";
+
+/// The page `instance`'s public id (#180), which the client keeps in the tab's `sessionStorage` and tells the other tabs:
+/// a keyed hash of the session's key and the instance, cut to 16 bytes, 22 characters of URL-safe base64. Its key is
+/// derived from the application's secret for this purpose alone, so the id is no oracle for the tokens and keys made
+/// with the secret; it stays the same over the instance's versions, and tells nothing of the instance, the session or
+/// the state.
+pub(crate) fn tab_page_id(secret: &[u8; 32], session: &SessionKey, instance: InstanceId) -> String {
+    let mut key = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    key.update(TAB_PAGE_ID_PURPOSE);
+    let key = key.finalize().into_bytes();
+    let mut mac = HmacSha256::new_from_slice(&key).expect("HMAC takes keys of any length");
+    let page = push_page(instance, false);
+    for part in [session.as_str(), &page] {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part.as_bytes());
+    }
+    URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16])
+}
+
 /// The token of the page `instance`'s subscription to `topic` (#13), `<topic>~<page>~<mount>~<params>~<mac>`, signed
 /// for the session of key `session`, so a token copied to another browser subscribes nothing; `kept` when the store
 /// keeps the session. `<mount>` names the page's mount, as 16 hexadecimal digits, and `<params>`, which
@@ -1197,6 +1218,37 @@ mod tests {
         ] {
             assert!(!links.is_key(target, &key), "{why}");
         }
+    }
+
+    #[test]
+    fn a_page_s_public_id_is_its_own_in_its_session_and_no_other_mac() {
+        let secret = [7; 32];
+        let session = SessionKey::new("one".to_owned());
+        let instance = InstanceId(0x1234);
+        let id = tab_page_id(&secret, &session, instance);
+        assert_eq!(id.len(), 22);
+        assert!(
+            id.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        );
+        assert_eq!(
+            tab_page_id(&secret, &session, instance),
+            id,
+            "the same over the instance's versions"
+        );
+        assert_ne!(
+            tab_page_id(&secret, &SessionKey::new("two".to_owned()), instance),
+            id,
+            "another session"
+        );
+        assert_ne!(
+            tab_page_id(&secret, &session, InstanceId(0x1235)),
+            id,
+            "another instance"
+        );
+        assert_ne!(tab_page_id(&[8; 32], &session, instance), id, "another secret");
+        // Not the page's key (#13), a MAC of the same parts for another purpose.
+        assert_ne!(page_key(&secret, &session, instance).as_str(), id);
     }
 
     #[test]

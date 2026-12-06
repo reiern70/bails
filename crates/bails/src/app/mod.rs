@@ -141,6 +141,7 @@ pub(crate) mod routes;
 mod running;
 pub(crate) mod security;
 pub(crate) mod socket;
+mod tabs;
 pub(crate) mod updates;
 
 use std::any::TypeId;
@@ -168,6 +169,8 @@ use pages::PageType;
 use panics::Panic;
 use resources::ResourceType;
 use routes::{EVENT_PARAM, RESOURCE_PARAM, Route, Routes, STATE_PARAM, Target};
+pub use tabs::DuplicateTabs;
+use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
@@ -342,6 +345,9 @@ pub struct AppBuilder {
     https_pages: HashSet<TypeId>,
     /// What answers a request for a path nothing is mounted at, before the page not found (#184).
     fallback: Option<Fallback>,
+    /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
+    duplicate_tabs: DuplicateTabs,
+    page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
@@ -438,6 +444,8 @@ impl Default for AppBuilder {
             https: None,
             https_pages: HashSet::new(),
             fallback: None,
+            duplicate_tabs: DuplicateTabs::default(),
+            page_duplicate_tabs: Vec::new(),
             texts: Texts::default(),
             session_store: None,
             session_type: None,
@@ -909,6 +917,31 @@ impl AppBuilder {
         self
     }
 
+    /// Where the JavaScript client sends a page instance that a second browser tab shows (#180), a duplicated tab or the
+    /// page's `?s=` URL opened in a new tab or window: by default the application's [home page](Self::home),
+    /// [`DuplicateTabs::Home`]; or a fresh visit of the page, [`DuplicateTabs::Recreate`]; or nowhere,
+    /// [`DuplicateTabs::Allow`], so both tabs act on the instance. A page may say otherwise with
+    /// [`duplicate_tabs_of`](Self::duplicate_tabs_of). [`DuplicateTabs`] says how a duplicate is told from a reload.
+    pub fn duplicate_tabs(mut self, tabs: DuplicateTabs) -> Self {
+        self.duplicate_tabs = tabs;
+        self
+    }
+
+    /// Where the client sends an instance of page `P` that a second browser tab shows (#180), in place of what
+    /// [`duplicate_tabs`](Self::duplicate_tabs) says for the application. `P` may be mounted before or after; set
+    /// again, the last one counts.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when `P` is not mounted as a page: a mistake of the code, found at startup.
+    pub fn duplicate_tabs_of<P: DataPage>(mut self, tabs: DuplicateTabs) -> Self {
+        let type_id = TypeId::of::<P>();
+        self.page_duplicate_tabs.retain(|(other, _, _)| *other != type_id);
+        self.page_duplicate_tabs
+            .push((type_id, std::any::type_name::<P>(), tabs));
+        self
+    }
+
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
     ///
@@ -1322,6 +1355,7 @@ impl AppBuilder {
             );
             renders::MemoryRenders::new()
         });
+        let duplicate_tabs = Tabs::new(self.duplicate_tabs, &self.routes, self.page_duplicate_tabs);
         let sign_in = self.sign_in_page.map(|(type_id, url)| SignInPage {
             type_id,
             url: url(&self.routes).unwrap_or_else(|error| panic!("the sign-in page has no URL: {error}")),
@@ -1362,6 +1396,7 @@ impl AppBuilder {
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
                 fallback: self.fallback,
+                duplicate_tabs,
                 texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
@@ -1494,6 +1529,8 @@ pub(crate) struct Inner {
     https: Option<https::Guard>,
     /// What answers a request for a path nothing is mounted at (#184).
     fallback: Option<Fallback>,
+    /// Where a page a second tab shows goes (#180).
+    duplicate_tabs: Tabs,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
     texts: Shelf,

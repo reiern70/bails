@@ -30,6 +30,9 @@ static SLOTS: Semaphore = Semaphore::const_new(4);
 /// Numbers the browsers' profiles.
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
+/// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
+const LOOK: Duration = Duration::from_secs(2);
+
 /// The function through which a page tells the test what its Content Security Policy refused (#183).
 const VIOLATION_BINDING: &str = "cspViolation";
 
@@ -119,6 +122,38 @@ impl Browser {
         tab.wait_for("location.href !== 'about:blank' && document.readyState === 'complete'")
             .await;
         tab
+    }
+
+    /// The tab that `script`, run in `tab`, opens, as `window.open(location.href)` does: a window opened without
+    /// `noopener` gets a copy of its opener's `sessionStorage`, as a duplicated tab does (#180).
+    ///
+    /// # Panics
+    ///
+    /// When the script throws, or no tab opens within [`PATIENCE`](crate::PATIENCE).
+    pub async fn opened_by(&self, tab: &Tab, script: &str) -> Tab {
+        let known: Vec<_> = self
+            .browser
+            .pages()
+            .await
+            .unwrap_or_else(|error| panic!("cannot list the tabs: {error}"))
+            .iter()
+            .map(|page| page.target_id().clone())
+            .collect();
+        tab.run(script).await;
+        let page = eventually(
+            "a new tab",
+            || {
+                let known = known.clone();
+                async move {
+                    let pages = self.browser.pages().await.ok()?;
+                    pages.into_iter().find(|page| !known.contains(page.target_id()))
+                }
+            },
+            String::new,
+        )
+        .await;
+        self.watch(&page).await;
+        Tab { page }
     }
 
     /// Lets the browser save the files it downloads (#179), into a folder of its profile, which it gives: a headless
@@ -295,14 +330,19 @@ impl Tab {
         eventually(
             &format!("`{condition}`"),
             || async {
-                match self.try_eval(&script).await {
-                    Ok(serde_json::Value::Bool(true)) => Some(()),
-                    Ok(value) => {
+                // A look the page's navigation cut short may never be answered: it counts as one that failed.
+                match tokio::time::timeout(LOOK, self.try_eval(&script)).await {
+                    Ok(Ok(serde_json::Value::Bool(true))) => Some(()),
+                    Ok(Ok(value)) => {
                         *last.lock().unwrap() = format!("it was {value}");
                         None
                     }
-                    Err(error) => {
+                    Ok(Err(error)) => {
                         *last.lock().unwrap() = format!("it failed: {error}");
+                        None
+                    }
+                    Err(_) => {
+                        *last.lock().unwrap() = format!("it was not answered within {LOOK:?}");
                         None
                     }
                 }
