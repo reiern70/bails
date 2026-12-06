@@ -205,7 +205,7 @@ impl<S, C> Wizard<S, C> {
 
     /// The same wizard, whose buttons take the classes of the look `look` gives from the page's state, as those of the
     /// widgets inside the element of a [`Styled`](crate::Styled) one: `btn btn-primary` for Next in Bootstrap's. Its
-    /// buttons are Antilia's without it.
+    /// buttons take [the look around it](Look::around) without it (#301).
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
         self
@@ -335,6 +335,11 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
     ) -> Result<()> {
         let form = WizardForm::new(self, markup, String::new());
         visit(FORM, Child::borrowed(&form, form_markup()))
+    }
+
+    /// Gives the widgets inside it its own look, if it has one (#301).
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.look.provide(state, given);
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -552,7 +557,8 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
             Kind::Previous => &[Part::BUTTON],
             Kind::Next | Kind::Finish => &[Part::BUTTON, Part::BUTTON_PRIMARY],
         };
-        look::add_classes(cx, &self.wizard.look.get(state), parts);
+        let look = self.wizard.look.get(state, cx);
+        look::add_classes(cx, &look, parts);
         if !cx.is_enabled() {
             cx.set_flag("disabled");
         }

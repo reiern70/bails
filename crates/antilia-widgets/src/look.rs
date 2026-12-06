@@ -9,14 +9,35 @@
 //! scripts draw their parts in it; the parts the server writes take its classes from [`Look::classes`]. The page
 //! brings the framework's own style sheet: this crate serves only the sheets that bridge it to the widgets
 //! ([`Look::styles`]).
+//!
+//! # Where a widget's look comes from
+//!
+//! The parts of a widget the server writes take, in this order (#301):
+//!
+//! 1. the look of the widget's own `look` builder, such as [`Notifications::look`](crate::Notifications::look);
+//! 2. the look of the nearest component around it that puts one on its element, with
+//!    [`LookExt::look`](crate::LookExt::look): it gives it to the components inside it ([`Component::provide`]), and
+//!    so does a widget with a look of its own, to the widgets inside it;
+//! 3. the application's, [`WidgetsExt::default_look`](crate::WidgetsExt::default_look), from the request: the look a
+//!    visitor chose, kept in a cookie;
+//! 4. [`Look::ANTILIA`].
+//!
+//! [`Look::around`] gives the last three, for a component of the application's own. They hold in an Ajax update of
+//! the widget alone as in its page, so a component in a look that changed renders again with everything inside it in
+//! the new one (#104). The widgets the browser draws read their look from the element around them
+//! ([`LOOK_ATTRIBUTE`]): an application with a look of its own writes it on the page's `<html>` too, as the examples'
+//! site bar does, for them to be in it as well.
 
 use std::fmt;
 use std::sync::Arc;
 
 use bails::asset::Asset;
 use bails::components::AttributeValue;
-use bails::form::ChoiceRenderer;
-use bails::{Component, ComponentExt, EventContext, Lens, Model, RenderContext};
+use bails::form::{ChoiceRenderer, FormPart};
+use bails::{
+    Announcement, Answer, BoxFuture, Child, Component, ComponentExt, Event, EventContext, Given, Head, Lens, Markup,
+    Model, PageContext, Params, RenderContext, ResourceContext, Result, WithChildren,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::dropdown::Dropdown;
@@ -321,9 +342,29 @@ impl<'de> Deserialize<'de> for Look {
     }
 }
 
+impl Look {
+    /// The look of the parts the component being rendered writes, when it has none of its own (#301): the one the
+    /// nearest component around it gives, with [`LookExt::look`](crate::LookExt::look) or a `look` builder of a
+    /// widget, else the application's ([`WidgetsExt::default_look`](crate::WidgetsExt::default_look)), else
+    /// [`Look::ANTILIA`]. See [where a widget's look comes from](self#where-a-widgets-look-comes-from).
+    pub fn around(cx: &RenderContext<'_>) -> Look {
+        if let Some(look) = cx.given::<Look>() {
+            return *look;
+        }
+        cx.page_context()
+            .and_then(|page| page.extension::<ApplicationLook>().map(|look| (look.0)(page)))
+            .unwrap_or(Look::ANTILIA)
+    }
+}
+
+/// The application's look, which [`WidgetsExt::default_look`](crate::WidgetsExt::default_look) puts into every
+/// request's extensions.
+#[derive(Clone)]
+pub(crate) struct ApplicationLook(pub(crate) Arc<dyn Fn(&PageContext<'_>) -> Look + Send + Sync>);
+
 /// The look of the parts a widget's server side writes, as its `look` builder sets it: the one a model gives from
-/// the page's state, [`Look::ANTILIA`] without one. The widgets drawn in the browser read theirs from the element
-/// around them ([`LOOK_ATTRIBUTE`]).
+/// the page's state, else [the look around it](Look::around). The widgets drawn in the browser read theirs from the
+/// element around them ([`LOOK_ATTRIBUTE`]).
 pub(crate) struct WidgetLook<S>(Option<Box<dyn Model<S, Value = Look>>>);
 
 impl<S> WidgetLook<S> {
@@ -332,9 +373,20 @@ impl<S> WidgetLook<S> {
         WidgetLook(Some(Box::new(look)))
     }
 
-    /// The look of the widget in `state`.
-    pub(crate) fn get(&self, state: &S) -> Look {
-        self.0.as_ref().map_or(Look::ANTILIA, |look| look.get(state))
+    /// The look of the widget in `state`, rendered at `cx`.
+    pub(crate) fn get(&self, state: &S, cx: &RenderContext<'_>) -> Look {
+        match &self.0 {
+            Some(look) => look.get(state),
+            None => Look::around(cx),
+        }
+    }
+
+    /// Gives the widgets inside the widget its own look, when it has one, in its
+    /// [`Component::provide`](bails::Component::provide).
+    pub(crate) fn provide(&self, state: &S, given: &mut Given<'_>) {
+        if let Some(look) = &self.0 {
+            given.give(look.get(state));
+        }
     }
 }
 
@@ -344,30 +396,99 @@ impl<S> Default for WidgetLook<S> {
     }
 }
 
-impl<S: 'static> WidgetLook<S> {
-    /// A model of the look this one gives, for a part of the widget that takes a model of its own.
-    pub(crate) fn model(self: &Arc<Self>) -> impl Fn(&S) -> Look + Send + Sync + 'static {
-        let look = Arc::clone(self);
-        move |state: &S| look.get(state)
-    }
-
-    /// A model of the classes this look gives the parts `parts` beyond Antilia's, for the attribute `class` of an
-    /// element whose HTML has Antilia's: `None` under [`Look::ANTILIA`], which adds nothing.
-    pub(crate) fn added(
-        self: &Arc<Self>,
-        parts: &'static [Part],
-    ) -> impl Fn(&S) -> Option<String> + Send + Sync + 'static {
-        let look = Arc::clone(self);
-        move |state: &S| Some(look.get(state).added_classes(parts)).filter(|added| !added.is_empty())
-    }
-}
-
 /// Adds to the element being rendered the classes `look` gives the parts `parts` beyond Antilia's, which its HTML
 /// has: none under [`Look::ANTILIA`], so the element is written as before.
 pub(crate) fn add_classes(cx: &mut RenderContext<'_>, look: &Look, parts: &[Part]) {
     let added = look.added_classes(parts);
     if !added.is_empty() {
         cx.append_attribute("class", &added, " ");
+    }
+}
+
+/// `inner`, whose element gets the classes [the look around it](Look::around) gives the parts `parts` beyond
+/// Antilia's, which its HTML has: a part of a widget, inside it, which gives its own look to it.
+pub(crate) fn dressed<C>(inner: C, parts: &'static [Part]) -> Dressed<C> {
+    Dressed { inner, parts }
+}
+
+/// A component whose element is a part of a widget: see [`dressed`].
+pub(crate) struct Dressed<C> {
+    inner: C,
+    parts: &'static [Part],
+}
+
+impl<C: WithChildren> WithChildren for Dressed<C> {
+    type Children = C::Children;
+}
+
+impl<S, C: Component<S>> Component<S> for Dressed<C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        add_classes(cx, &Look::around(cx), self.parts);
+        self.inner.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.inner.is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.inner.placeholder()
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.inner.child(markup, state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.inner.on_resource(name, params, state, cx)
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.inner.head(state, head)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        self.inner.provide(state, given);
     }
 }
 
@@ -492,15 +613,29 @@ mod tests {
         assert_eq!(mixed.added_classes(&button), "btn");
     }
 
+    struct Urls;
+
+    impl bails::EventUrls for Urls {
+        fn event_url(&self, path: &bails::ComponentPath, event: &str) -> String {
+            format!("?e={path}.{event}")
+        }
+    }
+
     #[test]
-    fn a_widgets_look_is_antilia_until_a_model_gives_one() {
+    fn a_widgets_look_is_the_one_around_it_until_a_model_gives_one() {
         struct Settings {
             look: Look,
         }
         let settings = Settings { look: Look::BOOTSTRAP };
-        assert_eq!(WidgetLook::<Settings>::default().get(&settings), Look::ANTILIA);
+        let cx = RenderContext::new(bails::ComponentPath::root(), bails::Mode::Production, &Urls);
+        assert_eq!(
+            WidgetLook::<Settings>::default().get(&settings, &cx),
+            Look::ANTILIA,
+            "outside an application, with nothing around it"
+        );
+        assert_eq!(Look::around(&cx), Look::ANTILIA);
         let chosen = WidgetLook::of(|settings: &Settings| settings.look);
-        assert_eq!(chosen.get(&settings), Look::BOOTSTRAP);
+        assert_eq!(chosen.get(&settings, &cx), Look::BOOTSTRAP);
     }
 
     #[test]

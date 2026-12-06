@@ -136,10 +136,11 @@
 //! aspect, `Look::BOOTSTRAP.with(Aspect::Color, Look::ANTILIA)`. [`LookExt::look`] puts a look on an element from the
 //! page's state, with its classes and its name in [`LOOK_ATTRIBUTE`](look::LOOK_ATTRIBUTE), where the widgets drawn in
 //! the browser read it, and asks for the style sheet that bridges the look's framework to the widgets; `.theme(…)`
-//! chains with it, in either order ([`Styled`]). The parts the server writes, the CRUD panel's buttons, tables and
-//! dialogs, the wizard's buttons, the data table's navigation, take the look their own `look(model)` gives, until a
-//! component can lend a value to those inside it (#230); without it they are Antilia's, written as before. A
-//! [`LookChoice`] lets the user choose the look.
+//! chains with it, in either order ([`Styled`]). The parts the server writes, the notifications, the CRUD panel's
+//! buttons, tables and dialogs, the wizard's buttons, the data table's navigation, take the look their own
+//! `look(model)` gives, else the one of the nearest component around them in a look, which gives it to those inside it,
+//! else the application's ([`WidgetsExt::default_look`]), else Antilia's, written as before (#301): see [where a
+//! widget's look comes from](look#where-a-widgets-look-comes-from). A [`LookChoice`] lets the user choose the look.
 //!
 //! The application brings the framework's own style sheet, which this crate does not serve, before the others, with
 //! [`Styled::brings`]; the examples do with their crate `frameworks`. Each [`Part`] is one of Advanced Widgets'
@@ -244,14 +245,14 @@ pub mod theme;
 
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use bails::ajax::WIDGET_ATTRIBUTE;
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    AppBuilder, Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, RenderContext, Result,
-    TextsBuilder, WithChildren,
+    AppBuilder, Child, Children, Component, Error, ErrorKind, EventContext, Head, Markup, Model, PageContext,
+    RenderContext, Result, TextsBuilder, WithChildren,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -459,16 +460,45 @@ pub fn assets() -> &'static [&'static Asset] {
     &ALL
 }
 
-/// Adds the assets of this crate's widgets to an application.
+/// Adds the assets of this crate's widgets to an application, and its look.
 pub trait WidgetsExt {
     /// Serves the scripts and style sheets of this crate's widgets under `/_bails/widgets/`, with a hash of their
     /// content in their URLs and a year of caching.
     fn widgets(self) -> Self;
+
+    /// The look of the widgets' parts the server writes, where neither the widget nor a component around it puts one
+    /// (#301): the one `look` gives for the request, read from its page context, such as a look a visitor chose and a
+    /// cookie keeps; [`Look::ANTILIA`] without it. See [where a widget's look comes
+    /// from](look#where-a-widgets-look-comes-from).
+    ///
+    /// `look` reads what the request brings, so it gives only a look of a list it knows, as [`Look::all`], and
+    /// [`Look::ANTILIA`] for anything else. The widgets the browser draws read their look from the page: the
+    /// application writes the same one on its `<html>` ([`LOOK_ATTRIBUTE`](look::LOOK_ATTRIBUTE)).
+    ///
+    /// ```
+    /// use antilia_widgets::{Look, WidgetsExt};
+    /// use bails::App;
+    ///
+    /// let app = App::builder()
+    ///     .widgets()
+    ///     .default_look(|page| match page.cookie("look") {
+    ///         Some("bootstrap") => Look::BOOTSTRAP,
+    ///         Some("daisyui") => Look::DAISYUI,
+    ///         _ => Look::ANTILIA,
+    ///     })
+    ///     .build();
+    /// # let _ = app;
+    /// ```
+    fn default_look(self, look: impl Fn(&PageContext<'_>) -> Look + Send + Sync + 'static) -> Self;
 }
 
 impl WidgetsExt for AppBuilder {
     fn widgets(self) -> Self {
         self.assets(assets().iter().copied())
+    }
+
+    fn default_look(self, look: impl Fn(&PageContext<'_>) -> Look + Send + Sync + 'static) -> Self {
+        self.extension(look::ApplicationLook(Arc::new(look)))
     }
 }
 
