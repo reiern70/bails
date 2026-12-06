@@ -9,8 +9,9 @@ use std::time::{Duration, UNIX_EPOCH};
 use bails::Mode;
 use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
 use bails::client_info::CLIENT_INFO_EVENT;
+use bails::head::HeadItem;
 use bails_test::{StatusCode, Tester};
-use workshop::{SCRIPT, SEATS, WorkshopPage, clock};
+use workshop::{SCRIPT, SEATS, STYLE, THEME_COLOR, WorkshopPage, clock};
 
 async fn started() -> Tester {
     let mut tester = Tester::new(workshop::app(Mode::Development));
@@ -46,6 +47,38 @@ async fn each_session_has_its_seats_and_a_link_whose_calls_show_an_indicator_and
             .html()
             .contains("<span class=\"busy\" id=\"reserving-morning\" role=\"status\" hidden>")
     );
+}
+
+#[tokio::test]
+async fn the_application_gives_the_page_its_metas_and_moves_its_script_to_the_end_of_the_body() {
+    let mut tester = started().await;
+
+    let head = tester.head();
+    assert_eq!(
+        head,
+        [
+            HeadItem::meta(
+                "description",
+                "Rust on the web: two sessions of a workshop, a seat reserved in a click"
+            ),
+            HeadItem::meta("theme-color", THEME_COLOR),
+            HeadItem::style(STYLE.url()),
+            HeadItem::script(SCRIPT.url()).at_body_end(),
+        ]
+    );
+    let html = tester.html();
+    assert!(html.find(SCRIPT.url()) > html.find("</head>"), "{html}");
+
+    tester
+        .fire_with("page:morning:reserve", "click", &[("zone", "Europe/Madrid")])
+        .await;
+
+    assert_eq!(
+        tester.ajax_answer().unwrap().head,
+        head[..2],
+        "an answer brings the application's items, which the page has"
+    );
+    assert_eq!(tester.head(), head);
 }
 
 #[tokio::test]

@@ -46,6 +46,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset` |
+| `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
@@ -867,7 +868,7 @@ fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
 }
 ```
 
-From the documentation of [`crates/bails/src/head.rs`](../crates/bails/src/head.rs).
+From the documentation of [`crates/bails/src/head/mod.rs`](../crates/bails/src/head/mod.rs).
 
 A `PackageResourceReference` is an `Asset`: a file compiled into the binary, served under `/_bails/` at a URL with a
 hash of its content, which browsers keep for a year:
@@ -881,6 +882,29 @@ From the documentation of [`crates/bails/src/asset.rs`](../crates/bails/src/asse
 `<wicket:head>` in a template is `<bails:head>`. Inline items, as `OnDomReadyHeaderItem` and
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
+
+What a Wicket application adds to every page with `getHeaderContributorListeners().add(…)`, a Bails application adds
+with `AppBuilder::head`: a style sheet, a script, an icon or a `<meta>`, before the components' items or after them,
+to every page or to those of a type or mounted under a path, and to their Ajax answers. A header response decorator,
+which moves scripts to the end of the body or filters what components contribute, is a `HeadDecorator`, set with
+`AppBuilder::head_decorator`; it sees the items of every page and of every Ajax answer:
+
+```rust
+let app = App::builder()
+    .head(HeadItem::meta("theme-color", "#1f2a5c"))
+    .head(GlobalHeadItem::new(HeadItem::style("/assets/admin-5d41402a.css")).under("/admin"))
+    .head_decorator(|_cx: &HeadContext<'_>, head: &mut HeadItems| {
+        for item in head.iter_mut().filter(|item| item.is_script() && item.is_classic()) {
+            item.set_defer(true);
+            item.set_body_end(true);
+        }
+    })
+    .build();
+```
+
+Unlike Wicket's, an item is never inline code, and the decorator never sees the page's nonce, which the page adds to
+each script and style sheet it writes; a script of a CDN takes `integrity` and `crossorigin`. The pages of the
+application's `ErrorPages` get none of these items. See [`crates/bails/src/head/mod.rs`](../crates/bails/src/head/mod.rs).
 
 ## Resources
 

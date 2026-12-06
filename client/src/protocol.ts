@@ -132,13 +132,30 @@ export const CALLS_META = 'bails-calls';
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
-/** The attribute of the head's scripts and style sheets that components asked for: `data-bails-head="<url>"`. */
+/** The attribute of the page's head items (#60, #182), with each item's key: `data-bails-head="<key>"`. */
 export const HEAD_ATTRIBUTE = 'data-bails-head';
 
-/** A script (an ES module) or a style sheet the components an answer updates need; its key is its URL. */
+/**
+ * A head item of an answer (#60, #182): a script, an ES module unless `classic`, a style sheet, a `<link>` or a
+ * `<meta>`. Its key is the URL of a script or a style sheet, `<rel> <url>` for a link, `name <name>` or
+ * `property <property>` for a `<meta>`.
+ */
 export interface HeadItem {
-	kind: 'script' | 'style';
-	url: string;
+	kind: 'script' | 'style' | 'link' | 'meta';
+	url?: string;
+	rel?: string;
+	as?: string;
+	name?: string;
+	property?: string;
+	content?: string;
+	classic?: boolean;
+	defer?: boolean;
+	async?: boolean;
+	media?: string;
+	integrity?: string;
+	crossorigin?: 'anonymous' | 'use-credentials';
+	/** Added at the end of the `<body>`, not to the `<head>`. */
+	body?: boolean;
 }
 
 /** A component's new HTML. */

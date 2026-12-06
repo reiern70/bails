@@ -105,6 +105,12 @@ It holds plain HTML and `<bails:message>`s, the texts of the template's componen
 theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer that shows the template, as a panel
 shown by Ajax. The rest, such as the `<title>` or a `<meta>`, only the page writes.
 
+What every page needs, whatever its layout, or without one, such as a style sheet of the whole site, an icon, an
+analytics script or a `<meta>`, the application adds itself (#182), with `AppBuilder::head`, and a `HeadDecorator` set
+with `AppBuilder::head_decorator` sees and changes the items of every page, the layouts' among them, before they are
+written; see [`crates/bails/src/head/mod.rs`](../crates/bails/src/head/mod.rs). The decorator moves the items around
+the markup of the `<bails:head>`s, which stays where it is and which it does not see.
+
 ### What does not compile
 
 Each with the file, line and column:
