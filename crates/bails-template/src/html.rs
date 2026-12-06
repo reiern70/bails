@@ -70,6 +70,8 @@ pub struct Attribute {
     pub single_quoted: bool,
     /// The offset of its name.
     pub offset: usize,
+    /// The offset just after it: after its value, or its name when it has none.
+    pub end: usize,
 }
 
 impl Element {
@@ -404,6 +406,7 @@ impl Parser<'_> {
                 value: None,
                 single_quoted: false,
                 offset,
+                end: name_end,
             });
         }
         self.pos += 1;
@@ -444,6 +447,7 @@ impl Parser<'_> {
             value: Some(value),
             single_quoted,
             offset,
+            end: self.pos,
         })
     }
 }

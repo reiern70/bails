@@ -1,0 +1,5 @@
+error: unknown setting `spaces`: #[template] takes the file, then `whitespace = "keep"` or `whitespace = "compress"`
+ --> tests/ui/whitespace_unknown_setting.rs:1:46
+  |
+1 | #[bails::template("whitespace_setting.html", spaces = "keep")]
+  |                                              ^^^^^^

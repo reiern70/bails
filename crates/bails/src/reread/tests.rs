@@ -49,6 +49,17 @@ impl Crate {
         files: &[&str],
         fragments: &[&'static str],
     ) -> (&'static Source, Vec<&'static Markup>) {
+        self.template_with(label, files, fragments, false)
+    }
+
+    /// [`Self::template`], its white space kept when `keep_whitespace` says so (#184).
+    fn template_with(
+        &self,
+        label: &str,
+        files: &[&str],
+        fragments: &[&'static str],
+        keep_whitespace: bool,
+    ) -> (&'static Source, Vec<&'static Markup>) {
         let paths: Vec<&'static str> = files
             .iter()
             .map(|file| leak_str(self.dir.join(file).canonicalize().unwrap().to_str().unwrap()))
@@ -68,6 +79,7 @@ impl Crate {
             crate_dir: leak_str(self.dir.to_str().unwrap()),
             roots: &[],
             fragments: leak_slice(fragments.to_vec()),
+            keep_whitespace,
             later: Some(later),
         }));
         let roots = build(source, label, &contents).unwrap();
@@ -138,6 +150,29 @@ fn a_changed_text_is_read_on_the_next_render() {
     assert_eq!(
         checked(source, 0, Duration::ZERO).unwrap(),
         "<p class=\"greeting\">Good morning [namey]!</p>"
+    );
+}
+
+#[test]
+fn the_white_space_is_read_again_as_the_macro_reads_it() {
+    let dir = Crate::new();
+    dir.write("home.html", "<p>One <b bails:id=\"name\">x</b></p>");
+    dir.write("kept.html", "<p>One <b bails:id=\"name\">x</b></p>");
+    let (compressed, _) = dir.template("home.html", &["home.html"], &[]);
+    let (kept, _) = dir.template_with("kept.html", &["kept.html"], &[], true);
+    let changed = "<div>\n    <p>Two,   <b bails:id=\"name\">  x  </b></p>\n\n    <pre>  a\n\n  b</pre>\n\
+                   <p bails:keep-whitespace>  c  </p>\n</div>";
+    dir.write("home.html", changed);
+    dir.write("kept.html", changed);
+
+    // Compressed, as the macro compresses it (#184).
+    assert_eq!(
+        checked(compressed, 0, Duration::ZERO).unwrap(),
+        "<div>\n<p>Two, [name x ]</p>\n<pre>  a\n\n  b</pre>\n<p>  c  </p>\n</div>"
+    );
+    assert_eq!(
+        checked(kept, 0, Duration::ZERO).unwrap(),
+        "<div>\n    <p>Two,   [name  x  ]</p>\n\n    <pre>  a\n\n  b</pre>\n<p>  c  </p>\n</div>"
     );
 }
 

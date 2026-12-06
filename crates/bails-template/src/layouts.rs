@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::html;
-use crate::template::{self, Fragment, HeadPiece, Piece, Slot, Template};
+use crate::template::{self, Fragment, HeadPiece, Piece, Slot, Template, Whitespace};
 
 /// A template file, read.
 #[derive(Debug)]
@@ -20,13 +20,15 @@ pub struct Read {
     pub source: String,
     /// The template it holds.
     pub template: Template,
+    /// What it does with the white space of its text, and of the layouts it extends (#184).
+    pub whitespace: Whitespace,
 }
 
 impl Read {
-    /// Reads the template `source` of `file`, named `label`; an error names the line and column, as
-    /// `home.html:3:5: message`.
-    pub fn new(file: PathBuf, label: String, source: String) -> Result<Self, String> {
-        let template = template::read(&source, &label).map_err(|error| {
+    /// Reads the template `source` of `file`, named `label`, with its white space as `whitespace` says (#184); an error
+    /// names the line and column, as `home.html:3:5: message`.
+    pub fn new(file: PathBuf, label: String, source: String, whitespace: Whitespace) -> Result<Self, String> {
+        let template = template::read_with(&source, &label, whitespace).map_err(|error| {
             let (line, column) = html::line_column(&source, error.offset);
             format!("{label}:{line}:{column}: {}", error.message)
         })?;
@@ -35,6 +37,7 @@ impl Read {
             label,
             source,
             template,
+            whitespace,
         })
     }
 
@@ -45,7 +48,8 @@ impl Read {
     }
 }
 
-/// The template `first` and the layouts it extends: the one it names, then the one that one extends, and so on.
+/// The template `first` and the layouts it extends: the one it names, then the one that one extends, and so on, each
+/// with its white space as `first`'s says (#184).
 ///
 /// `locate` gives the file of the layout a template names, from the template's file and the path it wrote, or why
 /// there is none; `read` gives what the file of a layout holds, from its file and its label, or why it cannot.
@@ -54,6 +58,7 @@ pub fn chain(
     mut locate: impl FnMut(&Path, &str) -> Result<PathBuf, String>,
     mut read: impl FnMut(&Path, &str) -> Result<String, String>,
 ) -> Result<Vec<Read>, String> {
+    let first_whitespace = first.whitespace;
     let mut chain = vec![first];
     loop {
         let current = chain.last().expect("the chain starts with the template");
@@ -76,7 +81,7 @@ pub fn chain(
             return Err(current.error(*offset, message));
         }
         let source = read(&file, &label)?;
-        let read = Read::new(file, label, source)?;
+        let read = Read::new(file, label, source, first_whitespace)?;
         if read.template.child.is_none() {
             return Err(current.error(
                 *offset,
@@ -245,7 +250,13 @@ mod tests {
     }
 
     fn read(file: &str, source: &str) -> Read {
-        Read::new(PathBuf::from(file), file.to_owned(), source.to_owned()).unwrap()
+        Read::new(
+            PathBuf::from(file),
+            file.to_owned(),
+            source.to_owned(),
+            Whitespace::Keep,
+        )
+        .unwrap()
     }
 
     #[test]

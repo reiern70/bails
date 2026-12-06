@@ -1,0 +1,5 @@
+error: keep_whitespace_with_value.html:1:4: bails:keep-whitespace takes no value
+ --> tests/ui/keep_whitespace_with_value.rs:1:19
+  |
+1 | #[bails::template("keep_whitespace_with_value.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

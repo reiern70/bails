@@ -6,15 +6,56 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{Data, DeriveInput, Fields, Ident, LitStr};
+use syn::parse::{Parse, ParseStream};
+use syn::{Data, DeriveInput, Fields, Ident, LitStr, Token};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{self, AssetKind, Fragment, HeadPiece, Kind, Piece, Slot};
+use bails_template::template::{self, AssetKind, Fragment, HeadPiece, Kind, Piece, Slot, Whitespace};
 
-/// Expands `#[template("file.html")] struct Name;`. `source_file` is the file the attribute is in, when the compiler
-/// tells it.
+/// What `#[template(…)]` is given: the file, then, optionally, `whitespace = "keep"` or `whitespace = "compress"`
+/// (#184).
+struct Arguments {
+    path: LitStr,
+    whitespace: Whitespace,
+}
+
+impl Parse for Arguments {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let path: LitStr = input.parse()?;
+        let mut whitespace = Whitespace::default();
+        if input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
+            let key: Ident = input.parse()?;
+            if key != "whitespace" {
+                return Err(syn::Error::new(
+                    key.span(),
+                    format!(
+                        "unknown setting `{key}`: #[template] takes the file, then `whitespace = \"keep\"` or `whitespace = \"compress\"`"
+                    ),
+                ));
+            }
+            input.parse::<Token![=]>()?;
+            let value: LitStr = input.parse()?;
+            whitespace = Whitespace::parse(&value.value()).ok_or_else(|| {
+                syn::Error::new(
+                    value.span(),
+                    format!("unknown whitespace `{}`: it is \"keep\" or \"compress\"", value.value()),
+                )
+            })?;
+            input.parse::<Option<Token![,]>>()?;
+        }
+        if !input.is_empty() {
+            return Err(
+                input.error("#[template] takes the file, then `whitespace = \"keep\"` or `whitespace = \"compress\"`")
+            );
+        }
+        Ok(Self { path, whitespace })
+    }
+}
+
+/// Expands `#[template("file.html")] struct Name;`, or `#[template("file.html", whitespace = "keep")]`. `source_file`
+/// is the file the attribute is in, when the compiler tells it.
 pub fn template(attribute: TokenStream, item: TokenStream, source_file: Option<PathBuf>) -> syn::Result<TokenStream> {
-    let path: LitStr = syn::parse2(attribute)?;
+    let Arguments { path, whitespace } = syn::parse2(attribute)?;
     let input: DeriveInput = syn::parse2(item)?;
     match &input.data {
         Data::Struct(data) if matches!(data.fields, Fields::Unit) => {}
@@ -33,7 +74,7 @@ pub fn template(attribute: TokenStream, item: TokenStream, source_file: Option<P
     }
 
     let file = find(&path, source_file)?;
-    let chain = chain(&path, file)?;
+    let chain = chain(&path, file, whitespace)?;
     generate(&input, chain, &path)
 }
 
@@ -67,11 +108,12 @@ fn find(path: &LitStr, source_file: Option<PathBuf>) -> syn::Result<PathBuf> {
         })
 }
 
-/// The template `file` and the layouts it extends, read from their files; an error is at `path`, the attribute.
-fn chain(path: &LitStr, file: PathBuf) -> syn::Result<Vec<Read>> {
+/// The template `file` and the layouts it extends, read from their files with their white space as `whitespace` says;
+/// an error is at `path`, the attribute.
+fn chain(path: &LitStr, file: PathBuf, whitespace: Whitespace) -> syn::Result<Vec<Read>> {
     let at = |message: String| syn::Error::new(path.span(), message);
     let source = read_file(&file).map_err(at)?;
-    let first = Read::new(file, path.value(), source).map_err(at)?;
+    let first = Read::new(file, path.value(), source, whitespace).map_err(at)?;
     layouts::chain(
         first,
         |file, layout| {
@@ -160,6 +202,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
     let own_key = layout_key(&chain[0].file);
     let layout = (chain.len() > 1).then(|| layout_key(&chain[1].file));
     let label = chain[0].label.clone();
+    let keep_whitespace = chain[0].whitespace == Whitespace::Keep;
     // What each file held, which development mode compares with what it holds when it renders the template (#255).
     let hashes: Vec<u64> = chain
         .iter()
@@ -250,6 +293,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
             #crate_dir,
             &[&#root_markup #(, &#fragment_roots)*],
             &[#(#fragment_names),*],
+            #keep_whitespace,
         );
     };
     let markup_body = markup_body(&statics_module, &root_markup);
