@@ -265,6 +265,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   under a base path. `bails-axum`'s `RouterExt::bails_at_base_path` routes the base path, `/shop/` and the paths
   below it to the application, beside other applications and the rest of the site. A proxy that removes the base path
   (#330) and paths written by hand relative to it (#331) are not supported yet.
+- **Security: no URL of Bails' own names another host** (#339). Bails never writes a URL of its own, a redirect's
+  `Location`, an Ajax answer's `redirect`, a page's links and URL or an asset's, that a browser takes for another
+  host's without a scheme, `//…` or `/\…`, with a base path or without. An open redirect is fixed: a request's path
+  that began with `/\`, as `/\evil.example` for a page mounted at `/{slug}`, came back in the page's links, in its
+  redirects and in the expired page's link as it was, which a browser reads as `//evil.example`; a `\` of a request's
+  path is now written back as `%5C`, the same segment for the routes. A URL Bails would write so is a `debug_assert!`
+  failure in development and is written with one `/` otherwise; a redirect to one, `Mapped::Redirect("//host/")` of a
+  request listener's too, is refused as an `Internal` error, while another site's URL written whole, `https://…`, is
+  followed as before. The JavaScript client goes nowhere for an answer's or a push's `redirect` to such a URL, and
+  logs an error.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline

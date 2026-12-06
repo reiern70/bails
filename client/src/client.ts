@@ -1660,6 +1660,12 @@ export class Client {
 			return;
 		}
 		if (typeof answer.redirect === 'string') {
+			if (isProtocolRelative(answer.redirect)) {
+				console.error(
+					`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,
+				);
+				return;
+			}
 			this.#leave();
 			this.#environment.assign(answer.redirect);
 			return;
@@ -2321,6 +2327,25 @@ function mayLoadAgain(window: Window): boolean {
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * Whether a browser takes `url` for another host's URL without a scheme (#339): it starts with two of `/` and `\`, once
+ * the tabs and line breaks a browser drops from a URL, and the controls and spaces before it, are left out, as
+ * `//evil.example/` and `/\evil.example/`. The server never sends one: another site's URL is written whole, `https://…`.
+ */
+function isProtocolRelative(url: string): boolean {
+	let start = '';
+	for (const character of url) {
+		if (character === '\t' || character === '\n' || character === '\r' || (start === '' && character <= ' ')) {
+			continue;
+		}
+		start += character;
+		if (start.length === 2) {
+			break;
+		}
+	}
+	return start === '//' || start === '/\\' || start === '\\/' || start === '\\\\';
 }
 
 /** `url` made whole against the page's, when it is of the page's origin; `null` otherwise. */

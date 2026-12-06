@@ -341,7 +341,9 @@ impl Push {
         })
     }
 
-    /// A push that sends the browser to `url`.
+    /// A push that sends the browser to `url`: a page of the application's, or another site's, written whole,
+    /// `https://other.example/`. The client goes nowhere for a URL a browser takes for another host's without naming a
+    /// scheme, `//other.example/` or `/\other.example/`, and says so in the browser's console (#339).
     pub fn redirect(url: impl Into<String>) -> Self {
         Self::answer(AjaxResponse {
             redirect: Some(url.into()),

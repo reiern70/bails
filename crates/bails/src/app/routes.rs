@@ -2,6 +2,7 @@
 //! parameters.
 
 use std::any::{TypeId, type_name};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
@@ -651,9 +652,10 @@ pub(crate) fn parse_prefix(path: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// The URL of a page without Bails' own query parameters: the path and the query as the request has them.
+/// The URL of a page without Bails' own query parameters: the path and the query as the request has them, its path
+/// [on the host](on_the_host).
 pub(crate) fn base_url(uri: &Uri) -> String {
-    let path = uri.path();
+    let path = on_the_host(uri.path());
     let kept: Vec<&str> = uri
         .query()
         .unwrap_or_default()
@@ -665,9 +667,23 @@ pub(crate) fn base_url(uri: &Uri) -> String {
         })
         .collect();
     if kept.is_empty() {
-        path.to_owned()
+        path.into_owned()
     } else {
         format!("{path}?{}", kept.join("&"))
+    }
+}
+
+/// `path`, a request's path, as Bails writes it back, never one a browser takes for another host's (#339): each `\`,
+/// which a browser reads as `/`, is written `%5C`, which the routes decode to the same segment, so `/\evil.example`, a
+/// page mounted at `/{slug}`, comes back as `/%5Cevil.example`; and a run of `/` at its start, which no route matches,
+/// is written as one.
+fn on_the_host(path: &str) -> Cow<'_, str> {
+    let slashes = path.len() - path.trim_start_matches('/').len();
+    let path = &path[slashes.saturating_sub(1)..];
+    if path.contains('\\') {
+        Cow::Owned(path.replace('\\', "%5C"))
+    } else {
+        Cow::Borrowed(path)
     }
 }
 
@@ -1026,6 +1042,31 @@ mod tests {
             "/counter?e=form:save.submit"
         );
         assert_eq!(base_url(&"/counter?s=1.0".parse().unwrap()), "/counter");
+    }
+
+    #[test]
+    fn a_request_s_path_comes_back_on_the_host() {
+        for (path, written) in [
+            ("/\\evil.example", "/%5Cevil.example"),
+            ("/\\evil.example?tab=2&s=1.0", "/%5Cevil.example?tab=2"),
+            ("/orders/\\x\\y", "/orders/%5Cx%5Cy"),
+            ("//evil.example/x", "/evil.example/x"),
+            ("///\\evil.example", "/%5Cevil.example"),
+            ("/%2Fevil.example", "/%2Fevil.example"),
+            ("/%5Cevil.example", "/%5Cevil.example"),
+            ("/orders//x", "/orders//x"),
+            ("/", "/"),
+        ] {
+            let url = base_url(&path.parse().unwrap());
+            assert_eq!(url, written, "{path}");
+            assert!(!crate::app::base::is_protocol_relative(&url), "{path}");
+        }
+        // The same page, with the same parameters: the routes read `%5C` as the `\\` it stands for.
+        struct Post;
+        let mut routes = Routes::default();
+        routes.mount::<Post>("/{slug}", Target::Page(Box::new(())));
+        let (_, params) = routes.find("/%5Cevil.example").unwrap();
+        assert_eq!(params, [("slug".to_owned(), "\\evil.example".to_owned())]);
     }
 
     #[test]

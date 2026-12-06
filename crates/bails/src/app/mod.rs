@@ -1860,15 +1860,12 @@ impl Exchange {
     }
 
     /// `url`, a URL Bails wrote for the request as a path within the application, with the language its URLs begin
-    /// with, when its path began with one (#184), and the base path in front of it (#199): `/shop/es/orders`.
+    /// with, when its path began with one (#184), and the base path in front of it (#199): `/shop/es/orders`. Never one
+    /// a browser takes for another host's, with a base path or without (#339): see [`base::join`].
     pub(crate) fn prefixed(&self, url: &str) -> String {
-        let url = match &self.prefix {
-            Some(prefix) => prefix.add(url),
-            None => url.to_owned(),
-        };
-        match &self.base_path {
-            Some(base) => base.join(&url),
-            None => url,
+        match &self.prefix {
+            Some(prefix) => base::join(self.base_path.as_ref(), &prefix.add(url)),
+            None => base::join(self.base_path.as_ref(), url),
         }
     }
 
@@ -2885,8 +2882,20 @@ impl Inner {
         }
     }
 
-    /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so.
+    /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so. An error of kind
+    /// [`Internal`](ErrorKind::Internal) for a URL a browser takes for another host's, `//…` or `/\…` (#339): Bails
+    /// never writes one, and another site's URL is written whole, `https://…`.
     pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
+        if base::is_protocol_relative(url) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "cannot redirect to `{}`, which a browser takes for another host's URL; another site's is written \
+                     whole, `https://…`",
+                    url.escape_debug()
+                ),
+            ));
+        }
         if exchange.ajax {
             return Ok(json_response(&AjaxResponse {
                 redirect: Some(url.to_owned()),
