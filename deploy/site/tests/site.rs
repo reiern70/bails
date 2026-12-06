@@ -1,6 +1,7 @@
 //! The site as Caddy reaches it: each example at its host, the index at the others, each visitor with a copy of its
-//! own of the guestbook, and the limits of each address. The index and the examples in the language a visitor chose,
-//! and the choices of the index refused from another site.
+//! own of the guestbook and of the tasks, whose pushes reach that visitor's pages alone, and the limits of each
+//! address. The index and the examples in the language a visitor chose, and the choices of the index refused from
+//! another site.
 
 use std::time::Duration;
 
@@ -422,6 +423,113 @@ async fn one_visitor_never_sees_what_another_wrote() {
     assert_eq!(others.status, StatusCode::OK);
     assert!(others.body.contains("Ana"), "the first entries: {}", others.body);
     assert!(!others.body.contains("Only for Ana"), "{}", others.body);
+}
+
+/// The value of the attribute `name` of the first element that has it, in `body`, its `&amp;` read.
+fn attribute(body: &str, name: &str) -> String {
+    let start = format!("{name}=\"");
+    let at = body.find(&start).unwrap_or_else(|| panic!("no {name}: {body}")) + start.len();
+    body[at..at + body[at..].find('"').unwrap()].replace("&amp;", "&")
+}
+
+/// A page's connection for its pushes (#13), open: what the server sends on it, as it comes.
+struct Pushes(Body);
+
+impl Pushes {
+    /// Opens the connection of the page `page` of the visitor with `cookies` at `host`, from `address`, with the
+    /// tokens of its subscriptions and its mark, so it gets what was pushed to it since it rendered, as a browser's
+    /// page does (#139).
+    async fn open(site: &Router, host: &str, address: &str, cookies: &[String], page: &Answer) -> Pushes {
+        let token = attribute(&page.body, "data-bails-push");
+        let mark = attribute(&page.body, "name=\"bails-push-mark\" content");
+        let query: String = form_urlencoded::Serializer::new(String::new())
+            .append_pair("t", &token)
+            .append_pair("mark", &mark)
+            .finish();
+        let response = site
+            .clone()
+            .oneshot(
+                Request::get(format!("/_bails/push?{query}"))
+                    .header("host", host)
+                    .header("x-forwarded-for", address)
+                    .header(COOKIE, cookies.join("; "))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        Pushes(response.into_body())
+    }
+
+    /// What the server sent within `wait`, as text.
+    async fn read(&mut self, wait: Duration) -> String {
+        let mut read = String::new();
+        let until = tokio::time::Instant::now() + wait;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(until, self.0.frame()).await {
+            if let Ok(data) = frame.into_data() {
+                read.push_str(&String::from_utf8_lossy(&data));
+            }
+        }
+        read
+    }
+}
+
+#[tokio::test]
+async fn one_visitor_never_gets_what_another_does_to_the_tasks() {
+    let site = site(settings()).await;
+    let host = "tasks.bails.example.com";
+    let ana_page = get(&site, host, "/", "203.0.113.11", &[]).await;
+    let ana = ana_page.cookies();
+    let bea_page = get(&site, host, "/?name=Bea", "203.0.113.12", &[]).await;
+    let bea = bea_page.cookies();
+    // Each visitor's board has a topic of its own, from the server's random numbers, never the visitor's cookie.
+    let (ana_topic, bea_topic) = (
+        attribute(&ana_page.body, "data-bails-push"),
+        attribute(&bea_page.body, "data-bails-push"),
+    );
+    let topic = |token: &str| token.split('~').next().unwrap().to_owned();
+    assert!(topic(&ana_topic).starts_with("tasks."), "{ana_topic}");
+    assert_ne!(topic(&ana_topic), topic(&bea_topic));
+    assert!(ana.iter().all(|cookie| !cookie.ends_with(&topic(&ana_topic)[6..])));
+
+    // Ana's second tab, and Bea's page, connected.
+    let tab_page = get(&site, host, "/?name=Cy", "203.0.113.11", &ana).await;
+    let mut tab = Pushes::open(&site, host, "203.0.113.11", &ana, &tab_page).await;
+    let mut beas = Pushes::open(&site, host, "203.0.113.12", &bea, &bea_page).await;
+
+    let form = format!(
+        "bails-state={}&bails-token={}&text=Only+for+Ana&add=",
+        ana_page.field("bails-state"),
+        ana_page.field("bails-token"),
+    );
+    let action = attribute(
+        &ana_page.body[ana_page.body.find("<form class=\"new\"").unwrap()..],
+        "action",
+    );
+    let added = send(
+        &site,
+        Request::post(action)
+            .header("host", host)
+            .header("origin", format!("https://{host}"))
+            .header("x-forwarded-for", "203.0.113.11")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(COOKIE, ana.join("; "))
+            .body(Body::from(form))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // Ana's other tab hears of it; Bea's page does not, and her list is hers.
+    let heard = tab.read(Duration::from_secs(2)).await;
+    assert!(heard.contains("Only for Ana"), "{heard}");
+    let unheard = beas.read(Duration::from_millis(500)).await;
+    assert!(!unheard.contains("Only for Ana"), "{unheard}");
+    let beas_list = get(&site, host, "/?name=Bea", "203.0.113.12", &bea).await;
+    assert!(beas_list.body.contains("Water the plants"), "the first tasks");
+    assert!(!beas_list.body.contains("Only for Ana"));
+    let anas_list = get(&site, host, "/", "203.0.113.11", &ana).await;
+    assert!(anas_list.body.contains("Only for Ana"));
 }
 
 #[tokio::test]

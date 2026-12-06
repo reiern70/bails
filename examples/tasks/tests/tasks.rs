@@ -1,12 +1,15 @@
 //! The tasks, driven with the tester: two visitors on the same list, each connected for what the server pushes, as
 //! their browsers would be (#13). What one does shows on the other's page, with a notification; the page that did it
 //! renders nothing twice. The same over WebSockets (#14), where each page sends its events over its socket too. The
-//! same in a browser is a test of `crates/bails-browser-tests`.
+//! same in a browser is a test of `crates/bails-browser-tests`. Boards apart, as the examples' site gives each visitor
+//! (#200), never reach each other's pages.
 
 use bails::Mode;
+use bails::push::{DATA_FIELD, PUSH_EVENT, TOPIC_FIELD};
 use bails_test::Tester;
+use http::StatusCode;
 use http::header::ACCEPT_LANGUAGE;
-use tasks::{Board, TasksPage, Who, app, texts};
+use tasks::{Board, FIRST_TASKS, TASK_LENGTH, TasksPage, Who, app, texts};
 
 /// Ana and Bea on the same list, with a task of Ana's to start with, each connected: by WebSocket with `websockets`
 /// (#14).
@@ -204,7 +207,7 @@ async fn each_page_speaks_its_visitors_language_and_says_in_it_what_the_others_d
         .await;
         ana.connect().await;
         bea.connect().await;
-        ana.assert_contains(&format!("<html lang=\"{language}\">"))
+        ana.assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_text("page:you", you)
             .assert_attribute("page:form:text", "placeholder", placeholder);
@@ -231,6 +234,100 @@ async fn each_page_speaks_its_visitors_language_and_says_in_it_what_the_others_d
         bea.assert_text("page:you", "You are Bea.")
             .assert_text("page:tasks:summary", "2 tasks, 1 done");
     }
+}
+
+/// A visitor's page on `board`, of the application `app`, whose own board none of its requests use: each brings its
+/// visitor's, as the examples' site puts it into them (#200).
+async fn on(app: &bails::App, board: &Board, name: &str) -> Tester {
+    let mut tester = Tester::new(app.clone()).with_extension(board.clone());
+    tester
+        .start::<TasksPage>(Who {
+            name: Some(name.into()),
+        })
+        .await;
+    tester.connect().await;
+    tester
+}
+
+#[tokio::test]
+async fn a_board_apart_pushes_to_its_own_pages_alone() {
+    let app = app(Mode::Development, Board::new(), false);
+    let (one, other) = (Board::apart("1f2e"), Board::apart("9a8b"));
+    assert_eq!(one.topic(), "tasks.1f2e");
+    other.add("Feed the cat", "Cy");
+    let mut ana = on(&app, &one, "Ana").await;
+    let mut bea = on(&app, &one, "Bea").await;
+    let mut cy = on(&app, &other, "Cy").await;
+    cy.assert_text("page:tasks:summary", "1 task, 0 done");
+
+    ana.form("page:form").fill("text", "Buy milk").submit_with("add").await;
+    // Bea, on the same board, gets the push; Cy, on another, gets nothing, and his list stays his.
+    bea.receive().await;
+    bea.assert_text("page:tasks:rows:1:task:text", "Buy milk");
+    assert_eq!(notified(&bea), ["Ana added «Buy milk»."]);
+    ana.receive().await;
+    cy.assert_no_push();
+    cy.reload().await;
+    cy.assert_text("page:tasks:summary", "1 task, 0 done")
+        .assert_text("page:tasks:rows:1:task:text", "Feed the cat");
+    assert!(!cy.html().contains("Buy milk"));
+    assert_eq!(app_board_tasks(&one), ["Buy milk"]);
+    assert_eq!(app_board_tasks(&other), ["Feed the cat"]);
+
+    // Cy's page subscribes to his board's topic alone: an event of the other's topic, as a forged push, finds no
+    // subscription, and his page shows nothing of it.
+    cy.fire_with(
+        "page:tasks",
+        PUSH_EVENT,
+        &[
+            (TOPIC_FIELD, one.topic()),
+            (DATA_FIELD, r#"{"by":"Ana","did":"added","text":"Buy milk"}"#),
+        ],
+    )
+    .await;
+    cy.assert_status(StatusCode::NOT_FOUND);
+    assert!(!cy.html().contains("Buy milk"));
+}
+
+/// What the tasks of `board` say to do.
+fn app_board_tasks(board: &Board) -> Vec<String> {
+    board.tasks().into_iter().map(|task| task.text).collect()
+}
+
+#[tokio::test]
+async fn a_board_keeps_its_limit_and_a_task_its_length() {
+    let board = Board::new().with_limit(2);
+    for (text, by) in FIRST_TASKS {
+        board.add(text, by);
+    }
+    board.add("Call the plumber", "Ana");
+    assert_eq!(app_board_tasks(&board), ["Book the train", "Call the plumber"]);
+
+    let mut ana = Tester::new(app(Mode::Development, board.clone(), false));
+    ana.start::<TasksPage>(Who { name: None }).await;
+    ana.form("page:form")
+        .fill("text", &"x".repeat(TASK_LENGTH + 1))
+        .submit_with("add")
+        .await;
+    assert!(
+        ana.element("page:form:messages")
+            .expect("the messages show")
+            .text()
+            .contains(&format!("A task can be at most {TASK_LENGTH} characters long.")),
+        "{}",
+        ana.html()
+    );
+    ana.form("page:form")
+        .fill("text", &"x".repeat(TASK_LENGTH))
+        .submit_with("add")
+        .await;
+    assert_eq!(app_board_tasks(&board), ["Call the plumber", &"x".repeat(TASK_LENGTH)]);
+}
+
+#[test]
+#[should_panic(expected = "no topic's name")]
+fn a_board_apart_needs_an_id_of_a_topics_characters() {
+    let _ = Board::apart("a b");
 }
 
 #[test]

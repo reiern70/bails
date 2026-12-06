@@ -141,6 +141,14 @@ pub async fn visit<T: Clone + Send + Sync + 'static>(
     response
 }
 
+/// A key of 32 hexadecimal digits, 128 bits from the operating system's CSPRNG: the name the site gives what it keeps
+/// for a visitor, such as the topic of a visitor's tasks (#200), never the visitor's number.
+pub fn random_key() -> String {
+    let mut key = [0; 16];
+    getrandom::fill(&mut key).expect("the operating system gives random bytes");
+    hex(&key)
+}
+
 /// The visitor whose number the request's cookie holds, when it holds a well-formed one.
 fn visitor_of(request: &Request) -> Option<VisitorId> {
     request

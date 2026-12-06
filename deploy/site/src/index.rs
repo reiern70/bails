@@ -90,6 +90,7 @@ static PREVIEWS: [(&str, Asset, Asset); EXAMPLES.len()] = previews!(
     "account",
     "notes",
     "counter",
+    "tasks",
 );
 
 /// The index's router: its page, the choice of a theme and a look, its own assets, the logo, the favicon's files and

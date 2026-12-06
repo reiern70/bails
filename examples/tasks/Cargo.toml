@@ -1,6 +1,6 @@
 [package]
 name = "tasks"
-description = "A Bails example: a list of tasks shared by everyone who opens it, which the server pushes to every page"
+description = "A Bails example: a list of tasks shared by everyone who opens it, which the server pushes to every page of the list"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,8 @@ bails.workspace = true
 antilia-widgets.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The bar on top of the example on the examples' site, with the theme and the look a visitor chose (#222).
+site-bar.workspace = true
 
 # What serving the example on Axum needs, and its tests.
 [dev-dependencies]
