@@ -217,6 +217,14 @@ const CLAIMS_FILES: (u64, usize) = (26 * 1024 * 1024, 1 + claims::ATTACHMENTS);
 /// requests last.
 pub const FORMS_WITH_FILES: usize = 4;
 
+/// The most bytes the files of the album's forms may take at once in its spool, all of them, and those of one session
+/// (#307): two forms' files whole, and one.
+pub const ALBUM_SPOOL: (u64, u64) = (2 * ALBUM_FILES, ALBUM_FILES);
+
+/// The most bytes the files of the claims may take at once in their spool, all of them, and those of one session
+/// (#307): two claims' files whole, and one.
+pub const CLAIMS_SPOOL: (u64, u64) = (2 * CLAIMS_FILES.0, CLAIMS_FILES.0);
+
 /// The site: the examples, each at its host, the index at the others, behind the limits of each address. An error when
 /// the folder of the files cannot be made ready.
 pub async fn site(settings: Settings) -> io::Result<Router> {
@@ -354,6 +362,8 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
                 .bails(bounded(
                     album::builder(Mode::Production, uploads, None)
                         .upload_dir(album.join("spool"))
+                        .upload_room(ALBUM_SPOOL.0)
+                        .upload_room_per_session(ALBUM_SPOOL.1)
                         .file_limit(ALBUM_FILES),
                 ))
                 .layer(from_fn_with_state(albums, visit::<Visit<album::Folder>>))
@@ -390,6 +400,8 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
                 .bails(bounded(
                     claims::builder(Mode::Production, None)
                         .upload_dir(claims.join("spool"))
+                        .upload_room(CLAIMS_SPOOL.0)
+                        .upload_room_per_session(CLAIMS_SPOOL.1)
                         .file_limit(CLAIMS_FILES.0)
                         .file_count_limit(CLAIMS_FILES.1),
                 ))

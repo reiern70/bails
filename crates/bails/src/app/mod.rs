@@ -182,7 +182,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http::header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use http::header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, RETRY_AFTER, SET_COOKIE};
 use http::request::Parts;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::LengthLimitError;
@@ -205,6 +205,7 @@ use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
+use crate::form::room::{Room, UploadRoom};
 use crate::form::{FileParts, TempStore};
 use crate::head::{GlobalHeadItem, HeadDecorator, PageHead};
 use crate::headers::{Csp, CspNonce, REPORT_PATH, SecurityHeaders};
@@ -231,6 +232,9 @@ use live_reload::LiveReload;
 
 use crate::stats::{Counting, RequestStats, StatsSnapshot};
 use push::Hub;
+
+/// How many seconds a request refused with 503 ([`ErrorKind::Unavailable`]) is told to wait before it tries again.
+const RETRY_AFTER_SECONDS: u16 = 5;
 
 /// A Bails application: its pages, its state and session stores and its mode, served as a `tower::Service`.
 ///
@@ -347,6 +351,13 @@ impl App {
         self.inner.request_stats.as_ref().map(RequestStats::snapshot)
     }
 
+    /// What the uploaded files Bails keeps take now of the room the application gives them (#307): the bytes kept, the
+    /// limits, the sessions keeping files and the refusals so far; `None` when the application gives them no
+    /// [room](AppBuilder::upload_room) or [share per session](AppBuilder::upload_room_per_session).
+    pub fn upload_room(&self) -> Option<UploadRoom> {
+        self.inner.uploads.room().map(Room::snapshot)
+    }
+
     /// What sends pushes to the pages (#13), from anywhere: a background task, or a request's code, whose extensions
     /// hold it too. A handler pushes with [`EventContext::push`](crate::EventContext::push) instead.
     pub fn pusher(&self) -> Pusher {
@@ -440,6 +451,8 @@ pub struct AppBuilder {
     file_count_limit: usize,
     upload_dir: Option<std::path::PathBuf>,
     upload_memory_limit: usize,
+    upload_room: Option<u64>,
+    upload_room_per_session: Option<u64>,
     push: PushOptions,
     ajax_listeners: Vec<Box<dyn AjaxRequestListener>>,
     hears: Vec<AppListener>,
@@ -541,6 +554,8 @@ impl Default for AppBuilder {
             file_count_limit: 100,
             upload_dir: None,
             upload_memory_limit: 64 * 1024,
+            upload_room: None,
+            upload_room_per_session: None,
             push: PushOptions::default(),
             ajax_listeners: Vec::new(),
             hears: Vec::new(),
@@ -885,8 +900,9 @@ impl AppBuilder {
     /// unless a handler persists it.
     ///
     /// Many uploads at once can fill it: each keeps its file until its request ends, up to its body's limit. Bound them
-    /// with the limits and the server's number of connections, and give it a file system with room to spare; a full
-    /// disk refuses the file (`file-no-room`), not the application.
+    /// all with the [room](Self::upload_room) they may take at once, and each session's with its
+    /// [share](Self::upload_room_per_session), or with the limits and the server's number of connections; and give it a
+    /// file system with room to spare. A full disk refuses the file (`file-no-room`), not the application.
     pub fn upload_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.upload_dir = Some(dir.into());
         self
@@ -896,6 +912,44 @@ impl AppBuilder {
     /// goes into the [upload directory](Self::upload_dir). 64 KiB by default; 0 keeps every file on disk.
     pub fn upload_memory_limit(mut self, bytes: usize) -> Self {
         self.upload_memory_limit = bytes;
+        self
+    }
+
+    /// The most bytes the uploaded files Bails keeps may take at once, across requests (#307): the files of its file
+    /// fields ([`FileField`](crate::form::FileField)) and of resources' multipart bodies
+    /// ([`Files::Kept`](crate::multipart::Files::Kept)), in memory and on disk, from their first bytes until their
+    /// requests end or they are [persisted](crate::UploadedFile::persist). No limit by default: each body is bounded
+    /// by its own limits, many at once by nothing.
+    ///
+    /// The bytes are counted as they come, before they are kept, so neither a body without a `Content-Length` nor one
+    /// that says less than it sends gets past it; and a body whose `Content-Length` says its files cannot fit in what is
+    /// left, past what its fields and its parts' headers may take, is refused before any of its files is kept. Past it:
+    ///
+    /// - a file of a form is refused alone, as when the disk is full (`file-no-room`): the form shows its error, with
+    ///   the rest of what the user typed, and the other files of the body that fit are kept;
+    /// - a resource's multipart body is refused whole, with `503 Service Unavailable` and `Retry-After`
+    ///   ([`ErrorKind::Unavailable`]), its files deleted, so its client sends it again later.
+    ///
+    /// Files given to the application's own [`FileParts`] and [`FileSink`](crate::form::FileSink)s are the
+    /// application's to bound, and not counted. Refusals are counted in [`App::upload_room`] and logged as a warning, at
+    /// most once a minute, with the numbers of the room alone.
+    ///
+    /// It bounds bytes, not how many uploads run at once: for that, a limit of concurrent requests in front of the
+    /// application, as `tower`'s `ConcurrencyLimit`.
+    pub fn upload_room(mut self, bytes: u64) -> Self {
+        self.upload_room = Some(bytes);
+        self
+    }
+
+    /// The most bytes of the [room](Self::upload_room) of the uploaded files that the requests of one session may take
+    /// at once (#307), so that one client cannot take it all: past it, its files are refused as past the room. The
+    /// requests without a session, as a resource's for other clients, share one such share together. No limit by
+    /// default; alone, without a room, it bounds each session and not all.
+    ///
+    /// Each upload counts against the session it began in, until it goes, even if a login gives the session a new id
+    /// meanwhile. It is no defense against a client that opens many sessions: the room is.
+    pub fn upload_room_per_session(mut self, bytes: u64) -> Self {
+        self.upload_room_per_session = Some(bytes);
         self
     }
 
@@ -1613,6 +1667,10 @@ impl AppBuilder {
                 uploads: TempStore::new(
                     self.upload_dir.unwrap_or_else(std::env::temp_dir),
                     self.upload_memory_limit,
+                )
+                .with_room(
+                    (self.upload_room.is_some() || self.upload_room_per_session.is_some())
+                        .then(|| Room::new(self.upload_room, self.upload_room_per_session)),
                 ),
                 ajax_listeners: self.ajax_listeners,
                 hears: self.hears,
@@ -1932,6 +1990,7 @@ impl From<Error> for Failure {
             ErrorKind::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorKind::TimedOut => StatusCode::REQUEST_TIMEOUT,
             ErrorKind::Unsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self {
@@ -2990,6 +3049,11 @@ impl Inner {
         if let Some(allow) = allow {
             let allow = HeaderValue::from_str(&allow).expect("the allowed methods are ASCII");
             response.headers_mut().insert(ALLOW, allow);
+        }
+        if error.kind() == ErrorKind::Unavailable {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(RETRY_AFTER_SECONDS));
         }
         response
     }

@@ -194,6 +194,8 @@ pub struct BodyStream {
     body: UnsyncBoxBody<Bytes, BoxError>,
     limit: u64,
     read: u64,
+    /// The length the request said it has, when it said one.
+    declared: Option<u64>,
     idle: Option<Idle>,
     /// The wait for the next piece, once the client keeps it waiting.
     waiting: Option<BoxFuture<'static, ()>>,
@@ -231,6 +233,12 @@ impl BodyStream {
         self.limit
     }
 
+    /// The length the request said its body has, its `Content-Length`, when it said one; never more than a word, the
+    /// bytes that came are what counts.
+    pub(crate) fn declared(&self) -> Option<u64> {
+        self.declared
+    }
+
     /// Writes the rest of the body into `sink` as it comes, then, once it ended, asks the sink to
     /// [end](FileSink::end) and to [finish](FileSink::finish): the text the sink gives, such as the id it keeps the
     /// file under; or the sink's refusal, when it refuses the bytes, which drops it and the rest of the body.
@@ -265,6 +273,7 @@ impl BodyStream {
     pub(crate) fn of(bytes: Bytes) -> Self {
         Self {
             limit: bytes.len() as u64,
+            declared: Some(bytes.len() as u64),
             body: http_body_util::Full::new(bytes)
                 .map_err(|never| match never {})
                 .boxed_unsync(),
@@ -283,6 +292,7 @@ impl BodyStream {
                 .boxed_unsync(),
             limit: 0,
             read: 0,
+            declared: Some(0),
             idle: None,
             waiting: None,
             state: Flow::Ended,
@@ -432,6 +442,7 @@ impl Unread {
             body: self.body,
             limit,
             read: 0,
+            declared: self.declared,
             idle: self.idle,
             waiting: None,
             state: Flow::Open,

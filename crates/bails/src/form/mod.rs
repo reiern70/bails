@@ -246,6 +246,7 @@ mod file_fields;
 mod file_type;
 mod files;
 mod process;
+pub(crate) mod room;
 mod uploaded;
 mod validate;
 
