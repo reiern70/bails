@@ -68,6 +68,75 @@ test('a module stands alone: an import is refused', () => {
 	}
 });
 
+test('a module imports shared code by name, and the build puts it in: the built module stands alone', () => {
+	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
+	try {
+		cpSync(SOURCES, sources, { recursive: true });
+		writeFileSync(
+			join(sources, 'shared', 'sample.ts'),
+			"const HIDDEN = 'kept inside';\nexport function shout(text: string): string {\n\treturn `${text}!`;\n}\n" +
+				'export const LOUD = 2;\nexport interface Shape {\n\tside: number;\n}\n'
+		);
+		const source = join(sources, 'notifications.ts');
+		writeFileSync(
+			source,
+			`import {\n\ttype Shape,\n\tLOUD,\n\tshout\n} from './shared/sample.ts';\n` +
+				`const shape: Shape = { side: LOUD };\nconsole.log(shout(String(shape.side)));\n${readFileSync(source, 'utf8')}`
+		);
+
+		const built = build(sources).get('notifications.js');
+		assert.match(built, /const\{LOUD,shout\}=\(\(\)=>\{/);
+		assert.match(built, /return\{LOUD,shout\};?\}\)\(\);/);
+		assert.match(built, /const HIDDEN='kept inside'/);
+		assert.doesNotMatch(built, /^\s*(?:import|export)\b/m);
+		assert.doesNotMatch(built, /sample\.ts/);
+	} finally {
+		rmSync(sources, { recursive: true, force: true });
+	}
+});
+
+test('a module imports only what shared code exports, and shared code imports and exports nothing else', () => {
+	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
+	try {
+		cpSync(SOURCES, sources, { recursive: true });
+		const source = join(sources, 'notifications.ts');
+		const original = readFileSync(source, 'utf8');
+		writeFileSync(join(sources, 'shared', 'sample.ts'), 'function inner(): number {\n\treturn 1;\n}\nexport const ONE = inner();\n');
+
+		writeFileSync(source, `import { inner } from './shared/sample.ts';\nconsole.log(inner());\n${original}`);
+		assert.throws(() => build(sources), /shared\/sample\.ts exports no `inner`/);
+
+		writeFileSync(source, `import { ONE as one } from './shared/sample.ts';\nconsole.log(one);\n${original}`);
+		assert.throws(() => build(sources), /exports no `ONE as one`/);
+
+		writeFileSync(source, `import { ONE } from './shared/sample.ts';\nconsole.log(ONE);\n${original}`);
+		writeFileSync(join(sources, 'shared', 'sample.ts'), "import { x } from './x.ts';\nexport const ONE = x;\n");
+		assert.throws(() => build(sources), /shared code imports and exports nothing else/);
+	} finally {
+		rmSync(sources, { recursive: true, force: true });
+	}
+});
+
+test('a change of shared code leaves stale the modules that import it', () => {
+	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
+	try {
+		cpSync(SOURCES, sources, { recursive: true });
+		const shared = join(sources, 'shared', 'listbox.ts');
+		writeFileSync(shared, readFileSync(shared, 'utf8').replace('const GAP = 4;', 'const GAP = 6;'));
+
+		const found = differences(build(sources));
+		assert.deepEqual(found, [`${join(OUTPUT, 'dropdown.js')} is not the build of widgets/src/dropdown.ts`]);
+	} finally {
+		rmSync(sources, { recursive: true, force: true });
+	}
+});
+
+test('a built module has no import or export', () => {
+	for (const [file, code] of build()) {
+		assert.doesNotMatch(code, /^\s*(?:import|export)\b/m, file);
+	}
+});
+
 test('a built module has no eval, no inline handler and no markup set from text', () => {
 	for (const [file, code] of build()) {
 		assert.doesNotMatch(code, /\beval\(|new Function\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML|\bon[a-z]+\s*=/, file);

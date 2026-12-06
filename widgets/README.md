@@ -43,19 +43,22 @@ node widgets/scripts/vendor.mjs ../advanced-widgets          # pack a checkout o
 
 ## The widgets rendered on the server
 
-Each has its module in `src/<widget>.ts`, plain TypeScript with no import, no export and no dependency: it reads the
-elements the server writes, by their `data-antilia-*` attributes, and talks to the page through the Bails client's
-interface, `window.Bails` (`fire`, `register`, `onNodeAdded`, `onNodeRemoving` and the topics of `Event`;
-`src/bails.d.ts`). It writes no markup from text, only moves the server's elements, sets their attributes and classes,
-clones its `<template>`s and sets texts with `textContent`, so it runs under the pages' strict Content Security Policy
-(#183), and a page without JavaScript still shows what the server rendered: the tabs' links, and their menu's, and
-the menu's links are followed then, a dialog open shows over the page, and a drop-down is the `<select>` the form
-sends, which the crate's `styles/no-script.css` shows in place of its button and its list under
-`@media (scripting: none)`. A dialog's width, the position of a dragged dialog and that of a drop-down's list are set
-through the CSSOM too, never in a `style` attribute.
+Each has its module in `src/<widget>.ts`, plain TypeScript with no export and no dependency, whose only imports are of
+the code the modules share, in `src/shared/`: `shared/listbox.ts`, the list a drop-down opens, its place, its active
+option, its chips and the changes the server refuses. The build puts what a module imports into it, so each built module
+still stands alone, with its own copy. A module reads the elements the server writes, by their `data-antilia-*`
+attributes, and talks to the page through the Bails client's interface, `window.Bails` (`fire`, `register`,
+`onNodeAdded`, `onNodeRemoving` and the topics of `Event`; `src/bails.d.ts`). It writes no markup from text, only moves
+the server's elements, sets their attributes and classes, clones its `<template>`s and sets texts with `textContent`, so
+it runs under the pages' strict Content Security Policy (#183), and a page without JavaScript still shows what the
+server rendered: the tabs' links, and their menu's, and the menu's links are followed then, a dialog open shows over the
+page, and a drop-down is the `<select>` the form sends, which the crate's `styles/no-script.css` shows in place of its
+button and its list under `@media (scripting: none)`. A dialog's width, the position of a dragged dialog and that of a
+drop-down's list are set through the CSSOM too, never in a `style` attribute.
 
-- `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`) and minified by
-  the client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so
+- `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`), each import of
+  `./shared/<file>.ts` replaced by that file in a function that gives back the names imported, and minified by the
+  client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so
   building Bails needs no Node; the crate serves it as `/_bails/widgets/modules/<widget>-<hash>.js`. With `--check`,
   which CI runs, it fails when a committed module is not the build of its source, as after a source changed without
   building it again.
