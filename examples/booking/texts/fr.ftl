@@ -46,8 +46,8 @@ wish-vegan-breakfast = Petit-déjeuner végan
 
 required = Indiquez { $label }.
 not-a-choice = Choisissez { $label } parmi les choix proposés.
-not-a-date = Indiquez { $label } sous forme de date, par exemple 2026-12-31.
-not-a-date-time = Indiquez { $label } sous forme de date et d’heure, par exemple 2026-12-31T14:30.
+not-a-date = Indiquez { $label } sous forme de date, par exemple { $example }.
+not-a-date-time = Indiquez { $label } sous forme de date et d’heure, par exemple { $example }.
 too-small = Pour { $label }, le minimum est { $min }.
 too-long = Au plus { $max } { $max ->
         [one] caractère

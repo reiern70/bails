@@ -1098,7 +1098,9 @@ a `DataPage`'s `Loaded`.
   Ajax submit loads the page's new version whole, with the messages.
 - `Button.setDefaultFormProcessing(false)`, for Cancel, is `Button::skip_validation()`.
 - `IConverter` is the `Convert` trait of the field's type: `String`, integers, floats, `rust_decimal::Decimal`,
-  `chrono`'s dates and times, and `Option`s of them, or a type of the application's own.
+  `chrono`'s dates and times, and `Option`s of them, or a type of the application's own. A field reads the text of
+  HTML's inputs, `1234.5` and `2026-12-31`, whatever the language; `TextField::localized()` reads and writes it in the
+  request's locale, as Wicket's converters do in the session's ([below](#converters-in-the-locale)).
 - The validators are `Length`, `Range` and `Pattern`, and any closure that checks a value.
 - `AjaxFormComponentUpdatingBehavior` is `on_update`: the field converts, checks and writes its input before the
   handler runs, and `on_update_error` is its `onError`:
@@ -1797,6 +1799,44 @@ attribute too, and `format(cx.locale())` writes one in a handler. The data is th
 behind the default feature `formats`, as Java has it from the JDK: where Java's `Locale` knows `getFirstDayOfWeek()`
 through `Calendar`, `Language::first_day_of_week()` and `Language::uses_12_hours()` tell it.
 
+### Converters in the locale
+
+A Wicket `TextField<BigDecimal>` converts with the converter the `IConverterLocator` gives its type, in the
+session's locale: `1.234,50` in Germany. A Bails field converts with its type's `Convert`, and by default reads the
+text of HTML's inputs, the same in every language, which is what an `<input type="number">` or `type="date"` sends.
+A field the user types into as text is made `localized()` (#244):
+
+```rust
+                    // The price as people type it in the request's locale: 12,50 in Spain (#244).
+                    price: TextField::new(lens!(Product => price))
+                        .localized()
+                        .required()
+```
+
+From [`examples/crud/src/lib.rs`](../examples/crud/src/lib.rs). It shows its value with `Convert::to_text` and reads
+it with `Convert::from_text`, in the request's locale with its region; Bails' integers, floats, decimals, dates, times
+and dates with times have their own, and a type of the application's own may write them, which otherwise default to
+`to_input` and `from_input`. Where `NumberFormat.parse` reads what it can and drops the rest, so that `1.5` in Germany
+is fifteen and `12abc` twelve, Bails reads strictly:
+
+- a number takes the locale's decimal separator once, and its group separators only between groups of the locale's
+  sizes, `1.234,50` in Spain, `12,34,567.5` in India; any space for a locale whose separator is a space, and either
+  apostrophe in Switzerland;
+- the other convention's separator is refused, and so is a number whose only separator is a group separator `.` or `,`
+  with three digits after it, `1.234` in Spain or `1,234` in English, which the other convention reads as a fraction:
+  the user writes `1234` or `1.234,00`;
+- a field writes a number without group separators, `1234,50`, so what it shows always reads back;
+- a date takes the locale's numbers in its order, with the year in full, `31/12/2026` in Spain and `12/31/2026` in
+  Panama, or ISO 8601's `2026-12-31`; a time a clock of 24 hours, or of 12 with the locale's words where its clock has
+  12, `2:30 PM`;
+- at most 256 bytes of input, and 64 digits in a number; more is refused, never truncated.
+
+The errors keep their keys, `not-a-number`, `not-a-date`, and carry an `$example` in the locale, `1234,56`, which a
+text shows: `not-a-number = { $label } must be a number, such as { $example }.` A `Range`'s bounds are arguments of
+its message as any text's are, so a decimal or a date bound is written in the locale too. A localized field on an
+`<input type="number">`, `date`, `time` or `datetime-local` fails the render: the browser sends those in a format of
+its own. `type="text" inputmode="decimal"` keeps a phone's keyboard of numbers.
+
 ## `WicketTester`
 
 ```java
@@ -1988,6 +2028,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
 | `IConverter<C>` | `Convert`, implemented by the value's type itself |
+| `IConverterLocator`, a converter per locale | `TextField::localized()`, and `Convert::from_text` and `to_text` of the request's locale (#244) |
 | `IColumn<T, S>` | `Column<S, R>` |
 
 ## Wicket's settings in Bails
