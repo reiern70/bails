@@ -1780,6 +1780,17 @@ impl<'r> RenderContext<'r> {
         });
     }
 
+    /// [`set_flag`](Self::set_flag) for an attribute that wires the element, as the event's attribute of a link whose
+    /// URL is its `href`'s (#140): a component listener may not change it (#181).
+    pub(crate) fn set_bails_flag(&mut self, name: impl Into<Cow<'static, str>>) {
+        self.changes.push(AttributeChange {
+            name: name.into(),
+            kind: ChangeKind::Set(None),
+            behavior: false,
+            bails: true,
+        });
+    }
+
     /// [`remove_attribute`](Self::remove_attribute) for an attribute that would wire the element: a component
     /// listener may not put it back (#181).
     pub(crate) fn remove_bails_attribute(&mut self, name: impl Into<Cow<'static, str>>) {

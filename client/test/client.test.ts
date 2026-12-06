@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { Client, type Environment } from '../src/client.ts';
+import { linkEventUrl } from '../src/protocol.ts';
 import { Topic } from '../src/topics.ts';
 
 /** An answer of the protocol's fixtures, docs/ajax/<name>.json. */
@@ -294,6 +295,83 @@ describe('events', () => {
 		box.dispatchEvent(new Event('change', { bubbles: true }));
 
 		expect(server.body(0).slice(2)).toEqual([]);
+	});
+});
+
+describe('links that hold their event (#140)', () => {
+	/** A link of a page: its event's attribute has no value, its `href` holds the event with its key. */
+	const LINK =
+		'<span id="count">4</span>' +
+		'<a id="more" href="/c?q=a%26b&amp;s=7f3a.3~R1&amp;e=rows:7:more.click~k3Y-_" data-bails-on-click>+1</a>';
+
+	test("the event's URL its href holds is the server's, for each link of the protocol's fixture", () => {
+		for (const { href, url } of fixture('link-event-urls') as Array<{ href: string; url: string | null }>) {
+			expect(linkEventUrl(href), href).toBe(url);
+		}
+	});
+
+	test("a click on a link whose attribute has no value posts the event its href holds, with the page's tokens", () => {
+		page(LINK);
+
+		expect(click('#more')).toBe(false);
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/c?q=a%26b&e=rows:7:more.click']);
+		expect(server.requests[0].init.method).toBe('POST');
+		expect(server.body(0)).toEqual([
+			['bails-state', '7f3a.3'],
+			['bails-token', 'tok']
+		]);
+	});
+
+	test("after an answer, the link posts the same URL with the answer's state", async () => {
+		page(LINK);
+
+		click('#more');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4~R2' }));
+		await settle();
+		click('#more');
+
+		expect(document.getElementById('more')!.getAttribute('href')).toBe('/c?q=a%26b&s=7f3a.4~R2&e=rows:7:more.click~k3Y-_');
+		expect(server.requests[1].url).toBe('/c?q=a%26b&e=rows:7:more.click');
+		expect(server.body(1)).toEqual([
+			['bails-state', '7f3a.4~R2'],
+			['bails-token', 'tok']
+		]);
+	});
+
+	test('a script fires the click of such a link at the same URL', () => {
+		page(LINK);
+
+		expect(client.api().fire(document.getElementById('more')!, 'click')).toBe(true);
+
+		expect(server.requests.map((request) => request.url)).toEqual(['/c?q=a%26b&e=rows:7:more.click']);
+	});
+
+	test("without a URL of the page's own origin with an event and its key, the click is the browser's", () => {
+		page(
+			'<a id="elsewhere" href="https://elsewhere.example/c?s=7f3a.3&amp;e=more.click~k" data-bails-on-click>x</a>' +
+				'<a id="keyless" href="/c?s=7f3a.3&amp;e=more.click" data-bails-on-click>x</a>' +
+				'<a id="none" data-bails-on-click>x</a>' +
+				'<button id="button" data-bails-on-click>x</button>'
+		);
+
+		// Whether the client left each click to the browser, which then does not follow the link in the test.
+		const left: boolean[] = [];
+		const browser = (event: Event): void => {
+			left.push(!event.defaultPrevented);
+			event.preventDefault();
+		};
+		window.addEventListener('click', browser);
+		try {
+			for (const id of ['elsewhere', 'keyless', 'none', 'button']) {
+				click(`#${id}`);
+			}
+		} finally {
+			window.removeEventListener('click', browser);
+		}
+
+		expect(left).toEqual([true, true, true, true]);
+		expect(server.requests).toHaveLength(0);
 	});
 });
 

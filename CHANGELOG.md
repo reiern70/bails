@@ -76,7 +76,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
-  (#131). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
+  (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
   drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
   prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
   reads (`cx.child()`); extra parameters (`.param`) and dynamic ones, from functions the page's script registers
@@ -481,8 +481,8 @@ Changes to interfaces that were on `main` before this release, for applications 
 
 ### Known limitations
 
-- Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
-  (#140). Rendering escapes HTML slowly (#141).
+- Every component's element carries an id: pages are larger than they need to be (#140). Rendering escapes HTML
+  slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), fields bound to a getter and a setter (#69).
 - What is pushed to an open page reaches it after the access rule took the right away, until the page reloads or its

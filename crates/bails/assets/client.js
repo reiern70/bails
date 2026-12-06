@@ -1,6 +1,12 @@
 /* Bails' JavaScript client, built from client/src by client/scripts/build.mjs. Apache-2.0. */
 (()=>{"use strict";
-const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const AJAX_ATTRIBUTE='data-bails-ajax';const CHILD_FIELD='bails-child';const TIMER_EVENT='timer';const TIMER_ATTRIBUTE='data-bails-timer';const CLIENT_INFO_EVENT='client-info';const ClientInfoField={timeZone:'time-zone',utcOffset:'utc-offset',language:'language',screenWidth:'screen-width',screenHeight:'screen-height',windowWidth:'window-width',windowHeight:'window-height',pixelRatio:'pixel-ratio',dark:'dark',reducedMotion:'reduced-motion',touch:'touch',};const CLIENT_INFO_LANGUAGES=8;const SHORTEST_TIMER_INTERVAL=100;const PARAM_VALUE_LIMIT=4096;const DYNAMIC_PARAMS_LIMIT=32;function isReservedParam(name){return name.startsWith('bails-')||['e','s','k','r','t','c'].includes(name)||name.includes(LINK_KEY_SEPARATOR);}
+const PROTOCOL_VERSION=1;const AJAX_HEADER='Bails-Ajax';const EVENT_ATTRIBUTE_PREFIX='data-bails-on-';const STATE_FIELD='bails-state';const TOKEN_FIELD='bails-token';const STATE_PARAM='s';const EVENT_PARAM='e';const LINK_KEY_SEPARATOR='~';function linkEventUrl(href){const at=href.indexOf('?');if(at<0){return null;}
+let url=href.slice(0,at);let first=true;let events=0;for(const pair of href.slice(at+1).split('&')){const equals=pair.indexOf('=');const name=equals<0?pair:pair.slice(0,equals);let kept=pair;if(name===STATE_PARAM){continue;}
+if(name===EVENT_PARAM){const key=pair.indexOf(LINK_KEY_SEPARATOR);if(key<0){return null;}
+kept=pair.slice(0,key);events+=1;}
+url+=(first?'?':'&')+kept;first=false;}
+return events===1?url:null;}
+const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const AJAX_ATTRIBUTE='data-bails-ajax';const CHILD_FIELD='bails-child';const TIMER_EVENT='timer';const TIMER_ATTRIBUTE='data-bails-timer';const CLIENT_INFO_EVENT='client-info';const ClientInfoField={timeZone:'time-zone',utcOffset:'utc-offset',language:'language',screenWidth:'screen-width',screenHeight:'screen-height',windowWidth:'window-width',windowHeight:'window-height',pixelRatio:'pixel-ratio',dark:'dark',reducedMotion:'reduced-motion',touch:'touch',};const CLIENT_INFO_LANGUAGES=8;const SHORTEST_TIMER_INTERVAL=100;const PARAM_VALUE_LIMIT=4096;const DYNAMIC_PARAMS_LIMIT=32;function isReservedParam(name){return name.startsWith('bails-')||['e','s','k','r','t','c'].includes(name)||name.includes(LINK_KEY_SEPARATOR);}
 const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const Topic=Object.freeze({AJAX_CALL_INIT:'/ajax/call/init',AJAX_CALL_BEFORE:'/ajax/call/before',AJAX_CALL_PRECONDITION:'/ajax/call/precondition',AJAX_CALL_BEFORE_SEND:'/ajax/call/beforeSend',AJAX_CALL_AFTER:'/ajax/call/after',AJAX_CALL_PROGRESS:'/ajax/call/progress',AJAX_CALL_SUCCESS:'/ajax/call/success',AJAX_CALL_FAILURE:'/ajax/call/failure',AJAX_CALL_COMPLETE:'/ajax/call/complete',AJAX_CALL_DONE:'/ajax/call/done',DOM_NODE_ADDED:'/dom/node/added',DOM_NODE_REMOVING:'/dom/node/removing',WEBSOCKET_OPEN:'/websocket/open',WEBSOCKET_MESSAGE:'/websocket/message',WEBSOCKET_CLOSED:'/websocket/closed',WEBSOCKET_ERROR:'/websocket/error',PUSH_OPEN:'/push/open',PUSH_MESSAGE:'/push/message',PUSH_CLOSED:'/push/closed',DOWNLOAD_BEFORE:'/download/before',DOWNLOAD_SUCCESS:'/download/success',DOWNLOAD_FAILURE:'/download/failure'});const ALL_TOPICS='*';class Topics{#subscribers=new Map();subscribe(topic,subscriber){if(typeof topic!=='string'||topic===''||typeof subscriber!=='function'){throw new TypeError('Bails: subscribe a function to a topic');}
 const own={subscriber};this.#subscribers.set(topic,[...(this.#subscribers.get(topic)??[]),own]);return()=>this.#remove(topic,(other)=>other===own);}
 unsubscribe(topic,subscriber){if(topic===undefined||topic===null){this.#subscribers.clear();}else if(subscriber===undefined||subscriber===null){this.#subscribers.delete(topic);}else{this.#remove(topic,(other)=>other.subscriber===subscriber);}}
@@ -142,7 +148,7 @@ topics.publish(topic,...args);}})});}
 #alias(names,listener,what){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${what} is a function`);}
 const stops=names.map((topic)=>this.topics.subscribe(topic,(_event,value)=>(listener)(value)));return()=>{for(const stop of stops){stop();}};}
 fire(element,event,fields){if(!isElement(element)||typeof event!=='string'||!/^[A-Za-z0-9-]+$/.test(event)){throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');}
-const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source?.getAttribute(attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
+const sent=fieldsOf(fields);const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=element.closest(`[${attribute}]`);const url=source&&eventUrlOf(source,attribute);if(!source||!url||this.#leaving||this.#stopped){return false;}
 this.#take(requestOf(url,source,event,sent));return true;}
 register(name,fn){if(typeof name!=='string'||typeof fn!=='function'){throw new TypeError('Bails: register a function under a name');}
 this.#functions.set(name,fn);}
@@ -158,7 +164,7 @@ if(typeof websocket==='boolean'){this.options.websocket=websocket;}}
 #handle(event){const type=event.type;if(type==='keydown'){this.#enter(event);}
 const target=event.target;if(!isElement(target)||event.defaultPrevented){return;}
 const attribute=EVENT_ATTRIBUTE_PREFIX+type;const bubbles=!TARGET_EVENTS.includes(type);let source=bubbles?sourceOf(event,target,attribute):target.closest(`[${attribute}]`);for(;source;source=source.parentElement?.closest(`[${attribute}]`)??null){const call=callOf(source,type);const child=call.sel?childOf(target,source,call.sel,bubbles):null;if(call.sel?!child:!bubbles&&source!==target){continue;}
-const url=source.getAttribute(attribute);if(!url){return;}
+const url=eventUrlOf(source,attribute);if(!url){return;}
 if(call.pd||type==='submit'||(type==='click'&&isLinkOrButton(child??source))){event.preventDefault();}
 if(call.sp==='stop'){event.stopPropagation();}else if(call.sp==='stop-immediate'){event.stopImmediatePropagation();}
 if(this.#leaving){return;}
@@ -174,17 +180,17 @@ clearTimeout(ticking?.timeout);const started={interval,since:Date.now(),busy:fal
 for(const[element,ticking]of this.#timers){if(!shown.has(element)){clearTimeout(ticking.timeout);this.#timers.delete(element);}}}
 #arm(element,ticking){clearTimeout(ticking.timeout);ticking.timeout=undefined;if(ticking.busy||ticking.failed||this.#document.hidden||this.#stopped||this.#leaving){return;}
 const wait=Math.max(0,ticking.since+ticking.interval-Date.now());ticking.timeout=setTimeout(()=>this.#tick(element,ticking),wait);}
-#tick(element,ticking){ticking.timeout=undefined;const url=element.getAttribute(EVENT_ATTRIBUTE_PREFIX+TIMER_EVENT);if(this.#timers.get(element)!==ticking||!element.isConnected||!url){return;}
+#tick(element,ticking){ticking.timeout=undefined;const url=eventUrlOf(element,EVENT_ATTRIBUTE_PREFIX+TIMER_EVENT);if(this.#timers.get(element)!==ticking||!element.isConnected||!url){return;}
 ticking.busy=true;const request=requestOf(url,element,TIMER_EVENT,[],{quiet:true});request.ticking=ticking;this.#take(request);}
 #sendClientInfo(){if(this.#stopped||this.#leaving){return;}
-const attribute=EVENT_ATTRIBUTE_PREFIX+CLIENT_INFO_EVENT;for(const element of this.#document.querySelectorAll(`[${attribute}]`)){const url=element.getAttribute(attribute);const key=element.id||element;if(!url||this.#informed.has(key)){continue;}
+const attribute=EVENT_ATTRIBUTE_PREFIX+CLIENT_INFO_EVENT;for(const element of this.#document.querySelectorAll(`[${attribute}]`)){const url=eventUrlOf(element,attribute);const key=element.id||element;if(!url||this.#informed.has(key)){continue;}
 this.#informed.add(key);this.#take(requestOf(url,element,CLIENT_INFO_EVENT,clientInfo(this.#environment.window),{quiet:true}));}}
 #stopTimers(){for(const ticking of this.#timers.values()){clearTimeout(ticking.timeout);}
 this.#timers.clear();}
 #release(){for(const{timer}of this.#held.values()){clearTimeout(timer);}
 this.#held.clear();}
 #enter(event){const target=event.target;if(event.key!=='Enter'||event.defaultPrevented||event.isComposing||!isElement(target)||target.localName!=='input'||!isTyped(target)){return;}
-const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner?.getAttribute(attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
+const form=(target).form;const attribute=EVENT_ATTRIBUTE_PREFIX+'submit';const inner=target.closest(`[${attribute}]`);const url=inner&&eventUrlOf(inner,attribute);if(!form||!inner||!url||inner===form||!form.contains(inner)){return;}
 event.preventDefault();const button=Array.from(form.elements).find((control)=>isSubmitButton(control)&&!(control).disabled&&control.closest(`[${attribute}]`)===inner,);if(button){form.requestSubmit(button);}else if(!this.#leaving){this.#enqueue(requestOf(url,inner,'submit',formFields(form,null),{form,cause:event}));}}
 #request(event,source,url,whole){if(event.type==='submit'){const form=isForm(event.target)?event.target:source.closest('form');if(form){const fields=formFields(form,(event).submitter??null);return requestOf(url,source,event.type,fields,{form,cause:event});}}
 const changed=event.type==='change'||event.type==='input';const control=changed?([event.target,source].find(isNamedControl)??undefined):undefined;const form=whole?(isForm(source)?source:source.closest('form')):null;if(form){const fields=formFields(form,null).filter(([,value])=>typeof value==='string');return requestOf(url,source,event.type,fields,{form,control,cause:event});}
@@ -249,7 +255,7 @@ if(signal.aborted||this.#current!==request){return null;}
 if(outcome.ok){this.#publish(Topic.DOWNLOAD_SUCCESS,request.attrs,download);}else{this.#publish(Topic.DOWNLOAD_FAILURE,request.attrs,download,outcome.status,outcome.text);}
 return outcome;}
 #timeout(request){const own=request.attrs.rt;return typeof own==='number'&&own>=0?own:this.options.timeout;}
-#downloaded(download,outcome){const event=outcome.ok?DOWNLOADED_EVENT:DOWNLOAD_FAILED_EVENT;const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=typeof download.id==='string'?this.#document.getElementById(download.id):null;const url=source?.getAttribute(attribute);if(source&&url){const fields=outcome.ok
+#downloaded(download,outcome){const event=outcome.ok?DOWNLOADED_EVENT:DOWNLOAD_FAILED_EVENT;const attribute=EVENT_ATTRIBUTE_PREFIX+event;const source=typeof download.id==='string'?this.#document.getElementById(download.id):null;const url=source&&eventUrlOf(source,attribute);if(source&&url){const fields=outcome.ok
 ?[]
 :[[STATUS_FIELD,String(outcome.status)],[TEXT_FIELD,outcome.text]];this.#enqueue(requestOf(url,source,event,fields),true);return;}
 if(!outcome.ok){const window=this.#environment.window;const error=new window.CustomEvent('bails:error',{detail:{status:outcome.status,download:true},cancelable:true});if(this.#document.dispatchEvent(error)){this.#busy.showMessage(this.options.errorText);}}}
@@ -261,7 +267,7 @@ for(const fire of list(push.fire)){this.#fire(fire);}}}catch(error){console.erro
 if(this.#current===item){this.#current=null;this.#controller=null;this.#subscribe();this.#syncTimers();this.#sendClientInfo();this.#next();}}
 #fire(fire){const topic=fire?.topic;if(typeof topic!=='string'){return;}
 const fields=[[TOPIC_FIELD,topic]];if(fire.data!==undefined&&fire.data!==null){fields.push([DATA_FIELD,JSON.stringify(fire.data)]);}
-const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=source.getAttribute(attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue(requestOf(url,source,PUSH_EVENT,[...fields],{quiet:true}));}}}
+const attribute=EVENT_ATTRIBUTE_PREFIX+PUSH_EVENT;for(const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)){const url=eventUrlOf(source,attribute);if(url&&tokensOf(source).some((token)=>token.split('~')[0]===topic)){this.#enqueue(requestOf(url,source,PUSH_EVENT,[...fields],{quiet:true}));}}}
 #subscribe(){if(!this.#push||this.#stopped||this.#leaving){return;}
 const tokens=[];for(const element of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}]`)){for(const token of tokensOf(element)){if(!tokens.includes(token)){tokens.push(token);}}}
 this.#push.update(tokens,this.#socketUrl(),meta(this.#document,MARK_META));}
@@ -330,7 +336,10 @@ return call;}
 function channelOf(ch){if(typeof ch!=='string'||ch===''){return['','queue'];}
 const at=ch.lastIndexOf('|');return at<0?[ch,'queue']:[ch.slice(0,at),ch.slice(at+1)];}
 function childOf(target,source,selector,bubbles){try{const child=bubbles?target.closest(selector):target.matches(selector)?target:null;return child&&child!==source&&source.contains(child)?child:null;}catch(error){console.error(`Bails: "${selector}" is no CSS selector`,error);return null;}}
-const KEYS=new WeakMap();let lastKey=0;function keyOf(element){let key=KEYS.get(element);if(key===undefined){key=++lastKey;KEYS.set(element,key);}
+const KEYS=new WeakMap();let lastKey=0;function eventUrlOf(element,attribute){const url=element.getAttribute(attribute);if(url!==''||element.localName!=='a'){return url||null;}
+const href=element.getAttribute('href');return href&&isSameOrigin(element.ownerDocument,href)?linkEventUrl(href):null;}
+function isSameOrigin(document,url){try{return new URL(url,document.baseURI).origin===document.location?.origin;}catch{return false;}}
+function keyOf(element){let key=KEYS.get(element);if(key===undefined){key=++lastKey;KEYS.set(element,key);}
 return key;}
 function listenersOf(element){return(element.getAttribute(CALL_LISTENERS_ATTRIBUTE)??'').split(/\s+/).filter((name)=>name!=='');}
 function sentFields(ep){const sent=[];for(const field of list(ep)){const name=field?.name;const value=field?.value;if(typeof name!=='string'||value===null||value===undefined){continue;}

@@ -525,10 +525,7 @@ fn state(tester: &Tester) -> String {
 
 /// The URL of the event `event` of the component at `path` on the tester's page.
 fn event_url(tester: &Tester, path: &str, event: &str) -> String {
-    tester
-        .element(path)
-        .and_then(|element| element.attribute(&format!("data-bails-on-{event}")).map(str::to_owned))
-        .unwrap_or_else(|| panic!("the URL of {path}'s {event}"))
+    tester.event_url(path, event)
 }
 
 #[tokio::test]
