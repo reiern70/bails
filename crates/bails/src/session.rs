@@ -91,6 +91,12 @@
 //! [`EventContext::end_session`](crate::EventContext::end_session): its data, its language and its pages' states go,
 //! and the browser gets a new id.
 //!
+//! A page the visitor may not see before they sign in sends them to the login page with an
+//! [intercept](crate::lifecycle#intercepts) (#270), which remembers in the session where they were going; the login
+//! form's handler, once it renewed the session, sends them on there with
+//! [`EventContext::continue_to_destination`](crate::EventContext::continue_to_destination). The renewal keeps the
+//! destination, and the logout drops it.
+//!
 //! # Timeouts
 //!
 //! A session whose time is up is gone, as if it had never been kept: when it was idle longer than its idle timeout,
@@ -663,7 +669,14 @@ impl<S: SessionData> AnyData for S {
 /// - 1: when the session was first kept and last written, the language the user chose, the application's data, the
 ///   calls kept for the next page (#63) and the download tickets the session spent (#179).
 /// - 2: what the browser told of itself (#186), besides.
-pub const SESSION_FORMAT: u8 = 2;
+/// - 3: the destination remembered for the browser to go on to (#270), besides.
+///
+/// A release that brings a new format is deployed in two steps on several servers (see
+/// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
+/// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
+/// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
+/// to their page, and the page it was going to is forgotten.
+pub const SESSION_FORMAT: u8 = 3;
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
 /// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
@@ -684,6 +697,9 @@ struct Record {
     spent: Vec<(u64, [u8; 16])>,
     /// What the browser told of itself (#186), when a page asked.
     client: Option<ClientInfo>,
+    /// Where the browser goes on to once the page it was sent to is done with it (#270): a path of the application's
+    /// with its query.
+    destination: Option<String>,
 }
 
 impl Record {
@@ -702,6 +718,7 @@ impl Record {
         fields.write(1, &self.calls)?;
         fields.write(1, &self.spent)?;
         fields.write(2, &self.client)?;
+        fields.write(3, &self.destination)?;
         Ok(Bytes::from(fields.bytes))
     }
 
@@ -716,7 +733,7 @@ impl Record {
         };
         let mut fields = Reader { format, rest };
         match Self::read(&mut fields) {
-            Ok(record) if fields.rest.is_empty() => Read::Known(record, format),
+            Ok(record) if fields.rest.is_empty() => Read::Known(Box::new(record), format),
             Ok(_) => Read::Unreadable(format!("bytes are left after the fields of format {format}")),
             Err(error) => Read::Unreadable(format!("its fields do not fit format {format}: {error}")),
         }
@@ -731,6 +748,7 @@ impl Record {
             calls: fields.read(1)?,
             spent: fields.read(1)?,
             client: fields.read(2)?,
+            destination: fields.read(3)?,
         })
     }
 }
@@ -739,7 +757,7 @@ impl Record {
 #[derive(Debug)]
 enum Read {
     /// A record of a format this version knows: the record, and the format it was written in.
-    Known(Record, u8),
+    Known(Box<Record>, u8),
     /// A record of a newer format than this version knows, which it leaves alone.
     Newer(u8),
     /// A record that does not read: one that names no format, or whose fields do not fit the format it names.
@@ -829,6 +847,11 @@ pub(crate) struct RequestSession {
     spends: bool,
     /// What the browser told of itself (#186).
     client: Option<ClientInfo>,
+    /// Where the browser goes on to once the page it was sent to is done with it (#270).
+    destination: Option<String>,
+    /// Whether the request remembered the destination as it failed, as a refusal mapped to an intercept does: the
+    /// session keeps it whatever the answer, as the session was before with the destination besides.
+    remembers: bool,
 }
 
 impl RequestSession {
@@ -855,6 +878,8 @@ impl RequestSession {
             spent: Vec::new(),
             spends: false,
             client: None,
+            destination: None,
+            remembers: false,
         }
     }
 
@@ -912,6 +937,8 @@ impl RequestSession {
         self.language = None;
         self.calls.clear();
         self.client = None;
+        self.destination = None;
+        self.remembers = false;
     }
 
     /// The id whose record the request found ended, and took from the store, and why (#181), once.
@@ -937,6 +964,37 @@ impl RequestSession {
     /// The calls kept for the next page the browser shows, which this answer makes: none are kept any longer.
     pub(crate) fn take_calls(&mut self) -> Vec<Call> {
         std::mem::take(&mut self.calls)
+    }
+
+    /// Remembers `destination` as where the browser goes on to (#270), in place of the one remembered before, the
+    /// newest standing, when it is a path of the application's (see
+    /// [`is_local_destination`](security::is_local_destination)): `false`, and nothing remembered, when it is not.
+    /// `whatever` keeps it whatever the request's answer, as for a refusal mapped to an intercept.
+    pub(crate) fn remember(&mut self, destination: String, whatever: bool) -> bool {
+        if !security::is_local_destination(&destination) {
+            tracing::debug!("a destination that is not a path of the application's is not remembered");
+            return false;
+        }
+        self.destination = Some(destination);
+        self.remembers |= whatever;
+        true
+    }
+
+    /// Takes the destination remembered (#270), when it is a path of the application's still: none is remembered any
+    /// longer, whatever it was.
+    pub(crate) fn take_destination(&mut self) -> Option<String> {
+        let destination = self.destination.take()?;
+        if security::is_local_destination(&destination) {
+            Some(destination)
+        } else {
+            tracing::debug!("the destination the session kept is not a path of the application's, so it is dropped");
+            None
+        }
+    }
+
+    /// Forgets the destination remembered (#270).
+    pub(crate) fn clear_destination(&mut self) {
+        self.destination = None;
     }
 
     /// Spends the download ticket `id`, which expires at `expires`, at `now`, both in milliseconds since the Unix epoch
@@ -1261,7 +1319,7 @@ impl Sessions {
             }
         };
         let (record, format) = match Record::decode(&bytes, SESSION_FORMAT) {
-            Read::Known(record, format) if !self.expired(&record, now_millis()) => (record, format),
+            Read::Known(record, format) if !self.expired(&record, now_millis()) => (*record, format),
             Read::Newer(format) => {
                 // A server of a newer version wrote it, as in a rolling deploy (#233): it is not read, written, taken
                 // nor renewed, and neither are its pages' states; the request gets a new session, under a new id.
@@ -1297,6 +1355,7 @@ impl Sessions {
             .unwrap_or_default();
         session.spent.clone_from(&record.spent);
         session.client.clone_from(&record.client);
+        session.destination.clone_from(&record.destination);
         session.stored = Some(record);
         session.stored_format = format;
         (session, Ok(()))
@@ -1328,7 +1387,8 @@ impl Sessions {
     }
 
     /// Works out what the end of a request does with `session`. Only an answer that is `kept`, a success or a
-    /// redirect, keeps what the request did to it; but the download ticket it spent, whatever its answer (#179).
+    /// redirect, keeps what the request did to it; but the download ticket it spent (#179), and the destination it
+    /// remembered as it was refused (#270), whatever its answer.
     pub(crate) fn closing(&self, session: &RequestSession, kept: bool) -> Result<Closing> {
         self.closing_at(session, kept, now_millis())
     }
@@ -1344,11 +1404,11 @@ impl Sessions {
             drop_carried: session.carried && session.stored.is_none() && !session.left_alone,
             told: Told::default(),
         };
-        if !kept && (!session.spends || session.moved()) {
+        if !kept && (!(session.spends || session.remembers) || session.moved()) {
             return Ok(closing);
         }
         let stored = session.stored.as_ref();
-        let (data, language, calls, client) = if kept {
+        let (data, language, calls, client, destination) = if kept {
             let data = match &session.data {
                 Some(data) => data.kept()?,
                 None => stored.and_then(|record| record.data.clone()),
@@ -1362,16 +1422,30 @@ impl Sessions {
                         .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
                 )
             };
-            (data, language, calls, session.client.clone())
+            (
+                data,
+                language,
+                calls,
+                session.client.clone(),
+                session.destination.clone(),
+            )
         } else {
-            // A failed answer keeps the session as it was, with the ticket it spent.
+            // A failed answer keeps the session as it was, with the ticket it spent and the destination it remembered:
+            // the one the request remembered, never the older one stored.
+            let destination = match session.remembers {
+                true => session.destination.clone(),
+                false => stored.and_then(|record| record.destination.clone()),
+            };
             (
                 stored.and_then(|record| record.data.clone()),
                 stored.and_then(|record| record.language.clone()),
                 stored.and_then(|record| record.calls.clone()),
                 stored.and_then(|record| record.client.clone()),
+                destination,
             )
         };
+        // A record of a format before 3, as an application pins for a rolling deploy (#233), keeps no destination.
+        let destination = destination.filter(|_| self.format >= 3);
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -1381,7 +1455,12 @@ impl Sessions {
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none() && !session.left_alone;
-        let nothing = data.is_none() && language.is_none() && calls.is_none() && spent.is_empty() && client.is_none();
+        let nothing = data.is_none()
+            && language.is_none()
+            && calls.is_none()
+            && spent.is_empty()
+            && client.is_none()
+            && destination.is_none();
         // Whether the session goes on from a record the store kept, under its id or the new one of a login.
         let continuing = session.found && !session.logged_out;
         // A record, once kept, is kept with nothing in it rather than removed, as the id's cookie says the store keeps
@@ -1398,6 +1477,7 @@ impl Sessions {
                 calls,
                 spent,
                 client,
+                destination,
             };
             let changed = kept_now.is_none_or(|kept| {
                 kept.data != record.data
@@ -1405,6 +1485,8 @@ impl Sessions {
                     || kept.calls != record.calls
                     || kept.spent != record.spent
                     || kept.client != record.client
+                    // A format before 3 writes no destination, whatever the record kept.
+                    || kept.destination.as_ref().filter(|_| self.format >= 3) != record.destination.as_ref()
                     || now.saturating_sub(kept.seen) >= self.renew_every()
                     // A record of an older format is written again in the one the application writes (#233).
                     || session.stored_format < self.format
@@ -1777,7 +1859,7 @@ mod tests {
         match Record::decode(bytes, SESSION_FORMAT) {
             Read::Known(record, format) => {
                 assert_eq!(format, SESSION_FORMAT);
-                record
+                *record
             }
             other => panic!("{other:?}"),
         }
@@ -1814,6 +1896,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
@@ -1844,6 +1927,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
@@ -1893,6 +1977,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         });
         assert!(matches!(
             sessions.closing_at(&session, false, 1_000).unwrap().write,
@@ -1925,6 +2010,137 @@ mod tests {
         let record = known(&bytes);
         assert!(record.spent.is_empty() && record.language.is_none() && record.data.is_none());
         assert!(closing.kept && !closing.send_id);
+    }
+
+    /// A record kept for a session whose id the request brought, with `destination`.
+    fn with_destination(destination: Option<&str>) -> Record {
+        Record {
+            created: 0,
+            seen: now_millis(),
+            language: Some("en".into()),
+            data: None,
+            calls: None,
+            spent: Vec::new(),
+            client: None,
+            destination: destination.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_destination_refused_as_it_fails_is_kept_and_the_newest_stands() {
+        let sessions = sessions();
+        let mut session = brought(sessions.ty, true);
+        session.found = true;
+        session.stored_format = SESSION_FORMAT;
+        session.stored = Some(with_destination(Some("/older")));
+        session.destination = Some("/older".into());
+        session.language = Language::parse("es");
+
+        // A failed request that remembered nothing keeps nothing.
+        assert!(matches!(
+            sessions.closing(&session, false).unwrap().write,
+            Write::Nothing
+        ));
+
+        // One that remembered as it failed keeps the destination, the newest, and nothing else it did.
+        assert!(session.remember("/orders/7?tab=lines".into(), true));
+        assert!(session.remember("/orders/8".into(), true));
+        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+            panic!("the destination is kept after a refusal");
+        };
+        let record = known(&bytes);
+        assert_eq!(record.destination.as_deref(), Some("/orders/8"), "the newest stands");
+        assert_eq!(
+            record.language.as_deref(),
+            Some("en"),
+            "what the failed request changed is not kept"
+        );
+
+        // A destination that is not a path of the application's is not remembered, and leaves the one before.
+        assert!(!session.remember("//evil.example/".into(), true));
+        assert_eq!(session.destination.as_deref(), Some("/orders/8"));
+    }
+
+    #[test]
+    fn a_failed_request_that_remembered_for_a_kept_answer_keeps_the_older_destination() {
+        let sessions = sessions();
+        let mut session = brought(sessions.ty, true);
+        session.found = true;
+        session.stored_format = SESSION_FORMAT;
+        session.stored = Some(with_destination(Some("/older")));
+        session.destination = Some("/older".into());
+
+        // A handler's intercept, then the request failed after all.
+        assert!(session.remember("/shop".into(), false));
+        session.spend([7; 16], u64::MAX, 0);
+        let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
+            panic!("the spent ticket is kept");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/older"));
+
+        // Kept, the request keeps its own.
+        let Write::Save(bytes, _) = sessions.closing(&session, true).unwrap().write else {
+            panic!("written");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/shop"));
+    }
+
+    #[test]
+    fn a_destination_is_taken_once_kept_by_a_renewal_and_dropped_by_a_logout() {
+        let mut session = brought(Some(SessionType::of::<Visit>()), true);
+        assert_eq!(session.take_destination(), None);
+
+        session.remember("/orders/7".into(), false);
+        session.renew();
+        assert_eq!(session.take_destination().as_deref(), Some("/orders/7"));
+        assert_eq!(session.take_destination(), None, "taken once");
+
+        session.remember("/orders/7".into(), true);
+        session.end();
+        assert_eq!(session.take_destination(), None);
+        assert!(!session.remembers);
+
+        session.remember("/orders/7".into(), false);
+        session.clear_destination();
+        assert_eq!(session.take_destination(), None);
+
+        // One the store kept that is not a path of the application's, as a forged record holds, is dropped.
+        session.destination = Some("/orders\r\nSet-Cookie: x=1".into());
+        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.destination, None);
+    }
+
+    #[test]
+    fn a_session_pinned_to_format_2_keeps_no_destination() {
+        let pinned = Sessions {
+            format: 2,
+            ..sessions()
+        };
+        let mut session = brought(pinned.ty, false);
+        session.remember("/orders/7".into(), true);
+
+        assert!(matches!(pinned.closing(&session, false).unwrap().write, Write::Nothing));
+        assert!(matches!(pinned.closing(&session, true).unwrap().write, Write::Nothing));
+
+        // The newest format keeps it, for a session that kept nothing else too.
+        let newest = sessions();
+        let Write::Save(bytes, _) = newest.closing(&session, false).unwrap().write else {
+            panic!("kept for the destination alone");
+        };
+        assert_eq!(known(&bytes).destination.as_deref(), Some("/orders/7"));
+    }
+
+    #[test]
+    fn a_record_with_a_destination_does_not_read_on_a_server_that_knows_format_2_alone() {
+        let record = with_destination(Some("/orders/7?tab=lines"));
+        let bytes = record.encode(3).unwrap();
+
+        assert!(matches!(Record::decode(&bytes, 2), Read::Newer(3)));
+        // Pinned to 2, the server writes what the older ones read, without the destination.
+        match Record::decode(&record.encode(2).unwrap(), 2) {
+            Read::Known(read, 2) => assert_eq!(read.destination, None),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -1991,6 +2207,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
         store
@@ -2031,6 +2248,7 @@ mod tests {
             calls: None,
             spent: Vec::new(),
             client: None,
+            destination: None,
         };
         store
             .save(&kept, record.encode(SESSION_FORMAT).unwrap(), HOUR)
@@ -2097,6 +2315,7 @@ mod tests {
             calls: Some(r#"[{"focus":"name"}]"#.into()),
             spent: vec![(1_764_892_920_000, [7; 16])],
             client: (format >= 2).then_some(client),
+            destination: (format >= 3).then(|| "/orders/7?tab=lines".to_owned()),
         }
     }
 
@@ -2111,7 +2330,7 @@ mod tests {
                 Read::Known(record, read) => {
                     assert_eq!(read, format);
                     assert_eq!(
-                        record,
+                        *record,
                         fixture(format),
                         "format {format}: what came later has its default"
                     );

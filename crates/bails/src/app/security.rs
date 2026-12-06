@@ -402,6 +402,54 @@ pub(crate) fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
 }
 
+/// The longest destination a session remembers (#270), in bytes: a longer URL is not remembered.
+pub(crate) const DESTINATION_LIMIT: usize = 2048;
+
+/// Whether `url` may be a destination the browser goes on to (#270): a path of the application's own, with its query,
+/// that no browser takes for another site's, nor for a header of its own once it is a `Location`. Checked when the
+/// destination is remembered, and again when it is followed.
+///
+/// It starts with one `/`, not `//` nor `/\`, which a browser takes for another host; it holds no backslash, which a
+/// browser takes for a `/`, nor anything but the printable ASCII a request's path and query are made of: no space and
+/// no control character, so no CR or LF; nor such a character percent-encoded, `%0d`, `%0a` or `%00`, nor a start of
+/// `/%2f` or `/%5c`, which a proxy that decodes the path would take for another host. It is at most
+/// [`DESTINATION_LIMIT`] bytes long.
+pub(crate) fn is_local_destination(url: &str) -> bool {
+    let bytes = url.as_bytes();
+    if bytes.is_empty() || bytes.len() > DESTINATION_LIMIT || bytes[0] != b'/' {
+        return false;
+    }
+    if matches!(bytes.get(1), Some(b'/' | b'\\')) {
+        return false;
+    }
+    if !bytes.iter().all(|byte| byte.is_ascii_graphic() && *byte != b'\\') {
+        return false;
+    }
+    let start = url.get(..4).map(str::to_ascii_lowercase);
+    if matches!(start.as_deref(), Some("/%2f" | "/%5c")) {
+        return false;
+    }
+    // A control character, percent-encoded.
+    !bytes.windows(3).any(|window| {
+        window[0] == b'%'
+            && std::str::from_utf8(&window[1..])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                .is_some_and(|byte| byte < 0x20 || byte == 0x7f)
+    })
+}
+
+/// The path of `url`, a path with its query: without the query.
+pub(crate) fn path_of(url: &str) -> &str {
+    url.split_once('?').map_or(url, |(path, _)| path)
+}
+
+/// `page`, the URL of a page without Bails' own parameters, as the destination of an intercept to `intercept` (#270);
+/// nothing when it is the intercept's own page, which would send the browser back to itself.
+pub(crate) fn destination(page: &str, intercept: &str) -> Option<String> {
+    (path_of(page) != path_of(intercept)).then(|| page.to_owned())
+}
+
 /// Whether the request is a browser's prefetch or prerender of a URL, not a user's visit (#131): `Sec-Purpose` (or the
 /// older `Purpose`, `X-Purpose` and `X-Moz`) names a prefetch or a preview. A link's event never runs for one.
 pub(crate) fn is_prefetch(parts: &Parts) -> bool {
@@ -1164,5 +1212,67 @@ mod tests {
         assert!(is_same_origin(&parts(&[("sec-fetch-site", "none")]), &[]));
         assert!(!is_same_origin(&parts(&[("sec-fetch-site", "cross-site")]), &[]));
         assert!(!is_same_origin(&parts(&[("sec-fetch-site", "same-site")]), &[]));
+    }
+
+    #[test]
+    fn a_destination_is_a_plain_path_of_the_applications_own() {
+        for local in [
+            "/",
+            "/orders/7",
+            "/orders/7?tab=lines&from=2026-01-01",
+            "/search?q=caf%C3%A9+cr%C3%A8me",
+            "/a//b",
+            "/files/%2f",
+            "/orders/7?next=//elsewhere",
+        ] {
+            assert!(is_local_destination(local), "{local}");
+        }
+        let longest = format!("/{}", "x".repeat(DESTINATION_LIMIT - 1));
+        assert!(is_local_destination(&longest));
+
+        for foreign in [
+            "",
+            "orders/7",
+            "?tab=lines",
+            "//evil.example/",
+            "/\\evil.example/",
+            "\\evil.example",
+            "/a\\b",
+            "https://evil.example/",
+            "javascript:alert(1)",
+            " /orders",
+            "/orders 7",
+            "/orders\r\nSet-Cookie: x=1",
+            "/orders\nx",
+            "/orders\t7",
+            "/orders\u{7f}",
+            "/caf\u{e9}",
+            "/orders?tab=%0d%0aSet-Cookie:x=1",
+            "/orders?tab=%0D%0A",
+            "/orders?tab=%00",
+            "/orders?tab=%1f",
+            "/orders?tab=%7F",
+            "/%2f%2fevil.example/",
+            "/%2F%2Fevil.example/",
+            "/%5cevil.example/",
+            "/%5Cevil.example/",
+        ] {
+            assert!(!is_local_destination(foreign), "{foreign:?}");
+        }
+        let longer = format!("/{}", "x".repeat(DESTINATION_LIMIT));
+        assert!(!is_local_destination(&longer));
+    }
+
+    #[test]
+    fn an_intercepts_own_page_is_never_its_destination() {
+        assert_eq!(
+            destination("/orders/7?tab=lines", "/login"),
+            Some("/orders/7?tab=lines".to_owned())
+        );
+        assert_eq!(destination("/login?from=menu", "/login"), None);
+        assert_eq!(destination("/login", "/login?again=1"), None);
+        assert_eq!(destination("/orders/7", "/orders/8"), Some("/orders/7".to_owned()));
+        assert_eq!(path_of("/orders/7?tab=lines"), "/orders/7");
+        assert_eq!(path_of("/orders/7"), "/orders/7");
     }
 }

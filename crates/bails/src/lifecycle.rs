@@ -119,8 +119,67 @@
 //! an Ajax request, by its answer, or answers with an [`Answer`] of its own ([`Mapped::Answer`]), whose status it sets.
 //! It sees the failure's kind and status; its details, the error's message and causes or the panic's, only in
 //! [`Mode::Development`], so a mapped answer never shows internals in production. A
-//! request that failed keeps nothing of what it did, however it is answered. A listener that panics while mapping is
-//! answered as a panic, with the error page.
+//! request that failed keeps nothing of what it did, however it is answered, but the destination an
+//! [intercept](#intercepts) remembers. A listener that panics while mapping is answered as a panic, with the error
+//! page.
+//!
+//! # Intercepts
+//!
+//! An intercept sends the browser to a page and remembers where it was going, so the page sends it on there once it
+//! is done with it (#270), as Wicket's `RestartResponseAtInterceptPageException` and `continueToOriginalDestination`
+//! do: a page the visitor may not see sends them to sign in, and the login form's handler sends them back. A refusal
+//! is mapped to one with [`RequestInfo::intercept`] ([`Mapped::Intercept`]), and a handler intercepts with
+//! [`EventContext::intercept`](crate::EventContext::intercept). The login page sends the browser on with
+//! [`EventContext::continue_to_destination`](crate::EventContext::continue_to_destination) once the user signed in,
+//! after [`renew_session`](crate::EventContext::renew_session) gave the session a new id against its fixation (#28),
+//! or from its `init` with [`PageContext::continue_to_destination`](crate::PageContext::continue_to_destination), for
+//! a user who signed in already; [`clear_destination`](crate::EventContext::clear_destination) forgets it, for a login
+//! page the user left.
+//!
+//! ```
+//! use bails::{EventContext, Result};
+//! # #[derive(Default, serde::Serialize, serde::Deserialize)]
+//! # struct Visit { user: Option<String> }
+//! # struct HomePage;
+//! # impl bails::Page for HomePage {
+//! #     type Params = ();
+//! #     type State = ();
+//! #     async fn init(_: (), _: &bails::PageContext<'_>) -> Result<()> { Ok(()) }
+//! #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+//! # }
+//!
+//! /// The login form's handler, once the password is checked: a new id, the user, then where they were going.
+//! fn signed_in(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+//!     cx.renew_session();
+//!     cx.session::<Visit>()?.user = Some(user.to_owned());
+//!     if !cx.continue_to_destination() {
+//!         cx.redirect::<HomePage>(())?;
+//!     }
+//!     Ok(())
+//! }
+//! ```
+//!
+//! What is remembered is what Bails made of the request, never a URL a request or the application gives:
+//!
+//! - for a page asked by `GET` or `HEAD`, a fresh visit or a version shown again, its URL without Bails' own
+//!   parameters, the state token among them, as the [URL listeners](#urls) map it;
+//! - for an event, whether by Ajax, by a link without the client, over the page's socket or by a timer, the URL of
+//!   its page likewise, never the event's: an Ajax answer sends the browser to the intercept's page, which the client
+//!   follows;
+//! - for a component's resource, a mounted resource, a download, a request for nothing mounted, a page asked with
+//!   another method, and a browser's prefetch or prerender: nothing, as there is no page to go back to. The browser
+//!   still goes to the intercept's page.
+//!
+//! The session keeps it, never a query parameter, and it is a path of the application's alone: it starts with one
+//! `/`, holds only printable ASCII, no backslash and no control character, encoded or not, and is at most 2 KiB long,
+//! checked when it is remembered and again when it is followed. One that fails is not remembered, nor followed. The
+//! intercept's page itself is never remembered, and a page that would send the browser on to itself drops the
+//! destination instead, so an intercept never loops. A session keeps one destination, the newest; a request that
+//! failed keeps the one its intercept remembered, never the older one. Following it takes it out of the session; a
+//! logout and the session's end drop it; a login that renews the session keeps it. A session that keeps nothing else
+//! is kept for it, with its id's cookie, as it is once anything is in it. While the application pins its sessions'
+//! records to a format before 3 for a rolling deploy ([`SESSION_FORMAT`](crate::session::SESSION_FORMAT)), nothing is
+//! remembered.
 //!
 //! # URLs
 //!
@@ -433,6 +492,40 @@ impl<'r> RequestInfo<'r> {
         self.routes.url_of::<P>(params)
     }
 
+    /// Sends the browser to page `P` with `params`, as [`Mapped::Redirect`] does, and remembers where it was going, for
+    /// the page to send it on there with
+    /// [`EventContext::continue_to_destination`](crate::EventContext::continue_to_destination) (#270): see
+    /// [intercepts](self#intercepts).
+    ///
+    /// ```
+    /// use bails::lifecycle::{FailureInfo, Mapped, RequestInfo, RequestListener};
+    /// use bails::ErrorKind;
+    /// # struct LoginPage;
+    /// # impl bails::Page for LoginPage {
+    /// #     type Params = ();
+    /// #     type State = ();
+    /// #     async fn init(_: (), _: &bails::PageContext<'_>) -> bails::Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    ///
+    /// /// A page the visitor may not see sends them to sign in, and back once they did.
+    /// struct SignIn;
+    ///
+    /// impl RequestListener for SignIn {
+    ///     fn map_failure(&self, request: &RequestInfo<'_>, failure: &FailureInfo<'_>) -> Option<Mapped> {
+    ///         match failure.kind() {
+    ///             ErrorKind::Forbidden => request.intercept::<LoginPage>(&()).ok(),
+    ///             _ => None,
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted or `params` do not fit its path.
+    pub fn intercept<P: DataPage>(&self, params: &P::Params) -> Result<Mapped> {
+        Ok(Mapped::Intercept(self.url_of::<P>(params)?))
+    }
+
     /// The URL of resource `R` with `params`.
     pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.routes.url_of_resource::<R>(params)
@@ -540,6 +633,11 @@ pub enum Mapped {
     /// Sends the browser to this URL: with a `303`, or, to an Ajax request, with its answer. A page's URL is
     /// [`RequestInfo::url_of`].
     Redirect(String),
+    /// Sends the browser to this URL, a page of the application's, as [`Redirect`](Self::Redirect) does, and
+    /// remembers in the session where it was going, so the page sends it on there once it is done with it, as a login
+    /// page does once the user signed in (#270). Made with [`RequestInfo::intercept`]. See
+    /// [intercepts](self#intercepts).
+    Intercept(String),
     /// Answers with this, with its own status, which [`Answer::with_status`] sets.
     Answer(Answer),
 }

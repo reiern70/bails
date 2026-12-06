@@ -34,6 +34,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `getResponse().addCookie(…)`, `CookieUtils` | `cx.set_cookie(Cookie::new(…))`, `cx.cookie(name)`, safe by default (#239) |
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
+| `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
@@ -421,6 +422,42 @@ let app = App::builder().session::<Visit>().build();
 
 From the documentation of [`crates/bails/src/session.rs`](../crates/bails/src/session.rs).
 
+A page the visitor may not see sends them to sign in and back, as Wicket's `RestartResponseAtInterceptPageException`
+and `continueToOriginalDestination()` do (#270). A refusal, by a page listener's guard or by the page itself, is mapped
+to an intercept, and the login form's handler sends the browser on once it renewed the session:
+
+```rust
+/// A refused request goes to sign in, and the session remembers where it was going.
+struct SignIn;
+
+impl RequestListener for SignIn {
+    fn map_failure(&self, request: &RequestInfo<'_>, failure: &FailureInfo<'_>) -> Option<Mapped> {
+        match failure.kind() {
+            ErrorKind::Forbidden => request.intercept::<LoginPage>(&()).ok(),
+            _ => None,
+        }
+    }
+}
+
+/// The login form's handler, once the password is checked: a new id, the user, then where they were going.
+fn signed_in(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+    cx.renew_session();
+    cx.session::<Visit>()?.user = Some(user.to_owned());
+    if !cx.continue_to_destination() {
+        cx.redirect::<HomePage>(())?;
+    }
+    Ok(())
+}
+```
+
+Where Wicket keeps the URL in the session as it is, Bails keeps what it made of the request: the page's URL without
+its own parameters, never the state token, and for an event, Ajax or not, the URL of its page, never the event's. A
+resource remembers nothing. The destination is a path of the application's, checked when it is remembered and when it
+is followed, at most 2 KiB, and is never read from a query parameter, so it is no open redirect. A handler intercepts
+too, `cx.intercept::<LoginPage>(())`; a login page's `init` sends a user who signed in already on,
+`cx.continue_to_destination()?` on its `PageContext`; and `cx.clear_destination()` forgets it, for a login page the
+user left. See [`lifecycle`](../crates/bails/src/lifecycle.rs), intercepts.
+
 Where a servlet container keeps a session for every visitor of a stateful page, Bails keeps one only once there is
 something in it; until then the visitor's id, which its pages' states are kept under, lives in its cookie alone. The
 cookie is signed with the application's secret, and says whether the store keeps a record of the session, so an id the
@@ -566,6 +603,7 @@ let app = App::builder().request_listener(Transactions).build();
 | None | `completing`: once the request's work succeeded, before Bails writes the page's new version, the session and the pushes; its error fails the request |
 | `onException` | `failed`, with the failure's kind and status, and its details only in development |
 | `IExceptionMapper` | `map_failure`: `Mapped::Redirect(url)`, a `303` or, by Ajax, the client's redirect, or `Mapped::Answer(answer)` with its own status |
+| `RestartResponseAtInterceptPageException` in a mapper | `map_failure`: `request.intercept::<LoginPage>(&())`, a redirect that remembers where the browser was going (#270) |
 | `onEndRequest`, `onDetach` | `ended`, with the status, the time it took and its `Outcome`: `Kept`, `Refused`, `Failed` or `Panicked` |
 | `IRequestMapper.mapHandler` for a page | `UrlListener`, which sees each URL of a page or a mounted resource Bails writes, and may change its query |
 
@@ -573,7 +611,8 @@ let app = App::builder().request_listener(Transactions).build();
   fails as if its handler had, nothing it did is kept, and an event that spent its page's render (#176) leaves the
   page as it was, so the next click runs again. A page's state is written before the page renders, so `completing`
   runs before the render of a new page or version.
-- A request that failed keeps nothing, also when `map_failure` answers it with a redirect or a page of its own. The
+- A request that failed keeps nothing, also when `map_failure` answers it with a redirect or a page of its own, but
+  the destination an intercept remembers. The
   failure's details, the error's message or the panic's, are given only in `Mode::Development`, so a mapped answer
   never shows internals in production. `map_failure` runs inside the catch of panics (#156): a mapper that panics is
   answered with the error page.

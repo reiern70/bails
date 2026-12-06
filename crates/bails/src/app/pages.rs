@@ -183,7 +183,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
             }
             let cx = PageContext::new(exchange);
-            let state = P::init(params, &cx).await?;
+            // The page's `init` may send the browser on to where an intercept found it going (#270): nothing of the
+            // page is loaded, kept or rendered then.
+            let going = std::sync::Mutex::new(None);
+            let state = P::init(params, &cx.initializing(&going)).await?;
+            if let Some(url) = going.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                return app.redirect(exchange, &url);
+            }
             let page = load::<P>(state, &cx).await?;
             let key = StateKey {
                 session: exchange.session_id(),
@@ -340,6 +346,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 return Err(error);
             }
             let redirect = cx.take_redirect();
+            let destination = cx.take_destination();
             let kept_calls = cx.kept_calls();
             let requested = cx.take_requested().filter(|_| exchange.ajax);
             let language = cx.language().clone();
@@ -351,8 +358,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
             drop(root);
 
             if let Some(url) = redirect {
-                // The page the browser goes to makes the calls that follow it (#63).
-                exchange.session.lock().keep_calls(kept_calls);
+                // The page the browser goes to makes the calls that follow it (#63), and the session remembers where it
+                // was going when the handler intercepted (#270).
+                {
+                    let mut session = exchange.session.lock();
+                    session.keep_calls(kept_calls);
+                    if let Some(destination) = destination {
+                        session.remember(destination, false);
+                    }
+                }
                 // The version the event made keeps where it sent the browser, so a double submit goes there too, to
                 // another site's page as well (#176).
                 let key = StateKey {

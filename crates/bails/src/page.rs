@@ -13,6 +13,7 @@
 
 use std::future::{Future, ready};
 use std::ops::{Deref, DerefMut};
+use std::sync::Mutex;
 
 use http::request::Parts;
 
@@ -528,6 +529,8 @@ pub struct PageContext<'r> {
     field: Option<&'r crate::ComponentPath>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
+    /// Where a fresh visit's `init` sends the browser on to, instead of making the page (#270); none elsewhere.
+    going: Option<&'r Mutex<Option<String>>>,
 }
 
 impl<'r> PageContext<'r> {
@@ -543,6 +546,19 @@ impl<'r> PageContext<'r> {
             language,
             field: None,
             files: None,
+            going: None,
+        }
+    }
+
+    /// The same context, for a fresh visit's `init`, which may send the browser on with
+    /// [`continue_to_destination`](Self::continue_to_destination): where to, it puts in `going` (#270).
+    pub(crate) fn initializing<'p>(self, going: &'p Mutex<Option<String>>) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            going: Some(going),
+            ..self
         }
     }
 
@@ -608,6 +624,54 @@ impl<'r> PageContext<'r> {
     /// an earlier call lives still.
     pub fn session<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
         self.session.data()
+    }
+
+    /// Sends the browser on to where it was going when an intercept sent it to this page (#270), from the page's
+    /// [`init`](crate::Page::init) on a fresh visit, and forgets it: Bails then answers with a redirect there, and the
+    /// page is neither loaded, kept nor rendered, whatever `init` gives. A login page does so for a user who signed in
+    /// already. `false`, with nothing done, when nothing is remembered, or outside a fresh visit's `init`, where the
+    /// destination stays. See [intercepts](crate::lifecycle#intercepts).
+    ///
+    /// ```
+    /// # use bails::{PageContext, Result};
+    /// # #[derive(Default, serde::Serialize, serde::Deserialize)]
+    /// # struct Visit { user: Option<String> }
+    /// # #[derive(Default)]
+    /// # struct Login;
+    /// async fn init(_params: (), cx: &PageContext<'_>) -> Result<Login> {
+    ///     let signed_in = cx.session::<Visit>()?.user.is_some();
+    ///     if signed_in {
+    ///         cx.continue_to_destination()?;
+    ///     }
+    ///     Ok(Login::default())
+    /// }
+    /// ```
+    ///
+    /// What the session remembers is checked again before it is followed, and dropped when it is not a path of the
+    /// application's, or when it is this page, so a page never sends the browser on to itself. An error of kind
+    /// [`Internal`](crate::ErrorKind::Internal) while a guard of the [session](Self::session) lives.
+    pub fn continue_to_destination(&self) -> Result<bool> {
+        let Some(going) = self.going else {
+            return Ok(false);
+        };
+        let Some(destination) = self.session.borrow()?.take_destination() else {
+            return Ok(false);
+        };
+        if crate::app::security::path_of(&destination) == self.parts.uri.path() {
+            tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
+            return Ok(false);
+        }
+        *going.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(destination);
+        Ok(true)
+    }
+
+    /// Forgets where the browser was going when an intercept sent it here (#270), as a login page does when the user
+    /// left it; kept as any change to the session, should the request succeed. See
+    /// [intercepts](crate::lifecycle#intercepts). An error of kind [`Internal`](crate::ErrorKind::Internal) while a
+    /// guard of the [session](Self::session) lives.
+    pub fn clear_destination(&self) -> Result<()> {
+        self.session.borrow()?.clear_destination();
+        Ok(())
     }
 
     /// The key of the request's session (#66), which names it without being its id; another once a login renewed the
