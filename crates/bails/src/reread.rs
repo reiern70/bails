@@ -38,7 +38,7 @@ use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{HeadPiece, Kind, Piece, Slot};
+use bails_template::template::{AssetKind, HeadPiece, Kind, Piece, Slot};
 
 use crate::markup::{Attribute, Element, ElementKind, Enclosure, HeadPart, Message, Node, TemplateInfo};
 use crate::{Error, ErrorKind, Markup, Mode, Result};
@@ -409,7 +409,12 @@ fn build(
         ));
     }
     let layouts: &'static [&'static str] = leak_slice(merged.layouts.iter().map(|layout| leak_str(layout)).collect());
-    let head = head(&merged.head);
+    let compiled = source
+        .roots()
+        .first()
+        .and_then(|root| root.template())
+        .map_or(&[][..], TemplateInfo::head);
+    let head = head(&merged.head, compiled, label)?;
     let label = leak_str(label);
     let info: &'static TemplateInfo = Box::leak(Box::new(TemplateInfo::new(label, layouts, head).read_from(source, 0)));
     let mut roots = vec![Builder::new(info, false).markup(&merged.root)];
@@ -537,44 +542,71 @@ impl Builder {
     }
 }
 
-/// The parts of a template's `<bails:head>`s, which hold no ids.
-fn head(head: &[HeadPiece]) -> &'static [HeadPart] {
-    leak_slice(
-        head.iter()
-            .map(|piece| match piece {
-                HeadPiece::Style(url) => HeadPart::Style(leak_str(url)),
-                HeadPiece::Script(url) => HeadPart::Script(leak_str(url)),
-                HeadPiece::Markup {
-                    body,
-                    label,
-                    line,
-                    column,
-                } => {
-                    let nodes = body
-                        .iter()
-                        .filter_map(|piece| match piece {
-                            Piece::Text(text) => Some(Node::Text(leak_str(text))),
-                            Piece::Message {
-                                key,
-                                label,
-                                line,
-                                column,
-                            } => Some(Node::Message(Message::new(
-                                leak_str(key),
-                                leak_str(&format!("{label}:{line}:{column}")),
-                            ))),
-                            Piece::Nonce => Some(Node::Nonce),
-                            Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
-                        })
-                        .collect();
-                    HeadPart::Markup {
-                        body: leak_slice(nodes),
-                        location: leak_str(&format!("{label}:{line}:{column}")),
+/// The parts of a template's `<bails:head>`s, which hold no ids; their assets are those `compiled`, the head the macro
+/// wrote for the template `label`, since an asset is compiled into the binary.
+fn head(head: &[HeadPiece], compiled: &[HeadPart], label: &str) -> std::result::Result<&'static [HeadPart], String> {
+    let mut parts = Vec::with_capacity(head.len());
+    for piece in head {
+        let part = match piece {
+            HeadPiece::Asset { kind, path, .. } => {
+                let found = compiled.iter().find_map(|part| match (part, kind) {
+                    (HeadPart::StyleAsset(asset), AssetKind::Style)
+                    | (HeadPart::ScriptAsset(asset), AssetKind::Script)
+                        if asset.file() == path =>
+                    {
+                        Some(*part)
                     }
-                }
-            })
-            .collect(),
-    )
+                    _ => None,
+                });
+                found.ok_or_else(|| {
+                    format!(
+                        "{label} asks for the asset `{path}` in its head, which it did not when the application was \
+                         built; rebuild the application to use it"
+                    )
+                })?
+            }
+            piece => plain_head(piece),
+        };
+        parts.push(part);
+    }
+    Ok(leak_slice(parts))
+}
+
+/// A part of a `<bails:head>` that is no asset.
+fn plain_head(piece: &HeadPiece) -> HeadPart {
+    match piece {
+        HeadPiece::Style(url) => HeadPart::Style(leak_str(url)),
+        HeadPiece::Script(url) => HeadPart::Script(leak_str(url)),
+        HeadPiece::Asset { .. } => unreachable!("an asset is the compiled one"),
+        HeadPiece::Markup {
+            body,
+            label,
+            line,
+            column,
+        } => {
+            let nodes = body
+                .iter()
+                .filter_map(|piece| match piece {
+                    Piece::Text(text) => Some(Node::Text(leak_str(text))),
+                    Piece::Message {
+                        key,
+                        label,
+                        line,
+                        column,
+                    } => Some(Node::Message(Message::new(
+                        leak_str(key),
+                        leak_str(&format!("{label}:{line}:{column}")),
+                    ))),
+                    Piece::Nonce => Some(Node::Nonce),
+                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
+                })
+                .collect();
+            HeadPart::Markup {
+                body: leak_slice(nodes),
+                location: leak_str(&format!("{label}:{line}:{column}")),
+            }
+        }
+    }
 }
 
 /// The `Element` of a slot's element.

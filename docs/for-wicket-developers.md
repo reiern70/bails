@@ -1090,7 +1090,10 @@ Bails rewrites the relative `url()`s of the joined sheets, as Wicket's `CssUrlRe
 and never joins scripts itself: ES modules cannot be glued. `AppBuilder::asset_integrity` gives the assets' items their
 `integrity`. See [`crates/bails/src/asset/bundle.rs`](../crates/bails/src/asset/bundle.rs).
 
-`<wicket:head>` in a template is `<bails:head>`. Inline items, as `OnDomReadyHeaderItem` and
+`<wicket:head>` in a template is `<bails:head>`, where `<link rel="stylesheet" bails:asset="cart.css">` and
+`<script type="module" bails:asset="cart.js"></script>` ask for the files next to the template, as a
+`PackageResourceReference` of the panel's class: assets the macro compiles in, which every application serves and
+development reads again (#255, see [Layouts](layouts.md)). Inline items, as `OnDomReadyHeaderItem` and
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
 

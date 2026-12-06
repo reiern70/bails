@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bails_template::assets;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
@@ -26,52 +27,22 @@ impl Parse for AssetInput {
     }
 }
 
-/// The content types of the extensions `asset!` knows.
-const CONTENT_TYPES: &[(&str, &str)] = &[
-    ("css", "text/css; charset=utf-8"),
-    ("js", "text/javascript; charset=utf-8"),
-    ("mjs", "text/javascript; charset=utf-8"),
-    ("json", "application/json"),
-    ("map", "application/json"),
-    ("svg", "image/svg+xml"),
-    ("png", "image/png"),
-    ("jpg", "image/jpeg"),
-    ("jpeg", "image/jpeg"),
-    ("gif", "image/gif"),
-    ("webp", "image/webp"),
-    ("avif", "image/avif"),
-    ("ico", "image/x-icon"),
-    ("woff", "font/woff"),
-    ("woff2", "font/woff2"),
-    ("ttf", "font/ttf"),
-    ("otf", "font/otf"),
-    ("wasm", "application/wasm"),
-    ("txt", "text/plain; charset=utf-8"),
-];
-
 /// Expands `asset!`, called in `source_file` when the compiler knows it.
 pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<TokenStream> {
     let relative = input.path.value();
     let error = |message: String| syn::Error::new(input.path.span(), message);
-    let segments: Vec<&str> = relative.split('/').collect();
-    if relative.contains('\\')
-        || segments
-            .iter()
-            .any(|segment| segment.is_empty() || *segment == "." || *segment == "..")
-    {
-        return Err(error(format!(
-            "`{relative}` is not a path below the folder of this file: write its segments with `/`, without `.`, `..` \
-             or a leading `/`"
-        )));
+    if let Some(problem) = assets::path_problem(&relative) {
+        return Err(error(problem));
     }
-    let extension = segments
-        .last()
+    let extension = relative
+        .rsplit('/')
+        .next()
         .and_then(|file| file.rsplit_once('.'))
-        .map(|(_, extension)| extension.to_ascii_lowercase());
-    let content_type = match (&input.content_type, &extension) {
+        .map(|(_, extension)| extension);
+    let content_type = match (&input.content_type, extension) {
         (Some(given), _) => given.value(),
-        (None, Some(extension)) => match CONTENT_TYPES.iter().find(|(known, _)| known == extension) {
-            Some((_, content_type)) => (*content_type).to_owned(),
+        (None, Some(extension)) => match assets::content_type(extension) {
+            Some(content_type) => content_type.to_owned(),
             None => {
                 return Err(error(format!(
                     "`asset!` knows no content type for `.{extension}`: give it, as \
@@ -100,11 +71,7 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
     }
     let file = file.canonicalize().unwrap_or(file);
     let path = file.to_string_lossy().into_owned();
-    let crate_dir = std::env::var("CARGO_MANIFEST_DIR")
-        .ok()
-        .map(|dir| Path::new(&dir).canonicalize().unwrap_or_else(|_| PathBuf::from(dir)))
-        .map(|dir| dir.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let crate_dir = crate_dir();
     Ok(quote! {
         {
             // The file is recorded only with debug assertions, so a release binary holds no path of the machine it was
@@ -122,6 +89,15 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
             )
         }
     })
+}
+
+/// The canonical directory of the crate being compiled, out of which development mode reads no file.
+pub fn crate_dir() -> String {
+    std::env::var("CARGO_MANIFEST_DIR")
+        .ok()
+        .map(|dir| Path::new(&dir).canonicalize().unwrap_or_else(|_| PathBuf::from(dir)))
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The file at `relative` next to `source_file`, when the compiler says where that is.

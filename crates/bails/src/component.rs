@@ -1373,6 +1373,12 @@ impl<'r> RenderContext<'r> {
                 HeadPart::Script(url) => {
                     self.head.script(*url);
                 }
+                HeadPart::StyleAsset(asset) => {
+                    self.head.style(asset.url());
+                }
+                HeadPart::ScriptAsset(asset) => {
+                    self.head.script(asset.url());
+                }
                 HeadPart::Markup { body, location } => {
                     if self.head.has_markup(location) {
                         continue;

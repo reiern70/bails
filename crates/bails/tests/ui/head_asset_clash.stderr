@@ -1,0 +1,5 @@
+error: head_asset_clash.html:2:36: `look.css` names another file in `head_asset_clash/layout.html`: a template and its layouts name their assets by their paths, so give each file a path of its own
+ --> tests/ui/head_asset_clash.rs:1:19
+  |
+1 | #[bails::template("head_asset_clash.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^

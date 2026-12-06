@@ -206,6 +206,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
   `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
   a warning logged once.
+- **`bails:asset` in a template's `<bails:head>`** (#255): `<link rel="stylesheet" bails:asset="cart.css">` and
+  `<script type="module" bails:asset="cart.js"></script>` ask for the file next to the template, or to the layout
+  whose head holds them, compiled in as an asset as by `asset!`: named below the path of the template's module, read
+  again in development, and served by every application without `AppBuilder::asset`, since the macro registers it
+  with `inventory`. That works where `inventory` does (Linux, macOS, iOS, FreeBSD, Android, Windows, and WebAssembly
+  when the module's constructors run); elsewhere nothing is registered. A missing file, a path out of the folder, the
+  attribute on another element, or two files with one path in a template's chain do not compile. A template read
+  again in development may not ask for an asset it did not ask for when it was built.
 - **`asset!`, assets next to their code, read again in development** (#255): `asset!("cart.css")` makes an `Asset` of
   the file next to the code that calls it, as Wicket's package resources, named below the path of its module
   (`shop/cart/cart.css`), with the content type of its extension, or the one given. In `Mode::Development` such an

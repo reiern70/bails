@@ -140,11 +140,7 @@ pub fn merge(mut chain: Vec<Read>) -> Result<Merged, String> {
         line: 1,
         column: 1,
     };
-    let head: Vec<HeadPiece> = chain
-        .iter_mut()
-        .rev()
-        .flat_map(|read| std::mem::take(&mut read.template.head))
-        .collect();
+    let head = heads(&mut chain)?;
     Ok(Merged {
         root,
         head,
@@ -153,6 +149,46 @@ pub fn merge(mut chain: Vec<Read>) -> Result<Merged, String> {
         fragments,
         layouts_have_ids,
     })
+}
+
+/// What the `<bails:head>`s of the template `chain` starts with and of its layouts add to the page's head, from the
+/// outermost layout in, each `bails:asset` with the file of its template (#255). A file that is not there, and one path
+/// that names two files, are errors.
+fn heads(chain: &mut [Read]) -> Result<Vec<HeadPiece>, String> {
+    let mut head = Vec::new();
+    let mut assets: Vec<(String, PathBuf, String)> = Vec::new();
+    for read in chain.iter_mut().rev() {
+        for mut piece in std::mem::take(&mut read.template.head) {
+            if let HeadPiece::Asset {
+                path, template, offset, ..
+            } = &mut piece
+            {
+                let file = read.file.parent().unwrap_or(Path::new("")).join(&*path);
+                if !file.is_file() {
+                    return Err(read.error(
+                        *offset,
+                        format_args!("cannot find the asset; looked for {}", file.display()),
+                    ));
+                }
+                match assets.iter().find(|(named, _, _)| named == path) {
+                    Some((_, other, label)) if *other != file => {
+                        return Err(read.error(
+                            *offset,
+                            format_args!(
+                                "`{path}` names another file in `{label}`: a template and its layouts name their assets by their paths, \
+                                 so give each file a path of its own"
+                            ),
+                        ));
+                    }
+                    Some(_) => {}
+                    None => assets.push((path.clone(), file, read.label.clone())),
+                }
+                *template = Some(read.file.clone());
+            }
+            head.push(piece);
+        }
+    }
+    Ok(head)
 }
 
 /// The body of the template `chain` starts with: the body of its outermost layout, with each template's body where

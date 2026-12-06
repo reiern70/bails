@@ -59,15 +59,20 @@ pub struct TemplateInfo {
 ///
 /// A plain `<link rel="stylesheet" href="…">` and a plain `<script type="module" src="…"></script>` are a style sheet
 /// and a module, asked for as components ask for theirs ([`Head`](crate::Head)): each URL once, and brought by an Ajax
-/// answer too. The rest is markup, written into the page's `<head>` once however many times the template renders, and
+/// answer too; with `bails:asset="…"`, the asset of a file next to the template (#255). The rest is markup, written into the page's `<head>` once however many times the template renders, and
 /// left out of Ajax answers.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum HeadPart {
     /// The style sheet at a URL.
     Style(&'static str),
     /// The ES module at a URL.
     Script(&'static str),
+    /// The style sheet of a file next to the template, `<link rel="stylesheet" bails:asset="…">` (#255): an asset the
+    /// macro compiled in, at its [URL](crate::asset::Asset::url).
+    StyleAsset(&'static crate::asset::Asset),
+    /// The ES module of a file next to the template, `<script type="module" bails:asset="…"></script>` (#255).
+    ScriptAsset(&'static crate::asset::Asset),
     /// Markup: static chunks of HTML and `<bails:message>`s, the texts of the template's component. `location` is where
     /// it starts in its template, `layout.html:4:1`, and its key: the page writes it once.
     Markup {
