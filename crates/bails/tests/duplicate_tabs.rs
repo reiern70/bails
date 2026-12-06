@@ -5,7 +5,8 @@
 
 use bails::lifecycle::MappedUrl;
 use bails::{
-    App, AppBuilder, Component, DuplicateTabs, Error, ErrorKind, Label, Link, Mode, Page, PageContext, Result, template,
+    App, AppBuilder, Component, DuplicateTabs, Error, ErrorKind, Label, Link, Mode, Page, PageContext, Result, Texts,
+    template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -258,6 +259,45 @@ async fn the_url_is_mapped_and_escaped_as_every_url_bails_writes() {
     let written = away(&tester);
     assert!(!written.contains(['"', '<']), "{written}");
     assert!(written.contains("&amp;") || written.contains("%26"), "{written}");
+}
+
+#[tokio::test]
+async fn the_url_keeps_the_language_the_request_s_path_began_with() {
+    let texts = || {
+        Texts::builder()
+            .add("en", "greeting = Hello")
+            .add("es", "greeting = Hola")
+            .default_language("en")
+            .build()
+            .expect("the texts read")
+    };
+    let mut tester = Tester::new(builder().texts(texts()).language_prefix(true).build());
+
+    tester.get("/es/counter?from=mail").await;
+    assert_eq!(away(&tester), "/es/");
+    // Its next versions keep it.
+    tester.click("increment").await;
+    assert!(tester.url().starts_with("/es/counter?"), "{}", tester.url());
+    assert_eq!(away(&tester), "/es/");
+    // It is the home page in that language, whose own URL keeps it too.
+    tester.get("/es/").await;
+    tester.assert_page::<StartPage>();
+    assert_eq!(away(&tester), "/es/");
+    // A path without one gets none.
+    tester.get("/counter").await;
+    assert_eq!(away(&tester), "/");
+
+    let mut tester = Tester::new(
+        builder()
+            .texts(texts())
+            .language_prefix(true)
+            .duplicate_tabs(DuplicateTabs::Recreate)
+            .build(),
+    );
+    tester.get("/es/counter?from=mail").await;
+    assert_eq!(away(&tester), "/es/counter?from=mail");
+    tester.click("increment").await;
+    assert_eq!(away(&tester), "/es/counter?from=mail");
 }
 
 #[tokio::test]

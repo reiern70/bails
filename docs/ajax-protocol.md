@@ -395,8 +395,8 @@ duplicates (`DuplicateTabs::Allow`):
 - `bails-away`: where a second tab goes. By default (`DuplicateTabs::Home`) the application's home page; with
   `DuplicateTabs::Recreate`, the page's bookmarkable URL, without `s`, a fresh visit that makes an instance of its own;
   and the latter for `Home` too when the application has no home page, or its URL listeners fail to write it. It is
-  written as every URL of Bails, as the URL listeners map it, and escaped. The client follows it only when it is of the
-  page's own origin.
+  written as every URL of Bails, as the URL listeners map it, with the language the page's path began with (`/es/`),
+  and escaped. The client follows it only when it is of the page's own origin.
 
 Each top-level document of the client keeps, in the tab's `sessionStorage` under `bails-tab`, `{ "id", "pages",
 "doc" }`: the tab's random id, the public ids of the last 64 instances the tab opened, and the id of its document that
