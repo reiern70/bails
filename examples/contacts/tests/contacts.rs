@@ -15,12 +15,18 @@ async fn contacts() -> Tester {
     tester
 }
 
-/// Whether the dialog at `path` is open.
+/// Whether the dialog at `path` is open: the server writes its backdrop, and the text of its cross, only then.
 #[track_caller]
 fn open(tester: &Tester, path: &str) -> bool {
     let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
-    let options: Value = serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
-    options["open"].as_bool().unwrap()
+    let open = element.attribute("data-close-label").is_some();
+    assert_eq!(
+        element.html().contains("<div class=\"modal-dialog-overlay\">"),
+        open,
+        "{}",
+        element.html()
+    );
+    open
 }
 
 /// The notifications the calls of the answer, or of the page, show.

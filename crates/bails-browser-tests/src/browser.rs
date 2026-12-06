@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use chromiumoxide::BrowserConfig;
 use chromiumoxide::cdp::browser_protocol::browser::{SetDownloadBehaviorBehavior, SetDownloadBehaviorParams};
-use chromiumoxide::cdp::browser_protocol::input::{DispatchKeyEventParams, DispatchKeyEventType};
+use chromiumoxide::cdp::browser_protocol::input::{
+    DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
+};
 use chromiumoxide::cdp::js_protocol::runtime::{AddBindingParams, EvaluateParams, EventBindingCalled};
 use chromiumoxide::keys::USKEYBOARD_LAYOUT;
 use chromiumoxide::layout::Point;
@@ -395,6 +397,44 @@ impl Tab {
             .unwrap_or_else(|error| panic!("cannot move the mouse to {point:?}: {error}"));
     }
 
+    /// Drags the middle of the element `selector` names, scrolled into view, by `x` and `y` pixels with the mouse's
+    /// left button, in a few moves, as a user does: whatever is on top there takes the press.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element, or it has no box to press.
+    pub async fn drag(&self, selector: &str, x: f64, y: f64) {
+        const MOVES: u32 = 5;
+        let from = self.middle(selector).await;
+        let at = |step: u32| Point {
+            x: from.x + x * f64::from(step) / f64::from(MOVES),
+            y: from.y + y * f64::from(step) / f64::from(MOVES),
+        };
+        let mouse = |kind: DispatchMouseEventType, point: Point, buttons: i64| {
+            DispatchMouseEventParams::builder()
+                .r#type(kind)
+                .x(point.x)
+                .y(point.y)
+                .button(MouseButton::Left)
+                .buttons(buttons)
+                .click_count(1)
+                .build()
+                .expect("a mouse event has its type and its point")
+        };
+        let mut events = vec![
+            mouse(DispatchMouseEventType::MouseMoved, from, 0),
+            mouse(DispatchMouseEventType::MousePressed, from, 1),
+        ];
+        events.extend((1..=MOVES).map(|step| mouse(DispatchMouseEventType::MouseMoved, at(step), 1)));
+        events.push(mouse(DispatchMouseEventType::MouseReleased, at(MOVES), 0));
+        for event in events {
+            self.page
+                .execute(event)
+                .await
+                .unwrap_or_else(|error| panic!("cannot drag `{selector}`: {error}"));
+        }
+    }
+
     async fn middle(&self, selector: &str) -> Point {
         let element = self
             .page
@@ -446,6 +486,20 @@ impl Tab {
     ///
     /// When there is no such key.
     pub async fn press(&self, key: &str) {
+        self.press_with(key, 0).await;
+    }
+
+    /// Presses and lets go of `key` with Shift held, as Shift+Tab, where the focus is.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such key.
+    pub async fn press_shifted(&self, key: &str) {
+        // The modifiers of the protocol: Alt 1, Ctrl 2, Meta 4, Shift 8.
+        self.press_with(key, 8).await;
+    }
+
+    async fn press_with(&self, key: &str, modifiers: i64) {
         let definition = USKEYBOARD_LAYOUT
             .iter()
             .find(|definition| definition.key == key)
@@ -455,6 +509,7 @@ impl Tab {
             .text
             .or((definition.key.len() == 1).then_some(definition.key));
         let event = DispatchKeyEventParams::builder()
+            .modifiers(modifiers)
             .key(definition.key)
             .code(definition.code)
             .windows_virtual_key_code(definition.key_code)

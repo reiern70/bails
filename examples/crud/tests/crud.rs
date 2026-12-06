@@ -15,7 +15,6 @@ use bails_test::{StatusCode, Tester};
 use crud::product::{CATALOGUE, database, product, products};
 use crud::{Category, Product, ShopPage, app};
 use rust_decimal::Decimal;
-use serde_json::Value;
 
 /// A tester of the shop's page, with the client, on a new database, which it gives too.
 async fn shop() -> (Tester, SqlitePool) {
@@ -51,20 +50,11 @@ async fn count(pool: &SqlitePool) -> i64 {
         .get(0)
 }
 
-/// The options of the widget at `path`.
-fn options(tester: &Tester, path: &str) -> Value {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
-    serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the widget has options"),
-    )
-    .expect("the options are JSON")
-}
-
 /// Whether the dialog at `path` is open.
 fn is_open(tester: &Tester, path: &str) -> bool {
-    options(tester, path)["open"] == true
+    // The server writes the text of its cross only while it is open.
+    let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
+    element.attribute("data-close-label").is_some()
 }
 
 /// The URL of the rows the data table of Advanced Widgets loads for the page's state.
