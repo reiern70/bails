@@ -13,6 +13,14 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
     include_bytes!("../modules/autocomplete.js"),
 );
 
+/// `modules/date-picker.js`: the date pickers' calendars, drawn, opened, placed and closed, their keys, the dates
+/// typed into their boxes, and the date chosen written into their `<input>`s.
+pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
+    "widgets/modules/date-picker.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/date-picker.js"),
+);
+
 /// `modules/dialog.js`: the dialogs' focus, kept in the one on top and given back as it closes, their closing by
 /// Escape, their cross and their backdrop, moved by their header and folded.
 pub(crate) static DIALOG_JS: Asset = Asset::new(
@@ -59,6 +67,15 @@ pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
     include_bytes!("../styles/autocomplete.css"),
 );
 
+/// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
+/// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
+/// `<input>`, the browser's own date picker, and hides the field and the calendar.
+pub(crate) static DATE_PICKER_CSS: Asset = Asset::new(
+    "widgets/styles/date-picker.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/date-picker.css"),
+);
+
 /// `styles/no-script.css`: Bails' own style sheet of the widgets in a browser that runs no script, written by hand,
 /// not built: a drop-down shows its `<select>` there, and hides its button and its list.
 pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
@@ -70,11 +87,13 @@ pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
+    &DATE_PICKER_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
     &TABS_JS,
     &AUTOCOMPLETE_CSS,
+    &DATE_PICKER_CSS,
     &NO_SCRIPT_CSS,
 ];

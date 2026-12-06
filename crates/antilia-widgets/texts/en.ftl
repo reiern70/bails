@@ -53,6 +53,26 @@ antilia-datepicker-clear = Clear
 antilia-datepicker-close = Close
 antilia-datepicker-hour = Hour
 antilia-datepicker-minute = Minute
+# The names of the months, from January, and of the days of the week, from Sunday, long and short, apart by commas.
+antilia-datepicker-months = January, February, March, April, May, June, July, August, September, October, November, December
+antilia-datepicker-months-short = Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
+antilia-datepicker-weekdays = Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday
+antilia-datepicker-weekdays-short = Sun, Mon, Tue, Wed, Thu, Fri, Sat
+# The words of the morning and of the afternoon of a clock of 12 hours.
+antilia-datepicker-am = AM
+antilia-datepicker-pm = PM
+# How the field writes a date, a date and a time of 24 hours, and of 12 (#229): yyyy is the year, MM the month, dd the
+# day, HH the hour of 24, hh of 12, mm the minute and a the word of the morning or of the afternoon.
+antilia-datepicker-pattern = MM/dd/yyyy
+antilia-datepicker-pattern-time = MM/dd/yyyy, HH:mm
+antilia-datepicker-pattern-time-12 = MM/dd/yyyy, hh:mm a
+# The name of a day, the title of a month, and the title of the years the calendar shows.
+antilia-datepicker-day-label = { $weekday }, { $month } { $day }, { $year }
+antilia-datepicker-month-title = { $month } { $year }
+antilia-datepicker-years-title = { $first } – { $last }
+# A date before the first that can be chosen, or after the last.
+antilia-datepicker-too-early = { $label } must be { $min } or later.
+antilia-datepicker-too-late = { $label } must be { $max } or earlier.
 
 ## The auto-complete and the chips (#64).
 

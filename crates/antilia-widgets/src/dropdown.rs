@@ -250,7 +250,6 @@ impl<M, R, G> Choices<M, R, G> {
             kind: None,
             value: None,
             flags: if multiple { &["multiple"] } else { &[] },
-            content: &content,
         };
         input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
         input::write(cx, &content);

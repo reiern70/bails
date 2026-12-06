@@ -192,7 +192,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     tab.run("window.marker = 'kept'").await;
     changes(&tab, "You have not changed any product since you opened the page.").await;
 
-    // New: an empty dialog, its drop-down and date picker drawn by Advanced Widgets.
+    // New: an empty dialog, its drop-down and date picker drawn by the server.
     tab.click(&by_path("products:toolbar:new")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     assert_eq!(tab.text(&by_path("products:edit:title")).await, "New product");

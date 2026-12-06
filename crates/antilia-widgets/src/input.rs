@@ -1,27 +1,19 @@
-//! What the inputs share (#64): the wrapper the server writes around a field's form control, which the widget draws
-//! over, and the control's marks.
+//! What the inputs share (#64): the wrapper the server writes around a field's form control, and the control's marks.
 //!
-//! `@antilia/core` draws an input next to the form control it keeps hidden, the `<select>` or `<input>` the form sends,
-//! inside a wrapper, `<div class="antilia-dropdown">`, and asks a framework that renders the control to render the
-//! wrapper too, so the widget never moves an element the framework owns. So the server writes the wrapper around the
-//! template's control, and the wrapper is the component's element: it has the component's `id`, which an Ajax update
-//! replaces, the widget's attributes ([`mark_versioned`](crate::mark_versioned)), and what the component's behaviors
-//! add, as the `data-bails-on-change` of [`on_update`](bails::ComponentExt::on_update). The control inside has the
-//! template's attributes, the field's `name`, `id="<id>-control"`, and the marks of a field: `disabled`,
-//! `aria-required`, and with an error message `aria-invalid="true"` and the class
-//! [`INVALID_CLASS`](bails::form::INVALID_CLASS).
+//! The inputs are drawn by the server itself (#229): the [drop-down](crate::dropdown), the
+//! [auto-complete](crate::autocomplete) and the [date picker](crate::date_picker). The component's element is a
+//! wrapper, `<div class="antilia-dropdown">` and so on, which has the component's `id`, which an Ajax update replaces,
+//! and what the component's behaviors add, as the `data-bails-on-change` of
+//! [`on_update`](bails::ComponentExt::on_update). It holds the template's control, the `<select>` or the `<input>` the
+//! form sends, with the template's attributes, the field's `name`, `id="<id>-control"` and the marks of a field:
+//! `disabled`, `aria-required`, and with an error message `aria-invalid="true"` and the class
+//! [`INVALID_CLASS`](bails::form::INVALID_CLASS) ([`open_control`]). After it, the server writes what Bails' own
+//! modules drive: the button or the box to type in, the listbox or the calendar.
 //!
-//! The control is hidden while the widget draws, so it carries no constraint of the browser's own, `required`, `min`,
-//! `max` or `pattern`, which would stop the form without a word: the field checks its input on the server, and the
-//! widget's options tell the widget, as a date picker's first date.
-//!
-//! The version of the wrapper's `data-bails-widget` holds what the server writes inside it, its value, choices and
-//! marks: an Ajax update leaves the widget alone while they stay, and replaces it whole when the server changed them.
-//!
-//! The [drop-down](crate::dropdown) and the [auto-complete](crate::autocomplete) are drawn by the server itself (#229):
-//! the wrapper holds the `<select>` or the `<input>`, with the same `id`, `name` and marks ([`open_control`]), and after
-//! it what the server writes, the button or the box to type in, and the listbox, which Bails' own modules drive; it has
-//! no widget's attributes and no version.
+//! The control is out of sight while the module draws, so it carries no constraint of the browser's own that would
+//! stop the form without a word, as `required` or `pattern`: the field checks its input on the server. A date
+//! picker's `<input>` carries `min` and `max`, the same first and last dates the server takes, for a browser that runs
+//! no script, where the `<input>` is the field.
 
 use std::collections::HashSet;
 
@@ -30,31 +22,11 @@ use bails::form::{INVALID_CLASS, ValidationError};
 use bails::html::TrustedHtml;
 use bails::{Error, ErrorKind, Markup, RenderContext, Result};
 
-use crate::{Widget, mark_versioned};
-
-/// The wrapper `<div class="<class>">` of an input widget, as the markup the component opens around its control.
-macro_rules! wrapper {
-    ($class:literal) => {
-        ::bails::Markup::new(
-            "",
-            ::bails::markup::Element::new(
-                "div",
-                &[::bails::markup::Attribute::new("class", Some($class))],
-                ::bails::markup::ElementKind::Normal,
-            ),
-            &[],
-            concat!("the wrapper of antilia-widgets' ", $class),
-        )
-    };
-}
-
-pub(crate) use wrapper;
-
 /// What changes an input's options once they hold its texts, if anything.
 pub(crate) type Configure<O> = Option<Box<dyn Fn(&mut O) + Send + Sync>>;
 
-/// What an input writes of its control besides the template's: whether it is required, its type when the widget
-/// needs one, and the version of what it holds.
+/// What an input writes of its control besides the template's: its name, whether it is required, its type when the
+/// widget needs one, its value and its flags.
 pub(crate) struct Control<'a> {
     /// The control's `name`.
     pub(crate) name: String,
@@ -66,8 +38,6 @@ pub(crate) struct Control<'a> {
     pub(crate) value: Option<&'a str>,
     /// Flags of the control, as `multiple`.
     pub(crate) flags: &'a [&'static str],
-    /// What else the server writes inside the wrapper, such as a `<select>`'s options, for the widget's version.
-    pub(crate) content: &'a str,
 }
 
 /// Refuses an element other than those named `names`, for `what`, such as "a Dropdown".
@@ -105,39 +75,6 @@ pub(crate) fn control_name(cx: &RenderContext<'_>, markup: &Markup) -> Result<St
         ));
     }
     Ok(name)
-}
-
-/// Opens the input: writes the start tag of its `wrapper`, as the component's element, with the widget `W`'s
-/// attributes and `options`, then the start tag of its control, the template's element of `markup`, with `control`'s
-/// attributes. The caller writes what the control holds, if anything, and [`close`]s both.
-pub(crate) fn open<W: Widget>(
-    cx: &mut RenderContext<'_>,
-    markup: &Markup,
-    wrapper: &'static Markup,
-    options: &W::Options,
-    control: &Control<'_>,
-) -> Result<()> {
-    let id = cx
-        .markup_id(markup)
-        .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
-    let enabled = cx.is_enabled();
-    let invalid = cx.is_invalid();
-    let mut version = vec![
-        control.name.as_str(),
-        control.kind.unwrap_or_default(),
-        control.value.unwrap_or_default(),
-        control.content,
-        if control.required { "required" } else { "" },
-        if enabled { "" } else { "disabled" },
-        if invalid { "invalid" } else { "" },
-    ];
-    version.extend(control.flags);
-    let version = version.join("\0");
-    mark_versioned::<W>(cx, options, &version)?;
-    cx.set_attribute("id", &id);
-    cx.open_tag(wrapper);
-    open_control(cx, markup, &id, control, None);
-    Ok(())
 }
 
 /// Writes the start tag of an input's control, the template's element of `markup`, inside the wrapper of the
@@ -182,12 +119,6 @@ pub(crate) fn open_control(
 /// Writes `html`, which the input built with an [`HtmlWriter`](bails::HtmlWriter) and so escaped, as it is.
 pub(crate) fn write(cx: &mut RenderContext<'_>, html: &str) {
     cx.out().trusted(&TrustedHtml::trust(html));
-}
-
-/// Closes what [`open`] opened: the control of `markup`, and the `wrapper`.
-pub(crate) fn close(cx: &mut RenderContext<'_>, markup: &Markup, wrapper: &Markup) {
-    cx.close_tag(markup);
-    cx.close_tag(wrapper);
 }
 
 /// The values an input sends in one: a JSON array of texts or numbers, as `["a","b"]`, or of choices with their labels,

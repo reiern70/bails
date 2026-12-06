@@ -48,6 +48,20 @@ antilia-datepicker-clear = Leeren
 antilia-datepicker-close = Schließen
 antilia-datepicker-hour = Stunde
 antilia-datepicker-minute = Minute
+antilia-datepicker-months = Januar, Februar, März, April, Mai, Juni, Juli, August, September, Oktober, November, Dezember
+antilia-datepicker-months-short = Jan, Feb, Mär, Apr, Mai, Jun, Jul, Aug, Sep, Okt, Nov, Dez
+antilia-datepicker-weekdays = Sonntag, Montag, Dienstag, Mittwoch, Donnerstag, Freitag, Samstag
+antilia-datepicker-weekdays-short = So, Mo, Di, Mi, Do, Fr, Sa
+antilia-datepicker-am = AM
+antilia-datepicker-pm = PM
+antilia-datepicker-pattern = dd.MM.yyyy
+antilia-datepicker-pattern-time = dd.MM.yyyy, HH:mm
+antilia-datepicker-pattern-time-12 = dd.MM.yyyy, hh:mm a
+antilia-datepicker-day-label = { $weekday }, { $day }. { $month } { $year }
+antilia-datepicker-month-title = { $month } { $year }
+antilia-datepicker-years-title = { $first } – { $last }
+antilia-datepicker-too-early = { $label } muss am { $min } oder später sein.
+antilia-datepicker-too-late = { $label } muss am { $max } oder früher sein.
 
 ## The auto-complete and the chips (#64).
 

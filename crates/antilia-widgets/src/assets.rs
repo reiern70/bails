@@ -8,13 +8,11 @@ assets! {
     chunk CHUNK_ILT7WLY2_JS "chunk-ILT7WLY2.js";
     chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
     chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
-    chunk CHUNK_WPN5KWEB_JS "chunk-WPN5KWEB.js";
     style CLIPBOARD_CSS "clipboard.css";
     script CLIPBOARD_JS "clipboard.js";
     style DATA_TABLE_CSS "data-table.css";
     script DATA_TABLE_JS "data-table.js";
     style DATE_PICKER_CSS "date-picker.css";
-    script DATE_PICKER_JS "date-picker.js";
     style DIALOG_CSS "dialog.css";
     style DROPDOWN_CSS "dropdown.css";
     style LOOK_BOOTSTRAP_CSS "look-bootstrap.css";

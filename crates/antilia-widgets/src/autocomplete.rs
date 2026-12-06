@@ -528,7 +528,6 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
         kind: None,
         value: Some(&drawing.value),
         flags: &[],
-        content: "",
     };
     input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
     cx.close_tag(markup);

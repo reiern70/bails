@@ -97,15 +97,17 @@
 //!   `ThemeEditor::new(lens!(Studio => theme))`.
 //!
 //! The inputs (#64) are form fields, as Bails' own, which convert and check their input and show its errors, and
-//! post with or without the client; each is drawn over the form control the server writes and the form sends, by
-//! `@antilia/core`, or by the server itself for the drop-down, the auto-complete and the chips:
+//! post with or without the client; each is drawn by the server around the form control it writes and the form sends,
+//! and driven in the browser by Bails' own module (#229):
 //!
 //! - [`dropdown`]: [`Dropdown`] and [`MultiDropdown`], a drop-down of one or several choices over a `<select>`, its
 //!   choices from the page's state or its data, in groups ([`ChoiceGroups`]), with a filter when they are many;
 //!   rendered on the server, its button and its listbox driven by Bails' own module, and a plain `<select>` without
 //!   scripts (#229).
-//! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, over an `<input type="date">` or
-//!   `type="datetime-local"`, with a calendar in the page's language.
+//! - [`date_picker`]: [`DatePicker`], a date, or a date and a time, with no time zone, over an `<input type="date">`
+//!   or `type="datetime-local"`, the date shown as the page's language writes it and a calendar with its names and the
+//!   first day of the week of its region; rendered on the server, its box, its button and its calendar driven by Bails'
+//!   own module, and the browser's own `<input>` without scripts (#229).
 //! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]
 //!   finds on the server as the user types, answered at the component's resource `choices` (#27); rendered on the
 //!   server, its chips, its box and its listbox driven by Bails' own module, and a plain `<input>` of keys without
@@ -242,6 +244,7 @@ macro_rules! assets {
 
 mod assets;
 pub mod autocomplete;
+mod calendar;
 pub mod chips;
 mod clipboard;
 pub mod date_picker;
