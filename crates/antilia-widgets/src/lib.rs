@@ -79,7 +79,8 @@
 //! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
 //!   tus server and can resume after a break, and whose value is the finished uploads (#66).
 //! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
-//!   of lazy tabs rendered when they are first chosen (#65): `Tabs::new("tab", lens!(Settings => tab))`.
+//!   of lazy tabs rendered when they are first chosen (#65), rendered on the server with a menu of all tabs for more
+//!   than fit (#229): `Tabs::new("tab", lens!(Settings => tab))`.
 //! - [`menu`]: the menu, [`Menu`], a bar along the top of the page or down its side, its drop-downs and their
 //!   submenus, each item a link to a page or an event of the menu, with its icon, shown and enabled by the page state
 //!   (#113): `Menu::new().item(MenuItem::link("home", "/"))`.
