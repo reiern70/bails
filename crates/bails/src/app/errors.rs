@@ -36,7 +36,7 @@ pub struct ErrorPage<'a> {
 }
 
 impl<'a> ErrorPage<'a> {
-    /// The status of the answer: 404, 410 for an expired page, 403, 400, 405, 413 or 500.
+    /// The status of the answer: 404, 410 for an expired page, 403, 400, 405, 408, 413, 415 or 500.
     pub fn status(&self) -> StatusCode {
         self.status
     }
@@ -80,6 +80,8 @@ impl ErrorPages for DefaultErrorPages {
         let (title, text) = match (page.status, page.kind) {
             (StatusCode::METHOD_NOT_ALLOWED, _) => ("Method not allowed", "This address does not take such requests."),
             (StatusCode::PAYLOAD_TOO_LARGE, _) => ("Request too large", "The request was larger than allowed."),
+            (_, ErrorKind::TimedOut) => ("Request too slow", "The request stopped coming before it ended."),
+            (_, ErrorKind::Unsupported) => ("Request not taken", "This address does not take such content."),
             (_, ErrorKind::NotFound) => ("Page not found", "There is no page at this address."),
             (_, ErrorKind::Expired) => (
                 "Page expired",
@@ -151,6 +153,13 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorKind::Internal,
                 "Something went wrong",
+            ),
+            (StatusCode::PAYLOAD_TOO_LARGE, ErrorKind::TooLarge, "Request too large"),
+            (StatusCode::REQUEST_TIMEOUT, ErrorKind::TimedOut, "Request too slow"),
+            (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                ErrorKind::Unsupported,
+                "Request not taken",
             ),
         ] {
             let html = DefaultErrorPages.render(&page(status, kind));

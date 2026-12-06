@@ -430,6 +430,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.on_resource(name, params, &mut page.state, cx)
     }
 
+    fn resource_body(&self, name: &str) -> crate::ResourceBody {
+        self.0.resource_body(name)
+    }
+
     fn head(&self, page: &Loaded<S, D>, head: &mut Head<'_>) -> Result<()> {
         self.0.head(&page.state, head)
     }
@@ -575,6 +579,10 @@ impl<S> Component<S> for Held<'_, S> {
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         self.0.component().on_resource(name, params, state, cx)
+    }
+
+    fn resource_body(&self, name: &str) -> crate::ResourceBody {
+        self.0.component().resource_body(name)
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {

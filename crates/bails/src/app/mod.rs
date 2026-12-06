@@ -155,7 +155,7 @@ use bytes::Bytes;
 use http::header::{ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
 use http::request::Parts;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
-use http_body_util::{BodyExt, LengthLimitError, Limited};
+use http_body_util::LengthLimitError;
 use tower_service::Service;
 
 pub use detach::Detach;
@@ -182,6 +182,7 @@ use crate::lifecycle::{
 };
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
+use crate::request_body;
 use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionType, Sessions};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::PAGE_STATE_FORMAT;
@@ -313,6 +314,8 @@ pub struct AppBuilder {
     stale_wait: Duration,
     detached_events: usize,
     body_limit: usize,
+    /// How long a request's body may stop coming (#178).
+    body_idle_timeout: Duration,
     origins: Vec<String>,
     cookie_domains: Vec<String>,
     language_cookie: Option<LanguageCookie>,
@@ -398,6 +401,7 @@ impl Default for AppBuilder {
             stale_wait: Duration::from_secs(10),
             detached_events: 256,
             body_limit: 1024 * 1024,
+            body_idle_timeout: Duration::from_secs(30),
             origins: Vec::new(),
             cookie_domains: Vec::new(),
             language_cookie: None,
@@ -649,11 +653,26 @@ impl AppBuilder {
         self
     }
 
-    /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413. In a
-    /// submit that brings files (`multipart/form-data`, #66), its fields together; the files have their
-    /// [own limit](Self::file_limit).
+    /// The largest a request's body may be, in bytes; 1 MiB by default. A larger one is answered with 413, before it
+    /// is read when its `Content-Length` says so. In a submit that brings files (`multipart/form-data`, #66), its fields
+    /// together; the files have their [own limit](Self::file_limit). A resource may have a limit of its own
+    /// ([`ResourceBody::limit`](crate::ResourceBody::limit), #178); one that streams its body keeps this one unless it
+    /// names another.
     pub fn body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;
+        self
+    }
+
+    /// How long a request's body may stop coming before the request is answered with `408` (#178); 30 seconds by
+    /// default, and [`Duration::ZERO`] waits as long as the server lets the connection live. Each piece that comes
+    /// starts the wait again, so a client that sends a byte now and then keeps its body open: the time a whole request
+    /// may take is the server's to bound, with a timeout layer or its read timeouts, as
+    /// [`request_body`] says.
+    ///
+    /// The wait needs the runtime's [`Timer`](crate::push::Timer), which the server's adapter gives (`bails-axum`
+    /// gives Tokio's); without one, Bails waits as long as the server lets the connection live.
+    pub fn body_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.body_idle_timeout = timeout;
         self
     }
 
@@ -1174,6 +1193,7 @@ impl AppBuilder {
                 detached_events: self.detached_events,
                 detached: Arc::new(AtomicUsize::new(0)),
                 body_limit: self.body_limit,
+                body_idle_timeout: self.body_idle_timeout,
                 origins: self.origins,
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
@@ -1283,6 +1303,8 @@ pub(crate) struct Inner {
     /// How many run so.
     detached: Arc<AtomicUsize>,
     body_limit: usize,
+    /// How long a request's body may stop coming (#178).
+    body_idle_timeout: Duration,
     origins: Vec<String>,
     /// The domains the application's cookies may name (#239).
     pub(crate) cookie_domains: Arc<[String]>,
@@ -1422,6 +1444,9 @@ impl From<Error> for Failure {
             ErrorKind::BadRequest => StatusCode::BAD_REQUEST,
             ErrorKind::Forbidden => StatusCode::FORBIDDEN,
             ErrorKind::Expired => StatusCode::GONE,
+            ErrorKind::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorKind::TimedOut => StatusCode::REQUEST_TIMEOUT,
+            ErrorKind::Unsupported => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self {
@@ -2199,39 +2224,27 @@ impl Inner {
         if !is_form(parts) {
             return Ok(Vec::new());
         }
-        let body = self.read_body(body).await?;
+        let body = self.read_body(parts, body).await?;
         Ok(form_urlencoded::parse(&body).into_owned().collect())
     }
 
-    /// The whole body, up to [`body_limit`](AppBuilder::body_limit) bytes; a larger one is answered with 413.
-    async fn read_body<B>(&self, body: B) -> Result<Bytes, Failure>
+    /// The whole body, up to [`body_limit`](AppBuilder::body_limit) bytes; a larger one is answered with 413, before it
+    /// is read when its `Content-Length` says so.
+    async fn read_body<B>(&self, parts: &Parts, body: B) -> Result<Bytes, Failure>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
-        let collected = Limited::new(body, self.body_limit).collect().await.map_err(|error| {
-            if is_too_large(&*error) {
-                Failure {
-                    error: Error::new(
-                        ErrorKind::BadRequest,
-                        format!(
-                            "the body is larger than a limit: the application's of {} bytes, or a middleware's",
-                            self.body_limit
-                        ),
-                    ),
-                    status: StatusCode::PAYLOAD_TOO_LARGE,
-                    allow: None,
-                    logged: false,
-                    panic: false,
-                    brought: None,
-                }
-            } else {
-                Error::new(ErrorKind::BadRequest, "cannot read the request's body")
-                    .with_source(error)
-                    .into()
-            }
-        })?;
-        Ok(collected.to_bytes())
+        Ok(self.unread(parts, body).whole(self.body_limit as u64).await?)
+    }
+
+    /// The body of the request of `parts`, not read yet (#178).
+    fn unread<B>(&self, parts: &Parts, body: B) -> request_body::Unread
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        request_body::Unread::new(parts, body, self.body_idle_timeout)
     }
 
     /// The version of the page's state that `token` names; the token of a render's events names its version too
@@ -2486,7 +2499,7 @@ fn is_kept(status: StatusCode) -> bool {
 }
 
 /// Whether the request's body is a form, `application/x-www-form-urlencoded`.
-fn is_form(parts: &Parts) -> bool {
+pub(crate) fn is_form(parts: &Parts) -> bool {
     parts
         .headers
         .get(CONTENT_TYPE)
@@ -2538,7 +2551,7 @@ fn parse_target<'t>(text: &'t str, what: &str) -> Result<(ComponentPath, &'t str
 
 /// Whether reading a body failed because it is larger than a limit: the application's own, or one a middleware set
 /// before, such as `tower-http`'s `RequestBodyLimitLayer`, whose error a server may wrap in its own (Axum does).
-fn is_too_large(error: &(dyn std::error::Error + 'static)) -> bool {
+pub(crate) fn is_too_large(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut cause = Some(error);
     while let Some(error) = cause {
         if error.is::<LengthLimitError>() {
@@ -2603,8 +2616,10 @@ mod tests {
 
     #[tokio::test]
     async fn a_body_over_a_limit_is_found_among_the_causes() {
+        use http_body_util::BodyExt;
+
         let over = || async {
-            Limited::new(http_body_util::Full::new(Bytes::from("too long")), 4)
+            http_body_util::Limited::new(http_body_util::Full::new(Bytes::from("too long")), 4)
                 .collect()
                 .await
                 .unwrap_err()

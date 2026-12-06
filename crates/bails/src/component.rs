@@ -31,8 +31,8 @@ use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
     AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind,
-    Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceContext,
-    Result, Texts,
+    Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceBody,
+    ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -137,6 +137,21 @@ pub trait Component<S>: Send + Sync {
     ) -> BoxFuture<'a, Result<Answer>> {
         let _ = (params, state, cx);
         Box::pin(ready(Err(no_such_resource(name))))
+    }
+
+    /// How this component's resource `name` takes the body of a `POST` (#178): whole, up to the application's
+    /// [body limit](crate::AppBuilder::body_limit), by default; or [streamed](ResourceBody::streamed), with a limit of
+    /// its own, for an upload, which [`on_resource`](Self::on_resource) takes with
+    /// [`ResourceContext::body_stream`]. See [`request_body`](crate::request_body).
+    ///
+    /// Asked once the request was checked, as `on_resource` says: the body is read, or its stream opened, only then.
+    /// A streamed body needs a request that brings the session's request token in the
+    /// [`Bails-Token`](crate::resource::TOKEN_HEADER) header and the page's state in the query, as the URL
+    /// [`RenderContext::resource_url`] writes has it; else it is refused. A component that holds others at its own path,
+    /// as [`Decorated`](crate::Decorated) does, asks them for the names it does not answer itself.
+    fn resource_body(&self, name: &str) -> ResourceBody {
+        let _ = name;
+        ResourceBody::whole()
     }
 
     /// Asks `head` for the scripts and style sheets the component needs in the page's `<head>` (#60): an ES module
@@ -400,6 +415,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         (**self).on_resource(name, params, state, cx)
+    }
+
+    fn resource_body(&self, name: &str) -> ResourceBody {
+        (**self).resource_body(name)
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {

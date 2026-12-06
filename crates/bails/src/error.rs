@@ -24,6 +24,15 @@ pub enum ErrorKind {
     Expired,
     /// Anything else. Answered with 500.
     Internal,
+    /// A request's body larger than the URL takes (#178): past the resource's [limit](crate::ResourceBody::limit), or
+    /// the application's [body limit](crate::AppBuilder::body_limit). Answered with 413.
+    TooLarge,
+    /// A request whose body stopped coming for longer than the application waits
+    /// ([`body_idle_timeout`](crate::AppBuilder::body_idle_timeout), #178). Answered with 408.
+    TimedOut,
+    /// A request's body of a type or an encoding the URL does not take (#178), such as a compressed body to a resource
+    /// that streams it. Answered with 415.
+    Unsupported,
 }
 
 /// An error, with its kind, a message for the log and the developer, and optionally its cause.
