@@ -2,8 +2,12 @@
 //! `<script>` and `<style>` Bails, a template or a component writes, on the error pages too; Ajax answers with none;
 //! the policy changed by directive, report-only or off; and Bails' own endpoint for the reports, when asked.
 
+use std::net::{IpAddr, Ipv4Addr};
+
 use bails::ajax::{AJAX_HEADER, client_url};
+use bails::app::PeerAddress;
 use bails::headers::{Csp, Directive, Framing, SecurityHeaders};
+use bails::https::Https;
 use bails::{
     App, AppBuilder, Component, ComponentExt, ErrorPage, Head, Label, Link, Markup, Mode, Page, PageContext,
     RenderContext, Result, template,
@@ -174,6 +178,17 @@ impl Browser {
     async fn get(&mut self, url: &str) -> Answered {
         self.send(Request::get(url).header(ACCEPT, "text/html"), String::new())
             .await
+    }
+
+    /// Gets `url` from `peer`, with `headers` besides.
+    async fn get_from(&mut self, url: &str, peer: &str, headers: &[(&str, &str)]) -> Answered {
+        let mut request = Request::get(url)
+            .header(ACCEPT, "text/html")
+            .extension(PeerAddress(peer.parse().unwrap()));
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        self.send(request, String::new()).await
     }
 
     /// Posts the event `event` of `page` at `url` by Ajax, with its tokens, from the page's own site.
@@ -382,4 +397,92 @@ async fn bails_takes_the_reports_only_when_asked() {
     assert_eq!(wrong.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     let read = browser.get("/_bails/csp-report").await;
     assert_eq!(read.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn the_reporting_api_names_bails_endpoint_only_over_https() {
+    const ENDPOINTS: &str = "reporting-endpoints";
+    let headers = SecurityHeaders::default().csp(Csp::strict().log_reports());
+    let mut browser = Browser::new(builder().security_headers(headers.clone()).build());
+
+    let plain = browser.get("/policy").await;
+    assert!(
+        plain
+            .header(CONTENT_SECURITY_POLICY.as_str())
+            .unwrap()
+            .ends_with("; frame-ancestors 'self'; report-uri /_bails/csp-report")
+    );
+    assert_eq!(plain.header(ENDPOINTS), None, "browsers send no reports to http: URLs");
+
+    let secure = browser.get("https://app.test/policy").await;
+    assert!(
+        secure
+            .header(CONTENT_SECURITY_POLICY.as_str())
+            .unwrap()
+            .ends_with("; report-uri /_bails/csp-report; report-to bails-csp")
+    );
+    assert_eq!(secure.header(ENDPOINTS), Some("bails-csp=\"/_bails/csp-report\""));
+
+    // Behind a proxy the application trusts, only what the proxy says counts, as for its redirects to HTTPS (#184).
+    let proxied = builder()
+        .security_headers(headers)
+        .https(Https::host("app.test").behind_proxy([IpAddr::V4(Ipv4Addr::LOCALHOST)]))
+        .build();
+    let mut browser = Browser::new(proxied);
+    let says_https = [("x-forwarded-proto", "https")];
+    let through_proxy = browser.get_from("/policy", "127.0.0.1:40000", &says_https).await;
+    assert_eq!(through_proxy.status, StatusCode::OK);
+    assert!(
+        through_proxy
+            .header(CONTENT_SECURITY_POLICY.as_str())
+            .unwrap()
+            .ends_with("; report-to bails-csp")
+    );
+    assert_eq!(
+        through_proxy.header(ENDPOINTS),
+        Some("bails-csp=\"/_bails/csp-report\"")
+    );
+    let spoofed = browser.get_from("/policy", "203.0.113.9:5000", &says_https).await;
+    assert_eq!(spoofed.status, StatusCode::OK);
+    assert!(
+        !spoofed
+            .header(CONTENT_SECURITY_POLICY.as_str())
+            .unwrap()
+            .contains("report-to"),
+        "a browser that says it came over HTTPS itself did not"
+    );
+    assert_eq!(spoofed.header(ENDPOINTS), None);
+}
+
+#[tokio::test]
+async fn the_application_s_collector_takes_the_reporting_api_s_reports() {
+    let headers = SecurityHeaders::default().csp(
+        Csp::strict()
+            .report_only()
+            .log_reports()
+            .report_to("csp", "https://collector.example/reports"),
+    );
+    let mut browser = Browser::new(builder().security_headers(headers).build());
+    let page = browser.get("https://app.test/policy").await;
+    assert!(
+        page.header(CONTENT_SECURITY_POLICY_REPORT_ONLY.as_str())
+            .unwrap()
+            .ends_with("; base-uri 'self'; report-uri /_bails/csp-report; report-to csp")
+    );
+    assert_eq!(
+        page.header("reporting-endpoints"),
+        Some("csp=\"https://collector.example/reports\"")
+    );
+
+    let batch = r#"[{"age": 3, "type": "csp-violation", "url": "https://app.test/policy", "user_agent": "Chrome",
+        "body": {"documentURL": "https://app.test/policy?s=abc", "effectiveDirective": "style-src-attr",
+        "blockedURL": "inline", "disposition": "report"}}, {"type": "deprecation", "body": {}}]"#;
+    let taken = browser.report("application/reports+json", batch).await;
+    assert_eq!(
+        taken.status,
+        StatusCode::NO_CONTENT,
+        "Bails' endpoint still takes what comes to it"
+    );
+    assert_eq!(taken.body, "");
+    assert_eq!(taken.headers.get(SET_COOKIE), None, "a report opens no session");
 }

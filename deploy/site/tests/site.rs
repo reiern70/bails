@@ -1,19 +1,24 @@
 //! The site as Caddy reaches it: each example at its host, the index at the others, each visitor with a copy of its
-//! own of the guestbook, and the limits of each address. The index and the examples in the language a visitor chose,
-//! and the choices of the index refused from another site.
+//! own of the guestbook and of the tasks, whose pushes reach that visitor's pages alone, and a folder of its own for
+//! the files of the album and the claims, never served and deleted with the visitor; the limits of each address. The
+//! index and the examples in the language a visitor chose, and the choices of the index refused from another site.
 
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
 use bails_site::limits::Allowance;
-use bails_site::{EXAMPLES, Settings, crud_database, index, site};
+use bails_site::visitors::random_key;
+use bails_site::{EXAMPLES, FORMS_WITH_FILES, Settings, crud_database, index, site};
 use http::header::{
     ACCEPT_LANGUAGE, CACHE_CONTROL, CONTENT_LANGUAGE, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, RETRY_AFTER, SET_COOKIE,
 };
 use http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use site_bar::SiteIndex;
+use tokio::sync::mpsc;
 use tower::ServiceExt;
 
 /// An answer, its body read whole.
@@ -112,7 +117,7 @@ async fn get_with(site: &Router, host: &str, headers: &[(&str, &str)]) -> Answer
 
 #[tokio::test]
 async fn the_index_links_every_example_under_the_domain_it_was_given() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     // The index answers at any host that is not an example's, and its links never come from the request's.
     for host in ["bails.example.com", "elsewhere.test", "bails.example.com\"><script>"] {
         let index = get(&site, host, "/", "203.0.113.1", &[]).await;
@@ -173,12 +178,12 @@ async fn the_index_links_every_example_under_the_domain_it_was_given() {
 
 /// The site at its default settings, its index at `localhost:3000`.
 async fn site_at_default() -> Router {
-    site(settings()).await
+    site(settings()).await.unwrap()
 }
 
 #[tokio::test]
 async fn the_index_is_in_the_theme_the_cookie_names_or_the_browsers() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     let plain = get(&site, "bails.example.com", "/", "203.0.113.1", &[]).await;
     assert!(
         plain
@@ -257,7 +262,7 @@ async fn the_index_is_in_the_theme_the_cookie_names_or_the_browsers() {
 
 #[tokio::test]
 async fn a_choice_is_kept_in_the_sites_cookie_and_leads_back_to_the_index() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     let chosen = choose(&site, "bails.example.com", "theme=navy&look=daisyui").await;
     assert_eq!(chosen.status, StatusCode::SEE_OTHER);
     assert_eq!(chosen.headers[LOCATION], "/");
@@ -285,7 +290,7 @@ async fn a_choice_is_kept_in_the_sites_cookie_and_leads_back_to_the_index() {
 
 #[tokio::test]
 async fn a_choice_that_is_not_offered_changes_nothing() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     for form in [
         "",
         "theme=navy",
@@ -320,7 +325,7 @@ async fn a_choice_that_is_not_offered_changes_nothing() {
 
 #[tokio::test]
 async fn each_example_answers_at_its_host_and_keeps_robots_out() {
-    let site = site(settings()).await;
+    let site = site(settings()).await.unwrap();
     for (name, _) in EXAMPLES {
         let host = format!("{name}.bails.example.com");
         let page = get(&site, &host, "/", "203.0.113.2", &[]).await;
@@ -342,7 +347,7 @@ async fn each_example_answers_at_its_host_and_keeps_robots_out() {
 
 #[tokio::test]
 async fn a_new_visitor_gets_a_random_host_only_cookie() {
-    let site = site(settings()).await;
+    let site = site(settings()).await.unwrap();
     let page = get(&site, "crud.bails.example.com", "/", "203.0.113.3", &[]).await;
     let cookie = page
         .headers
@@ -392,7 +397,7 @@ async fn a_new_visitor_gets_a_random_host_only_cookie() {
 
 #[tokio::test]
 async fn one_visitor_never_sees_what_another_wrote() {
-    let site = site(settings()).await;
+    let site = site(settings()).await.unwrap();
     let host = "guestbook.bails.example.com";
     let page = get(&site, host, "/", "203.0.113.5", &[]).await;
     let ana = page.cookies();
@@ -424,6 +429,511 @@ async fn one_visitor_never_sees_what_another_wrote() {
     assert!(!others.body.contains("Only for Ana"), "{}", others.body);
 }
 
+/// The value of the attribute `name` of the first element that has it, in `body`, its `&amp;` read.
+fn attribute(body: &str, name: &str) -> String {
+    let start = format!("{name}=\"");
+    let at = body.find(&start).unwrap_or_else(|| panic!("no {name}: {body}")) + start.len();
+    body[at..at + body[at..].find('"').unwrap()].replace("&amp;", "&")
+}
+
+/// A page's connection for its pushes (#13), open: what the server sends on it, as it comes.
+struct Pushes(Body);
+
+impl Pushes {
+    /// Opens the connection of the page `page` of the visitor with `cookies` at `host`, from `address`, with the
+    /// tokens of its subscriptions and its mark, so it gets what was pushed to it since it rendered, as a browser's
+    /// page does (#139).
+    async fn open(site: &Router, host: &str, address: &str, cookies: &[String], page: &Answer) -> Pushes {
+        let token = attribute(&page.body, "data-bails-push");
+        let mark = attribute(&page.body, "name=\"bails-push-mark\" content");
+        let query: String = form_urlencoded::Serializer::new(String::new())
+            .append_pair("t", &token)
+            .append_pair("mark", &mark)
+            .finish();
+        let response = site
+            .clone()
+            .oneshot(
+                Request::get(format!("/_bails/push?{query}"))
+                    .header("host", host)
+                    .header("x-forwarded-for", address)
+                    .header(COOKIE, cookies.join("; "))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        Pushes(response.into_body())
+    }
+
+    /// What the server sent within `wait`, as text.
+    async fn read(&mut self, wait: Duration) -> String {
+        let mut read = String::new();
+        let until = tokio::time::Instant::now() + wait;
+        while let Ok(Some(Ok(frame))) = tokio::time::timeout_at(until, self.0.frame()).await {
+            if let Ok(data) = frame.into_data() {
+                read.push_str(&String::from_utf8_lossy(&data));
+            }
+        }
+        read
+    }
+}
+
+#[tokio::test]
+async fn one_visitor_never_gets_what_another_does_to_the_tasks() {
+    let site = site(settings()).await.unwrap();
+    let host = "tasks.bails.example.com";
+    let ana_page = get(&site, host, "/", "203.0.113.11", &[]).await;
+    let ana = ana_page.cookies();
+    let bea_page = get(&site, host, "/?name=Bea", "203.0.113.12", &[]).await;
+    let bea = bea_page.cookies();
+    // Each visitor's board has a topic of its own, from the server's random numbers, never the visitor's cookie.
+    let (ana_topic, bea_topic) = (
+        attribute(&ana_page.body, "data-bails-push"),
+        attribute(&bea_page.body, "data-bails-push"),
+    );
+    let topic = |token: &str| token.split('~').next().unwrap().to_owned();
+    assert!(topic(&ana_topic).starts_with("tasks."), "{ana_topic}");
+    assert_ne!(topic(&ana_topic), topic(&bea_topic));
+    assert!(ana.iter().all(|cookie| !cookie.ends_with(&topic(&ana_topic)[6..])));
+
+    // Ana's second tab, and Bea's page, connected.
+    let tab_page = get(&site, host, "/?name=Cy", "203.0.113.11", &ana).await;
+    let mut tab = Pushes::open(&site, host, "203.0.113.11", &ana, &tab_page).await;
+    let mut beas = Pushes::open(&site, host, "203.0.113.12", &bea, &bea_page).await;
+
+    let form = format!(
+        "bails-state={}&bails-token={}&text=Only+for+Ana&add=",
+        ana_page.field("bails-state"),
+        ana_page.field("bails-token"),
+    );
+    let action = attribute(
+        &ana_page.body[ana_page.body.find("<form class=\"new\"").unwrap()..],
+        "action",
+    );
+    let added = send(
+        &site,
+        Request::post(action)
+            .header("host", host)
+            .header("origin", format!("https://{host}"))
+            .header("x-forwarded-for", "203.0.113.11")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(COOKIE, ana.join("; "))
+            .body(Body::from(form))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(added.status, StatusCode::SEE_OTHER, "{}", added.body);
+    // Ana's other tab hears of it; Bea's page does not, and her list is hers.
+    let heard = tab.read(Duration::from_secs(2)).await;
+    assert!(heard.contains("Only for Ana"), "{heard}");
+    let unheard = beas.read(Duration::from_millis(500)).await;
+    assert!(!unheard.contains("Only for Ana"), "{unheard}");
+    let beas_list = get(&site, host, "/?name=Bea", "203.0.113.12", &bea).await;
+    assert!(beas_list.body.contains("Water the plants"), "the first tasks");
+    assert!(!beas_list.body.contains("Only for Ana"));
+    let anas_list = get(&site, host, "/", "203.0.113.11", &ana).await;
+    assert!(anas_list.body.contains("Only for Ana"));
+}
+
+/// A new folder for the site's files, deleted at the test's end.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Scratch {
+        let path = std::env::temp_dir().join(format!("bails-site-test-{}", random_key()));
+        std::fs::create_dir(&path).unwrap();
+        Scratch(path)
+    }
+
+    /// The site's settings with its files here.
+    fn settings(&self) -> Settings {
+        Settings {
+            files: Some(self.0.clone()),
+            ..settings()
+        }
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The files under `folder`, at any depth, sorted: a symbolic link is one, never followed.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_dir() {
+                folders.push(entry.path());
+            } else {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// How many folders `folder` holds, itself.
+fn folders_in(folder: &Path) -> usize {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().file_type().unwrap().is_dir())
+        .count()
+}
+
+/// Waits, up to five seconds, until `done`; else fails, saying `what` it waited for.
+async fn wait_until(what: &str, done: impl Fn() -> bool) {
+    let until = tokio::time::Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(tokio::time::Instant::now() < until, "{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A photo: the start of a PNG, which tells its type, and enough bytes after it, past what a request keeps in memory,
+/// that a body broken off in its middle has some of it on disk.
+fn photo() -> Vec<u8> {
+    let mut photo = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89".to_vec();
+    photo.resize(1024 * 1024, 0);
+    photo
+}
+
+/// A part of a form sent as `multipart/form-data`: a field and its value, or a file's field, name, type and bytes.
+enum Part {
+    Field(&'static str, String),
+    File(String, &'static str, Vec<u8>),
+}
+
+/// The boundary between the parts.
+const BOUNDARY: &str = "bails-site-test-boundary";
+
+/// The body of a form of `parts`.
+fn multipart(parts: &[Part]) -> Vec<u8> {
+    let mut body = Vec::new();
+    for part in parts {
+        body.extend_from_slice(format!("--{BOUNDARY}\r\n").as_bytes());
+        match part {
+            Part::Field(name, value) => body.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+            ),
+            Part::File(name, file, bytes) => {
+                body.extend_from_slice(
+                    format!(
+                        "Content-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\n\
+                         Content-Type: image/png\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+                body.extend_from_slice(bytes);
+                body.extend_from_slice(b"\r\n");
+            }
+        }
+    }
+    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    body
+}
+
+/// A `POST` of the form of the page of the album or of the claims, at `host`, from `address`, with `cookies`.
+fn form_post(host: &str, address: &str, cookies: &[String]) -> http::request::Builder {
+    Request::post("/?e=page:form.submit")
+        .header("host", host)
+        .header(ORIGIN, format!("https://{host}"))
+        .header("x-forwarded-for", address)
+        .header(CONTENT_TYPE, format!("multipart/form-data; boundary={BOUNDARY}"))
+        .header(COOKIE, cookies.join("; "))
+}
+
+/// A body that comes as the test sends its pieces, and breaks off with an error, or ends when the sender goes.
+fn coming(pieces: mpsc::Receiver<io::Result<Vec<u8>>>) -> Body {
+    Body::from_stream(futures_util::stream::unfold(pieces, |mut pieces| async move {
+        pieces.recv().await.map(|piece| (piece, pieces))
+    }))
+}
+
+/// An example that keeps files: its host, its folder under the site's, and the parts of its form on `page`, sent
+/// whole, with a text and a photo.
+struct Keeper {
+    host: &'static str,
+    folder: &'static str,
+    parts: fn(&Answer, &str, Vec<u8>) -> Vec<Part>,
+}
+
+const KEEPERS: [Keeper; 2] = [
+    Keeper {
+        host: "album.bails.example.com",
+        folder: "album",
+        parts: |page, text, photo| {
+            vec![
+                Part::Field("bails-state", page.field("bails-state")),
+                Part::Field("bails-token", page.field("bails-token")),
+                Part::Field("title", text.to_owned()),
+                Part::Field("photos.grant", page.field("photos.grant")),
+                Part::File("photos".to_owned(), "beach.png", photo),
+                Part::Field("save", String::new()),
+            ]
+        },
+    },
+    Keeper {
+        host: "claims.bails.example.com",
+        folder: "claims",
+        parts: |page, text, photo| {
+            // The claims' file fields have names the page signs.
+            let at = page.body.find("name=\"photo~").unwrap() + 6;
+            let name = page.body[at..at + page.body[at..].find('"').unwrap()].to_owned();
+            vec![
+                Part::Field("bails-state", page.field("bails-state")),
+                Part::Field("bails-token", page.field("bails-token")),
+                Part::Field("what", text.to_owned()),
+                Part::File(name, "broken.png", photo),
+                Part::Field("save", String::new()),
+            ]
+        },
+    },
+];
+
+#[tokio::test]
+async fn one_visitor_never_sees_nor_reaches_the_files_another_kept() {
+    for keeper in KEEPERS {
+        let scratch = Scratch::new();
+        let site = site(scratch.settings()).await.unwrap();
+        let host = keeper.host;
+        let ana_page = get(&site, host, "/", "203.0.113.21", &[]).await;
+        let ana = ana_page.cookies();
+        let body = multipart(&(keeper.parts)(&ana_page, "Only for Ana", photo()));
+        let sent = send(
+            &site,
+            form_post(host, "203.0.113.21", &ana).body(Body::from(body)).unwrap(),
+        )
+        .await;
+        assert_eq!(sent.status, StatusCode::SEE_OTHER, "{host}: {}", sent.body);
+        let anas = get(
+            &site,
+            host,
+            sent.headers[LOCATION].to_str().unwrap(),
+            "203.0.113.21",
+            &ana,
+        )
+        .await;
+        assert!(anas.body.contains("Only for Ana"), "{host}: {}", anas.body);
+        let bea_page = get(&site, host, "/", "203.0.113.22", &[]).await;
+        let bea = bea_page.cookies();
+        assert!(!bea_page.body.contains("Only for Ana"), "{host}");
+
+        // A folder for each visitor, Ana's with her photo, and nothing else anywhere: no piece, nothing spooled.
+        let visitors = scratch.0.join(keeper.folder).join("visitors");
+        assert_eq!(folders_in(&visitors), 2, "{host}");
+        let kept = files_in(&scratch.0);
+        assert_eq!(kept.len(), 1, "{host}: {kept:?}");
+        assert!(kept[0].starts_with(&visitors), "{host}: {kept:?}");
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), photo(), "{host}");
+
+        // Nothing kept is served: Bea, nor Ana herself, reaches it by its name, its folder's or its upload's.
+        let name = kept[0].file_name().unwrap().to_str().unwrap();
+        let folder = kept[0].parent().unwrap().file_name().unwrap().to_str().unwrap();
+        for path in [
+            format!("/{name}"),
+            format!("/{folder}/{name}"),
+            format!("/visitors/{folder}/{name}"),
+            format!("/{}/visitors/{folder}/{name}", keeper.folder),
+            format!("/uploads/{name}"),
+        ] {
+            for (address, cookies) in [("203.0.113.22", &bea), ("203.0.113.21", &ana)] {
+                // The album's uploads take no `GET` at all; asked with tus, they tell there is no such upload.
+                let asked = get(&site, host, &path, address, cookies).await;
+                let none = if keeper.folder == "album" && path.starts_with("/uploads/") {
+                    StatusCode::METHOD_NOT_ALLOWED
+                } else {
+                    StatusCode::NOT_FOUND
+                };
+                assert_eq!(asked.status, none, "{host}{path}");
+                let asked = send(
+                    &site,
+                    Request::head(&path)
+                        .header("host", host)
+                        .header("x-forwarded-for", address)
+                        .header("tus-resumable", "1.0.0")
+                        .header(COOKIE, cookies.join("; "))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await;
+                assert_eq!(asked.status, StatusCode::NOT_FOUND, "HEAD {host}{path}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_forgotten_visitors_folder_goes_once_its_last_request_ended_and_a_broken_one_leaves_nothing() {
+    for keeper in KEEPERS {
+        let scratch = Scratch::new();
+        let site = site(Settings {
+            file_visitors: 1,
+            ..scratch.settings()
+        })
+        .await
+        .unwrap();
+        let host = keeper.host;
+        let visitors = scratch.0.join(keeper.folder).join("visitors");
+
+        // Ana sends a photo, which comes slowly: half of it is on disk, waiting for the rest.
+        let ana_page = get(&site, host, "/", "203.0.113.23", &[]).await;
+        let ana = ana_page.cookies();
+        let body = multipart(&(keeper.parts)(&ana_page, "Sent as Ana goes", photo()));
+        let half = body.windows(8).position(|bytes| bytes == b"\x89PNG\r\n\x1a\n").unwrap() + 512 * 1024;
+        let (pieces, coming_pieces) = mpsc::channel(2);
+        pieces.send(Ok(body[..half].to_vec())).await.unwrap();
+        let request = form_post(host, "203.0.113.23", &ana)
+            .body(coming(coming_pieces))
+            .unwrap();
+        let sending = tokio::spawn({
+            let site = site.clone();
+            async move { send(&site, request).await }
+        });
+        wait_until("half of Ana's photo on disk", || !files_in(&scratch.0).is_empty()).await;
+
+        // Bea comes, and Ana is forgotten, as the site keeps one visitor; her folder stays while her request runs.
+        let bea_page = get(&site, host, "/", "203.0.113.24", &[]).await;
+        let bea = bea_page.cookies();
+        assert_eq!(folders_in(&visitors), 2, "{host}");
+        pieces.send(Ok(body[half..].to_vec())).await.unwrap();
+        drop(pieces);
+        let sent = sending.await.unwrap();
+        assert_eq!(sent.status, StatusCode::SEE_OTHER, "{host}: {}", sent.body);
+        wait_until("Ana's folder gone", || folders_in(&visitors) == 1).await;
+        assert_eq!(files_in(&scratch.0), Vec::<PathBuf>::new(), "{host}");
+
+        // Bea's photo breaks off in its middle: the form is refused, without a panic, and nothing of it stays.
+        let body = multipart(&(keeper.parts)(&bea_page, "Broken off", photo()));
+        let (pieces, coming_pieces) = mpsc::channel(2);
+        pieces.send(Ok(body[..half].to_vec())).await.unwrap();
+        let request = form_post(host, "203.0.113.24", &bea)
+            .body(coming(coming_pieces))
+            .unwrap();
+        let sending = tokio::spawn({
+            let site = site.clone();
+            async move { send(&site, request).await }
+        });
+        wait_until("half of Bea's photo on disk", || !files_in(&scratch.0).is_empty()).await;
+        pieces
+            .send(Err(io::Error::other("the connection broke")))
+            .await
+            .unwrap();
+        drop(pieces);
+        let broken = sending.await.unwrap();
+        assert!(
+            broken.status.is_client_error(),
+            "{host}: {} {}",
+            broken.status,
+            broken.body
+        );
+        wait_until("nothing of Bea's photo", || files_in(&scratch.0).is_empty()).await;
+        assert_eq!(folders_in(&visitors), 1, "{host}");
+    }
+}
+
+#[tokio::test]
+async fn the_site_empties_the_folders_of_its_files_at_start_and_nothing_else() {
+    let scratch = Scratch::new();
+    let outside = Scratch::new();
+    std::fs::write(outside.0.join("kept.txt"), "outside").unwrap();
+    let root = &scratch.0;
+    for left in [
+        "album/incoming/piece",
+        "album/spool/part",
+        "album/visitors/0123/photo.png",
+        "claims/spool/part",
+        "claims/visitors/4567/claim-1-0.png",
+    ] {
+        std::fs::create_dir_all(root.join(left).parent().unwrap()).unwrap();
+        std::fs::write(root.join(left), "left").unwrap();
+    }
+    std::fs::create_dir(root.join("other")).unwrap();
+    std::fs::write(root.join("other/kept.txt"), "kept").unwrap();
+    std::fs::write(root.join("kept.txt"), "kept").unwrap();
+    // A link out of the folder is deleted, never followed.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside.0, root.join("album/visitors/link")).unwrap();
+
+    let _site = site(scratch.settings()).await.unwrap();
+    assert_eq!(files_in(root), [root.join("kept.txt"), root.join("other/kept.txt")]);
+    for folder in [
+        "album/incoming",
+        "album/spool",
+        "album/visitors",
+        "claims/spool",
+        "claims/visitors",
+    ] {
+        assert_eq!(std::fs::read_dir(root.join(folder)).unwrap().count(), 0, "{folder}");
+    }
+    assert_eq!(files_in(&outside.0), [outside.0.join("kept.txt")]);
+
+    // A folder named by a link is refused, and what it leads to stays as it was.
+    #[cfg(unix)]
+    {
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&outside.0, &link).unwrap();
+        let refused = site(Settings {
+            files: Some(link),
+            ..settings()
+        })
+        .await
+        .err()
+        .unwrap();
+        assert!(refused.to_string().contains("symbolic link"), "{refused}");
+        assert_eq!(files_in(&outside.0), [outside.0.join("kept.txt")]);
+    }
+}
+
+#[tokio::test]
+async fn a_few_forms_with_files_are_taken_at_once_and_the_next_waits() {
+    for keeper in KEEPERS {
+        let site = site(settings()).await.unwrap();
+        let host = keeper.host;
+        let page = get(&site, host, "/", "203.0.113.25", &[]).await;
+        let cookies = page.cookies();
+        let body = multipart(&(keeper.parts)(&page, "One of many", photo()));
+
+        // As many forms as are taken at once, each still coming.
+        let mut sending = Vec::new();
+        for _ in 0..FORMS_WITH_FILES {
+            let (pieces, coming_pieces) = mpsc::channel(1);
+            pieces.send(Ok(body[..100].to_vec())).await.unwrap();
+            let request = form_post(host, "203.0.113.25", &cookies)
+                .body(coming(coming_pieces))
+                .unwrap();
+            let site = site.clone();
+            sending.push((pieces, tokio::spawn(async move { send(&site, request).await })));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        // The next waits; a page does not.
+        let request = form_post(host, "203.0.113.25", &cookies).body(Body::from(body.clone()));
+        let waits = send(&site, request.unwrap()).await;
+        assert_eq!(waits.status, StatusCode::SERVICE_UNAVAILABLE, "{host}");
+        assert_eq!(waits.headers[RETRY_AFTER], "5");
+        assert_eq!(
+            get(&site, host, "/", "203.0.113.25", &cookies).await.status,
+            StatusCode::OK
+        );
+
+        // Once they ended, it is taken.
+        for (pieces, sent) in sending {
+            drop(pieces);
+            sent.await.unwrap();
+        }
+        let request = form_post(host, "203.0.113.25", &cookies).body(Body::from(body));
+        let taken = send(&site, request.unwrap()).await;
+        assert_eq!(taken.status, StatusCode::SEE_OTHER, "{host}: {}", taken.body);
+    }
+}
+
 #[tokio::test]
 async fn an_address_past_its_requests_waits() {
     let site = site(Settings {
@@ -434,7 +944,8 @@ async fn an_address_past_its_requests_waits() {
         },
         ..settings()
     })
-    .await;
+    .await
+    .unwrap();
     for _ in 0..3 {
         let index = get(&site, "bails.example.com", "/", "198.51.100.1, 203.0.113.7", &[]).await;
         assert_eq!(index.status, StatusCode::OK);
@@ -456,7 +967,8 @@ async fn an_address_past_its_new_visitors_waits() {
         },
         ..settings()
     })
-    .await;
+    .await
+    .unwrap();
     let first = get(&site, "crud.bails.example.com", "/", "203.0.113.9", &[]).await;
     get(&site, "guestbook.bails.example.com", "/", "203.0.113.9", &[]).await;
     let refused = get(&site, "crud.bails.example.com", "/", "203.0.113.9", &[]).await;
@@ -497,7 +1009,7 @@ async fn a_visitors_catalogue_cannot_grow_past_its_pages() {
 
 #[tokio::test]
 async fn the_index_speaks_the_language_its_cookie_keeps_or_the_browser_asks_for() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     for (headers, language, title) in [
         (vec![], "en", "Bails: examples"),
         (
@@ -546,7 +1058,7 @@ async fn the_index_speaks_the_language_its_cookie_keeps_or_the_browser_asks_for(
 
 #[tokio::test]
 async fn the_language_chosen_on_the_index_is_kept_in_the_sites_cookie_and_the_examples_speak_it() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     let chosen = choose(&site, "bails.example.com", "theme=navy&look=daisyui&lang=de").await;
     assert_eq!(chosen.status, StatusCode::SEE_OTHER);
     assert_eq!(chosen.headers[LOCATION], "/");
@@ -607,7 +1119,7 @@ async fn the_language_chosen_on_the_index_is_kept_in_the_sites_cookie_and_the_ex
 
 #[tokio::test]
 async fn a_choice_from_another_site_is_refused() {
-    let site = site(at_example_com()).await;
+    let site = site(at_example_com()).await.unwrap();
     let form = "theme=navy&look=daisyui&lang=fr";
     let fetch_site = "sec-fetch-site";
     for (headers, kept) in [

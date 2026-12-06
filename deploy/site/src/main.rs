@@ -8,6 +8,9 @@
 //! changes the address, such as `BAILS_ADDR=0.0.0.0:3000` in the container; `BAILS_SITE_*` change what the site keeps
 //! (see [`Settings::from_env`]), and `BAILS_SITE_DOMAIN` the index's host, `localhost:3000` by default, from which the
 //! links between the index and the examples and the domain of the cookie of the theme and the look are written.
+//! `BAILS_SITE_FILES` is the folder of the files of the album and the claims, whose folders `album` and `claims` it
+//! empties at start; without it, a new folder in the system's temporary one, deleted when the site stops, as on Ctrl-C
+//! or `SIGTERM`.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -39,12 +42,44 @@ async fn main() -> ExitCode {
     if let Ok(local) = listener.local_addr() {
         println!("Listening on http://{local}");
     }
-    let router = site(settings).await;
-    match axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
-        Ok(()) => ExitCode::SUCCESS,
+    let router = match site(settings).await {
+        Ok(router) => router,
         Err(error) => {
-            eprintln!("bails-site: {error}");
-            ExitCode::FAILURE
+            eprintln!("bails-site: the folder of the files cannot be made ready: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let served = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>());
+    tokio::select! {
+        served = served => match served {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("bails-site: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        // Stopped, the site lets go of its requests, and its folders, as the temporary one, are deleted.
+        () = stopped() => ExitCode::SUCCESS,
+    }
+}
+
+/// Waits for an interrupt, as Ctrl-C, or for `SIGTERM`, as `docker stop` sends.
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminated) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = terminated.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
         }
     }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }

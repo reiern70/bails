@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 // Playwright from wherever `require` finds it: a node_modules folder up from here, or NODE_PATH.
 const { chromium } = createRequire(import.meta.url)("playwright");
 
-const EXAMPLES = ["crud", "people", "guestbook", "booking", "coupons", "contacts", "account", "notes", "counter"];
+const EXAMPLES = ["crud", "people", "guestbook", "booking", "coupons", "album", "claims", "contacts", "account", "notes", "counter", "tasks"];
 const SHOTS = [
 	["light", "default.antilia"],
 	["dark", "dark.antilia"],

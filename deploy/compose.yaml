@@ -31,6 +31,10 @@ services:
     pids_limit: 256
     tmpfs:
       - /tmp:size=1m,mode=1777
+    # the files the album and the claims keep (#200), on the instance's disk rather than in the container's memory:
+    # bounded by the site (deploy/README.md, Files), emptied by it at every start
+    volumes:
+      - files:/data
     environment:
       BAILS_SITE_BURST: ${BAILS_SITE_BURST:-}
       BAILS_SITE_PER_SECOND: ${BAILS_SITE_PER_SECOND:-}
@@ -38,6 +42,7 @@ services:
       BAILS_SITE_VISITORS: ${BAILS_SITE_VISITORS:-}
       BAILS_SITE_PAGES: ${BAILS_SITE_PAGES:-}
       BAILS_SITE_SESSIONS: ${BAILS_SITE_SESSIONS:-}
+      BAILS_SITE_FILE_VISITORS: ${BAILS_SITE_FILE_VISITORS:-}
       BAILS_SITE_DOMAIN: ${BAILS_SITE_DOMAIN:-}
     expose:
       - "3000"
@@ -46,6 +51,10 @@ services:
       sites:
         aliases: [bails-examples]
     logging: *logging
+
+volumes:
+  # made by Docker at the first start, owned by the site's user as the image's /data is
+  files:
 
 networks:
   # made by Advanced Widgets' start.sh, or by ours, whichever runs first: internal, shared with Caddy

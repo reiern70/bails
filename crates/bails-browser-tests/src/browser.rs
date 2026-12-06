@@ -75,6 +75,16 @@ impl Browser {
     ///
     /// When there is no browser to start, or it does not start.
     pub async fn launch() -> Self {
+        Self::launch_with(&[]).await
+    }
+
+    /// Starts a browser with the switches `args` besides, such as `--short-reporting-delay`, once fewer than four
+    /// others run. It takes the certificates of the tests' servers over HTTPS, as every browser of the tests does.
+    ///
+    /// # Panics
+    ///
+    /// As [`launch`](Self::launch).
+    pub async fn launch_with(args: &[&str]) -> Self {
         let slot = SLOTS.acquire().await.expect("the slots are never closed");
         let profile = std::env::temp_dir().join(format!(
             "bails-browser-{}-{}",
@@ -87,6 +97,8 @@ impl Browser {
             .no_sandbox()
             .user_data_dir(&profile)
             .window_size(1024, 768)
+            // The launcher writes the dashes of each switch itself.
+            .args(args.iter().map(|arg| arg.trim_start_matches('-')))
             .build()
             .unwrap_or_else(|error| panic!("{NO_BROWSER} ({error})"));
         let (browser, mut events) = chromiumoxide::Browser::launch(config)

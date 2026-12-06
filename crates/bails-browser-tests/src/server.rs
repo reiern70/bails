@@ -1,6 +1,7 @@
 //! A server on a free port of `127.0.0.1` that logs every request with its answer, and holds the Ajax requests while
 //! a test asks it to. A request whose body the browser broke off is logged and refused with 400, as the application
-//! refuses it, without reaching it.
+//! refuses it, without reaching it. It serves plain HTTP, or HTTPS with a certificate of its own, as a proxy that ends
+//! TLS in front of the application would (#202).
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,15 +11,22 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::Request;
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::ajax::AJAX_HEADER;
 use bails::push::PUSH_PATH;
 use bails::socket::SOCKET_PATH;
+use bytes::Bytes;
+use hyper::body::Incoming;
+use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::rustls::ServerConfig;
+use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+use tower_service::Service;
 
 use crate::eventually;
 
@@ -33,6 +41,8 @@ pub struct Exchange {
     pub headers: HeaderMap,
     /// The fields of the request's form body, in order.
     pub fields: Vec<(String, String)>,
+    /// The request's body, as it came.
+    pub body: Bytes,
     /// The status of the answer, once it is answered.
     pub status: Option<StatusCode>,
     /// The answer's headers, once it is answered.
@@ -45,6 +55,12 @@ impl Exchange {
     /// Whether the JavaScript client sent it, with the header `Bails-Ajax`.
     pub fn is_ajax(&self) -> bool {
         self.headers.contains_key(AJAX_HEADER)
+    }
+
+    /// Whether the request is for `path`, one of Bails' own, at the site's root or below a base path (#199):
+    /// `/_bails/push?…` and `/shop/_bails/push?…` are for `/_bails/push`.
+    pub fn is_for(&self, path: &str) -> bool {
+        self.uri.split('?').next().is_some_and(|own| own.ends_with(path))
     }
 
     /// The value of the body's field `name`; the first, when there are several.
@@ -92,6 +108,7 @@ impl Shared {
 /// Serves an Axum router while it lives, logging the requests and holding the Ajax ones when asked.
 pub struct Server {
     address: SocketAddr,
+    scheme: &'static str,
     shared: Arc<Shared>,
     task: JoinHandle<()>,
 }
@@ -104,21 +121,69 @@ impl Server {
     /// When no port is free.
     pub async fn start(router: Router) -> Self {
         let shared = Arc::new(Shared::new());
-        let layer = Arc::clone(&shared);
-        let router = router.layer(from_fn(move |request: Request, next: Next| {
-            log_and_hold(Arc::clone(&layer), request, next)
-        }));
+        let router = logged(router, &shared);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
         let address = listener.local_addr().expect("the listener's address");
         let task = tokio::spawn(async move {
             axum::serve(listener, router).await.expect("the server serves");
         });
-        Self { address, shared, task }
+        Self {
+            address,
+            scheme: "http",
+            shared,
+            task,
+        }
+    }
+
+    /// Serves `router` over HTTPS on a free port, with a certificate for `127.0.0.1` made now, which the tests'
+    /// browsers take, as they take any (#202). It ends TLS as a proxy in front of the application would, and says so
+    /// with `X-Forwarded-Proto: https`; HTTP/1.1 only.
+    ///
+    /// # Panics
+    ///
+    /// When no port is free, or the certificate cannot be made.
+    pub async fn start_https(router: Router) -> Self {
+        let shared = Arc::new(Shared::new());
+        let router = logged(router, &shared);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("the listener's address");
+        let acceptor = TlsAcceptor::from(Arc::new(tls_config()));
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    continue;
+                };
+                let (acceptor, router) = (acceptor.clone(), router.clone());
+                tokio::spawn(async move {
+                    let Ok(stream) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
+                        let mut request = request.map(axum::body::Body::new);
+                        request
+                            .headers_mut()
+                            .insert("x-forwarded-proto", HeaderValue::from_static("https"));
+                        router.clone().call(request)
+                    });
+                    // A connection the browser closes ends here; the test sees what it missed in the log.
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .with_upgrades()
+                        .await;
+                });
+            }
+        });
+        Self {
+            address,
+            scheme: "https",
+            shared,
+            task,
+        }
     }
 
     /// The URL of `path` on this server, such as `http://127.0.0.1:41234/counter`.
     pub fn url(&self, path: &str) -> String {
-        format!("http://{}{path}", self.address)
+        format!("{}://{}{path}", self.scheme, self.address)
     }
 
     /// Holds the Ajax requests that come from now on, until [`release`](Self::release) lets them go one by one, or
@@ -171,11 +236,12 @@ impl Server {
         .await
     }
 
-    /// The requests for the pages' connections for what the server pushes (#13), in the order they came.
+    /// The requests for the pages' connections for what the server pushes (#13), in the order they came, below an
+    /// application's base path too (#199).
     pub fn connections(&self) -> Vec<Exchange> {
         self.exchanges()
             .into_iter()
-            .filter(|exchange| exchange.uri.starts_with(PUSH_PATH))
+            .filter(|exchange| exchange.is_for(PUSH_PATH))
             .collect()
     }
 
@@ -200,11 +266,12 @@ impl Server {
         .await
     }
 
-    /// The requests for the pages' WebSockets (#14), in the order they came.
+    /// The requests for the pages' WebSockets (#14), in the order they came, below an application's base path too
+    /// (#199).
     pub fn sockets(&self) -> Vec<Exchange> {
         self.exchanges()
             .into_iter()
-            .filter(|exchange| exchange.uri.starts_with(SOCKET_PATH))
+            .filter(|exchange| exchange.is_for(SOCKET_PATH))
             .collect()
     }
 
@@ -242,6 +309,31 @@ impl Server {
     }
 }
 
+/// `router`, logging its requests into `shared` and holding them when asked.
+fn logged(router: Router, shared: &Arc<Shared>) -> Router {
+    let shared = Arc::clone(shared);
+    router.layer(from_fn(move |request: Request, next: Next| {
+        log_and_hold(Arc::clone(&shared), request, next)
+    }))
+}
+
+/// TLS with a certificate for `127.0.0.1` of its own, made now, and HTTP/1.1.
+fn tls_config() -> ServerConfig {
+    let certified = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).expect("a certificate");
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der()));
+    // Ring's provider, without the post-quantum exchanges rustls now wants by default: the tests' TLS guards nothing.
+    #[allow(deprecated)]
+    let provider = tokio_rustls::rustls::crypto::ring::default_provider();
+    let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()
+        .expect("the provider's protocols")
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .expect("the certificate and its key");
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         self.task.abort();
@@ -259,6 +351,7 @@ async fn log_and_hold(shared: Arc<Shared>, request: Request, next: Next) -> Resp
             .as_deref()
             .map(|body| form_urlencoded::parse(body).into_owned().collect())
             .unwrap_or_default(),
+        body: read.as_ref().map(Bytes::clone).unwrap_or_default(),
         status: read.is_err().then_some(StatusCode::BAD_REQUEST),
         answered_headers: HeaderMap::new(),
         answer: None,

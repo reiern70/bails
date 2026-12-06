@@ -22,6 +22,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Wicket | Bails |
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
+| The servlet context's path and the filter's `filterMappingUrlPattern`, `getContextPath()`, `getFilterPath()` | `AppBuilder::base_path("/shop")`, from the configuration; every URL Bails writes begins with it (#199) |
 | `getHomePage()`, `setResponsePage(getHomePage())` | `AppBuilder::home::<P>()`, or the page mounted at `/`; `cx.redirect_home()` (#184) |
 | `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | Markup and `.properties` read again in development, `ResourceSettings.setResourcePollFrequency` | Templates and texts read again in `Mode::Development`, `AppBuilder::poll_interval` (#255) |
@@ -122,6 +123,46 @@ mode](#development-mode).
 A panic in a page, a handler or a resource is Wicket's runtime exception: it is answered with the internal error page,
 and an Ajax call with an error, which the client reports as Wicket's Ajax client reports a failed call (#156). The
 state the request changed is not stored. A program built with `panic = "abort"` cannot catch it.
+
+## An application under a path: the context path and the filter path
+
+A Wicket application runs under its servlet context's path and its filter's `filterMappingUrlPattern`, so that
+`https://example.com/shop/` is one application and `https://example.com/blog/` another, behind one proxy. Wicket writes
+its URLs relative to the page, and finds the rest through `getContextPath()` and `getFilterPath()`.
+
+In Bails the path is `AppBuilder::base_path` (#199), set from the configuration and never from a request, so no
+`X-Forwarded-Prefix` header can move it:
+
+```rust
+let app = App::builder()
+    .base_path("/shop")
+    .mount::<Home>("/")
+    .mount::<Orders>("/orders/{id}")
+    .build();
+let router = Router::new().bails_at_base_path(app);
+```
+
+The pages are mounted at their paths within the application, as Wicket mounts them below its filter path: `/shop` and
+`/shop/` reach the page at `/`, `/shop/orders/7` the one at `/orders/{id}`. Any other request, `/shopping` or
+`/shop%2Forders/7` too, gets a bare `404 Not Found` that opens no session, sets no cookie and runs no listener. Every URL
+Bails writes begins with the base path, before the language of the URL (`/shop/es/orders/7`): links, forms, events,
+redirects, `App::url_of`, the sign-in page and where it sends the user on, the home page, and Bails' own under
+`/shop/_bails/`: the JavaScript client, the assets, the pushes, the socket, the downloads and the reports of the
+Content Security Policy. The page tells the client in `<meta name="bails-base">`. A component that writes an asset's URL
+into its markup writes `cx.url_of_asset(&ASSET)`; a style sheet's relative `url()`s hold in a bundle too.
+
+The session's cookies keep `Path=/` and the `__Host-` prefix, and take the base path in their names,
+`__Host-bails-session.shop`, so the applications of one host never share or overwrite a session; every other cookie,
+the application's and Bails' own, has `Path=/shop`, and `Cookie::path` is a path within the application. As in a
+servlet container, a cookie's path is no wall between applications of one host: two that must not trust each other
+belong on hosts of their own.
+
+What Wicket does and Bails does not yet:
+
+- A proxy that removes the base path before it passes the request on, which Wicket's relative URLs allow,
+  [#330](https://github.com/reiern70/bails/issues/330).
+- Paths written by hand in templates and head items, relative to the base path, as Wicket resolves its markup's
+  relative URLs, [#331](https://github.com/reiern70/bails/issues/331).
 
 ## Development mode
 
@@ -1807,8 +1848,10 @@ answer's nonce, a new one for each HTML answer. Bails writes the nonce on the el
 `<script>`, the scripts and style sheets of `Component::head`, and the plain `<script>` and `<style>` of a template.
 A component of a `<script bails:id>` writes it with `cx.nonce()`, as Wicket's `getNonce()` gives it. The policy is
 enforced in development too; Wicket's `reporting()` is `Csp::report_only()`, and `Csp::log_reports()` logs the
-browser's reports at an endpoint of Bails' own. `Framing::Sites` writes `frame-ancestors` with the sites that may show
-the pages in a frame:
+browser's reports at an endpoint of Bails' own: Firefox and Safari send them there through `report-uri`, and Chromium,
+on pages served over HTTPS, through the Reporting API's `report-to` and the `Reporting-Endpoints` header (#202).
+`Csp::report_uri(url)` and `Csp::report_to(group, url)` send them to a collector of another service. `Framing::Sites`
+writes `frame-ancestors` with the sites that may show the pages in a frame:
 
 ```rust
 let app = App::builder()
@@ -1976,6 +2019,9 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   until then `antilia-widgets`' `cx.notify` shows them with JavaScript, after the redirect too, and the page's own
   feedback messages are shown on the page that renders them,
   [#278](https://github.com/reiern70/bails/issues/278).
+- An application under a base path behind a proxy that removes it,
+  [#330](https://github.com/reiern70/bails/issues/330), and paths written by hand relative to the base path,
+  [#331](https://github.com/reiern70/bails/issues/331).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket
   running side by side, [#35](https://github.com/reiern70/bails/issues/35).
 - More of Advanced Widgets in Bails: the tree, [#114](https://github.com/reiern70/bails/issues/114); the split panel,

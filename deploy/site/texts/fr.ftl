@@ -39,9 +39,12 @@ example-people = Mille personnes dans un tableau de données chargé en JSON, et
 example-guestbook = Des messages page par page et un formulaire qui les vérifie, avec ses propres liens pour choisir la langue.
 example-booking = Un formulaire de réservation avec autocomplétion, listes déroulantes, sélecteurs de date et étiquettes, dans tous les thèmes et apparences.
 example-coupons = Des codes de réduction, chacun avec un bouton qui le copie, et l’apparence de la page changée par Ajax.
+example-album = Des photos et des notes envoyées par morceaux qui reprennent après une coupure, avec leur progression, gardées dans un dossier propre à chaque visiteur.
+example-claims = Une demande de réparation avec une photo et des pièces jointes dans les champs de fichier de Bails, vérifiés à mesure que leurs octets arrivent, avec ou sans JavaScript.
 example-contacts = Un carnet d’adresses dont les contacts s’ajoutent dans des boîtes de dialogue que le serveur ouvre et ferme.
 example-account = Les réglages d’un compte dans des onglets rendus par Ajax, et un assistant qui invite quelqu’un.
 example-notes = Un carnet avec une barre de menus et un menu latéral dont les éléments mettent la page à jour.
 example-counter = Un nombre et les liens qui le changent, par simple POST et par Ajax.
+example-tasks = Une liste de tâches propre à chaque visiteur, que le serveur pousse vers chaque onglet ouvert dessus, avec une notification de ce qui a changé.
 
 footer = Bails est distribué sous la licence Apache, version 2.0.

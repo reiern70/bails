@@ -180,7 +180,7 @@ impl Tester {
     /// Opens a socket with `tokens`, `since` the page's mark and its last push, as the client opens it, with the
     /// handshake of a browser and the [`Upgrades`] a server's adapter puts into the request; the status of its refusal.
     pub(crate) async fn open_socket(&mut self, tokens: &[String], since: &Since) -> Result<Connection, StatusCode> {
-        let url = format!("{SOCKET_PATH}?{}", push_query(tokens, since));
+        let url = format!("{}{SOCKET_PATH}?{}", self.base(), push_query(tokens, since));
         let mut request = self
             .request(Method::GET, &url)
             .header(ORIGIN, ORIGIN_URL)
@@ -249,9 +249,8 @@ impl Tester {
             (COOKIE_FIELD.to_owned(), sealed.to_owned()),
             (TOKEN_FIELD.to_owned(), token),
         ];
-        let (status, _, body) = self
-            .send(&Method::POST, COOKIE_PATH, Some(Posted::form(&fields)), false)
-            .await;
+        let url = format!("{}{COOKIE_PATH}", self.base());
+        let (status, _, body) = self.send(&Method::POST, &url, Some(Posted::form(&fields)), false).await;
         if status != StatusCode::NO_CONTENT {
             panic!(
                 "the cookies of the socket's answer were not set: {status}\n{}",

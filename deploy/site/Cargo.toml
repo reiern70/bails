@@ -25,7 +25,7 @@ http.workspace = true
 site-bar.workspace = true
 # The per-visitor databases of the CRUD example, bounded with a pragma.
 sqlx = { workspace = true, features = ["sqlite"] }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 # The examples' routers, called by the host's.
 tower = { workspace = true, features = ["util"] }
 # The errors Bails logs, such as a panic answered, written to the container's log; never a request.
@@ -33,7 +33,9 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 
 # The examples the site serves.
 account = { path = "../../examples/account" }
+album = { path = "../../examples/album" }
 booking = { path = "../../examples/booking" }
+claims = { path = "../../examples/claims" }
 contacts = { path = "../../examples/contacts" }
 counter = { path = "../../examples/counter" }
 coupons = { path = "../../examples/coupons" }
@@ -41,14 +43,16 @@ crud = { path = "../../examples/crud" }
 guestbook = { path = "../../examples/guestbook" }
 notes = { path = "../../examples/notes" }
 people = { path = "../../examples/people" }
+tasks = { path = "../../examples/tasks" }
 
 [dev-dependencies]
+# The bodies of the tests' forms with files that come in pieces, or break off (#200).
+futures-util.workspace = true
 http-body-util.workspace = true
+# The tests' waits for what the server pushes.
+tokio = { workspace = true, features = ["time"] }
 # The examples the site does not serve, whose pages the tests of the texts ask for.
-album = { path = "../../examples/album" }
-claims = { path = "../../examples/claims" }
 lifecycle = { path = "../../examples/lifecycle" }
-tasks = { path = "../../examples/tasks" }
 workshop = { path = "../../examples/workshop" }
 
 [lints]

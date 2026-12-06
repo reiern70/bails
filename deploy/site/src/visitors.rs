@@ -18,8 +18,8 @@ use std::time::Instant;
 use axum::extract::{Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use http::HeaderValue;
 use http::header::{COOKIE, SET_COOKIE};
+use http::{Extensions, HeaderValue};
 
 use crate::limits::{ClientAddress, FORGET_AFTER, Limits, too_many};
 
@@ -32,9 +32,12 @@ type VisitorId = [u8; 16];
 /// What makes a fresh copy of the data.
 type Make<T> = Box<dyn Fn() -> Pin<Box<dyn Future<Output = T> + Send>> + Send + Sync>;
 
-/// The visitors' copies of a `T`, which the middleware [`visit`] puts into each request's extensions.
+/// The visitors' copies of a `T`, which the middleware [`visit`] puts into each request's extensions. A copy that goes
+/// is dropped once the copies' lock is let go, so that what a `T` does as it goes, as deleting a visitor's folder
+/// ([`files::Keep`](crate::files::Keep)), never holds the other visitors' requests.
 pub struct Visitors<T> {
     make: Make<T>,
+    put: fn(T, &mut Extensions),
     limit: usize,
     limits: Arc<Limits>,
     kept: Mutex<HashMap<VisitorId, Kept<T>>>,
@@ -54,35 +57,58 @@ impl<T: Clone + Send + Sync + 'static> Visitors<T> {
     {
         Self {
             make: Box::new(move || Box::pin(make())),
+            put: |data, extensions| {
+                extensions.insert(data);
+            },
             limit: limit.max(1),
             limits,
             kept: Mutex::default(),
         }
     }
 
+    /// The same copies, which `put` puts into each request's extensions in place of the copy itself: what a request
+    /// of the visitor finds of them.
+    pub fn put_with(mut self, put: fn(T, &mut Extensions)) -> Self {
+        self.put = put;
+        self
+    }
+
     /// The copy of `visitor`, when it is kept, marked as used at `now`.
     fn get(&self, visitor: &VisitorId, now: Instant) -> Option<T> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = kept.get_mut(visitor)?;
-        if now.saturating_duration_since(entry.used) >= FORGET_AFTER {
-            kept.remove(visitor);
-            return None;
+        let gone;
+        {
+            let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = kept.get_mut(visitor)?;
+            if now.saturating_duration_since(entry.used) < FORGET_AFTER {
+                entry.used = now;
+                return Some(entry.data.clone());
+            }
+            gone = kept.remove(visitor);
         }
-        entry.used = now;
-        Some(entry.data.clone())
+        drop(gone);
+        None
     }
 
     /// Keeps `data` as the copy of `visitor`, used at `now`, making room first.
     fn keep(&self, visitor: VisitorId, data: T, now: Instant) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.retain(|_, entry| now.saturating_duration_since(entry.used) < FORGET_AFTER);
-        while kept.len() >= self.limit {
-            let Some(idle) = kept.iter().min_by_key(|(_, entry)| entry.used).map(|(id, _)| *id) else {
-                break;
-            };
-            kept.remove(&idle);
+        let mut gone = Vec::new();
+        {
+            let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+            let idle: Vec<VisitorId> = kept
+                .iter()
+                .filter(|(_, entry)| now.saturating_duration_since(entry.used) >= FORGET_AFTER)
+                .map(|(id, _)| *id)
+                .collect();
+            gone.extend(idle.iter().filter_map(|id| kept.remove(id)));
+            while kept.len() >= self.limit {
+                let Some(idle) = kept.iter().min_by_key(|(_, entry)| entry.used).map(|(id, _)| *id) else {
+                    break;
+                };
+                gone.extend(kept.remove(&idle));
+            }
+            kept.insert(visitor, Kept { data, used: now });
         }
-        kept.insert(visitor, Kept { data, used: now });
+        drop(gone);
     }
 
     /// How many visitors' copies are kept.
@@ -127,7 +153,7 @@ pub async fn visit<T: Clone + Send + Sync + 'static>(
             (data, Some(visitor))
         }
     };
-    request.extensions_mut().insert(data);
+    (visitors.put)(data, request.extensions_mut());
     let mut response = next.run(request).await;
     if let Some(visitor) = new {
         let cookie = format!(
@@ -139,6 +165,14 @@ pub async fn visit<T: Clone + Send + Sync + 'static>(
             .append(SET_COOKIE, HeaderValue::from_str(&cookie).expect("a cookie of ASCII"));
     }
     response
+}
+
+/// A key of 32 hexadecimal digits, 128 bits from the operating system's CSPRNG: the name the site gives what it keeps
+/// for a visitor, such as the topic of a visitor's tasks (#200), never the visitor's number.
+pub fn random_key() -> String {
+    let mut key = [0; 16];
+    getrandom::fill(&mut key).expect("the operating system gives random bytes");
+    hex(&key)
 }
 
 /// The visitor whose number the request's cookie holds, when it holds a well-formed one.

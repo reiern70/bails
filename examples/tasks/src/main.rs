@@ -18,13 +18,14 @@ use std::net::SocketAddr;
 
 use bails::Mode;
 use bails_axum::RouterExt;
-use tasks::Board;
+use tasks::{Board, FIRST_TASKS};
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let board = Board::new();
-    board.add("Water the plants", "Ana");
-    board.add("Book the train", "Bea");
+    for (text, by) in FIRST_TASKS {
+        board.add(text, by);
+    }
     let websockets = std::env::var("BAILS_WEBSOCKETS").is_ok_and(|value| value == "1");
     let router = favicon::routes().bails(tasks::app(Mode::Development, board, websockets));
 

@@ -174,8 +174,8 @@ async fn in_production_each_bundle_is_written_once_where_its_first_part_was_aske
     assert_eq!(style.content_type(), Some("text/css; charset=utf-8"));
     assert_eq!(
         std::str::from_utf8(style.bytes()).unwrap(),
-        ".cart { background: url(/_bails/shop/img/cart.svg) }\n\n.cart { color: black }\n\n",
-        "each sheet as on its own, its map comment gone"
+        ".cart { background: url(../shop/img/cart.svg) }\n\n.cart { color: black }\n\n",
+        "each sheet as on its own, its map comment gone, its URLs relative to the bundle's folder"
     );
     assert_eq!(
         style.header("cache-control"),

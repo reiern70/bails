@@ -7,7 +7,9 @@
 //! Their limits travel signed with their controls, so Bails refuses a file as its bytes come, as too large or of a
 //! kind the field does not take, told by its first bytes and not by its name, and the field shows why. The files the
 //! form takes wait in memory, or on disk when they are larger, for the request alone; the handler moves them into the
-//! claims' folder under names of its own, never the user's, and whatever it leaves is deleted when the request ends.
+//! claims' [`Folder`] under names of its own, never the user's, and whatever it leaves is deleted when the request
+//! ends. A folder may have a limit of bytes: a file past it is not kept, and the page says why. The examples' site
+//! gives each visitor a folder of its own, with a limit, which takes the place of the application's (#200).
 //! While an Ajax submit sends the files, the form's [`UploadProgress`] shows how much of them went, and the veil
 //! waits for the last byte.
 //!
@@ -22,16 +24,20 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use antilia_widgets::WidgetTextsExt;
 
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FileTextsExt, FileType, FilesField, UploadedFile};
 use bails::{
-    App, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel, FileField,
-    Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
+    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
+    FileField, Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
     UploadProgress, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 #[template("page.html")]
 struct PageView;
@@ -73,9 +79,53 @@ pub struct Claims {
     pub sent: Vec<Sent>,
 }
 
-/// Where the handler keeps the files, a request's extension.
+/// Where the handler keeps the files, a request's extension, and the most bytes they may take there. Clones are the
+/// same folder: one handler at a time moves files into it, so that two cannot pass its limit together.
 #[derive(Clone, Debug)]
-pub struct Folder(pub PathBuf);
+pub struct Folder {
+    path: PathBuf,
+    limit: Option<u64>,
+    moving: Arc<Mutex<()>>,
+}
+
+impl Folder {
+    /// The folder at `path`, which must be there, without a limit.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            limit: None,
+            moving: Arc::default(),
+        }
+    }
+
+    /// The same folder, whose files may take `bytes` at most together: a file that would pass it is not kept.
+    pub fn with_limit(mut self, bytes: u64) -> Self {
+        self.limit = Some(bytes);
+        self
+    }
+
+    /// Where it is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The most bytes its files may take together, if any.
+    pub fn limit(&self) -> Option<u64> {
+        self.limit
+    }
+
+    /// The bytes its files take, those directly in it.
+    pub fn used(&self) -> io::Result<u64> {
+        let mut used = 0;
+        for entry in fs::read_dir(&self.path)? {
+            let metadata = entry?.metadata()?;
+            if metadata.is_file() {
+                used += metadata.len();
+            }
+        }
+        Ok(used)
+    }
+}
 
 /// A size in bytes as people read it: `512 B`, `33 KB`, `2.5 MB`.
 fn size(bytes: u64) -> String {
@@ -130,6 +180,7 @@ impl Page for ClaimsPage {
     fn build(_claims: &Claims) -> Box<dyn Component<Claims>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                site_bar: SiteBar::new(),
                 messages: FeedbackPanel::new(),
                 form: Form::new(page_view::page::Form {
                     what: TextField::new(lens!(Claims => what)).required(),
@@ -167,9 +218,10 @@ impl Page for ClaimsPage {
 }
 
 /// Sends the claim: moves its files into the claims' folder under names of the handler's own, lists it, and empties
-/// the form. By Ajax, the answer updates the form, the messages and the claims.
+/// the form. A file past the folder's limit, or one that could not be moved, is not kept, and is deleted with the
+/// request. By Ajax, the answer updates the form, the messages and the claims.
 fn send(claims: &mut Claims, cx: &mut EventContext<'_>) {
-    let Some(Folder(folder)) = cx.extension::<Folder>() else {
+    let Some(folder) = cx.extension::<Folder>() else {
         let nowhere = told(cx, "nowhere", &Args::new());
         cx.error(nowhere);
         return;
@@ -182,15 +234,19 @@ fn send(claims: &mut Claims, cx: &mut EventContext<'_>) {
         .into_iter()
         .chain(claims.attachments.drain(..))
         .collect();
+    // One handler at a time moves files into the folder, so that two cannot pass its limit together.
+    let _moving = folder.moving.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut used = None;
     let mut listed = Vec::new();
     for (at, file) in files.iter().enumerate() {
-        match keep(file, &folder, number, at) {
+        match keep(file, &folder, number, at, &mut used) {
             Ok(()) => listed.push(shown(cx, file)),
-            Err(error) => {
-                let args = Args::new()
-                    .with("file", file.file_name().to_owned())
-                    .with("reason", error.to_string());
-                let refused = told(cx, "not-kept", &args);
+            Err(not_kept) => {
+                let args = Args::new().with("file", file.file_name().to_owned());
+                let refused = match not_kept {
+                    NotKept::Full(most) => told(cx, "full", &args.with("most", size(most))),
+                    NotKept::Failed(error) => told(cx, "not-kept", &args.with("reason", error.to_string())),
+                };
                 cx.error(refused);
             }
         }
@@ -213,18 +269,43 @@ fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
     cx.text_with(key, args).unwrap_or_else(|_| key.to_owned())
 }
 
+/// Why a file was not kept.
+enum NotKept {
+    /// It would pass the folder's limit, this many bytes.
+    Full(u64),
+    /// It could not be moved.
+    Failed(io::Error),
+}
+
 /// Moves `file`, the `at`-th of claim `number`, into `folder`, as `claim-<number>-<at>.<extension>`, its extension
-/// that of its kind; the next free name when one is taken, as after the application started again.
-fn keep(file: &UploadedFile, folder: &Path, number: usize, at: usize) -> io::Result<()> {
+/// that of its kind; the next free name when one is taken, as after the application started again. Only when it fits
+/// within the folder's limit with the bytes its files take, `used`, which it reads the first time and counts on.
+fn keep(
+    file: &UploadedFile,
+    folder: &Folder,
+    number: usize,
+    at: usize,
+    used: &mut Option<u64>,
+) -> std::result::Result<(), NotKept> {
+    if let Some(limit) = folder.limit {
+        let now = match *used {
+            Some(used) => used,
+            None => folder.used().map_err(NotKept::Failed)?,
+        };
+        if now.saturating_add(file.size()) > limit {
+            return Err(NotKept::Full(limit));
+        }
+        *used = Some(now + file.size());
+    }
     let extension = extension(file.file_type());
     for again in 0.. {
         let name = match again {
             0 => format!("claim-{number}-{at}.{extension}"),
             _ => format!("claim-{number}-{at}-{again}.{extension}"),
         };
-        match file.persist(folder.join(name)) {
+        match file.persist(folder.path.join(name)) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            kept => return kept,
+            kept => return kept.map_err(NotKept::Failed),
         }
     }
     unreachable!("a name is free")
@@ -261,10 +342,13 @@ impl<C: Children<Claims>> Component<Claims> for Body<C> {
     }
 }
 
-/// The texts of the application and its page, and the file fields' messages, in English, Spanish, French and German.
+/// The texts of the application and its page, the file fields' messages, and the bar's on top of the page and the
+/// widgets' it shows, in English, Spanish, French and German.
 pub fn texts() -> Texts {
     Texts::builder()
         .file_texts(&["en", "es", "fr", "de"])
+        .site_bar_texts(&["en", "es", "fr", "de"])
+        .widget_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))
@@ -282,11 +366,22 @@ pub fn texts() -> Texts {
 /// paths in the page. It keeps the files sent under `folder`, has [`texts`], and serves the page's style sheet.
 pub fn app(mode: Mode, folder: &Path) -> io::Result<App> {
     fs::create_dir_all(folder)?;
-    Ok(App::builder()
+    Ok(builder(mode, Some(Folder::new(folder))).build())
+}
+
+/// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
+/// examples' site does (#175): the files sent kept in `folder`, in whose place a request's own [`Folder`] is taken, as
+/// the site gives each visitor's (#200). Without a folder, a request that brings none keeps no file.
+pub fn builder(mode: Mode, folder: Option<Folder>) -> AppBuilder {
+    let builder = App::builder()
         .mount::<ClaimsPage>("/")
         .texts(texts())
-        .extension(Folder(folder.to_owned()))
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
-        .mode(mode)
-        .build())
+        .mode(mode);
+    match folder {
+        Some(folder) => builder.extension(folder),
+        None => builder,
+    }
 }

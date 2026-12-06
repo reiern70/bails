@@ -241,6 +241,25 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   its pushes' connection, its socket's cookies and its downloads below it, `/shop/_bails/…`, so one client serves
   every application. It takes the meta element only as the server writes it; any other content turns those requests
   off rather than send them elsewhere. The page's scripts read it as `Bails.base`.
+- **An application under a base path** (#199), as a Java web application's context path and filter path:
+  `AppBuilder::base_path("/shop")`, from the configuration and never from a request, checked at `build` (a `/` and
+  segments of ASCII letters, digits, `-` and `_`, not `/_bails`, at most 256 bytes). The application answers `/shop`,
+  `/shop/` and the paths below it as its pages mounted at their paths within it, and any other request, `/shopping`
+  and `/shop%2Forders` too, with a bare `404` that opens no session, sets no cookie and runs no listener; the HTTPS
+  guard answers first. Every URL Bails writes begins with the base path, before the language: links, forms, events,
+  redirects, `App::url_of`, `App::home_url`, the sign-in page and the destination it sends the user on to, which must
+  be below the base path, the expired page's link, the JavaScript client, the assets and head items, the pushes, the
+  socket, the downloads and the CSP reports, `/shop/_bails/…`. `App::params_of` takes a URL below it.
+  `RenderContext::url_of_asset` writes an asset's URL for a component's markup; a bundle of style sheets writes its
+  `url()`s relative to its own folder. `RequestInfo::base_path`, `RequestBegun::base_path`, `Unmatched::base_path` and
+  `App::base_path` give it to the listeners, the fallback and tools. The session's cookies keep `Path=/` and the
+  `__Host-` prefix and take the base path in their names, `__Host-bails-session.shop` (`shop.admin` for
+  `/shop/admin`), so the applications of a host never share a session: `App::session_cookie_name` gives it, and the
+  tester reads it. Every other cookie, the application's, the language cookie and the downloads' outcomes, has
+  `Path=/shop`, and `Cookie::path` is a path within the application; an application's `__Host-` cookie is refused
+  under a base path. `bails-axum`'s `RouterExt::bails_at_base_path` routes the base path, `/shop/` and the paths
+  below it to the application, beside other applications and the rest of the site. A proxy that removes the base path
+  (#330) and paths written by hand relative to it (#331) are not supported yet.
 - **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
   run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
   compiles and when development reads the template again. A run is never removed, so the space between two inline
@@ -402,6 +421,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
   with limits, and `frame-ancestors` from the framing, which can name the sites that may show the pages. The tester
   fails on a page or an Ajax update the policy refuses, and the browser tests on any violation.
+- **The policy's reports through the Reporting API** (#202): `Csp::report_to(group, url)` sends the reports of
+  violations to a collector of the application's as the policy's group of `report-to`, with a `Reporting-Endpoints`
+  header next to the policy, and `Csp::log_reports()` names Bails' own endpoint as the group `bails-csp` while keeping
+  `report-uri` for Firefox and Safari. Both go only on answers to requests over HTTPS: Chrome sends the reports of the
+  Reporting API to `https:` URLs alone, and, given a group, no longer to `report-uri`. The endpoint takes Chrome's
+  batches of `application/reports+json` of up to 128 KiB, which come whole within 10 seconds, and logs ten of a body at
+  most, each for a token of its bucket; it logs the URLs of a report without their query, fragment and user, leaves
+  out the characters that turn text, and does not log the other kinds of reports.
 - **Head items for every page** (#182): `AppBuilder::head` adds style sheets, scripts, icons, links and `<meta>`s
   to every page, or to the pages of a type or mounted under a path, before or after the components' items, and to
   their Ajax answers; `AppBuilder::head_decorator` sees and changes all the items of each page and Ajax answer, to
@@ -524,9 +551,17 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Every example speaks English, Spanish, French and German (#224), and the examples' layout leaves `<html lang>` to
   Bails (#252); the site's tests check that each has the same texts in each language, and that its page carries the
   language it was asked in.
-  `deploy/site` serves them, but tasks, album and claims (#200) and lifecycle, which logs every request, in one process,
-  each at a host of its own, each visitor with a copy of its own of their data (#175). `deploy/` puts it online beside
-  Advanced Widgets' demo site, behind its Caddy.
+  `deploy/site` serves them, but lifecycle, which logs every request, in one process, each at a host of its own, each
+  visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site,
+  behind its Caddy. The tasks are on it too (#200): a `tasks::Board::apart(id)` pushes to a topic of its own,
+  `tasks.<id>`, which its pages read from the board of their request, so the site gives each visitor a board whose
+  pushes reach that visitor's pages alone, of 50 tasks at most, of 100 characters at most each, and its pages 4
+  connections a session and 256 in all. So are the album and the claims (#200): an `album::Folder` and a
+  `claims::Folder`, with a limit of bytes past which a file is not kept and the page says why, come from the request
+  when it brings one, so the site gives each visitor a folder of its own, 40 MiB and 30 MiB at most, 8 of them each
+  and 4 more of visitors gone whose requests still run, deleted with the visitor; the album's pieces 96 MiB at most
+  in all, and 4 forms with files at once each. The files are on a volume, emptied at every start, and never served;
+  `deploy/README.md` says the most they take on disk.
   The site looks like Advanced Widgets' own (#222): the index shows every example by category, with a preview of each
   in a light and a dark theme, and on top of every example a bar, `examples/site-bar`, leads back to the index and
   chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,

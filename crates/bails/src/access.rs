@@ -594,7 +594,10 @@ impl Guard {
                 if !exchange.resource && !security::is_prefetch(&exchange.parts) {
                     let destination = security::destination(&exchange.page_url(), &sign_in_url);
                     if let Some(destination) = destination {
-                        exchange.session.lock().remember(destination, false);
+                        exchange
+                            .session
+                            .lock()
+                            .remember(destination, false, exchange.base_path.as_ref());
                     }
                 }
                 app.redirect(exchange, &sign_in_url).map(Some)

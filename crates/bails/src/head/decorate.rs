@@ -9,7 +9,8 @@ use std::sync::Mutex;
 #[cfg(test)]
 use super::CrossOrigin;
 use super::{Head, HeadItem, HeadMarkup};
-use crate::app::routes::{Route, parse_prefix};
+use crate::app::base::BasePath;
+use crate::app::routes::{Route, is_bails_path, parse_prefix};
 use crate::asset::Bundles;
 use crate::{DataPage, Error, ErrorKind, HtmlWriter, Mode, Result};
 
@@ -323,7 +324,13 @@ impl HeadItems {
 
     /// Keeps one item of each key, the first, or the application's when they conflict; then checks each, so that none
     /// is written that is not a web URL or a typed value. See [`HeadItems`].
-    fn settle(&mut self, mode: Mode, warned: &Mutex<HashSet<String>>, bundles: &Bundles) -> Result<()> {
+    fn settle(
+        &mut self,
+        mode: Mode,
+        warned: &Mutex<HashSet<String>>,
+        bundles: &Bundles,
+        base: Option<&BasePath>,
+    ) -> Result<()> {
         if !bundles.is_empty() {
             for entry in &mut self.entries {
                 if let Entry::Item(item, _) = entry
@@ -332,6 +339,17 @@ impl HeadItems {
                     && first_warning(warned, &item.html())
                 {
                     tracing::warn!("{problem}");
+                }
+            }
+        }
+        // Bails' own URLs, of the assets and the bundles, are below the application's base path (#199); a URL already
+        // below it is not under `/_bails/`, so an item settled twice keeps it.
+        if let Some(base) = base {
+            for entry in &mut self.entries {
+                if let Entry::Item(item, _) = entry
+                    && is_bails_path(&item.url)
+                {
+                    item.url = base.join(&item.url);
                 }
             }
         }
@@ -414,6 +432,8 @@ pub(crate) struct PageHead {
     warned: Mutex<HashSet<String>>,
     /// The application's bundles (#182).
     pub(crate) bundles: Bundles,
+    /// The base path the application is served under (#199), which the items' URLs under `/_bails/` are written below.
+    pub(crate) base: Option<BasePath>,
 }
 
 /// A [`GlobalHeadItem`], checked, with its paths read.
@@ -492,7 +512,7 @@ impl PageHead {
         for decorator in &self.decorators {
             decorator.decorate(&cx, &mut items);
         }
-        items.settle(mode, &self.warned, &self.bundles)?;
+        items.settle(mode, &self.warned, &self.bundles, self.base.as_ref())?;
         Ok(items)
     }
 
@@ -527,7 +547,7 @@ impl PageHead {
     /// An error as for [`page`](Self::page).
     pub(crate) fn ajax(&self, items: Vec<crate::HeadItem>, route: &Route, mode: Mode) -> Result<Vec<HeadItem>> {
         if self.globals.is_empty() && self.decorators.is_empty() {
-            return settled(items, mode, &self.warned, &self.bundles);
+            return settled(items, mode, &self.warned, &self.bundles, self.base.as_ref());
         }
         let head = Head { items, ..Head::new() };
         let items = self.items(head, route, true, mode)?;
@@ -536,7 +556,7 @@ impl PageHead {
 
     /// Checks `items`, which the application's Ajax listeners (#152) may have changed, as [`page`](Self::page) does.
     pub(crate) fn check(&self, items: Vec<HeadItem>, mode: Mode) -> Result<Vec<HeadItem>> {
-        settled(items, mode, &self.warned, &self.bundles)
+        settled(items, mode, &self.warned, &self.bundles, self.base.as_ref())
     }
 }
 
@@ -546,6 +566,7 @@ fn settled(
     mode: Mode,
     warned: &Mutex<HashSet<String>>,
     bundles: &Bundles,
+    base: Option<&BasePath>,
 ) -> Result<Vec<HeadItem>> {
     if items.is_empty() {
         return Ok(items);
@@ -556,7 +577,7 @@ fn settled(
             .map(|item| Entry::Item(item, Origin::Components))
             .collect(),
     };
-    items.settle(mode, warned, bundles)?;
+    items.settle(mode, warned, bundles, base)?;
     Ok(into_items(items))
 }
 
@@ -765,6 +786,41 @@ mod tests {
         app.ajax(asked(), &route(), Mode::Development).unwrap();
         app.ajax(asked(), &route(), Mode::Development).unwrap();
         assert_eq!(app.warned.lock().unwrap().len(), 1, "once");
+    }
+
+    #[test]
+    fn bails_own_urls_are_below_the_base_path() {
+        use crate::asset::{Asset, Bundle};
+        static LOOK: Asset = Asset::new("shop/look.css", "text/css", b"a {}");
+        static MORE: Asset = Asset::new("shop/more.css", "text/css", b"b {}");
+        static CART: Asset = Asset::new("shop/cart.js", "text/javascript", b"export {}");
+        let mut app = PageHead {
+            base: Some(BasePath::new("/shop").unwrap()),
+            ..PageHead::default()
+        };
+        app.bundles.add(
+            Bundle::styles("shop/all.css", [&LOOK, &MORE]),
+            &mut crate::asset::Assets::new(),
+        );
+        app.bundles.finish(true, None);
+        let asked = || {
+            vec![
+                HeadItem::style(LOOK.url()),
+                HeadItem::script(CART.url()),
+                HeadItem::style("/site.css"),
+                HeadItem::script("https://cdn.example/x.js"),
+                HeadItem::style(MORE.url()),
+            ]
+        };
+        let items = app.ajax(asked(), &route(), Mode::Production).unwrap();
+        let urls: Vec<&str> = items.iter().map(|item| item.url.as_str()).collect();
+        assert_eq!(urls.len(), 4, "the bundle once: {urls:?}");
+        assert!(urls[0].starts_with("/shop/_bails/shop/all-"), "{urls:?}");
+        assert_eq!(urls[1], format!("/shop{}", CART.url()));
+        assert_eq!(urls[2..], ["/site.css", "https://cdn.example/x.js"]);
+        // An item settled again keeps its URL: it is no longer under `/_bails/`.
+        let again = app.ajax(items.clone(), &route(), Mode::Production).unwrap();
+        assert_eq!(again, items);
     }
 
     #[test]
