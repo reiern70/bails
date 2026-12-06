@@ -1,4 +1,4 @@
-//! The application as a router's fallback, and below a prefix.
+//! The application as a router's fallback, below a prefix, and under a base path (#199).
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -92,4 +92,79 @@ async fn an_application_below_a_prefix_beside_another_fallback() {
     let mut browser = Browser::new(router);
     assert_eq!(browser.get("/counter").await.text(), "the rest of the site");
     assert_eq!(browser.get("/administration").await.text(), "the rest of the site");
+}
+
+/// The application of [`app`] under the base path `base` (#199), its pages at their paths within it.
+fn under(base: &str) -> bails::App {
+    use bails::{App, Mode};
+    App::builder()
+        .base_path(base)
+        .mount::<crate::pages::HomePage>("/")
+        .mount::<crate::pages::CounterPage>("/counter")
+        .mode(Mode::Development)
+        .build()
+}
+
+#[tokio::test]
+async fn applications_under_base_paths_beside_each_other_and_the_rest_of_the_site() {
+    let router = Router::new()
+        .bails_at_base_path(under("/admin"))
+        .bails_at_base_path(under("/shop"))
+        .fallback(|| async { "the rest of the site" });
+    let mut browser = Browser::new(router);
+
+    for (base, other) in [("/admin", "/shop"), ("/shop", "/admin")] {
+        for home in [base.to_owned(), format!("{base}/")] {
+            let page = browser.get(&home).await;
+            assert_eq!(page.status, StatusCode::OK, "{home}");
+            assert!(page.text().contains(">100</span>"), "{home}: {}", page.text());
+        }
+        let page = browser.get(&format!("{base}/counter")).await;
+        let text = page.text();
+        assert!(text.contains(&format!("href=\"{base}/counter?s=")), "{text}");
+        assert!(
+            text.contains(&format!("src=\"{base}{}\"", bails::ajax::client_url())),
+            "{text}"
+        );
+        assert!(!text.contains(&format!("\"{other}/")), "{text}");
+        let answer = browser.click(&page, &format!("{base}/counter"), "increment").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER);
+        assert!(
+            answer.location().starts_with(&format!("{base}/counter?s=")),
+            "{}",
+            answer.location()
+        );
+        let page = browser.get(answer.location()).await;
+        assert!(page.text().contains(">1</span>"), "{}", page.text());
+
+        let client = browser.get(&format!("{base}{}", bails::ajax::client_url())).await;
+        assert_eq!(client.status, StatusCode::OK, "the page's script, below the base path");
+        assert_eq!(
+            browser.get(&format!("{base}/nowhere")).await.status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    for rest in [
+        "/",
+        "/counter",
+        "/administration",
+        "/shopping",
+        bails::ajax::client_url(),
+    ] {
+        assert_eq!(browser.get(rest).await.text(), "the rest of the site", "{rest}");
+    }
+}
+
+#[tokio::test]
+async fn an_application_under_a_base_path_as_the_fallback() {
+    let mut browser = Browser::new(Router::new().bails(under("/admin")));
+    assert_eq!(browser.get("/admin/").await.status, StatusCode::OK);
+    let outside = browser.get("/counter").await;
+    assert_eq!((outside.status, outside.text()), (StatusCode::NOT_FOUND, "Not Found"));
+}
+
+#[test]
+#[should_panic(expected = "the application has no base path")]
+fn an_application_without_a_base_path_has_no_routes_under_one() {
+    let _ = Router::<()>::new().bails_at_base_path(app(""));
 }

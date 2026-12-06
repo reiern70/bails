@@ -4,6 +4,7 @@ use http::request::Parts;
 
 use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
+use crate::app::base::BasePath;
 use crate::app::prefix::UrlPrefix;
 use crate::app::routes::Routes;
 use crate::app::security;
@@ -247,6 +248,8 @@ pub struct EventContext<'r> {
     ajax: bool,
     /// The URL of the page the event is sent to, without Bails' own parameters: what an intercept remembers (#270).
     page_url: String,
+    /// The application's base path (#199), which a destination followed is below.
+    base: Option<&'r BasePath>,
     /// The language the request's URLs begin with, when its path began with one (#184), which a change of the language
     /// changes.
     prefix: Option<&'r UrlPrefix>,
@@ -314,6 +317,7 @@ impl<'r> EventContext<'r> {
             scope: Scope::default(),
             ajax: exchange.ajax,
             page_url: exchange.page_url(),
+            base: exchange.base_path.as_ref(),
             prefix: exchange.prefix.as_ref(),
             redirect: None,
             destination: None,
@@ -471,8 +475,8 @@ impl<'r> EventContext<'r> {
         self.session.cookies().set(&cookie)
     }
 
-    /// Removes the cookie `name` of the whole site, the host's own; [`set_cookie`](Self::set_cookie) with a
-    /// [`Cookie::removal`] removes one set with a path or a domain.
+    /// Removes the cookie `name` of the whole site, or of the application's base path (#199), the host's own;
+    /// [`set_cookie`](Self::set_cookie) with a [`Cookie::removal`] removes one set with a path or a domain.
     pub fn remove_cookie(&mut self, name: &str) -> Result<()> {
         self.set_cookie(Cookie::removal(name))
     }
@@ -815,7 +819,7 @@ impl<'r> EventContext<'r> {
     /// What the session remembers is checked again before it is followed, and dropped when it is not a path of the
     /// application's; it is dropped too when it is this page, so a page never sends the browser on to itself.
     pub fn continue_to_destination(&mut self) -> bool {
-        let Some(destination) = self.session.lock().take_destination() else {
+        let Some(destination) = self.session.lock().take_destination(self.base) else {
             return false;
         };
         if security::path_of(&destination) == security::path_of(&self.page_url) {

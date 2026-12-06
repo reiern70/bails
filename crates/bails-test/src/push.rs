@@ -327,7 +327,7 @@ impl Tester {
 
     /// Opens a connection with `tokens`, `since` the page's mark and its last push.
     pub(crate) async fn open_push(&mut self, tokens: &[String], since: &Since) -> Opened {
-        let url = format!("{PUSH_PATH}?{}", push_query(tokens, since));
+        let url = format!("{}{PUSH_PATH}?{}", self.base(), push_query(tokens, since));
         let request = self
             .request(Method::GET, &url)
             .header(ACCEPT, "text/event-stream")

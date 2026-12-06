@@ -59,32 +59,34 @@
 //! for it in vain; a timeout layer answers such a request when its time is up, but its event still runs to its end. At
 //! most [`detached_events`](bails::AppBuilder::detached_events) run so at once.
 //!
-//! # Under a prefix
+//! # Under a base path
 //!
-//! Bails writes the URLs of its links, forms and redirects from the paths its pages are mounted at, so the application
-//! must see a request's whole path. To serve it under a prefix, mount its pages there, such as `/admin` and
-//! `/admin/customers/{id}`, and give it the requests below the prefix: as the router's fallback with `bails`, or,
-//! when the fallback is taken, with [`Router::route_service`]. Its own resources, such as the JavaScript client, stay
-//! at the site's root, below `/_bails/` ([`bails::ajax::RESOURCES_PATH`]), so it gets those requests too:
+//! An application served below a path of the site, `/admin`, next to other applications or the rest of the site, is
+//! built with [`AppBuilder::base_path`](bails::AppBuilder::base_path) (#199): its pages are mounted at their paths
+//! within it, `/` and `/customers/{id}`, and every URL Bails writes begins with `/admin`, its own below `/_bails/`
+//! ([`bails::ajax::RESOURCES_PATH`]) too, `/admin/_bails/…`. Give it the requests for the base path and below it with
+//! [`bails_at_base_path`](RouterExt::bails_at_base_path), which routes `/admin`, `/admin/` and `/admin/{*rest}` to it,
+//! or as the router's fallback with [`bails`](RouterExt::bails); it answers any other request with `404 Not Found`:
 //!
 //! ```
 //! use axum::Router;
 //! use bails::App;
+//! use bails_axum::RouterExt;
 //!
-//! /// `app` has its pages at `/admin` and below.
-//! fn router(app: App) -> Router {
+//! /// `admin` and `shop` are built with `.base_path("/admin")` and `.base_path("/shop")`.
+//! fn router(admin: App, shop: App) -> Router {
 //!     Router::new()
-//!         .route_service("/admin", app.clone())
-//!         .route_service("/admin/{*rest}", app.clone())
-//!         .route_service("/_bails/{*rest}", app)
+//!         .bails_at_base_path(admin)
+//!         .bails_at_base_path(shop)
 //!         .fallback(|| async { "the rest of the site" })
 //! }
 //! ```
 //!
-//! [`Router::nest`] and [`Router::nest_service`] strip the prefix from the path before the service sees it, so they
-//! do not suit a Bails application. Mounted with `route_service`, the application gets no [timer](bails::push::Timer)
-//! for the heartbeats of its pages' connections (#13) and the idle timeout of request bodies (#178): mount
-//! [`with_timer`]`(app)` rather than `app`.
+//! The application must see a request's whole path, base path included: [`Router::nest`] and
+//! [`Router::nest_service`] strip it from the path before the service sees it, so they do not suit a Bails
+//! application, nor does a proxy that strips it (#330). Mounted with `route_service` by hand, the application gets no
+//! [timer](bails::push::Timer) for the heartbeats of its pages' connections (#13) and the idle timeout of request
+//! bodies (#178): mount [`with_timer`]`(app)` rather than `app`, as `bails_at_base_path` does.
 //!
 //! # Server push
 //!
@@ -176,11 +178,31 @@ pub trait RouterExt {
     /// Answers every request the router has no route for with `app`: its pages, their events, its resources, and its
     /// error pages, such as "not found" for a path it has no page at.
     fn bails(self, app: App) -> Self;
+
+    /// Answers the requests for `app`'s [base path](bails::AppBuilder::base_path) and below it with `app` (#199): its
+    /// three routes, `/shop`, `/shop/` and `/shop/{*rest}`, the last of which matches no empty rest. The router's
+    /// other routes and its fallback answer the rest of the site, other applications under base paths of their own
+    /// among them. See [Under a base path](crate#under-a-base-path).
+    ///
+    /// # Panics
+    ///
+    /// When `app` has no base path: [`bails`](Self::bails) serves it.
+    fn bails_at_base_path(self, app: App) -> Self;
 }
 
 impl<S: Clone + Send + Sync + 'static> RouterExt for Router<S> {
     fn bails(self, app: App) -> Self {
         self.fallback_service(with_timer(app))
+    }
+
+    fn bails_at_base_path(self, app: App) -> Self {
+        let Some(base) = app.base_path().map(str::to_owned) else {
+            panic!("the application has no base path: serve it with `bails`");
+        };
+        let served = with_timer(app);
+        self.route_service(&base, served.clone())
+            .route_service(&format!("{base}/"), served.clone())
+            .route_service(&format!("{base}/{{*rest}}"), served)
     }
 }
 
@@ -219,7 +241,7 @@ impl Service<Request> for WithTimer {
         if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
             request.extensions_mut().insert(PeerAddress(peer));
         }
-        if request.uri().path() == SOCKET_PATH {
+        if is_socket(&self.app, &request) {
             let app = self.app.clone();
             return Box::pin(async move { Ok(upgrade(app, request).await) });
         }
@@ -265,6 +287,16 @@ impl Drop for Attached {
         if !self.detach.is_detached() {
             self.task.abort();
         }
+    }
+}
+
+/// Whether `request` is for the socket of a page of `app`: [`SOCKET_PATH`], below the application's base path when it
+/// has one (#199), `/shop/_bails/socket`.
+fn is_socket(app: &App, request: &Request) -> bool {
+    let path = request.uri().path();
+    match app.base_path() {
+        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
+        None => path == SOCKET_PATH,
     }
 }
 

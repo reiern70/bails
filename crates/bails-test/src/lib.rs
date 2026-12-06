@@ -176,13 +176,13 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 
 use bails::ajax::{
-    AJAX_HEADER, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH, DOWNLOADED_EVENT,
-    DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
-    STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
+    AJAX_HEADER, BASE_META, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH,
+    DOWNLOADED_EVENT, DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR,
+    PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
 };
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
-use bails::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SessionId};
+use bails::state::SessionId;
 use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
@@ -717,6 +717,16 @@ impl Tester {
         ResourcePost::new(self, url, token)
     }
 
+    /// The base path the current page tells the client (#199), its `<meta name="bails-base">`, which the client's own
+    /// requests, to the pushes, the socket, its cookies and the downloads, begin with: empty without one, or without a
+    /// current page.
+    pub(crate) fn base(&self) -> String {
+        match self.current {
+            Some(_) => self.meta(BASE_META).unwrap_or_default(),
+            None => String::new(),
+        }
+    }
+
     /// The `content` of the current page's `<meta name="{name}">`.
     fn meta(&self, name: &str) -> Option<String> {
         let document = Html::parse_document(&self.current().body);
@@ -901,12 +911,8 @@ impl Tester {
     /// The id of the session whose cookie the application has set (#236), read from the cookie without checking its
     /// signature, as a test that looks into the session store needs it; `None` when it has set none.
     pub fn session_id(&self) -> Option<SessionId> {
-        let name = if self.app.mode() == Mode::Production {
-            HOST_SESSION_COOKIE
-        } else {
-            SESSION_COOKIE
-        };
-        let value = self.cookie(name)?;
+        // Its name is the application's: `__Host-bails-session` in production, with its base path (#199).
+        let value = self.cookie(self.app.session_cookie_name())?;
         value.split_once('.').map(|(id, _)| SessionId::new(id))
     }
 
@@ -1433,16 +1439,17 @@ impl Tester {
     }
 
     /// Fetches the download `order` as the client does (#179), and keeps the file, or how it failed: from its URL, which
-    /// must be under `/_bails/download`; as a blob, or else reading how it went from the cookie of its key, which it
+    /// must be under `/_bails/download`, below the page's base path (#199); as a blob, or else reading how it went from the cookie of its key, which it
     /// removes. It gives the event that tells the component that ordered it how it went, when the component takes it.
     async fn download(&mut self, order: DownloadOrder) -> Option<(String, Posted)> {
+        let downloads = format!("{}{DOWNLOAD_PATH}", self.base());
         if !order
             .url
-            .strip_prefix(DOWNLOAD_PATH)
+            .strip_prefix(downloads.as_str())
             .is_some_and(|query| query.starts_with('?'))
         {
             panic!(
-                "the answer orders a download from `{}`, which the client does not fetch: not under {DOWNLOAD_PATH}",
+                "the answer orders a download from `{}`, which the client does not fetch: not under {downloads}",
                 order.url
             );
         }

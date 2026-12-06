@@ -57,6 +57,12 @@ impl Exchange {
         self.headers.contains_key(AJAX_HEADER)
     }
 
+    /// Whether the request is for `path`, one of Bails' own, at the site's root or below a base path (#199):
+    /// `/_bails/push?…` and `/shop/_bails/push?…` are for `/_bails/push`.
+    pub fn is_for(&self, path: &str) -> bool {
+        self.uri.split('?').next().is_some_and(|own| own.ends_with(path))
+    }
+
     /// The value of the body's field `name`; the first, when there are several.
     pub fn field(&self, name: &str) -> Option<&str> {
         self.fields
@@ -230,11 +236,12 @@ impl Server {
         .await
     }
 
-    /// The requests for the pages' connections for what the server pushes (#13), in the order they came.
+    /// The requests for the pages' connections for what the server pushes (#13), in the order they came, below an
+    /// application's base path too (#199).
     pub fn connections(&self) -> Vec<Exchange> {
         self.exchanges()
             .into_iter()
-            .filter(|exchange| exchange.uri.starts_with(PUSH_PATH))
+            .filter(|exchange| exchange.is_for(PUSH_PATH))
             .collect()
     }
 
@@ -259,11 +266,12 @@ impl Server {
         .await
     }
 
-    /// The requests for the pages' WebSockets (#14), in the order they came.
+    /// The requests for the pages' WebSockets (#14), in the order they came, below an application's base path too
+    /// (#199).
     pub fn sockets(&self) -> Vec<Exchange> {
         self.exchanges()
             .into_iter()
-            .filter(|exchange| exchange.uri.starts_with(SOCKET_PATH))
+            .filter(|exchange| exchange.is_for(SOCKET_PATH))
             .collect()
     }
 

@@ -108,7 +108,7 @@ impl Inner {
         let payload = postcard::to_allocvec(&ticket)
             .map_err(|error| Error::internal("cannot write a download's ticket", error))?;
         let mut url = with_param(
-            crate::ajax::DOWNLOAD_PATH,
+            &exchange.based(crate::ajax::DOWNLOAD_PATH),
             TICKET_PARAM,
             &security::seal_ticket(&self.secret, &session, &payload),
         );
@@ -160,6 +160,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tracked,
             prefix: None,
+            base_path: self.base.clone(),
         };
         // The current request (#187), which reads as the resource's once its URL is known.
         let scope = Scope::new(Arc::clone(self), exchange, None);
@@ -280,7 +281,19 @@ impl Inner {
             .map_err(|error| Error::internal(format!("a download's URL, `{url}`, is no URL"), error))?;
         let mut parts = exchange.parts.clone();
         parts.method = Method::GET;
-        parts.uri = uri;
+        // The page wrote the URL below the base path (#199), which the resource is found within.
+        parts.uri = match &self.base {
+            Some(base) => base.strip_uri(&uri).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "a download's URL, `{url}`, is not below the base path, `{}`",
+                        base.as_str()
+                    ),
+                )
+            })?,
+            None => uri,
+        };
         // The page wrote the URL with the language its URLs began with, which the resource answers in (#184).
         let url_language = self.url_language(parts.uri.path()).map(|(language, path)| {
             parts.uri = prefix::with_path(&parts.uri, &path);
@@ -329,6 +342,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tracked: None,
             prefix: url_language.map(prefix::UrlPrefix::new),
+            base_path: self.base.clone(),
         };
         let scope = Scope::new(Arc::clone(self), redispatched, answering);
         let answered = async {
@@ -362,7 +376,7 @@ impl Inner {
                 let headers = response.headers_mut();
                 headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
                 if let Some(key) = cookie {
-                    headers.append(SET_COOKIE, outcome_cookie(key, "200", https));
+                    headers.append(SET_COOKIE, outcome_cookie(key, "200", https, self.cookie_root()));
                 }
                 return (response, true);
             }
@@ -392,7 +406,7 @@ impl Inner {
                 *response.status_mut() = StatusCode::NO_CONTENT;
                 response.headers_mut().append(
                     SET_COOKIE,
-                    outcome_cookie(key, &format!("{}:{value}", status.as_u16()), https),
+                    outcome_cookie(key, &format!("{}:{value}", status.as_u16()), https, self.cookie_root()),
                 );
                 response
             }
@@ -475,13 +489,14 @@ fn attachment(headers: &mut HeaderMap) {
 }
 
 /// The cookie that tells the client how the download of key `key` went (#179): `value`, `200` or the failure's
-/// `<status>:<text>`, for the whole site, as the page that waits may be at any path; read by the client, so not
-/// `HttpOnly`; never sent to another site; gone in a minute, if the client does not remove it first; `Secure` over
-/// HTTPS, and not over plain HTTP, where the browser would drop it.
-fn outcome_cookie(key: &str, value: &str, https: bool) -> HeaderValue {
+/// `<status>:<text>`, for the whole application, its `root` path, `/` or its base path (#199), as the page that waits
+/// may be at any of its paths; read by the client, so not `HttpOnly`; never sent to another site; gone in a minute, if
+/// the client does not remove it first; `Secure` over HTTPS, and not over plain HTTP, where the browser would drop it.
+fn outcome_cookie(key: &str, value: &str, https: bool, root: &str) -> HeaderValue {
     let secure = if https { "; Secure" } else { "" };
-    let cookie =
-        format!("{DOWNLOAD_COOKIE_PREFIX}{key}={value}; Path=/; Max-Age={COOKIE_MAX_AGE}; SameSite=Strict{secure}");
+    let cookie = format!(
+        "{DOWNLOAD_COOKIE_PREFIX}{key}={value}; Path={root}; Max-Age={COOKIE_MAX_AGE}; SameSite=Strict{secure}"
+    );
     HeaderValue::from_str(&cookie).expect("a download's cookie is ASCII")
 }
 
@@ -559,12 +574,17 @@ mod tests {
     #[test]
     fn the_outcome_cookie_is_secure_over_https_alone() {
         assert_eq!(
-            outcome_cookie("3f1a9c0d5e7b2468", "200", true),
+            outcome_cookie("3f1a9c0d5e7b2468", "200", true, "/"),
             "bails-download-3f1a9c0d5e7b2468=200; Path=/; Max-Age=60; SameSite=Strict; Secure"
         );
         assert_eq!(
-            outcome_cookie("3f1a9c0d5e7b2468", "404:Not%20Found", false),
+            outcome_cookie("3f1a9c0d5e7b2468", "404:Not%20Found", false, "/"),
             "bails-download-3f1a9c0d5e7b2468=404:Not%20Found; Path=/; Max-Age=60; SameSite=Strict"
+        );
+        // Below the application's base path (#199).
+        assert_eq!(
+            outcome_cookie("3f1a9c0d5e7b2468", "200", true, "/shop"),
+            "bails-download-3f1a9c0d5e7b2468=200; Path=/shop; Max-Age=60; SameSite=Strict; Secure"
         );
     }
 }
