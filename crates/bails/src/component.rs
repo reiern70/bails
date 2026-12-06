@@ -1229,6 +1229,13 @@ impl<'r> RenderContext<'r> {
         routes.url_of_resource::<R>(params)
     }
 
+    /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it (#181),
+    /// for a link a component writes, as a site's logo is: `None` when the application has none, or outside a page, as
+    /// in tests of components. An error when a URL listener fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.routes.map_or(Ok(None), Routes::home_url)
+    }
+
     /// Whether the component being rendered and all its ancestors are enabled, so its events may be sent.
     pub fn is_enabled(&self) -> bool {
         self.enabled
