@@ -1123,8 +1123,8 @@ pub(crate) enum ArgValue {
 }
 
 impl Arg {
-    /// The exact decimal `text`, `1234.50` or `-7`, with no exponent nor group separators; `None` when it is not one.
-    /// A `rust_decimal::Decimal` is one too, with the feature `decimal`.
+    /// The exact decimal `text`, `1234.50` or `-7`, with no exponent nor group separators; `None` when it is not one,
+    /// or has more than 64 digits. A `rust_decimal::Decimal` is one too, with the feature `decimal`.
     pub fn decimal(text: &str) -> Option<Self> {
         crate::format::is_decimal(text).then(|| Self(ArgValue::Decimal(text.to_owned())))
     }

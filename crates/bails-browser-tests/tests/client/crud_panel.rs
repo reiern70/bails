@@ -221,7 +221,7 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     tab.click(&by_path("products:edit:form:save")).await;
     tab.wait_for(
         "byPath('products:edit:form:messages')?.textContent\
-         .includes('Price must be between 0.01 and 99999.99.')",
+         .includes('Price must be between 0.01 and 99,999.99.')",
     )
     .await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1, "the dialog stays open");
@@ -391,7 +391,7 @@ async fn without_javascript_the_server_s_table_edits_and_deletes_with_links_and_
     let refused = next_version(&tab, &opened).await;
     tab.wait_for(
         "byPath('products:edit:form:messages')?.textContent\
-         .includes('Price must be between 0.01 and 99999.99.')",
+         .includes('Price must be between 0.01 and 99,999.99.')",
     )
     .await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1);

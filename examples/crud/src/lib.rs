@@ -178,7 +178,9 @@ impl DataPage for ShopPage {
                 }),
                 form: Container::new(page_view::products::Form {
                     name: TextField::new(lens!(Product => name)).required(),
+                    // The price as people type it in the request's locale: 12,50 in Spain (#244).
                     price: TextField::new(lens!(Product => price))
+                        .localized()
                         .required()
                         .validator(Range::between(Decimal::new(1, 2), Decimal::new(9_999_999, 2)))
                         .validator(|price: &Option<Decimal>| match price {
@@ -195,7 +197,7 @@ impl DataPage for ShopPage {
             .validator(|product: &Product| match (product.category, product.price) {
                 (Some(Category::Toys), Some(price)) if price > toy_price_limit() => {
                     Err(ValidationError::new("toy-too-expensive")
-                        .with("max", toy_price_limit().to_string())
+                        .with("max", toy_price_limit())
                         .at("price"))
                 }
                 _ => Ok(()),

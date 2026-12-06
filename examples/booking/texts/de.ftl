@@ -46,6 +46,6 @@ wish-vegan-breakfast = Veganes Frühstück
 
 required = Bitte geben Sie { $label } an.
 not-a-choice = Bitte wählen Sie { $label } aus den Vorschlägen.
-not-a-date = Bitte geben Sie { $label } als Datum an, etwa 2026-12-31.
-not-a-date-time = Bitte geben Sie { $label } als Datum mit Uhrzeit an, etwa 2026-12-31T14:30.
+not-a-date = Bitte geben Sie { $label } als Datum an, etwa { $example }.
+not-a-date-time = Bitte geben Sie { $label } als Datum mit Uhrzeit an, etwa { $example }.
 too-long = Höchstens { $max } Zeichen für { $label }.

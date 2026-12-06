@@ -215,11 +215,11 @@
 //! | Key | Arguments | Default message |
 //! |---|---|---|
 //! | `required` | | Name is required. |
-//! | `not-an-integer` | | Name must be a whole number. |
-//! | `not-a-number` | | Name must be a number. |
-//! | `not-a-date` | | Name must be a date, such as 2026-12-31. |
-//! | `not-a-time` | | Name must be a time, such as 14:30. |
-//! | `not-a-date-time` | | Name must be a date and a time, such as 2026-12-31T14:30. |
+//! | `not-an-integer` | `$example` | Name must be a whole number. |
+//! | `not-a-number` | `$example` | Name must be a number. |
+//! | `not-a-date` | `$example` | Name must be a date, such as 2026-12-31. |
+//! | `not-a-time` | `$example` | Name must be a time, such as 14:30. |
+//! | `not-a-date-time` | `$example` | Name must be a date and a time, such as 2026-12-31T14:30. |
 //! | `not-a-choice` | | Name must be one of the choices. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
@@ -232,6 +232,12 @@
 //! | `file-wrong-type` | `$file` | Photo does not take files of the kind of notes.txt. |
 //! | `file-grant` | | Photo cannot take the file from this page: reload the page and choose the file again. |
 //! | `file-no-room` | | Photo cannot take the file now: the server has no room for it. Try again later. |
+//!
+//! The `$example` of a conversion's key is what Bails' converters take, as the field reads it: `1234.56`, `2026-12-31`,
+//! or, in a [localized](crate::TextField::localized) field, `1234,56` and `31/12/2026` in Spain (#244). A converter
+//! of an application's own gives it only if it says so, so a text that shows it is one of Bails' types' fields.
+//! A range's `$min` and `$max` are its bounds as a text writes them: an integer as it is, a decimal or a date in the
+//! request's locale.
 //!
 //! An integer too large or too small for its type gives `too-large` or `too-small` with the type's bounds. The
 //! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]). The file

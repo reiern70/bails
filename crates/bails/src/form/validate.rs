@@ -2,7 +2,6 @@
 //! built-in ones, and their default messages.
 
 use std::borrow::Cow;
-use std::fmt::Display;
 use std::sync::LazyLock;
 
 use crate::text::Scope;
@@ -239,7 +238,9 @@ impl Validator<Option<String>> for Length {
 }
 
 /// Checks that a value lies in a range: `too-small` with `$min`, `too-large` with `$max`, or, between two,
-/// `out-of-range` with both. The bounds belong to the range, and show in the message as they display.
+/// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
+/// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain. A type
+/// of an application's own is a bound once it converts into an [`Arg`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Range<T> {
     min: Option<T>,
@@ -272,7 +273,7 @@ impl<T> Range<T> {
     }
 }
 
-impl<T: PartialOrd + Display + Send + Sync> Validator<T> for Range<T> {
+impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> {
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
         let small = self.min.as_ref().is_some_and(|min| value < min);
         let large = self.max.as_ref().is_some_and(|max| value > max);
@@ -281,18 +282,19 @@ impl<T: PartialOrd + Display + Send + Sync> Validator<T> for Range<T> {
         }
         Err(match (&self.min, &self.max) {
             (Some(min), Some(max)) => ValidationError::new("out-of-range")
-                .with("min", min.to_string())
-                .with("max", max.to_string()),
-            (Some(min), None) => ValidationError::new("too-small").with("min", min.to_string()),
-            (None, max) => {
-                ValidationError::new("too-large").with("max", max.as_ref().map(ToString::to_string).unwrap_or_default())
-            }
+                .with("min", min.clone())
+                .with("max", max.clone()),
+            (Some(min), None) => ValidationError::new("too-small").with("min", min.clone()),
+            (None, max) => match max {
+                Some(max) => ValidationError::new("too-large").with("max", max.clone()),
+                None => ValidationError::new("too-large"),
+            },
         })
     }
 }
 
 /// An empty optional value is not checked.
-impl<T: PartialOrd + Display + Send + Sync> Validator<Option<T>> for Range<T> {
+impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for Range<T> {
     fn validate(&self, value: &Option<T>) -> Result<(), ValidationError> {
         value
             .as_ref()

@@ -4,7 +4,9 @@ use std::fmt::Display;
 use std::future::ready;
 
 use super::{Convert, Field, FormPart, INVALID_CLASS, RESERVED_NAMES, ValidationError, Validator};
-use crate::{BoxFuture, Component, Error, ErrorKind, Lens, Markup, Model, PageContext, RenderContext, Result};
+use crate::{
+    BoxFuture, Component, Error, ErrorKind, Language, Lens, Markup, Model, PageContext, RenderContext, Result,
+};
 
 /// Refuses an element other than those named `names`, for `what`, such as "a TextField".
 pub(crate) fn expect_element(markup: &Markup, names: &[&str], what: &str) -> Result<()> {
@@ -57,13 +59,14 @@ pub(crate) fn mark(cx: &mut RenderContext<'_>, required: bool) {
     }
 }
 
-/// What a text field and a text area share: their lens, whether they are required, their validators, and whether
-/// they trim their input.
+/// What a text field and a text area share: their lens, whether they are required, their validators, whether they
+/// trim their input, and whether they read and write it in the request's locale.
 struct TextInput<L, T> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
     trim: bool,
+    localized: bool,
 }
 
 impl<L, T> TextInput<L, T> {
@@ -73,6 +76,7 @@ impl<L, T> TextInput<L, T> {
             required: false,
             validators: Vec::new(),
             trim,
+            localized: false,
         }
     }
 
@@ -84,11 +88,16 @@ impl<L, T> TextInput<L, T> {
     {
         match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
+            None if self.localized => self
+                .lens
+                .get(state)
+                .map(|value| value.to_text(cx.locale()))
+                .unwrap_or_default(),
             None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
         }
     }
 
-    fn update<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn update<S>(&self, input: &[String], state: &mut S, locale: &Language) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = T>,
         T: Convert,
@@ -101,7 +110,11 @@ impl<L, T> TextInput<L, T> {
             }
             T::empty().ok_or_else(ValidationError::required)?
         } else {
-            let value = T::from_input(text)?;
+            let value = if self.localized {
+                T::from_text(text, locale)?
+            } else {
+                T::from_input(text)?
+            };
             for validator in &self.validators {
                 validator.validate(&value)?;
             }
@@ -118,6 +131,10 @@ impl<L, T> TextInput<L, T> {
 /// It sets the element's `name` and `value`, `aria-required="true"` when it is [required](Self::required), and
 /// `disabled` when it is disabled. Its input is trimmed. Empty input is missing when the field is required, and else
 /// the type's [empty value](Convert::empty): the empty text, `None`; the validators check only input that is there.
+///
+/// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
+/// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
+/// `31/12/2026` in Spain.
 ///
 /// ```
 /// # use bails::{TextField, form::Range, lens};
@@ -152,7 +169,31 @@ impl<L, T> TextField<L, T> {
         self.input.validators.push(Box::new(validator));
         self
     }
+
+    /// The same field, which reads and writes its text as people type it in the request's locale (#244), with the
+    /// value's [`Convert::from_text`] and [`Convert::to_text`]: `1234,5` and `31/12/2026` in Spain, `1234.5` and
+    /// `12/31/2026` in Panama, as Wicket's converters do in the session's locale. A number is read strictly in the
+    /// locale's convention, and written without group separators ([`Convert`] tells how).
+    ///
+    /// Its `<input>` is one of text: one whose `type` is `number`, `date`, `time`, `datetime-local`, `month`, `week`
+    /// or `range` fails the render, since the browser sends those in a format of its own, whatever the locale. An
+    /// `inputmode="decimal"` brings a phone's keyboard of numbers.
+    ///
+    /// ```
+    /// # use bails::{TextField, lens};
+    /// # #[derive(Default)] struct Product { price: Option<rust_decimal::Decimal> }
+    /// let price = TextField::new(lens!(Product => price)).localized();
+    /// # fn of<C: bails::Component<Product>>(_: C) {}
+    /// # of(price);
+    /// ```
+    pub fn localized(mut self) -> Self {
+        self.input.localized = true;
+        self
+    }
 }
+
+/// The types of `<input>` the browser sends in a format of its own, which a localized field cannot read.
+const TYPED_INPUTS: [&str; 7] = ["number", "date", "time", "datetime-local", "month", "week", "range"];
 
 impl<S, L, T> Component<S> for TextField<L, T>
 where
@@ -161,6 +202,19 @@ where
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a TextField")?;
+        if self.input.localized {
+            let kind = markup.element().and_then(|element| element.attribute("type"));
+            if let Some(kind) = kind.filter(|kind| TYPED_INPUTS.iter().any(|typed| kind.eq_ignore_ascii_case(typed))) {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "a localized TextField reads the text people type in the request's locale, which an <input \
+                         type=\"{kind}\"> never sends, but {} has one: give it type=\"text\"",
+                        markup.location()
+                    ),
+                ));
+            }
+        }
         let name = control_name(cx, markup)?;
         let text = self.input.text(state, cx);
         cx.set_bails_attribute("name", &name);
@@ -185,9 +239,9 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state)))
+        Box::pin(ready(self.input.update(input, state, cx.locale())))
     }
 }
 
@@ -253,9 +307,9 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state)))
+        Box::pin(ready(self.input.update(input, state, cx.locale())))
     }
 }
 

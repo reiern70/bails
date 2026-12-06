@@ -46,8 +46,8 @@ wish-vegan-breakfast = Vegan breakfast
 
 required = { $label } is required.
 not-a-choice = { $label } must be one of the choices.
-not-a-date = { $label } must be a date, such as 2026-12-31.
-not-a-date-time = { $label } must be a date and a time, such as 2026-12-31T14:30.
+not-a-date = { $label } must be a date, such as { $example }.
+not-a-date-time = { $label } must be a date and a time, such as { $example }.
 too-long = { $label } must be at most { $max } { $max ->
         [one] character
        *[other] characters
