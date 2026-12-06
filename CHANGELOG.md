@@ -169,6 +169,13 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   language its request is answered in, one of the application's, and `dir="rtl"` for a language written right to left
   (`Language::is_right_to_left`). A template's own `lang` stays. A change of the language renders the page anew, by Ajax
   too, so its `lang` follows.
+- **Attributes of a page's `<html>`** (#262): a component sets them while it renders, with
+  `RenderContext::html_attribute(name, value)` and `append_html_attribute(name, value, separator)`. That lets it style
+  the whole page, as a theme does, when the page's `<body>` is no component. They are written escaped into the `<html>`
+  of a whole page, after the template's own, with appended words added once. In an Ajax answer, which never replaces
+  `<html>`, the calls do nothing: a handler whose change shows there loads the page anew. A name is a lowercase ASCII
+  attribute name. Event handlers (`on…`), `lang`, `dir` and `xmlns` are refused: an error in development, logged once
+  and left out in production.
 - **Resources** (#26, #27, #179): files, downloads and JSON at URLs of their own, and URLs that answer for a component.
   Downloads by Ajax: a handler hands the browser a file without leaving the page, at a URL sealed to the session and
   the page and good for one use, in a blob, a hidden frame, a new window or the same window, and the component hears
