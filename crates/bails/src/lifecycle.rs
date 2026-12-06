@@ -159,6 +159,9 @@
 //! }
 //! ```
 //!
+//! With the application's [home page](crate::AppBuilder::home) named (#184), the handler goes there with
+//! [`EventContext::redirect_home`](crate::EventContext::redirect_home) instead.
+//!
 //! What is remembered is what Bails made of the request, never a URL a request or the application gives:
 //!
 //! - for a page asked by `GET` or `HEAD`, a fresh visit or a version shown again, its URL without Bails' own
@@ -529,6 +532,12 @@ impl<'r> RequestInfo<'r> {
     /// The URL of resource `R` with `params`.
     pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.routes.url_of_resource::<R>(params)
+    }
+
+    /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it, for a
+    /// [`Mapped::Redirect`]: `None` when the application has none. An error when a URL listener fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.routes.home_url()
     }
 }
 

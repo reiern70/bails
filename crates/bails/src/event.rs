@@ -727,6 +727,37 @@ impl<'r> EventContext<'r> {
         Ok(())
     }
 
+    /// Sends the browser to the application's [home page](crate::AppBuilder::home) once the event is handled (#184), as
+    /// [`redirect`](Self::redirect) does: `false`, with nothing done, when the application has none. A sign-in form's
+    /// handler goes there when nothing was remembered of where the user was going:
+    ///
+    /// ```
+    /// # use bails::{EventContext, Result};
+    /// fn signed_in(cx: &mut EventContext<'_>) -> Result<()> {
+    ///     cx.renew_session();
+    ///     if !cx.continue_to_destination() {
+    ///         cx.redirect_home()?;
+    ///     }
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// An error when a [URL listener](crate::lifecycle::UrlListener) fails while it maps the home page's URL.
+    pub fn redirect_home(&mut self) -> Result<bool> {
+        let Some(home) = self.routes.home_url()? else {
+            return Ok(false);
+        };
+        self.redirect = Some(home);
+        self.destination = None;
+        Ok(true)
+    }
+
+    /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it (#181);
+    /// `None` when the application has none. An error when a URL listener fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.routes.home_url()
+    }
+
     /// Sends the browser to page `P` with `params`, as [`redirect`](Self::redirect) does, and remembers in the session
     /// that it was going to this page, so `P` sends it back once it is done with it, with
     /// [`continue_to_destination`](Self::continue_to_destination) (#270): a handler that finds the user must sign in
