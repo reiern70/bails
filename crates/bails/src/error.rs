@@ -33,6 +33,10 @@ pub enum ErrorKind {
     /// A request's body of a type or an encoding the URL does not take (#178), such as a compressed body to a resource
     /// that streams it. Answered with 415.
     Unsupported,
+    /// A request the server cannot take now, but may later: a resource's multipart body whose files the room of the
+    /// uploads kept at once cannot keep ([`AppBuilder::upload_room`](crate::AppBuilder::upload_room), #307). Answered
+    /// with 503 and `Retry-After`.
+    Unavailable,
 }
 
 /// An error, with its kind, a message for the log and the developer, and optionally its cause.

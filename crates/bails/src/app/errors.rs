@@ -36,7 +36,7 @@ pub struct ErrorPage<'a> {
 }
 
 impl<'a> ErrorPage<'a> {
-    /// The status of the answer: 404, 410 for an expired page, 403, 400, 405, 408, 413, 415 or 500.
+    /// The status of the answer: 404, 410 for an expired page, 403, 400, 405, 408, 413, 415, 503 or 500.
     pub fn status(&self) -> StatusCode {
         self.status
     }
@@ -89,6 +89,7 @@ impl ErrorPages for DefaultErrorPages {
             ),
             (_, ErrorKind::Forbidden) => ("Not allowed", "This request is not allowed."),
             (_, ErrorKind::BadRequest) => ("Bad request", "The request could not be understood."),
+            (_, ErrorKind::Unavailable) => ("Try again soon", "The server cannot take this request now."),
             _ => (
                 "Something went wrong",
                 "The page could not be shown. Please try again later.",
@@ -160,6 +161,11 @@ mod tests {
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 ErrorKind::Unsupported,
                 "Request not taken",
+            ),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ErrorKind::Unavailable,
+                "Try again soon",
             ),
         ] {
             let html = DefaultErrorPages.render(&page(status, kind));

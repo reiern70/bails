@@ -63,11 +63,18 @@
 //! # Disk
 //!
 //! Each upload kept on disk takes room in the upload directory until its request ends: many at once can fill it, up
-//! to their bodies' limits together. Bound them with the resources' limits, the server's number of connections, and a
-//! directory of its own on a file system with room to spare; a full disk refuses the file (`file-no-room`), not the
-//! application. On Unix, the directory is readable by the server's user alone (`0700`) and its files too (`0600`);
-//! elsewhere they get what the system gives a new file in the upload directory, as the access list Windows inherits
-//! from it, so choose one only the server's user can read.
+//! to their bodies' limits together. Bound them all with the room they may take at once,
+//! [`AppBuilder::upload_room`](crate::AppBuilder::upload_room), and each session's with
+//! [`upload_room_per_session`](crate::AppBuilder::upload_room_per_session) (#307): counted as the bytes come, in memory
+//! and on disk, and given back when the [`Multipart`] drops, a file is persisted, or the request's future is dropped,
+//! as when its client goes away. A body with [`Files::Kept`] past it is refused whole with `503` and `Retry-After`
+//! ([`ErrorKind::Unavailable`]), its files deleted, and before any of it is read when its `Content-Length` says its
+//! files cannot fit; [`App::upload_room`](crate::App::upload_room) tells what they take. Files given to a
+//! [`FileParts`] are the application's to bound. Else, bound them with the resources' limits and the server's number
+//! of connections; and give the directory a file system of its own, with room to spare: a full disk refuses the file
+//! (`file-no-room`), not the application. On Unix, the directory is readable by the server's user alone (`0700`) and
+//! its files too (`0600`); elsewhere they get what the system gives a new file in the upload directory, as the access
+//! list Windows inherits from it, so choose one only the server's user can read.
 
 use std::fmt;
 use std::pin::Pin;
@@ -80,6 +87,7 @@ use futures_util::Stream;
 use http::header::CONTENT_TYPE;
 use http::{Extensions, HeaderMap};
 
+pub use crate::form::room::UploadRoom;
 use crate::form::{FileLimits, FilePart, FileParts, FileSink, Spool, Stop, TempStore, UploadedFiles, ValidationError};
 use crate::request_body::BodyStream;
 use crate::{Error, ErrorKind, Result, SessionKey, UploadedFile};
@@ -501,6 +509,17 @@ pub(crate) async fn read(
         header_size: limits.header_size,
         file_name: limits.file_name,
     };
+    if let (Files::Kept, Some(room), Some(declared)) = (&files, store.room(), body.declared()) {
+        // A body whose length says its files cannot fit in the room left is refused before any of it is read.
+        let fields = limits.fields_size as u64;
+        if !room.fits(
+            session,
+            files_at_least(declared, fields, limits.parts, limits.header_size),
+        ) {
+            room.refused();
+            return Err(no_room());
+        }
+    }
     let mut reader = Reader::new(body, boundary, bounds);
     let mut fields: Vec<(String, String)> = Vec::new();
     let mut refused: Vec<(String, ValidationError)> = Vec::new();
@@ -552,6 +571,7 @@ pub(crate) async fn read(
                 part.content_type.as_deref(),
                 limits.file_size.unwrap_or(u64::MAX),
                 FileLimits::default(),
+                session,
             ))),
             Files::Parts(handler) => {
                 let started = handler.start(&FilePart {
@@ -616,12 +636,35 @@ pub(crate) async fn read(
     })
 }
 
-/// Why a file goes no further: its refusal; a failure of the server fails the request.
+/// Why a file goes no further: its refusal; the room of the files kept at once full (#307), or a failure of the
+/// server, fails the request.
 fn refusal(stop: Stop) -> Result<ValidationError> {
     match stop {
         Stop::Refused(error) => Ok(error),
+        Stop::NoRoom => Err(no_room()),
         Stop::Failed(error) => Err(Error::internal("a file of the body could not be kept", error)),
     }
+}
+
+/// The error of a body whose files the room left cannot keep now (#307): `503`, to try again later.
+fn no_room() -> Error {
+    Error::new(
+        ErrorKind::Unavailable,
+        "no room is left now for the files of the body (AppBuilder::upload_room)",
+    )
+}
+
+/// The fewest bytes of files a body that says it has `declared` bytes brings, when its fields take at most `fields`
+/// bytes together, and it has at most `parts` parts of headers of at most `header_size` bytes each: what the rest of it
+/// cannot take (#307). A body whose length is true, with nothing after its last boundary, is so never refused when its
+/// files fit; one that sends more than it said fails as it comes.
+pub(crate) fn files_at_least(declared: u64, fields: u64, parts: usize, header_size: usize) -> u64 {
+    // Each part's boundary line and headers, and the piece the parser looks through for them; and the last boundary.
+    let part = (header_size + MAX_BOUNDARY + 8) as u64;
+    let others = fields
+        .saturating_add((parts as u64).saturating_add(1).saturating_mul(part))
+        .saturating_add(PIECE as u64);
+    declared.saturating_sub(others)
 }
 
 #[cfg(test)]

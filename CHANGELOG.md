@@ -422,6 +422,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   get the idle timeout and the early `413` of a `Content-Length` past their limits as well. A boundary longer than
   RFC 2046's 70 characters, and a part that is a `multipart/mixed` body of its own, are refused with `400`. The tester
   sends fields and files to resources (`ResourcePost::field`, `ResourcePost::attach`).
+- **A room for the uploads kept at once** (#307): `AppBuilder::upload_room` bounds the bytes of every file Bails keeps
+  for its file fields and for resources' multipart bodies (`Files::Kept`), in memory and on disk, across requests, and
+  `AppBuilder::upload_room_per_session` each session's share of them, the requests without a session sharing one; both
+  off by default. The bytes are counted as they come, before they are kept, and given back when the file goes: its
+  request ended, it was persisted, refused or broken off, or its request's future was dropped as its client went away;
+  a body whose `Content-Length` says its files cannot fit is refused before any of them is kept. Past it, a form's file
+  is refused alone (`file-no-room`), the form showing its error with the rest of its input, and a resource's body with
+  `503` and `Retry-After`: a new error kind, `ErrorKind::Unavailable`. `App::upload_room` tells what the files take, the
+  sessions keeping some and the refusals, which are logged at most once a minute. The examples' site gives the album
+  and the claims a room of two forms' files, and one per session.
 - **Security headers** (#188): `X-Content-Type-Options: nosniff` and `Referrer-Policy:
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with

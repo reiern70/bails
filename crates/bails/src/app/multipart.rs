@@ -14,7 +14,7 @@ use crate::form::uploaded_human_size as human_size;
 use crate::form::{
     FileLimits, FilePart, FileSink, GRANT_SEPARATOR, Spool, Stop, UploadedFiles, ValidationError, file_keys,
 };
-use crate::multipart::{Bounds, Reader};
+use crate::multipart::{Bounds, Reader, files_at_least};
 use crate::state::{hex, random_bytes};
 use crate::{BoxError, Error, ErrorKind, InstanceId, RenderKey, SessionKey, StateKey, StoredState};
 
@@ -92,9 +92,10 @@ impl Inner {
     /// [file limit](crate::AppBuilder::file_limit) and no more than the [number](crate::AppBuilder::file_count_limit)
     /// it takes, once the request proved, with the session's request token among the fields before them, that it
     /// comes from one of the application's pages. The file of a control named with a file field's grant (#177),
-    /// `photo~<grant>`, is kept by Bails, within the limits the grant carries, as its bytes come; any other goes to the
-    /// application's [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a
-    /// failure, or the request's future dropped, drops them.
+    /// `photo~<grant>`, is kept by Bails, within the limits the grant carries and the room the application gives the
+    /// files kept at once (#307), as its bytes come; any other goes to the application's
+    /// [`FileParts`](crate::form::FileParts). The files are kept only once the whole body came: a failure, or the
+    /// request's future dropped, drops them, and gives back the room they took.
     ///
     /// When the page's state token came among the fields before the first file, as the client and the forms send it,
     /// the request spends its render there (#176), before the files' bytes go anywhere: a render spent before, a double
@@ -114,6 +115,7 @@ impl Inner {
             .saturating_add(self.file_limit)
             .saturating_add(HEADROOM);
         let stream = self.unread(&exchange.parts, body).stream(whole)?;
+        let declared = stream.declared();
         let bounds = Bounds {
             parts: MAX_PARTS,
             header_size: HEADER_SIZE,
@@ -132,6 +134,8 @@ impl Inner {
         let mut file_count = 0usize;
         let mut session: Option<SessionKey> = None;
         let mut spent: Option<SpentEarly> = None;
+        // Whether the body's length says its files cannot fit in the room left (#307), so none is kept.
+        let mut crowded = false;
 
         while let Some(mut part) = reader.next().await? {
             let name = part.name.clone();
@@ -178,6 +182,7 @@ impl Inner {
                         }
                         spent = Some(early);
                     }
+                    crowded = self.crowded(declared, &key);
                     session.insert(key).clone()
                 }
             };
@@ -193,6 +198,10 @@ impl Inner {
                         }
                         // A file of a field refused already goes nowhere.
                         Some(_) if refused.iter().any(|(name, _)| *name == field) => Sink::Nowhere,
+                        Some(_) if crowded => {
+                            refused.push((field, ValidationError::new(file_keys::NO_ROOM)));
+                            Sink::Nowhere
+                        }
                         Some((instance, limits)) => {
                             instances.push(instance);
                             let tally = tallies.entry(field.clone()).or_default();
@@ -205,8 +214,13 @@ impl Inner {
                                 }
                                 _ => {
                                     let most = limits.max_size.unwrap_or(u64::MAX).min(self.file_limit);
-                                    let spool =
-                                        Box::new(self.uploads.spool(&file_name, content_type.as_deref(), most, limits));
+                                    let spool = Box::new(self.uploads.spool(
+                                        &file_name,
+                                        content_type.as_deref(),
+                                        most,
+                                        limits,
+                                        Some(&key),
+                                    ));
                                     Sink::Field { field, limits, spool }
                                 }
                             }
@@ -311,6 +325,21 @@ impl Inner {
         })
     }
 
+    /// Whether a body that says it has `declared` bytes brings, for the session of `key`, more files than the room left
+    /// keeps (#307): what is left of its length past what its fields and the headers of its parts may take. Only when
+    /// the application takes no files of its own: Bails would keep them all. Counted as a refusal of the room.
+    fn crowded(&self, declared: Option<u64>, key: &SessionKey) -> bool {
+        let (Some(room), Some(declared), None) = (self.uploads.room(), declared, &self.file_parts) else {
+            return false;
+        };
+        let files = files_at_least(declared, self.body_limit as u64, MAX_PARTS, HEADER_SIZE);
+        let crowded = !room.fits(Some(key), files);
+        if crowded {
+            room.refused();
+        }
+        crowded
+    }
+
     /// Spends the render of the page's state token among `fields`, if it is there (#176), before the first file of the
     /// body. The version the render's event makes is noted as unsaved, so it is saved as the page was should the body
     /// or the event fail.
@@ -370,6 +399,7 @@ impl Inner {
 fn refusal(field: &str, stop: Stop) -> Result<Result<(), (String, ValidationError)>, Failure> {
     match stop {
         Stop::Refused(error) => Ok(Err((field.to_owned(), error))),
+        Stop::NoRoom => Ok(Err((field.to_owned(), ValidationError::new(file_keys::NO_ROOM)))),
         Stop::Failed(error) => Err(Error::new(ErrorKind::Internal, "a file of the body could not be kept")
             .with_source(error)
             .into()),

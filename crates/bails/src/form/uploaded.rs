@@ -10,7 +10,9 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::room::{Reservation, Room};
 use super::{FileType, ValidationError};
+use crate::SessionKey;
 use crate::state::{hex, random_bytes};
 
 /// The keys of the messages of the file fields' refusals.
@@ -25,7 +27,8 @@ pub(crate) mod keys {
     pub(crate) const WRONG_TYPE: &str = "file-wrong-type";
     /// A file the page sent without its field's grant, as an old page's.
     pub(crate) const GRANT: &str = "file-grant";
-    /// No room on the server for the file.
+    /// No room on the server for the file: its disk is full, or the files kept at once take the room the application
+    /// gives them (#307).
     pub(crate) const NO_ROOM: &str = "file-no-room";
 }
 
@@ -48,8 +51,9 @@ const ABANDONED: Duration = Duration::from_secs(24 * 60 * 60);
 /// ([`upload_memory_limit`](crate::AppBuilder::upload_memory_limit)), else in a temporary file of a directory of Bails'
 /// own, readable by the server's user alone. When the request ends, however it ends, they are deleted, unless a
 /// handler [persisted](Self::persist) the file first; a handle kept past the request, in the page's state or anywhere
-/// else, keeps what was said of the file, and reading its bytes is an error. So a handler that keeps a file moves it
-/// where the application keeps its files, or into its database.
+/// else, keeps what was said of the file, and reading its bytes is an error. Until then they count against the
+/// [room](crate::AppBuilder::upload_room) the application gives the files kept at once, when it gives one (#307). So
+/// a handler that keeps a file moves it where the application keeps its files, or into its database.
 ///
 /// The browser's name and type of the file are what the user's browser says, never what the file is: the name is
 /// shown cleaned ([`file_name`](Self::file_name)), and the type that counts is the one the bytes show
@@ -69,10 +73,16 @@ struct Held {
     content: Mutex<Content>,
 }
 
-/// Where the bytes of a file are.
+/// Where the bytes of a file are, with the room they take (#307), given back as they go.
 enum Content {
-    Memory(Vec<u8>),
-    Disk(TempFile),
+    Memory {
+        bytes: Vec<u8>,
+        _room: Reservation,
+    },
+    Disk {
+        file: TempFile,
+        _room: Reservation,
+    },
     /// A handler moved it away.
     Persisted,
     /// Its request ended.
@@ -114,21 +124,22 @@ impl UploadedFile {
     /// [persisted](Self::persist).
     pub fn reader(&self) -> io::Result<Box<dyn Read + Send>> {
         match &*self.inner.content() {
-            Content::Memory(bytes) => Ok(Box::new(Cursor::new(bytes.clone()))),
-            Content::Disk(temp) => Ok(Box::new(File::open(&temp.path)?)),
+            Content::Memory { bytes, .. } => Ok(Box::new(Cursor::new(bytes.clone()))),
+            Content::Disk { file, .. } => Ok(Box::new(File::open(&file.path)?)),
             content => Err(content.unavailable()),
         }
     }
 
     /// Moves the file to `to`, the place the application chose, so it outlives the request. It never replaces a file
     /// there: an error of kind [`AlreadyExists`](io::ErrorKind::AlreadyExists) then. Its bytes are no longer the
-    /// handle's to read. The application makes `to` itself, never from the browser's name of the file.
+    /// handle's to read, nor count against the [room](crate::AppBuilder::upload_room) of the files Bails keeps. The
+    /// application makes `to` itself, never from the browser's name of the file.
     pub fn persist(&self, to: impl AsRef<Path>) -> io::Result<()> {
         let to = to.as_ref();
         let mut content = self.inner.content();
         match &*content {
-            Content::Memory(bytes) => write_new(to, &mut Cursor::new(bytes))?,
-            Content::Disk(temp) => temp.persist(to)?,
+            Content::Memory { bytes, .. } => write_new(to, &mut Cursor::new(bytes))?,
+            Content::Disk { file, .. } => file.persist(to)?,
             content => return Err(content.unavailable()),
         }
         *content = Content::Persisted;
@@ -138,8 +149,8 @@ impl UploadedFile {
     /// Frees its bytes: its request ended.
     fn discard(&self) {
         let mut content = self.inner.content();
-        if matches!(*content, Content::Memory(_) | Content::Disk(_)) {
-            // A temporary file is deleted as it drops.
+        if matches!(*content, Content::Memory { .. } | Content::Disk { .. }) {
+            // A temporary file is deleted as it drops, then the room it took is given back.
             *content = Content::Gone;
         }
     }
@@ -313,12 +324,13 @@ impl FileLimits {
 
 /// Where the file fields' files are kept while their requests are handled: in memory up to `memory` bytes each, else
 /// in a directory of Bails' own inside `base`, made at the first file, readable by the server's user alone, and
-/// deleted with the application.
+/// deleted with the application; within the room the application gives them, when it does (#307).
 pub(crate) struct TempStore {
     base: PathBuf,
     memory: usize,
     /// The directory of Bails' own the files are kept in, once made.
     dir: Mutex<Option<PathBuf>>,
+    room: Option<Arc<Room>>,
 }
 
 impl TempStore {
@@ -327,7 +339,19 @@ impl TempStore {
             base,
             memory,
             dir: Mutex::new(None),
+            room: None,
         }
+    }
+
+    /// The same store, whose files take no more than `room` at once.
+    pub(crate) fn with_room(mut self, room: Option<Room>) -> Self {
+        self.room = room.map(Arc::new);
+        self
+    }
+
+    /// The room its files take, when the application bounds it.
+    pub(crate) fn room(&self) -> Option<&Room> {
+        self.room.as_deref()
     }
 
     /// The largest a file kept in memory is, in bytes.
@@ -368,8 +392,19 @@ impl TempStore {
     }
 
     /// A spool for a file part, whose browser told its name `name` and its type `told`, which takes a file no
-    /// larger than `max_size` of the kinds of `limits`.
-    pub(crate) fn spool(&self, name: &str, told: Option<&str>, max_size: u64, limits: FileLimits) -> Spool<'_> {
+    /// larger than `max_size` of the kinds of `limits`, in the room of the request's `session`, `None` without one.
+    pub(crate) fn spool(
+        &self,
+        name: &str,
+        told: Option<&str>,
+        max_size: u64,
+        limits: FileLimits,
+        session: Option<&SessionKey>,
+    ) -> Spool<'_> {
+        let reservation = match &self.room {
+            Some(room) => room.reserve(session),
+            None => Reservation::unbounded(),
+        };
         Spool {
             store: self,
             name: display_name(name),
@@ -383,6 +418,7 @@ impl TempStore {
             detected: None,
             typed: false,
             tail: Vec::new(),
+            reservation,
         }
     }
 }
@@ -517,15 +553,18 @@ fn write_new(to: &Path, from: &mut dyn Read) -> io::Result<()> {
     Ok(())
 }
 
-/// Why a file's bytes go no further: its field refuses it, or the server cannot keep it.
+/// Why a file's bytes go no further: its field refuses it, the files kept at once take the room the application gives
+/// them (#307), or the server cannot keep it.
 pub(crate) enum Stop {
     Refused(ValidationError),
+    NoRoom,
     Failed(io::Error),
 }
 
 /// A file part of a file field coming: its bytes kept in memory, then in a temporary file once they are more than
 /// the store keeps in memory, its kind told by its first bytes, and refused as soon as it is larger than its field
-/// takes, or shows a kind it does not take. Dropped, it deletes what it kept.
+/// takes, shows a kind it does not take, or passes the room left (#307). Dropped, it deletes what it kept, then gives
+/// back the room it took.
 pub(crate) struct Spool<'s> {
     store: &'s TempStore,
     name: String,
@@ -541,6 +580,8 @@ pub(crate) struct Spool<'s> {
     typed: bool,
     /// The last bytes of a text, up to 3, so a character cut between two pieces is whole.
     tail: Vec<u8>,
+    /// The room its bytes take; after `file`, so it is given back once the file is deleted.
+    reservation: Reservation,
 }
 
 impl Spool<'_> {
@@ -555,6 +596,7 @@ impl Spool<'_> {
             ));
         }
         self.check(bytes, false)?;
+        self.reservation.grow(bytes.len() as u64).map_err(|_| Stop::NoRoom)?;
         if let Some(file) = &mut self.file {
             return file.write(bytes).map_err(stop);
         }
@@ -581,9 +623,13 @@ impl Spool<'_> {
 
     /// The whole body came: the file, kept for the request.
     pub(crate) fn finish(mut self) -> UploadedFile {
+        let room = std::mem::replace(&mut self.reservation, Reservation::unbounded());
         let content = match self.file.take() {
-            Some(file) => Content::Disk(file),
-            None => Content::Memory(std::mem::take(&mut self.memory)),
+            Some(file) => Content::Disk { file, _room: room },
+            None => Content::Memory {
+                bytes: std::mem::take(&mut self.memory),
+                _room: room,
+            },
         };
         UploadedFile {
             inner: Arc::new(Held {
@@ -729,9 +775,11 @@ mod tests {
     }
 
     fn spooled(store: &TempStore, limits: FileLimits, pieces: &[&[u8]]) -> Result<UploadedFile, String> {
-        let mut spool = store.spool("a.bin", Some("Image/PNG"), limits.max_size.unwrap_or(u64::MAX), limits);
+        let max_size = limits.max_size.unwrap_or(u64::MAX);
+        let mut spool = store.spool("a.bin", Some("Image/PNG"), max_size, limits, None);
         let refused = |stop: Stop| match stop {
             Stop::Refused(error) => error.key().unwrap_or_default().to_owned(),
+            Stop::NoRoom => "no room".to_owned(),
             Stop::Failed(error) => error.to_string(),
         };
         for piece in pieces {
@@ -739,6 +787,30 @@ mod tests {
         }
         spool.end().map_err(refused)?;
         Ok(spool.finish())
+    }
+
+    #[test]
+    fn the_files_kept_take_their_room_in_memory_and_on_disk_until_they_go() {
+        let scratch = Scratch::new();
+        let store = TempStore::new(scratch.0.clone(), 8).with_room(Some(Room::new(Some(20), None)));
+        let kept = || store.room().unwrap().snapshot().kept();
+
+        let small = spooled(&store, FileLimits::default(), &[b"abc", b"de"]).unwrap();
+        let large = spooled(&store, FileLimits::default(), &[b"abcdef", b"ghij"]).unwrap();
+        assert_eq!(kept(), 15, "in memory and on disk");
+        assert_eq!(
+            spooled(&store, FileLimits::default(), &[b"abcd", b"ef"]).unwrap_err(),
+            "no room"
+        );
+        assert_eq!(kept(), 15, "a file refused gives back what it took");
+        assert_eq!(scratch.files().len(), 1, "and leaves nothing on disk");
+
+        large.persist(scratch.0.join("kept")).unwrap();
+        assert_eq!(kept(), 5, "a file persisted is no longer the store's");
+        let files = UploadedFiles::new(vec![("small".to_owned(), small)]);
+        drop(files);
+        assert_eq!(kept(), 0, "nor one whose request ended");
+        assert_eq!(store.room().unwrap().snapshot().refused(), 1);
     }
 
     #[test]

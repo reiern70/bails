@@ -192,11 +192,13 @@ readable by it alone.
   their way take 96 MiB at most together, a new piece past it answered `507`, and an upload stopped expires 15 minutes
   after its last piece; a session has 5 unfinished at most. A form with files sent whole brings 33 MiB of them at most
   to the album, 26 MiB and 6 files to the claims; each example takes 4 such forms at once, the next answered `503`
-  with `Retry-After`, and Caddy refuses a body over 34 MiB at their hosts.
+  with `Retry-After`, and Caddy refuses a body over 34 MiB at their hosts. Their files wait in the spool, while their
+  requests last, within the room Bails gives them (`AppBuilder::upload_room`, #307): two forms' files at once, 66 MiB
+  for the album and 52 MiB for the claims, and one form's for each visitor's session, 33 MiB and 26 MiB; a file past
+  it is refused, its page saying the server has no room for it now.
 - **The most on disk**, at the default numbers: the album's folders 12 × 40 MiB = 480 MiB, its files on their way 96
-  MiB, its spool 4 × 33 MiB = 132 MiB; the claims' folders 12 × 30 MiB = 360 MiB, their spool 4 × 26 MiB = 104 MiB:
-  1172 MiB, some 1.15 GiB, in all. With `BAILS_SITE_FILE_VISITORS` at `n`, the folders take
-  (n + 4) × 70 MiB.
+  MiB, its spool 66 MiB; the claims' folders 12 × 30 MiB = 360 MiB, their spool 52 MiB: 1054 MiB, some 1.03 GiB, in
+  all. With `BAILS_SITE_FILE_VISITORS` at `n`, the folders take (n + 4) × 70 MiB.
 - **Cleaned.** At every start the site empties `album` and `claims` under `/data`, and nothing else: what they held
   belonged to visitors and sessions that were in memory. It deletes only under those two, in the folder of the files
   as its real path read at start, and follows no symbolic link: a link there is deleted, not what it leads to, and a
