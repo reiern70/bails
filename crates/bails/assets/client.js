@@ -349,6 +349,8 @@ const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=nul
 this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
 async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
+const target=webUrl(answer.redirect,this.#document.baseURI);if(target===null){console.error(`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,);return;}
+if(target.origin!==this.#environment.window.location.origin){sendNoReferrer(this.#document);}
 this.#leave();this.#environment.assign(answer.redirect);return;}
 if(answer.reload===true){this.#leave();this.#environment.reload();return;}
 if(typeof answer.state==='string'){setMeta(this.#document,STATE_FIELD,answer.state);keepVersion(this.#document,answer.state);}
@@ -454,6 +456,8 @@ storage.setItem(REFUSED_KEY,String(now));return true;}catch{return false;}}
 function isProtocolRelative(url){let start='';for(const character of url){if(character==='\t'||character==='\n'||character==='\r'||(start===''&&character<=' ')){continue;}
 start+=character;if(start.length===2){break;}}
 return start==='//'||start==='/\\'||start==='\\/'||start==='\\\\';}
+function webUrl(url,base){try{const whole=new URL(url,base);return whole.protocol==='https:'||whole.protocol==='http:'?whole:null;}catch{return null;}}
+function sendNoReferrer(document){const meta=document.createElement('meta');meta.name='referrer';meta.content='no-referrer';document.head.append(meta);}
 function sameOrigin(window,url){try{const whole=new URL(url,window.location.href);return whole.origin===window.location.origin?whole.href:null;}catch{return null;}}
 function meta(document,name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')??'';}
 function keepVersion(document,state){for(const input of document.querySelectorAll(`input[type="hidden"][name="${STATE_FIELD}"]`)){input.value=state;}

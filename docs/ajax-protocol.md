@@ -278,7 +278,10 @@ the browser download without leaving the page (#179). The names are constants in
 - `v` (number): the protocol version, `1`. A client that does not know the version reloads the page.
 - `redirect` (string): go to this URL, and apply nothing else. The server sends a path of the application's, or
   another site's URL written whole, `https://…`, never one a browser takes for another host's without a scheme,
-  `//…` or `/\…`; the client goes nowhere for such a URL, applies nothing else of the answer and logs an error (#339).
+  `//…` or `/\…` (#339), nor one of what is not a page, `javascript:` or `data:` (#372); the client goes nowhere for
+  such a URL, nor for any whose scheme, resolved against the page, is not `http:` or `https:`, applies nothing else of
+  the answer and logs an error. To another origin, the client first adds `<meta name="referrer" content="no-referrer">`
+  to the page, so the other site gets no `Referer`, as with the `303` without the client (#372).
 - `reload` (boolean): when `true`, reload the page and apply nothing else; the answer when the page's state has
   expired. The page's URL then answers with the "page expired" page, or with the page started again when the
   application recreates expired pages (`ExpiredPages::Recreate`, #184).

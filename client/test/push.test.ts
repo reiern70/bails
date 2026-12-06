@@ -356,6 +356,25 @@ describe('the connection', () => {
 		expect(opened).toHaveLength(1);
 	});
 
+	test('a push that sends the browser to another site leaves it no Referer, and one to a script goes nowhere (#372)', async () => {
+		page(BOARD);
+		await settle();
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+		events().push({ v: 1, redirect: 'javascript:alert(1)' });
+		await settle();
+		expect(environment.assign).not.toHaveBeenCalled();
+		expect(error).toHaveBeenCalledWith(
+			'Bails: the answer sends the browser to "javascript:alert(1)", which is not the URL of a page, so the page stays',
+		);
+		expect(document.querySelector('meta[name="referrer"]')).toBeNull();
+
+		events().push({ v: 1, redirect: 'https://pay.example/checkout' });
+		await settle();
+		expect(environment.assign).toHaveBeenCalledWith('https://pay.example/checkout');
+		expect(document.querySelector<HTMLMetaElement>('meta[name="referrer"]')?.content).toBe('no-referrer');
+	});
+
 	test('is closed by a push that leaves the page', async () => {
 		page(BOARD);
 		await settle();
