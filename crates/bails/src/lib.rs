@@ -111,6 +111,7 @@
 //!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
+pub mod access;
 pub mod ajax;
 pub mod announce;
 pub mod app;

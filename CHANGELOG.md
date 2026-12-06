@@ -157,6 +157,20 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   control character, encoded or not, and at most 2 KiB, checked when it is remembered and when it is followed, never
   read from a query parameter; never the intercept's own page, nor followed to the page that follows it. A refused
   request keeps it, and nothing else; a login that renews the session keeps it, a logout drops it.
+- **Authorization in one place** (#160), `bails::access`, as Wicket's `IAuthorizationStrategy` and wicket-auth-roles:
+  a page says what it needs with `DataPage::access`, given its parameters (the URL's on a fresh visit, those its stored
+  state gives on the other requests, never the URL's there), and a mounted resource with `Resource::access`; the
+  application's `AccessRule`, `AppBuilder::access_rule`, is asked after them, and for the components that
+  `ComponentExt::needs` something, which it shows, disables or hides. Each answers `Allow`, `SignIn` (nobody is signed
+  in, and signing in could allow it) or `Deny` (the user lacks the right); `Access::for_user` keeps to that, and a
+  `Deny` wins over a `SignIn`. Asked on every request, before anything of the page runs: before `init` on a fresh
+  visit, before `load` on a version, an event or a component's resource, before an event's component is looked for and
+  before its render is spent; a mounted resource before its body is read. A `Deny` answers `403`, the same bytes
+  whichever side refused; a `SignIn` sends a page's request to `AppBuilder::sign_in_page`, remembering where it was
+  going as an intercept does, and a resource's navigation there, remembering nothing, while it refuses a resource's
+  other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
+  for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
+  its render panics in a debug build). The pushes' connection is not asked yet (#297).
 - **Sessions that ended** (#181): `SessionStore::take`, which gives `true` to the one call that ends a session that
   lives, and `SessionStore::take_expired`, which tells of each session that ended on its own once, to one of the
   servers, `Forgotten::Expired` or `Forgotten::Evicted`. The store in memory tells of those it finds expired and those
@@ -349,8 +363,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
   (#140). Rendering escapes HTML slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
-- Not there yet: links to a page by its type (#159), authorization in one place (#160), fields bound to a getter and
-  a setter (#69).
+- Not there yet: links to a page by its type (#159), fields bound to a getter and a setter (#69).
+- What is pushed to an open page reaches it after the access rule took the right away, until the page reloads or its
+  session ends (#297).
 - The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
   versions read them in a rolling deploy (#281).
 

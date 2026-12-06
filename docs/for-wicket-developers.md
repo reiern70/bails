@@ -35,6 +35,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `RequestCycle.get()`, `Session.get()`, `Application.get()`, `getLocale()` | The contexts; from code without one, `bails::current::request()`, read only (#187) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
+| `IAuthorizationStrategy`, `@AuthorizeInstantiation`, `@AuthorizeAction`, `getSignInPageClass()` | `DataPage::access`, `AppBuilder::access_rule`, `ComponentExt::needs`, `AppBuilder::sign_in_page` (#160) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
@@ -456,7 +457,9 @@ resource remembers nothing. The destination is a path of the application's, chec
 is followed, at most 2 KiB, and is never read from a query parameter, so it is no open redirect. A handler intercepts
 too, `cx.intercept::<LoginPage>(())`; a login page's `init` sends a user who signed in already on,
 `cx.continue_to_destination()?` on its `PageContext`; and `cx.clear_destination()` forgets it, for a login page the
-user left. See [`lifecycle`](../crates/bails/src/lifecycle.rs), intercepts.
+user left. See [`lifecycle`](../crates/bails/src/lifecycle.rs), intercepts. With an access rule, the sign-in page given
+to the builder does it without a request listener: see
+[Authorization](#authorization-iauthorizationstrategy-wicket-auth-roles-and-the-sign-in-page).
 
 Where a servlet container keeps a session for every visitor of a stateful page, Bails keeps one only once there is
 something in it; until then the visitor's id, which its pages' states are kept under, lives in its cookie alone. The
@@ -465,15 +468,14 @@ application did not give, or one whose session ended, is never taken: the reques
 with a `JSESSIONID` it does not know (#236). In production the cookie is `__Host-bails-session`, which another site of
 the domain cannot set.
 
-Rendering does not read the session: a page's `load` reads what it shows of it. The language the user chose is kept
+Rendering does not read the session: a page's `load` reads what it shows of it, and the access rule reads it for the
+components that need something (#160). The language the user chose is kept
 in the session too (`cx.set_language(…)`), as Wicket's `Session.setLocale`. A session ends within the hour; to keep
 the choice longer, or across the hosts of one domain, the builder keeps it in a cookie as well
 (`App::builder().language_cookie(LanguageCookie::new("lang").domain("example.com"))`, #224), where a Wicket
 application would write and read its own cookie: the cookie's language, when it is one the application speaks, comes
-before the session's and the browser's `Accept-Language`. An authorization strategy, as Wicket's
-`IAuthorizationStrategy` and wicket-auth-roles' `@AuthorizeInstantiation` with a sign-in page that returns the user
-where they were going, is not there yet: today each page checks in `init` or `load`, and events to a hidden or
-disabled component are refused; [#160](https://github.com/reiern70/bails/issues/160).
+before the session's and the browser's `Accept-Language`. Who may see what is the access rule's, with a sign-in page
+that returns the user where they were going: see [Authorization](#authorization-iauthorizationstrategy-wicket-auth-roles-and-the-sign-in-page).
 
 ## Cookies: `addCookie` and `CookieUtils`
 
@@ -668,7 +670,9 @@ component before its listener runs with `isActionAuthorized`. Bails' `PageListen
 `making` runs before a fresh visit's `init`, with the URL's parameters, and `handling` before an event's handler or a
 component's resource, whichever way the event came: Ajax, a link without JavaScript, the page's socket or a timer.
 An error refuses it with its own kind, `Error::forbidden` as a rule, before anything ran: no `init`, no handler, no
-version saved, and the event's render is not spent, so the same click runs once allowed.
+version saved, and the event's render is not spent, so the same click runs once allowed. Rights are the access rule's
+(#160, [Authorization](#authorization-iauthorizationstrategy-wicket-auth-roles-and-the-sign-in-page)), which is asked
+before these guards; they stay for what is no matter of rights.
 
 A page Bails keeps is shown again from its stored state, by a reload, the back button or the redirect after an event,
 where Wicket renders the page instance it keeps. `reopening` (#266) guards that too, before the version's data load:
@@ -715,6 +719,112 @@ impl PageListener for Owners {
 
 A listener sees a page's state only for a page type it names, `page.state::<CustomerPage>()`, and a page's
 parameters likewise; for any other page, `None`.
+
+## Authorization: `IAuthorizationStrategy`, wicket-auth-roles and the sign-in page
+
+Wicket keeps authorization in one place: an `IAuthorizationStrategy` asked whether a page may be made
+(`isInstantiationAuthorized`) and whether a component may render or take events (`isActionAuthorized`), and with
+wicket-auth-roles, `@AuthorizeInstantiation("ADMIN")` on a page, `@AuthorizeAction` on a component and a sign-in page
+that sends the user back where they were going. Bails has the same three parts (#160), in
+[`bails::access`](../crates/bails/src/access.rs):
+
+- A page says what it needs with `DataPage::access`, given its parameters when Bails has them, and a mounted resource
+  with `Resource::access`.
+- The application's rule, `AppBuilder::access_rule`, an `AccessRule`, is asked after them for every page and every
+  mounted resource, and for every component that needs something, `.needs(Role::Admin)`.
+- `AppBuilder::sign_in_page::<SignInPage>(())` is where an anonymous visitor goes, and its handler sends them on with
+  `cx.continue_to_destination()`, as the intercepts do (#270).
+
+Each answers an `Access`: `Allow`, `SignIn` or `Deny`. `SignIn` means nobody is signed in and signing in could allow
+the request; `Deny` means someone is signed in and lacks the right, or nobody may have it. `Access::for_user` keeps to
+that: `SignIn` for an anonymous visitor, else `Allow` or `Deny`. The page's own answer comes first, then the rule's;
+a `Deny` wins over a `SignIn`, so a user who signed in and lacks the right gets `403`, and is not sent to sign in
+again. Roles are not Bails' type: the rule reads the application's own session data.
+
+```rust
+#[derive(Default, Serialize, Deserialize)]
+struct Visit {
+    user: Option<u64>,
+    roles: Vec<Role>,
+}
+
+/// The pages under `/admin` need an administrator, and so do the components that say so.
+struct Roles;
+
+impl AccessRule for Roles {
+    type Need = Role;
+
+    fn page(&self, cx: &AccessContext<'_>) -> Access {
+        if !cx.route().starts_with("/admin") {
+            return Access::Allow;
+        }
+        let Ok(visit) = cx.session::<Visit>() else {
+            return Access::Deny;
+        };
+        Access::for_user(visit.user.is_some(), || visit.roles.contains(&Role::Admin))
+    }
+
+    fn component(&self, need: &Role, cx: &AccessContext<'_>) -> Shown {
+        match cx.session::<Visit>() {
+            Ok(visit) if visit.roles.contains(need) => Shown::Visible,
+            _ => Shown::Hidden,
+        }
+    }
+}
+
+impl DataPage for OrderPage {
+    // …
+    /// An order is its owner's alone: asked on every request, with the order of the stored state.
+    fn access(params: Option<&OrderId>, cx: &AccessContext<'_>) -> Access {
+        let (Some(order), Ok(visit)) = (params, cx.session::<Visit>()) else {
+            return Access::Deny;
+        };
+        Access::for_user(visit.user.is_some(), || visit.user == Some(owner_of(order.id)))
+    }
+
+    fn params(order: &Order) -> Option<OrderId> {
+        Some(OrderId { id: order.id })
+    }
+}
+
+let delete = Link::new(|order: &mut Loaded<Order, Lines>, cx| { /* … */ }).needs(Role::Admin);
+
+let app = App::builder()
+    .session::<Visit>()
+    .access_rule(Roles)
+    .sign_in_page::<SignInPage>(())
+    .build();
+```
+
+Where Wicket asks the strategy when a page is made, Bails asks on every request for the page, before anything of it
+runs: a fresh visit before `init`; a version shown again, an event and a component's resource before `load`, and
+before the event's component is looked for. So a right taken away takes effect on the next request, Ajax ones too, and
+a page made while the user had it shows and does nothing once it is gone. The page's own access is given the URL's
+parameters on a fresh visit, and on the other requests those its stored state gives (`DataPage::params`), never the
+URL's, which the browser can change while it keeps the state token; a page whose state gives none checks its object
+in `load`, which runs on every request, as Wicket's pages check in `onConfigure`.
+
+| Wicket | Bails |
+|---|---|
+| `IAuthorizationStrategy.isInstantiationAuthorized` for pages | `DataPage::access`, then `AccessRule::page`, on every request for the page |
+| `isActionAuthorized(RENDER)`, `isActionAuthorized(ENABLE)`, `@AuthorizeAction` | `ComponentExt::needs`, which `AccessRule::component` answers `Visible`, `Disabled` or `Hidden` |
+| `isResourceAuthorized`, `@AuthorizeResource` | `Resource::access`, then `AccessRule::resource`, before the body is read |
+| `@AuthorizeInstantiation` on a page | `DataPage::access`, or the rule by `cx.is::<P>()` or `cx.route()` |
+| `AuthenticatedWebApplication.getSignInPageClass()`, `restartResponseAtSignInPage()` | `AppBuilder::sign_in_page`, which a `SignIn` goes to |
+| `IUnauthorizedComponentInstantiationListener`, `AccessDeniedPage` | `Deny` answers `403` with the forbidden error page, `AppBuilder::error_pages`; `RequestListener::map_failure` may answer otherwise |
+| `continueToOriginalDestination()` | `cx.continue_to_destination()`, after `cx.renew_session()` (#28) |
+| `Roles`, `MetaDataRoleAuthorizationStrategy` | None: the rule reads the application's own session data |
+
+A `Deny` answers the same `403` whichever side refused, naming neither the page nor the need. A `SignIn` for a
+resource sends the browser's navigation to the sign-in page and refuses a script's `fetch` with `403`; without a sign-in
+page, and on the sign-in page itself, a `SignIn` is a `403` too, so there is never a loop. The answers for the
+components are kept for one request, never in the page's state or the session. Bails' assets are public, as Wicket's
+package resources are unless an application guards them; a push carries what its sender rendered to the pages open at
+the time, without asking the rule, so what depends on the user's rights goes by `Push::fire`, whose event is asked
+([#297](https://github.com/reiern70/bails/issues/297)).
+
+The page listeners' guards (#181) stay, and run after the access: for what is no matter of rights, as a page that is
+closed for maintenance.
 
 ## Sessions and the application: `ISessionListener` and `IApplicationListener`
 
@@ -1627,7 +1737,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IRequestCycleListener` | `RequestListener`, every method with a default |
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionListener` | `SessionListener`, every method with a default |
-| `IAuthorizationStrategy` for pages and actions | `PageListener::making` and `PageListener::handling` |
+| `IAuthorizationStrategy` | `AccessRule`, set with `AppBuilder::access_rule` (#160) |
 | `IOnComponentTagListener`, `IComponentOnBeforeRenderListener`, `IComponentOnAfterRenderListener` | `ComponentListener` |
 | `IApplicationListener` | `ApplicationListener`, every method with a default |
 | `ISessionStore` | `SessionStore`; what its `UnboundListener` hears, a store tells with `take` and `take_expired` (#181), each session's end once, on one of the servers |
@@ -1639,7 +1749,6 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
 | `IConverter<C>` | `Convert`, implemented by the value's type itself |
 | `IColumn<T, S>` | `Column<S, R>` |
-| `IAuthorizationStrategy` | None yet: [#160](https://github.com/reiern70/bails/issues/160) |
 
 ## What has no equivalent, and why
 
@@ -1671,8 +1780,8 @@ says how Bails names them, and how inheritance maps to Rust.
 
 - Links to a mounted page by its type and `<wicket:link>`'s automatic links,
   [#159](https://github.com/reiern70/bails/issues/159).
-- Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
-  [#160](https://github.com/reiern70/bails/issues/160).
+- The pushes' connection asked by the access rule, so a right taken away stops what is pushed to an open page,
+  [#297](https://github.com/reiern70/bails/issues/297).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
