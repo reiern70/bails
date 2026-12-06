@@ -21,6 +21,8 @@ antilia-widgets = { path = "crates/antilia-widgets", version = "0.1.0" }
 favicon = { path = "examples/favicon" }
 # Bootstrap's and daisyUI's style sheets, which the examples serve for the looks of the widgets (#223).
 frameworks = { path = "examples/frameworks" }
+# The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
+site-bar = { path = "examples/site-bar" }
 axum = "0.8"
 base64 = "0.23"
 bytes = "1"

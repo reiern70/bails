@@ -31,6 +31,7 @@ use bails::{
     lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 #[template("page.html")]
 struct PageView;
@@ -101,6 +102,7 @@ impl Page for ContactsPage {
     fn build(_contacts: &Contacts) -> Box<dyn Component<Contacts>> {
         Box::new(PageView {
             page: Body(page_view::Page {
+                site_bar: SiteBar::new(),
                 notifications: Notifications::new().feedback_within("people"),
                 people: Container::new(page_view::page::People {
                     empty: Container::empty().visible_when(|contacts: &Contacts| contacts.people.is_empty()),
@@ -282,6 +284,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<ContactsPage>("/")
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .asset(&STYLE)
         .mode(mode)
         .texts(texts())

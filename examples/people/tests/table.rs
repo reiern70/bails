@@ -198,7 +198,7 @@ async fn the_table_speaks_english_spanish_french_and_german() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<TablePage>(()).await;
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_text(&at("top:navigation:label"), label)
             .assert_text(&at("top:headers:city:title"), header)

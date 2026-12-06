@@ -16,11 +16,13 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/counter.rs` drives it with the tester.
 
+use antilia_widgets::WidgetTextsExt;
 use bails::{
     App, AppBuilder, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, Texts,
     template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 #[template("page.html")]
 struct PageView;
@@ -76,6 +78,7 @@ impl Page for CounterPage {
 
     fn build(_counters: &Counters) -> Box<dyn Component<Counters>> {
         Box::new(PageView {
+            site_bar: SiteBar::new(),
             plain: panel(Counter::Plain),
             ajax: panel(Counter::Ajax),
         })
@@ -125,6 +128,9 @@ pub fn texts() -> Texts {
         .add_template("counter", "es", include_str!("../texts/es/counter.ftl"))
         .add_template("counter", "fr", include_str!("../texts/fr/counter.ftl"))
         .add_template("counter", "de", include_str!("../texts/de/counter.ftl"))
+        // The widgets' texts: the labels of the themes and the looks of the bar on top of the page (#222), and those
+        // of the widgets, whose templates every application that links them checks.
+        .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()
         .expect("the counter's texts read")
@@ -139,5 +145,10 @@ pub fn app(mode: Mode) -> App {
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    App::builder().mount::<CounterPage>("/").mode(mode).texts(texts())
+    App::builder()
+        .mount::<CounterPage>("/")
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
+        .mode(mode)
+        .texts(texts())
 }

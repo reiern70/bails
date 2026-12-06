@@ -38,7 +38,14 @@ fn clipboard() -> Vec<HeadItem> {
 /// The scripts and style sheets of the page: its own, which its `<body>` asks for, and then the clipboard's.
 fn head() -> Vec<HeadItem> {
     let mut items = vec![HeadItem::style(STYLE.url())];
-    items.extend(clipboard());
+    // The bar on top of the page (#222): the themes' and the looks' sheets, then its own.
+    items.extend(antilia_widgets::Theme::styles().map(|sheet| HeadItem::style(sheet.url())));
+    items.push(HeadItem::style(site_bar::BAR_CSS.url()));
+    for item in clipboard() {
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
     items
 }
 
@@ -173,7 +180,7 @@ async fn the_coupons_speak_english_spanish_french_and_german() {
         tester.start::<CouponsPage>(()).await;
 
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_text("page:copy", copy)
             .assert_text("page:codes:rows:1:copy", copy)

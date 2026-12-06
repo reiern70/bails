@@ -14,6 +14,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::{Everyone, Person};
+use site_bar::SiteBar;
 
 #[template("table.html")]
 struct TableView;
@@ -77,6 +78,7 @@ impl DataPage for TablePage {
             .top_toolbars([Toolbar::Navigation, Toolbar::Headers, Toolbar::Filters])
             .bottom_toolbars([Toolbar::NoRecords, Toolbar::Navigation]);
         Box::new(TableView {
+            site_bar: SiteBar::new(),
             look: Look,
             form: bails::Form::new(table_view::Form { people }),
             greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())),

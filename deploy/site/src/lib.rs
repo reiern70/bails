@@ -16,6 +16,7 @@
 //! The examples that keep visitors' files or push to every visitor (tasks, album and claims) are left out until they
 //! keep visitors apart (#200).
 
+pub mod index;
 pub mod limits;
 pub mod visitors;
 
@@ -30,55 +31,58 @@ use axum::routing::get;
 use bails::state::MemoryStoreLimits;
 use bails::{AppBuilder, MemorySessionStore, MemoryStore, Mode};
 use bails_axum::RouterExt;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIONS};
-use http::{HeaderValue, StatusCode};
+use http::HeaderValue;
+use http::header::{CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIONS};
 use tower::ServiceExt;
 
 use limits::{Allowance, Limits};
+use site_bar::SiteIndex;
 use visitors::{Visitors, visit};
 
-/// Each example the site serves: the first label of its host, and what it shows, for the index.
-pub const EXAMPLES: [(&str, &str); 9] = [
-    (
-        "crud",
-        "A shop's products in SQLite: listed, searched, sorted, paged, created, edited and deleted.",
-    ),
-    (
-        "counter",
-        "A number and the links that change it, over plain POST and over Ajax.",
-    ),
-    (
-        "guestbook",
-        "Messages a page at a time, a form that checks them, in English and Spanish.",
-    ),
-    (
-        "people",
-        "A thousand people in a data table loaded as JSON, and the same table rendered on the server.",
-    ),
-    (
-        "contacts",
-        "An address book whose contacts are added in dialogs the server opens and closes.",
-    ),
-    (
-        "booking",
-        "A booking form with auto-completes, drop-downs, date pickers and chips.",
-    ),
-    (
-        "account",
-        "An account's settings in tabs rendered by Ajax, and a wizard that invites someone.",
-    ),
-    (
-        "notes",
-        "A notebook with a menu bar and a side menu whose items update the page.",
-    ),
-    (
-        "coupons",
-        "Discount codes, each with a button that copies it, and the page's look changed by Ajax.",
-    ),
+/// Each example the site serves: the first label of its host, and its category on the index, which says what it
+/// shows in its texts (`texts/en.ftl`, `example-crud`).
+pub const EXAMPLES: [(&str, Category); 9] = [
+    ("crud", Category::Data),
+    ("people", Category::Data),
+    ("guestbook", Category::Forms),
+    ("booking", Category::Forms),
+    ("coupons", Category::Forms),
+    ("contacts", Category::Layout),
+    ("account", Category::Layout),
+    ("notes", Category::Layout),
+    ("counter", Category::Ajax),
 ];
 
-/// How much the site keeps; [`Settings::default`] fits a container of 128 MB.
+/// The categories of the examples on the index (#222).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    /// Data from a store, in tables.
+    Data,
+    /// Forms that convert and check.
+    Forms,
+    /// Pages of panels, dialogs, tabs and menus.
+    Layout,
+    /// What changes by Ajax.
+    Ajax,
+}
+
+impl Category {
+    /// Every category, in the order the index shows them.
+    pub const ALL: [Category; 4] = [Category::Data, Category::Forms, Category::Layout, Category::Ajax];
+
+    /// The category's key: `data`; its text on the index is `category-data`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Category::Data => "data",
+            Category::Forms => "forms",
+            Category::Layout => "layout",
+            Category::Ajax => "ajax",
+        }
+    }
+}
+
+/// How much the site keeps, and where; [`Settings::default`] fits a container of 128 MB.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// What each address may ask.
     pub allowance: Allowance,
@@ -88,24 +92,30 @@ pub struct Settings {
     pub pages: usize,
     /// Sessions each example keeps.
     pub sessions: usize,
+    /// Where the index is, `bails.<domain>`, each example at a host under it (#222): the examples' links and their
+    /// bar's, and the domain of the cookie of the look a visitor chose, come from it, never from a request.
+    pub index: SiteIndex,
 }
 
 impl Default for Settings {
-    /// The [default allowance](Allowance::default); 48 visitors' copies; 256 pages and 1000 sessions an example.
+    /// The [default allowance](Allowance::default); 48 visitors' copies; 256 pages and 1000 sessions an example; the
+    /// index at `localhost:3000`.
     fn default() -> Self {
         Self {
             allowance: Allowance::default(),
             visitors: 48,
             pages: 256,
             sessions: 1000,
+            index: SiteIndex::new(DEFAULT_DOMAIN).expect("the default domain is a host"),
         }
     }
 }
 
 impl Settings {
     /// The default settings, changed by the environment's `BAILS_SITE_BURST`, `BAILS_SITE_PER_SECOND`,
-    /// `BAILS_SITE_NEW_VISITORS` (in 10 minutes), `BAILS_SITE_VISITORS`, `BAILS_SITE_PAGES` and
-    /// `BAILS_SITE_SESSIONS`; a value that is no number is an error that names it.
+    /// `BAILS_SITE_NEW_VISITORS` (in 10 minutes), `BAILS_SITE_VISITORS`, `BAILS_SITE_PAGES`, `BAILS_SITE_SESSIONS`
+    /// and `BAILS_SITE_DOMAIN`, the index's host (#222); a value that is no number, or no host, is an error that names
+    /// it.
     pub fn from_env() -> Result<Self, String> {
         fn read<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
             match std::env::var(name) {
@@ -126,9 +136,19 @@ impl Settings {
             visitors: read("BAILS_SITE_VISITORS", default.visitors)?,
             pages: read("BAILS_SITE_PAGES", default.pages)?,
             sessions: read("BAILS_SITE_SESSIONS", default.sessions)?,
+            index: match std::env::var("BAILS_SITE_DOMAIN") {
+                Ok(domain) if !domain.trim().is_empty() => SiteIndex::new(domain.trim()).ok_or_else(|| {
+                    "BAILS_SITE_DOMAIN must be the index's host, such as bails.example.com, with an optional port"
+                        .to_owned()
+                })?,
+                _ => default.index,
+            },
         })
     }
 }
+
+/// The index's host when `BAILS_SITE_DOMAIN` names none: a developer's computer, `cargo run -p bails-site`.
+pub const DEFAULT_DOMAIN: &str = "localhost:3000";
 
 /// How many entries each visitor's guestbook keeps.
 const GUESTBOOK_ENTRIES: usize = 50;
@@ -141,7 +161,7 @@ const CRUD_PAGES: u32 = 128;
 pub async fn site(settings: Settings) -> Router {
     let limits = Arc::new(Limits::new(settings.allowance));
     let bounded = |builder: AppBuilder| {
-        builder
+        let builder = builder
             .mode(Mode::Production)
             .store(MemoryStore::with_limits(MemoryStoreLimits {
                 pages: settings.pages,
@@ -149,7 +169,14 @@ pub async fn site(settings: Settings) -> Router {
                 versions_per_page: 5,
             }))
             .session_store(MemorySessionStore::with_limit(settings.sessions))
-            .build()
+            // Where the index is, for the bar on top of the example, and the domain of the cookie of the look a
+            // visitor chose (#222).
+            .extension(settings.index.clone());
+        match settings.index.cookie_domain() {
+            Some(domain) => builder.cookie_domain(domain),
+            None => builder,
+        }
+        .build()
     };
 
     let mut hosts = HashMap::new();
@@ -212,7 +239,10 @@ pub async fn site(settings: Settings) -> Router {
         ),
     );
 
-    let sites = Arc::new(Sites { hosts, index: index() });
+    let sites = Arc::new(Sites {
+        hosts,
+        index: index::router(settings.index.clone()),
+    });
     Router::new()
         .fallback(dispatch)
         .with_state(sites)
@@ -265,85 +295,7 @@ fn host(request: &Request) -> Option<&str> {
     Some(host.rsplit_once(':').map_or(host, |(name, _)| name))
 }
 
-/// The index's router: its page, its style sheet, the logo, the favicon's files and the robots' file.
-fn index() -> Router {
-    const LOGO: &[u8] = include_bytes!("../../../docs/logo/bails-horizontal.svg");
-    const LOGO_DARK: &[u8] = include_bytes!("../../../docs/logo/bails-horizontal-dark.svg");
-    favicon::routes()
-        .route("/", get(index_page))
-        .route(
-            "/site.css",
-            get(|| async { file("text/css; charset=utf-8", include_bytes!("site.css")) }),
-        )
-        .route("/logo.svg", get(|| async { file("image/svg+xml", LOGO) }))
-        .route("/logo-dark.svg", get(|| async { file("image/svg+xml", LOGO_DARK) }))
-        .route("/robots.txt", get(|| async { text("User-agent: *\nDisallow:\n") }))
-        .fallback(|| async { (StatusCode::NOT_FOUND, text("Not found.\n")) })
-}
-
-/// The index's page: what Bails is, and a link to each example at its host, made from the request's own.
-async fn index_page(request: Request) -> Response {
-    let Some(host) = request
-        .headers()
-        .get(HOST)
-        .and_then(|host| host.to_str().ok())
-        .or_else(|| request.uri().authority().map(|authority| authority.as_str()))
-        .filter(|host| is_host(host))
-    else {
-        return (StatusCode::BAD_REQUEST, text("Bad host.\n")).into_response();
-    };
-    let examples: String = EXAMPLES
-        .iter()
-        .map(|(name, what)| {
-            format!(
-                "<li><a href=\"//{name}.{host}/\">{name}</a> <span>{what}</span></li>\n",
-                host = host
-            )
-        })
-        .collect();
-    let page = include_str!("index.html").replace("{examples}", &examples);
-    let mut response = (
-        [
-            (CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
-            (CACHE_CONTROL, HeaderValue::from_static("no-cache")),
-        ],
-        page,
-    )
-        .into_response();
-    let headers = response.headers_mut();
-    headers.insert(
-        "content-security-policy",
-        HeaderValue::from_static(
-            "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; \
-             frame-ancestors 'self'",
-        ),
-    );
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    response
-}
-
-/// Whether `host` is a host name with an optional port, nothing that would need escaping in the page.
-fn is_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= 253
-        && host
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b':'))
-}
-
-fn file(content_type: &'static str, content: &'static [u8]) -> Response {
-    (
-        [
-            (CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600")),
-            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-        ],
-        content,
-    )
-        .into_response()
-}
-
-fn text(content: &'static str) -> Response {
+pub(crate) fn text(content: &'static str) -> Response {
     (
         [
             (CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8")),

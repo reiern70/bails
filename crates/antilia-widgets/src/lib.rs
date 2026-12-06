@@ -258,7 +258,7 @@ pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGro
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
-pub use style::{LookExt, Styled, ThemeExt};
+pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
 pub use wizard::Wizard;

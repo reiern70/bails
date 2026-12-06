@@ -25,9 +25,9 @@ const LANGUAGES: [&str; 4] = ["en", "es", "fr", "de"];
 /// browser tells of itself.
 const OFF_SITE: [&str; 4] = ["album", "claims", "tasks", "workshop"];
 
-/// The crates in `examples/` that are not applications: the favicon's files, and the style sheets of the frameworks
-/// of CSS that the widgets' looks are made of (#223).
-const NOT_EXAMPLES: &[&str] = &["favicon", "frameworks"];
+/// The crates in `examples/` that are not applications: the favicon's files, the style sheets of the frameworks of
+/// CSS that the widgets' looks are made of (#223), and the bar the site puts on top of every example (#222).
+const NOT_EXAMPLES: &[&str] = &["favicon", "frameworks", "site-bar"];
 
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")

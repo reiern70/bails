@@ -129,3 +129,10 @@ Bootstrap's and daisyUI's own files, each under its MIT license, which sits next
 [`frameworks/vendor/`](frameworks/vendor/): [`LICENSE-bootstrap`](frameworks/vendor/LICENSE-bootstrap) and
 [`LICENSE-daisyui`](frameworks/vendor/LICENSE-daisyui). `node examples/frameworks/scripts/fetch.mjs` takes them out of
 their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails unless the committed files are those.
+
+[`site-bar`](site-bar/) is not an example either: it is the bar on top of every example (#222), `SiteBar`, one
+`<div bails:id="site_bar">` in a template and one field in `build()`, with `.site_bar()` on the builder. It chooses the
+theme and the look of the whole page, which it writes on `<html>` and keeps in the cookie `bails-look`, and asks for
+the framework's style sheet they need. An example that chooses its own, as booking does, keeps them in its state with
+`.keeps(theme, look)`, and the bar shows and changes those. On the examples' site it also leads back to the index; it
+has a place, `.language(component)`, for a choice of the language.

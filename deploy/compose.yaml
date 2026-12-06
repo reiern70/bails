@@ -38,6 +38,7 @@ services:
       BAILS_SITE_VISITORS: ${BAILS_SITE_VISITORS:-}
       BAILS_SITE_PAGES: ${BAILS_SITE_PAGES:-}
       BAILS_SITE_SESSIONS: ${BAILS_SITE_SESSIONS:-}
+      BAILS_SITE_DOMAIN: ${BAILS_SITE_DOMAIN:-}
     expose:
       - "3000"
     # a name of its own on the shared network, which no other site's service takes

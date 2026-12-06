@@ -1,6 +1,7 @@
-//! The looks of Advanced Widgets (#99) on the examples' pages: a page whose `<body>` is under a look takes the look's
-//! background and text, and its canvas the look's scheme, light in a light browser and dark all over in a dark one;
-//! and the look a page chose paints it whatever the browser prefers.
+//! The looks of Advanced Widgets (#99) on the examples' pages: a page whose `<body>` or `<html>` is under a look, as
+//! the bar on top of the examples puts it (#222), takes the look's background and text, and its canvas the look's
+//! scheme, light in a light browser and dark all over in a dark one; and the look a page chose paints it whatever the
+//! browser prefers.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -12,10 +13,16 @@ use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, eventually};
 use chromiumoxide::cdp::browser_protocol::emulation::{MediaFeature, SetEmulatedMediaParams};
 
-/// The JavaScript expression of what the test reads of the page: its `<body>`'s background and text colors, and the
-/// color scheme of its root, which the browser draws the canvas and the scroll bars in.
-const COLORS: &str = "[getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).color, \
-     getComputedStyle(document.documentElement).colorScheme]";
+/// The JavaScript expression of what the test reads of the page: its `<body>`'s background, or its root's when the
+/// body has none, which the browser then paints the canvas with; the `<body>`'s text color; and the color scheme the
+/// browser draws the canvas and the scroll bars in: its root's, or, when the root takes both, `light dark`, the one the
+/// browser prefers.
+const COLORS: &str = "(() => { \
+     const body = getComputedStyle(document.body), root = getComputedStyle(document.documentElement); \
+     const background = body.backgroundColor === 'rgba(0, 0, 0, 0)' ? root.backgroundColor : body.backgroundColor; \
+     const scheme = root.colorScheme === 'light dark' \
+         ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : root.colorScheme; \
+     return [background, body.color, scheme]; })()";
 
 /// The light look's background around the content and text, `--antilia-theme-page` and `--antilia-theme-text`.
 const LIGHT: [&str; 2] = ["rgb(244, 242, 242)", "rgb(43, 29, 18)"];
@@ -86,11 +93,11 @@ async fn every_example_with_widgets_is_light_in_a_light_browser_and_dark_all_ove
 
         // Each page is under the browser's look, with nothing of its own for its background and its text.
         prefer(&tab, "light").await;
-        paints(&tab, example, LIGHT, "light dark").await;
+        paints(&tab, example, LIGHT, "light").await;
         prefer(&tab, "dark").await;
-        paints(&tab, example, DARK, "light dark").await;
+        paints(&tab, example, DARK, "dark").await;
         prefer(&tab, "light").await;
-        paints(&tab, example, LIGHT, "light dark").await;
+        paints(&tab, example, LIGHT, "light").await;
     }
     browser.close().await;
     let _ = std::fs::remove_dir_all(&folder);

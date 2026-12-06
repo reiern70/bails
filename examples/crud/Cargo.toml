@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 bails.workspace = true
+# The bar on top of the example on the examples' site, with the theme and the look a visitor chose (#222).
+site-bar.workspace = true
 bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
 antilia-widgets.workspace = true
 chrono.workspace = true

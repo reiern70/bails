@@ -28,6 +28,7 @@ use bails::{
     Mode, Page, PageContext, Result, TextField, Texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 pub mod server;
 
@@ -260,6 +261,7 @@ impl Page for PeoplePage {
 
     fn build(_directory: &Directory) -> Box<dyn Component<Directory>> {
         Box::new(PageView {
+            site_bar: SiteBar::new(),
             // The search keeps the people it finds, from the first page, whether the button sent it or the Enter
             // key; the table loads its rows again.
             search: Form::new(page_view::Search {
@@ -352,6 +354,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<PeoplePage>("/")
         .mount::<server::TablePage>("/table")
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .texts(texts())
         .mode(mode)
 }

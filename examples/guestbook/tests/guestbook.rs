@@ -202,7 +202,7 @@ async fn the_page_speaks_spanish_to_who_asks_for_it() {
     tester.start::<GuestbookPage>(()).await;
 
     tester
-        .assert_contains("<html lang=\"es\">")
+        .assert_contains("<html lang=\"es\" ")
         .assert_contains("<title>Libro de visitas</title>")
         .assert_text("book:count", "6 entradas")
         .assert_text("book:entries:6:remove", "Quitar")
@@ -221,7 +221,7 @@ async fn a_language_it_does_not_speak_gets_english() {
     tester.start::<GuestbookPage>(()).await;
 
     tester
-        .assert_contains("<html lang=\"en\">")
+        .assert_contains("<html lang=\"en\" ")
         .assert_contains("<title>Guestbook</title>")
         .assert_text("book:count", "One entry")
         .assert_text("book:entries:1:remove", "Remove")
@@ -403,7 +403,7 @@ async fn the_language_chosen_is_kept_for_the_next_visits() {
 
     tester.click("languages:es").await;
     tester
-        .assert_contains("<html lang=\"es\">")
+        .assert_contains("<html lang=\"es\" ")
         .assert_contains("<title>Libro de visitas</title>")
         .assert_text("book:count", "Una entrada");
 

@@ -23,6 +23,7 @@ use bails::{
     Result, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteBar, SiteBarExt};
 
 #[template("page.html")]
 struct PageView;
@@ -96,6 +97,7 @@ impl Page for AccountPage {
 
     fn build(_account: &Account) -> Box<dyn Component<Account>> {
         Box::new(PageView {
+            site_bar: SiteBar::new(),
             tabs: Tabs::new("tab", lens!(Account => tab))
                 .lazy()
                 .with_children(page_view::Tabs {
@@ -232,6 +234,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<AccountPage>("/")
         .widgets()
+        // The bar on top of the page on the examples' site (#222).
+        .site_bar()
         .texts(texts())
         .mode(mode)
 }

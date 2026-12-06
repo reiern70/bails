@@ -309,7 +309,7 @@ async fn the_people_speak_english_spanish_french_and_german() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<PeoplePage>(()).await;
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<span class=\"ant-data-table-sort-title\">{header}</span>"))
             .assert_text("greeted", nobody);

@@ -229,6 +229,8 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   dialog's and the data table's own `.look(model)`, and are written as before without one. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads
   Bootstrap's or daisyUI's sheet, served from `examples/frameworks`, only while its theme or look needs it.
+  `antilia_widgets::bootstrap_mode` gives the `data-bs-theme` a theme and a look call for, for a component that writes
+  it on an element of its own, as the examples' bar does on `<html>` (#222).
 - **Widget texts from the request** (#224): `Widget::localize` fills in the options a `WidgetComponent` read from the
   page state what comes from the request, such as a text in the page's language. A copy button tells screen readers
   `antilia-clipboard-copied` («Copied», «Copiado», «Copié», «Kopiert») unless its options say otherwise, and a
@@ -239,6 +241,12 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   language it was asked in.
   `deploy/site` serves them, but tasks, album and claims (#200), in one process, each at a host of its own, each
   visitor with a copy of its own of their data (#175). `deploy/` puts it online beside Advanced Widgets' demo site, behind its Caddy.
+  The site looks like Advanced Widgets' own (#222): the index shows every example by category, with a preview of each
+  in a light and a dark theme, and on top of every example a bar, `examples/site-bar`, leads back to the index and
+  chooses the theme and the look of the whole site. The choice is kept for 180 days in the cookie `bails-look`,
+  `<theme>.<look>` from fixed lists, `HttpOnly`, `Secure`, `SameSite=Lax`, on the domain of the deployment's
+  `BAILS_SITE_DOMAIN`, never the request's host; examples that choose their own, booking, coupons and the notebook,
+  start from it and keep theirs. The bar has a place for the language a later change puts there.
 
 ### Known limitations
 

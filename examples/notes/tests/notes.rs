@@ -222,7 +222,7 @@ async fn the_notebook_speaks_english_spanish_french_and_german() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<NotesPage>(()).await;
         tester
-            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<html lang=\"{language}\" "))
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<span class=\"antilia-menu-label\">{export}</span>"))
             .assert_text("page:last", nothing);
