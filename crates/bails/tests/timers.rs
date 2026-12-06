@@ -1,6 +1,6 @@
 //! Timers (#186): a component's element gets its timer's event and interval while the timer runs and the component is
 //! enabled; each tick runs its handler, a self-updating component renders itself again at each, and a tick that comes
-//! once the timer stopped changes nothing.
+//! once the timer stopped changes nothing. A tick that leaves the state as it was saves no version of it (#218).
 
 use std::time::Duration;
 
@@ -123,6 +123,25 @@ async fn a_self_updating_component_renders_itself_again_at_each_tick() {
     tester.fire("seen", "timer").await;
 
     tester.assert_updated("seen").assert_text("seen", "2");
+}
+
+#[tokio::test]
+async fn a_tick_that_changes_nothing_keeps_the_pages_version() {
+    let mut tester = started().await;
+    tester.click("bump").await;
+    let url = tester.url().to_owned();
+
+    // The label renders itself again, from the state the tick left as it was: no new version (#218).
+    tester.fire("seen", "timer").await;
+    tester.assert_updated("seen").assert_text("seen", "1");
+    assert_eq!(tester.url(), url);
+    tester.fire("seen", "timer").await;
+    assert_eq!(tester.url(), url);
+
+    // A tick that changes the state makes one.
+    tester.fire("progress", "timer").await;
+    tester.assert_text("progress", "50");
+    assert_ne!(tester.url(), url);
 }
 
 #[test]

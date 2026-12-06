@@ -1083,12 +1083,16 @@ pub trait PageListener: Send + Sync + 'static {
     }
 
     /// An event's handler ran, and the listeners of what it announced (#185), before its version is saved: `page` is
-    /// the version it made, and `changed` whether its state differs from the version it came from.
+    /// the version it made, and `changed` whether its state differs from the version it came from. An event that left
+    /// the page's state as it was and told nothing, on a page that shows no message, makes no version when the store
+    /// keeps the one it came from (#218): it is told once that one is kept, `page` is that version, and
+    /// [`saved`](Self::saved) is not told.
     fn event_handled(&self, page: &PageInfo<'_>, event: &EventInfo<'_>, changed: bool) {
         let _ = (page, event, changed);
     }
 
-    /// A version of a page was saved: a fresh visit's, an event's, or a component resource's `POST`'s.
+    /// A version of a page was saved: a fresh visit's, an event's, or a component resource's `POST`'s; not the version
+    /// an event left as it was, which the store keeps (#218).
     fn saved(&self, page: &PageInfo<'_>) {
         let _ = page;
     }

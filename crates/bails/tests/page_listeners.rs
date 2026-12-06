@@ -286,21 +286,27 @@ async fn an_ajax_event_is_loaded_guarded_handled_saved_and_answered() {
         ]
     );
 
+    // An event that changed nothing keeps the version it came from, and saves none (#218).
     tester.click("same").await.assert_text("count", "1");
-    let heard = watch.heard.take();
-    assert!(
-        heard.contains(&"handled GuardedPage /owners/{owner} v2 1 same.click changed false".to_owned()),
-        "{heard:#?}"
+    assert_eq!(
+        watch.heard.take(),
+        [
+            "loaded GuardedPage /owners/{owner} v1 1",
+            "handling GuardedPage /owners/{owner} v1 1 event same.click",
+            "handled GuardedPage /owners/{owner} v1 1 same.click changed false",
+            "rendering GuardedPage /owners/{owner} v1 1 Ajax",
+            "rendered GuardedPage /owners/{owner} v1 1 Ajax",
+        ]
     );
 
     tester.reload().await;
     assert_eq!(
         watch.heard.take(),
         [
-            "reopening GuardedPage /owners/{owner} v2 1",
-            "loaded GuardedPage /owners/{owner} v2 1",
-            "rendering GuardedPage /owners/{owner} v2 1 Page",
-            "rendered GuardedPage /owners/{owner} v2 1 Page",
+            "reopening GuardedPage /owners/{owner} v1 1",
+            "loaded GuardedPage /owners/{owner} v1 1",
+            "rendering GuardedPage /owners/{owner} v1 1 Page",
+            "rendered GuardedPage /owners/{owner} v1 1 Page",
         ]
     );
 }
