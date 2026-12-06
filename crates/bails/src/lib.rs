@@ -191,8 +191,8 @@ pub use session::{
     Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore,
 };
 pub use state::{
-    InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, StateKey, StateStore, StateToken,
-    StoredState,
+    InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
+    StateStore, StateToken, StoredState,
 };
 pub use text::{Arg, Args, Language, Texts, TextsBuilder};
 

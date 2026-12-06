@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, StateKey, StateStore, StateToken};
+use bails::state::{
+    CachedStore, InstanceId, RenderKey, SessionId, SpentId, SpentSet, StateKey, StateStore, StateToken,
+};
 use bails_sqlx::sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use bails_sqlx::{DatabaseStoreLimits, SqliteStore};
-use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
 use bytes::Bytes;
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -375,11 +377,14 @@ async fn a_table_name_that_is_not_an_identifier_is_refused() {
 #[tokio::test]
 async fn the_statements_for_migrations_name_the_table() {
     let pool = SqlitePoolOptions::new().connect_lazy("sqlite::memory:").unwrap();
-    let store = SqliteStore::new(pool).table("page_states").render_table("page_renders");
+    let store = SqliteStore::new(pool)
+        .table("page_states")
+        .render_table("page_renders")
+        .spent_table("page_marks");
 
     let statements = store.create_table_statements();
 
-    assert_eq!(statements.len(), 6);
+    assert_eq!(statements.len(), 8);
     assert!(statements[0].starts_with("CREATE TABLE IF NOT EXISTS page_states ("));
     assert_eq!(
         statements[1],
@@ -391,4 +396,56 @@ async fn the_statements_for_migrations_name_the_table() {
         statements[5],
         "CREATE INDEX IF NOT EXISTS page_renders_expires_at ON page_renders (expires_at)"
     );
+    assert!(statements[6].starts_with("CREATE TABLE IF NOT EXISTS page_marks ("));
+    assert_eq!(
+        statements[7],
+        "CREATE INDEX IF NOT EXISTS page_marks_expires_at ON page_marks (expires_at)"
+    );
+}
+
+#[tokio::test]
+#[should_panic(expected = "a table's name is letters, digits and underscores")]
+async fn a_spent_table_name_that_is_not_an_identifier_is_refused() {
+    let pool = SqlitePoolOptions::new().connect_lazy("sqlite::memory:").unwrap();
+    let _ = SqliteStore::new(pool).spent_table("marks (spent_id) VALUES ('x'); --");
+}
+
+#[tokio::test]
+async fn the_spent_set_passes_its_suite_on_two_servers() {
+    let database = Database::new().await;
+    let store = database.store().await;
+    // Another server: another pool on the same database.
+    let other = SqliteStore::new(Database::open(&database.path).await);
+
+    SpentSetSuite::new(&store.spent_set())
+        .other_server(&other.spent_set())
+        .run()
+        .await;
+    assert!(database.rows("bails_spent").await > 0);
+}
+
+#[tokio::test]
+async fn the_spent_set_keeps_its_marks_in_a_table_of_its_own_and_the_cleanup_deletes_the_expired() {
+    let database = Database::new().await;
+    let store = SqliteStore::new(database.pool.clone()).spent_table("marks");
+    store.create_table().await.unwrap();
+    let set = store.spent_set();
+    let mark = |n: u8| SpentId::new(format!("{n:032x}")).unwrap();
+
+    for n in 0..3 {
+        assert!(set.spend(&mark(n), Duration::ZERO).await.unwrap());
+    }
+    assert!(set.spend(&mark(9), HOUR).await.unwrap());
+    set.note(&mark(9), Bytes::from_static(b"made"), HOUR).await.unwrap();
+    assert_eq!(database.rows("marks").await, 4);
+
+    assert_eq!(store.clean_up().await.unwrap(), Some(3));
+    assert_eq!(database.rows("marks").await, 1);
+    assert_eq!(set.noted(&mark(9)).await.unwrap().as_deref(), Some(&b"made"[..]));
+    // The table holds the marks and the sealed notes alone.
+    let ids: Vec<String> = bails_sqlx::sqlx::query_scalar("SELECT spent_id FROM marks")
+        .fetch_all(&database.pool)
+        .await
+        .unwrap();
+    assert_eq!(ids, [mark(9).as_str()]);
 }

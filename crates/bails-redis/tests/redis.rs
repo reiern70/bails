@@ -5,9 +5,11 @@
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{CachedStore, InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken};
+use bails::state::{
+    CachedStore, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+};
 use bails_redis::{RedisStore, RedisStoreLimits};
-use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
 use bytes::Bytes;
 use redis::AsyncCommands;
 use redis::aio::ConnectionManager;
@@ -364,4 +366,61 @@ async fn a_session_id_with_braces_is_refused() {
 async fn a_prefix_with_braces_is_refused() {
     let server = Server::start().await;
     let _ = server.store().await.prefix("shop{1}");
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_spent_set_passes_its_suite_on_two_servers() {
+    let server = Server::start().await;
+    let prefix = format!("test-{}", SessionId::generate().as_str());
+    // Two servers: a connection each, with the same prefix.
+    let connect = || async {
+        RedisStore::connect(server.url.as_str())
+            .await
+            .expect("Redis answers")
+            .prefix(&prefix)
+    };
+    let (store, other) = (connect().await, connect().await);
+
+    SpentSetSuite::new(&store.spent_set())
+        .other_server(&other.spent_set())
+        .run()
+        .await;
+    let marks = server.keys(&format!("{prefix}:spent:*")).await;
+    assert!(!marks.is_empty());
+    assert!(
+        marks.iter().all(|key| key.len() == prefix.len() + ":spent:".len() + 32),
+        "{marks:?}"
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_spent_mark_expires_with_its_time_to_live() {
+    let server = Server::start().await;
+    let set = server.store().await.spent_set();
+    let mark = SpentId::new(SessionId::generate().as_str()).unwrap();
+
+    assert!(
+        set.spend(&mark, Duration::ZERO).await.unwrap(),
+        "a mark for no time at all is spent for a moment"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        set.spend(&mark, Duration::from_millis(300)).await.unwrap(),
+        "the mark expired"
+    );
+    set.note(&mark, Bytes::from_static(b"made"), Duration::from_millis(300))
+        .await
+        .unwrap();
+    assert_eq!(set.noted(&mark).await.unwrap().as_deref(), Some(&b"made"[..]));
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(set.noted(&mark).await.unwrap(), None);
+    assert!(set.spend(&mark, HOUR).await.unwrap(), "the mark and its note expired");
 }

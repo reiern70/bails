@@ -1995,7 +1995,8 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   event of a render runs, and its version never overwrites another's, two tabs or the back button included; a double
   submit runs no handler and goes where the first went, or, when the first takes longer than
   `AppBuilder::stale_wait`, to a copy of the page with a warning. The memory, SQL and Redis stores keep the spent
-  renders for every server; with the sealed store each server keeps its own (#198).
+  renders for every server; with the sealed store each server keeps its own, unless the servers share a `SpentSet`
+  in Redis or a SQL database (`AppBuilder::spent_set`, #198).
 - **Parent pointers and `getParent()`.** The tree lives for one request and is built top-down; components read the
   state they are given, and handlers reach other components by path, `cx.add("book")`.
 - **Markup that changes its components at runtime.** Templates are read at compile time, so a template's mistake is a

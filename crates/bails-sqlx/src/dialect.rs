@@ -50,6 +50,25 @@ pub trait Dialect: Send + Sync + 'static {
 
     /// The statements that spend a render (#176): see [`Spending`].
     fn spend(renders: &str, states: &str) -> Spending;
+
+    /// The statements of the marks of the renders a [`SpentSet`](bails::SpentSet) spent (#198), in the table `table`:
+    /// see [`SpentStatements`].
+    fn spent_table(table: &str) -> SpentStatements;
+}
+
+/// The statements of the marks of the renders a [`SpentSet`](bails::SpentSet) spent (#198), for a store on a table
+/// whose columns are `spent_id` (a string of 32 characters, the primary key), `note` (bytes, `NULL` until a note) and
+/// `expires_at` (in milliseconds since the Unix epoch).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpentStatements {
+    /// The statements that create the table and its index on `expires_at`, unless they are there.
+    pub create: Vec<String>,
+    /// Inserts a mark, without a note, unless it is there: binds `spent_id` and `expires_at`. It changes one row when
+    /// it inserted the mark; none, or two where the rows changed count a row set to what it was, as in MySQL and
+    /// MariaDB, when the mark was there, which it leaves, or whose expiry alone it moves a little, without an error.
+    pub spend: String,
+    /// Deletes up to a batch of marks whose `expires_at` is at or before a time: binds the time and the batch's size.
+    pub delete_expired: String,
 }
 
 /// How a dialect spends a render (#176): inserts its row into the renders' table `renders`, with a version number a
@@ -119,6 +138,31 @@ fn versions(renders: &str, states: &str, cast: &str) -> String {
          UNION ALL SELECT version AS v FROM {states} WHERE session_id = ? AND instance = ? \
          UNION ALL SELECT CAST(? AS {cast}) AS v) AS versions"
     )
+}
+
+/// The marks' table (#198) without its closing parenthesis, which is the same in every dialect: `note` is the type of
+/// the dialect's bytes.
+#[cfg(any(feature = "postgres", feature = "sqlite", feature = "mysql"))]
+fn spent_table(table: &str, note: &str) -> String {
+    format!(
+        "CREATE TABLE IF NOT EXISTS {table} (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note {note}, \
+         expires_at BIGINT NOT NULL"
+    )
+}
+
+/// The marks of PostgreSQL and SQLite (#198): `ON CONFLICT DO NOTHING` inserts a mark unless it is there.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn spent_on_conflict(table: &str, note: &str) -> SpentStatements {
+    SpentStatements {
+        create: vec![
+            format!("{})", spent_table(table, note)),
+            format!("CREATE INDEX IF NOT EXISTS {table}_expires_at ON {table} (expires_at)"),
+        ],
+        spend: format!("INSERT INTO {table} (spent_id, expires_at) VALUES (?, ?) ON CONFLICT (spent_id) DO NOTHING"),
+        delete_expired: format!(
+            "DELETE FROM {table} WHERE spent_id IN (SELECT spent_id FROM {table} WHERE expires_at <= ? LIMIT ?)"
+        ),
+    }
 }
 
 /// The renders' table (#176) without its closing parenthesis, which is the same in every dialect.
@@ -195,6 +239,10 @@ impl Dialect for Postgres {
             versions(renders, states, "BIGINT")
         ))
     }
+
+    fn spent_table(table: &str) -> SpentStatements {
+        spent_on_conflict(table, "BYTEA")
+    }
 }
 
 /// SQLite: `BLOB` for the state, `ON CONFLICT` for the upsert. With a file, the store is embedded: no server, and the
@@ -258,6 +306,10 @@ impl Dialect for Sqlite {
              WHERE 1 = 1 ON CONFLICT DO NOTHING RETURNING version",
             versions(renders, states, "BIGINT")
         ))
+    }
+
+    fn spent_table(table: &str) -> SpentStatements {
+        spent_on_conflict(table, "BLOB")
     }
 }
 
@@ -333,6 +385,23 @@ impl Dialect for MySql {
                 "INSERT INTO {renders} ({RENDER_COLUMNS}) VALUES (?, ?, ?, ?, ?) \
                  ON DUPLICATE KEY UPDATE expires_at = expires_at + 1"
             ),
+        }
+    }
+
+    fn spent_table(table: &str) -> SpentStatements {
+        // As a render's spend: `INSERT IGNORE` would hide other errors, so a mark there already is changed, its expiry
+        // a millisecond later, and the rows changed tell an insert (1) from a mark there (2), even with
+        // `CLIENT_FOUND_ROWS`.
+        SpentStatements {
+            create: vec![format!(
+                "{}, INDEX {table}_expires_at (expires_at))",
+                spent_table(table, "BLOB")
+            )],
+            spend: format!(
+                "INSERT INTO {table} (spent_id, expires_at) VALUES (?, ?) \
+                 ON DUPLICATE KEY UPDATE expires_at = expires_at + 1"
+            ),
+            delete_expired: format!("DELETE FROM {table} WHERE expires_at <= ? LIMIT ?"),
         }
     }
 }

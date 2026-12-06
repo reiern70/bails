@@ -62,7 +62,9 @@ Dropped:
   what is stored has a format, so servers of two versions share it while one is deployed
   ([docs/hosting.md](docs/hosting.md)).
 - No page lock: each render's events count once, by a signed render id the server spends before the handler runs, so
-  a double submit goes where the first went, and the versions that two tabs make never overwrite each other.
+  a double submit goes where the first went, and the versions that two tabs make never overwrite each other. With
+  the state in the page and several servers without sticky sessions, the servers spend the renders in a set they
+  share, in Redis or a SQL database, which gets only marks and sealed notes.
 - A user's session keeps a `serde` struct of the application's own, such as the logged-in user, and the language the
   user chose, in a `SessionStore` of the same kinds: in memory, sealed into a cookie, in a SQL database or in Redis.
   It gets a new id at login, and ends at logout or after its idle and absolute timeouts.

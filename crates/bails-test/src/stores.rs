@@ -11,7 +11,8 @@
 //! many pages of a session it keeps, if it bounds them, and whether it keeps the states on the server at all.
 //!
 //! A [`SessionStore`] that keeps the sessions on the server is checked the same way by [`SessionStoreSuite`], and
-//! with an application on it by [`SessionIdSuite`], which checks the ids its requests take (#236).
+//! with an application on it by [`SessionIdSuite`], which checks the ids its requests take (#236). A [`SpentSet`] that
+//! servers share is checked by [`SpentSetSuite`] (#198), alone and with two applications on it, as two servers.
 //!
 //! ```
 //! use bails::state::{MemoryStore, MemoryStoreLimits};
@@ -31,13 +32,22 @@
 //! ```
 
 use std::future::poll_fn;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::{Duration, Instant};
 
+use bails::push::Timer;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::SESSION_COOKIE;
-use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
-use bails::{App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, Label, Link, Loaded, Mode, PageContext};
+use bails::state::{
+    InstanceId, RenderKey, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    StoredState,
+};
+use bails::{
+    App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, EventContext, Label, Link, Loaded, Mode, Page,
+    PageContext, SealedStore, SealingKey,
+};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +78,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         }
     }
 
-    /// The store keeps the states in the page, as [`SealedStore`](bails::SealedStore) does: forgetting a session
+    /// The store keeps the states in the page, as [`SealedStore`] does: forgetting a session
     /// forgets nothing, and a version saved again leaves the earlier token as it was.
     pub fn in_the_page(mut self) -> Self {
         self.on_the_server = false;
@@ -1155,6 +1165,359 @@ impl DataPage for IdsPage {
     }
 }
 
+/// The checks every [`SpentSet`] passes (#198), through two handles on it, as two servers have: two connections to
+/// one Redis, two pools on one database. Its marks: each spent once, also by spends at once on both; its notes:
+/// whole, the last one kept, and seen through both; its time to live; and two applications on it, each with a
+/// [`SealedStore`], as two servers without sticky sessions. Each check works with marks of its own, random ones, so the
+/// set may keep others while it runs. A check that fails panics, naming the check and what it found.
+///
+/// ```
+/// # use bails_test::stores::SpentSetSuite;
+/// # async fn example<S: bails::SpentSet + Clone + 'static>(one: &S, two: &S) {
+/// SpentSetSuite::new(one).other_server(two).run().await;
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct SpentSetSuite<'s, S: ?Sized> {
+    set: &'s S,
+    other: &'s S,
+}
+
+impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
+    /// The suite for `set`, through it alone, until [`other_server`](Self::other_server) gives another handle.
+    pub fn new(set: &'s S) -> Self {
+        Self { set, other: set }
+    }
+
+    /// Checks the set through `other` too: another handle on the same set, as another server's.
+    pub fn other_server(mut self, other: &'s S) -> Self {
+        self.other = other;
+        self
+    }
+
+    /// Runs every check.
+    pub async fn run(&self)
+    where
+        S: Clone + 'static,
+    {
+        self.marks().await;
+        self.notes().await;
+        self.servers().await;
+        self.expiry().await;
+    }
+
+    /// A mark is spent once: the first spend finds it new, every later one, through either handle, spent. Spends at
+    /// once of one mark, on both, find it new once; spends at once of many marks find each new.
+    pub async fn marks(&self) {
+        const CHECK: &str = "marks";
+        let mark = new_mark();
+        assert!(
+            self.spend(CHECK, self.set, &mark).await,
+            "{CHECK}: a new mark was found spent"
+        );
+        assert!(
+            !self.spend(CHECK, self.set, &mark).await,
+            "{CHECK}: a mark was spent twice"
+        );
+        assert!(
+            !self.spend(CHECK, self.other, &mark).await,
+            "{CHECK}: another server spent a mark spent already"
+        );
+        assert!(
+            self.spend(CHECK, self.other, &new_mark()).await,
+            "{CHECK}: another mark was found spent"
+        );
+
+        let mark = new_mark();
+        let spends = (0..16)
+            .map(|n| (if n % 2 == 0 { self.set } else { self.other }).spend(&mark, HOUR))
+            .collect();
+        let firsts = join_all(spends)
+            .await
+            .into_iter()
+            .map(|spent| spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")))
+            .filter(|first| *first)
+            .count();
+        assert_eq!(
+            firsts, 1,
+            "{CHECK}: 16 spends at once of one mark found it new {firsts} times"
+        );
+
+        let marks: Vec<SpentId> = (0..16).map(|_| new_mark()).collect();
+        let spends = marks.iter().map(|mark| self.set.spend(mark, HOUR)).collect();
+        for spent in join_all(spends).await {
+            assert!(
+                spent.unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")),
+                "{CHECK}: a mark spent at once with others was found spent"
+            );
+        }
+    }
+
+    /// A mark has no note until one is noted; then both handles find it whole, of every byte value, from one byte to
+    /// [`SPENT_NOTE_LIMIT`], and a later note takes its place. A mark never spent has none, even noted.
+    pub async fn notes(&self) {
+        const CHECK: &str = "notes";
+        let mark = new_mark();
+        self.spend(CHECK, self.set, &mark).await;
+        assert_eq!(
+            self.noted(CHECK, self.other, &mark).await,
+            None,
+            "{CHECK}: a new mark has a note"
+        );
+        for (seed, len) in [(1, 1), (2, 100), (3, 2077), (4, SPENT_NOTE_LIMIT)] {
+            let note = noise(seed, len);
+            self.note(CHECK, self.set, &mark, note.clone()).await;
+            assert_eq!(
+                self.noted(CHECK, self.other, &mark).await,
+                Some(note.clone()),
+                "{CHECK}: a note of {len} bytes did not come back whole through the other server"
+            );
+            assert_eq!(self.noted(CHECK, self.set, &mark).await, Some(note));
+        }
+        self.note(CHECK, self.other, &mark, Bytes::from_static(b"last")).await;
+        assert_eq!(
+            self.noted(CHECK, self.set, &mark).await.as_deref(),
+            Some(&b"last"[..]),
+            "{CHECK}: a later note did not take the place of the one before"
+        );
+        assert!(
+            !self.spend(CHECK, self.other, &mark).await,
+            "{CHECK}: a mark with a note was found new"
+        );
+
+        let other = new_mark();
+        self.spend(CHECK, self.set, &other).await;
+        assert_eq!(
+            self.noted(CHECK, self.set, &other).await,
+            None,
+            "{CHECK}: a mark has another's note"
+        );
+
+        let never = new_mark();
+        assert_eq!(
+            self.noted(CHECK, self.set, &never).await,
+            None,
+            "{CHECK}: a mark never spent has a note"
+        );
+        self.note(CHECK, self.set, &never, Bytes::from_static(b"lost")).await;
+        assert_eq!(
+            self.noted(CHECK, self.set, &never).await,
+            None,
+            "{CHECK}: a note of a mark never spent was kept"
+        );
+        assert!(
+            self.spend(CHECK, self.other, &never).await,
+            "{CHECK}: a note made a mark never spent spent"
+        );
+    }
+
+    /// A mark and its note are kept for their time to live: one spent and noted for two seconds is there a second
+    /// later.
+    pub async fn expiry(&self) {
+        const CHECK: &str = "expiry";
+        let ttl = Duration::from_secs(2);
+        let mark = new_mark();
+        assert!(
+            self.set
+                .spend(&mark, ttl)
+                .await
+                .unwrap_or_else(|error| panic!("{CHECK}: spending a mark failed: {error}")),
+            "{CHECK}: a new mark was found spent"
+        );
+        self.set
+            .note(&mark, Bytes::from_static(b"made"), ttl)
+            .await
+            .unwrap_or_else(|error| panic!("{CHECK}: noting failed: {error}"));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(
+            !self.spend(CHECK, self.other, &mark).await,
+            "{CHECK}: a mark spent for two seconds was gone after one"
+        );
+        assert_eq!(
+            self.noted(CHECK, self.other, &mark).await.as_deref(),
+            Some(&b"made"[..]),
+            "{CHECK}: a note kept for two seconds was gone after one"
+        );
+    }
+
+    /// Two applications on the set, each with a [`SealedStore`] of the same key and the same secret, as two servers
+    /// without sticky sessions: a link followed on one and again on the other runs once, and both go to the version
+    /// it made; two tabs of one version, whose events each server runs, make two versions of one number, which never
+    /// take each other's place, and each tab's double submit, on the other server, goes to its own.
+    pub async fn servers(&self)
+    where
+        S: Clone + 'static,
+    {
+        const CHECK: &str = "two servers";
+        let runs = Arc::new(AtomicUsize::new(0));
+        let key = SealingKey::generate(1);
+        let secret: [u8; 32] = std::array::from_fn(|n| n as u8);
+        let server = |set: &S| {
+            App::builder()
+                .mount::<SpentPage>("/spent")
+                .secret(secret)
+                .store(SealedStore::signed(vec![key.clone()]))
+                .spent_set(set.clone())
+                .extension(SpentRuns(runs.clone()))
+                .extension(Timer::new(|wait| Box::pin(tokio::time::sleep(wait))))
+                .mode(Mode::Development)
+                .build()
+        };
+        let (one, two) = (server(self.set), server(self.other));
+        // Without the client, a link's event is a `GET` of its `href`, which another server may answer as it is.
+        let mut here = Tester::new(one.clone());
+        here.set_javascript(false);
+        here.start::<SpentPage>(()).await;
+        let cookie = here
+            .cookie(one.session_cookie_name())
+            .expect("a session cookie")
+            .to_owned();
+        let mut there = Tester::new(two.clone());
+        there
+            .set_javascript(false)
+            .set_cookie(two.session_cookie_name(), &cookie);
+
+        let link = href(&here, "add");
+        here.get(&link).await.assert_text("count", "1");
+        let added = here.url().to_owned();
+        there.get(&link).await;
+        assert_eq!(
+            there.url(),
+            added,
+            "{CHECK}: a link followed again on the other server went elsewhere"
+        );
+        there.assert_text("count", "1");
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            1,
+            "{CHECK}: a link followed on two servers ran twice"
+        );
+
+        // Two tabs of one version, the second rendered by the other server.
+        here.start::<SpentPage>(()).await;
+        let page = here.url().to_owned();
+        let add = href(&here, "add");
+        there.get(&page).await;
+        let ten = href(&there, "ten");
+        here.get(&add).await.assert_text("count", "1");
+        let added = here.url().to_owned();
+        there.get(&ten).await.assert_text("count", "10");
+        let tenned = there.url().to_owned();
+        let session = here.session_id().expect("a session id");
+        let opener = SealedStore::signed(vec![key.clone()]);
+        let mut versions = Vec::new();
+        for url in [&added, &tenned] {
+            let token = url
+                .split("s=")
+                .nth(1)
+                .and_then(|rest| rest.split('&').next())
+                .expect("a state token");
+            let stored = opener
+                .load(&session, &StateToken::new(token))
+                .await
+                .unwrap_or_else(|error| panic!("{CHECK}: opening a version failed: {error}"))
+                .unwrap_or_else(|| panic!("{CHECK}: a version is gone"));
+            versions.push(stored.key.version);
+        }
+        assert_eq!(
+            versions,
+            [1, 1],
+            "{CHECK}: the servers did not each number their version 1"
+        );
+        for tester in [&mut here, &mut there] {
+            tester.get(&added).await.assert_text("count", "1");
+            tester.get(&tenned).await.assert_text("count", "10");
+        }
+        here.get(&ten).await;
+        assert_eq!(
+            here.url(),
+            tenned,
+            "{CHECK}: a tab's double submit went to the other tab's version"
+        );
+        there.get(&add).await;
+        assert_eq!(
+            there.url(),
+            added,
+            "{CHECK}: a tab's double submit went to the other tab's version"
+        );
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            3,
+            "{CHECK}: a double submit on the other server ran again"
+        );
+    }
+
+    async fn spend(&self, check: &str, set: &S, mark: &SpentId) -> bool {
+        set.spend(mark, HOUR)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: spending a mark failed: {error}"))
+    }
+
+    async fn note(&self, check: &str, set: &S, mark: &SpentId, note: Bytes) {
+        set.note(mark, note, HOUR)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: noting failed: {error}"));
+    }
+
+    async fn noted(&self, check: &str, set: &S, mark: &SpentId) -> Option<Bytes> {
+        set.noted(mark)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: reading a note failed: {error}"))
+    }
+}
+
+/// The `href` of the link at `path` of the tester's page: the `GET` that sends its click without the client.
+fn href(tester: &Tester, path: &str) -> String {
+    tester
+        .element(path)
+        .and_then(|link| link.attribute("href").map(str::to_owned))
+        .unwrap_or_else(|| panic!("the page shows no link at `{path}`"))
+}
+
+/// A new, random mark.
+fn new_mark() -> SpentId {
+    SpentId::new(SessionId::generate().as_str()).expect("a session id is 32 hexadecimal digits")
+}
+
+#[bails::template("templates/spent_set.html")]
+struct SpentView;
+
+/// How many times the handlers of [`SpentSetSuite`]'s page ran, over both servers.
+#[derive(Clone)]
+struct SpentRuns(Arc<AtomicUsize>);
+
+fn spent_ran(cx: &EventContext<'_>) {
+    if let Some(runs) = cx.extension::<SpentRuns>() {
+        runs.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// The page of [`SpentSetSuite`]: its state is a count, which its links add 1 and 10 to.
+struct SpentPage;
+
+impl Page for SpentPage {
+    type Params = ();
+    type State = u32;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<u32> {
+        Ok(0)
+    }
+
+    fn build(_state: &u32) -> Box<dyn Component<u32>> {
+        Box::new(SpentView {
+            count: Label::new(|count: &u32| *count),
+            add: Link::new(|count: &mut u32, cx| {
+                spent_ran(cx);
+                *count += 1;
+            }),
+            ten: Link::new(|count: &mut u32, cx| {
+                spent_ran(cx);
+                *count += 10;
+            }),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use bails::state::MemoryStore;
@@ -1323,5 +1686,109 @@ mod tests {
         for value in 0..=u8::MAX {
             assert!(bytes.contains(&value), "{value}");
         }
+    }
+
+    /// A [`SpentSet`] in memory, which its clones share, with one fault, to show that the suite finds it.
+    #[derive(Clone, Default)]
+    struct Marks {
+        kept: Arc<std::sync::Mutex<std::collections::HashMap<SpentId, Option<Bytes>>>>,
+        /// Finds every mark new.
+        forgets: bool,
+        /// Keeps no note.
+        loses_notes: bool,
+        /// Keeps a note for a mark never spent.
+        notes_anything: bool,
+        /// Forgets a mark at once.
+        ignores_ttl: bool,
+    }
+
+    impl SpentSet for Marks {
+        fn spend<'a>(&'a self, id: &'a SpentId, ttl: Duration) -> BoxFuture<'a, bails::Result<bool>> {
+            let mut kept = self.kept.lock().unwrap();
+            let first = self.forgets || !kept.contains_key(id);
+            if !self.ignores_ttl || ttl >= HOUR {
+                kept.entry(id.clone()).or_insert(None);
+            }
+            Box::pin(std::future::ready(Ok(first)))
+        }
+
+        fn note<'a>(&'a self, id: &'a SpentId, note: Bytes, _ttl: Duration) -> BoxFuture<'a, bails::Result<()>> {
+            let mut kept = self.kept.lock().unwrap();
+            if self.notes_anything {
+                kept.insert(id.clone(), Some(note));
+            } else if let Some(kept) = kept.get_mut(id).filter(|_| !self.loses_notes) {
+                *kept = Some(note);
+            }
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn noted<'a>(&'a self, id: &'a SpentId) -> BoxFuture<'a, bails::Result<Option<Bytes>>> {
+            let note = self.kept.lock().unwrap().get(id).cloned().flatten();
+            Box::pin(std::future::ready(Ok(note)))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_set_in_memory_that_its_clones_share_passes() {
+        let set = Marks::default();
+        SpentSetSuite::new(&set).other_server(&set.clone()).run().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "marks: a mark was spent twice")]
+    async fn a_set_that_spends_a_mark_twice_fails() {
+        let set = Marks {
+            forgets: true,
+            ..Marks::default()
+        };
+        SpentSetSuite::new(&set).marks().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "marks: another server spent a mark spent already")]
+    async fn a_set_that_the_servers_do_not_share_fails() {
+        SpentSetSuite::new(&Marks::default())
+            .other_server(&Marks::default())
+            .marks()
+            .await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "two servers: a link followed again on the other server went elsewhere")]
+    async fn servers_that_do_not_share_their_set_run_a_double_submit_twice() {
+        SpentSetSuite::new(&Marks::default())
+            .other_server(&Marks::default())
+            .servers()
+            .await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "notes: a note of 1 bytes did not come back whole")]
+    async fn a_set_that_loses_its_notes_fails() {
+        let set = Marks {
+            loses_notes: true,
+            ..Marks::default()
+        };
+        SpentSetSuite::new(&set).notes().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "notes: a note of a mark never spent was kept")]
+    async fn a_set_that_notes_a_mark_never_spent_fails() {
+        let set = Marks {
+            notes_anything: true,
+            ..Marks::default()
+        };
+        SpentSetSuite::new(&set).notes().await;
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "expiry: a mark spent for two seconds was gone after one")]
+    async fn a_set_that_ignores_the_time_to_live_fails() {
+        let set = Marks {
+            ignores_ttl: true,
+            ..Marks::default()
+        };
+        SpentSetSuite::new(&set).expiry().await;
     }
 }

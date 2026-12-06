@@ -38,7 +38,8 @@
 //! and each Ajax answer's `state`. The address bar and the resources' URLs hold the version's token alone. Before an
 //! event's handler runs, once the id, the request token or the link's key, and the event's component were checked, the
 //! application spends the render, with the [store](crate::StateStore::spend) or, for a store that does not spend
-//! renders, as a [`SealedStore`](crate::SealedStore), in this server's memory:
+//! renders, as a [`SealedStore`](crate::SealedStore), in this server's memory, or in the [`SpentSet`]
+//! the servers share ([`AppBuilder::spent_set`], #198):
 //!
 //! - The render's first event runs, and its version takes a number higher than every one of the page's, so the
 //!   versions two renders of one version make, after the back button or in two tabs, never overwrite each other.
@@ -61,8 +62,21 @@
 //!
 //! This guards against double submits, not against replays: the spent renders kept are bounded, a page's last 64 in
 //! the stores, and with a store that does not spend them, each session's last 16 and 10 000 in all, in each server's
-//! memory, where another server does not find them (#198). Requests from other sites are refused by the request token,
-//! the links' keys, the checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
+//! memory, where another server does not find them, unless the servers share a [`SpentSet`], which
+//! keeps each for the state's time to live. Requests from other sites are refused by the request token, the links'
+//! keys, the checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
+//!
+//! With a [`SpentSet`] (#198), the first event of a render marks it there, in one step all the
+//! servers see, and notes there the token of the version it made, or else the address its handler sent the browser
+//! to, when it is no larger than 2 KiB; a later event of the render, on any server, looks there for it, a few times a
+//! second, up to the stale wait, as at most 64 requests of each server do at once; the others look once. The set gets
+//! the render's mark, derived from the render, its page and its session with the application's secret, and the note
+//! sealed with a key derived from it: no session, no page, no state. A note that does not open is ignored, and
+//! logged. A set that cannot spend refuses the event, whose handler does not run, with the error page, which in
+//! [`Mode::Production`] tells nothing of the set; one that cannot note is logged, and the render's later events go to
+//! the page as it was. The numbers of the versions stay each server's, so two servers may give two versions of one
+//! page the same number: a store in the page keeps each in its own token, never under its number, so neither takes the
+//! other's place.
 //!
 //! # Ajax
 //!
@@ -198,7 +212,7 @@ use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
-    SessionKey, SessionStore, StateKey, StateStore, StateToken, StoredState, Texts,
+    SessionKey, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState, Texts,
 };
 use base::BasePath;
 use csp_reports::CspReports;
@@ -365,6 +379,7 @@ pub struct AppBuilder {
     /// The home page the application names (#184), found once every page is mounted.
     home: Option<fn(&Routes) -> Result<routes::Home>>,
     store: Option<Box<dyn StateStore>>,
+    spent_set: Option<Box<dyn SpentSet>>,
     mode: Mode,
     development_from_anywhere: bool,
     poll_interval: Duration,
@@ -474,6 +489,7 @@ impl Default for AppBuilder {
             routes: Routes::default(),
             home: None,
             store: None,
+            spent_set: None,
             mode: Mode::default(),
             development_from_anywhere: false,
             poll_interval: crate::reread::POLL_INTERVAL,
@@ -638,6 +654,23 @@ impl AppBuilder {
     /// Keeps the pages' states in `store`. By default they are kept in memory, in a [`MemoryStore`] (#5).
     pub fn store(mut self, store: impl StateStore + 'static) -> Self {
         self.store = Some(Box::new(store));
+        self
+    }
+
+    /// Spends the renders of the pages (#176) in `set`, which the servers share (#198), when the
+    /// [store](Self::store) keeps the states in the page, as a [`SealedStore`](crate::SealedStore) does, and so does
+    /// not [spend them](StateStore::spends_renders) itself: so a double submit whose two requests reach two servers,
+    /// without sticky sessions, runs once. See [Renders](crate::app#renders).
+    ///
+    /// The set gets a mark for each render spent, and a note of the version its first event made, both for the
+    /// [state's time to live](Self::state_ttl): the mark derived from the render, its page and its session with the
+    /// application's [secret](Self::secret), and the note sealed with a key derived from it, so the set learns none of
+    /// them, nor reads the state, and nothing it writes is taken as a note. The servers need the same secret; a new
+    /// secret makes new marks, so an event sent twice while the servers change it may run twice.
+    ///
+    /// A store that spends the renders itself leaves the set unused.
+    pub fn spent_set(mut self, set: impl SpentSet + 'static) -> Self {
+        self.spent_set = Some(Box::new(set));
         self
     }
 
@@ -1491,13 +1524,23 @@ impl AppBuilder {
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
-        let renders = (!store.spends_renders()).then(|| {
-            tracing::info!(
-                "the state store does not spend renders (#176): this server keeps the spent renders in its memory, so \
-                 an event sent again to another server runs again"
-            );
-            renders::MemoryRenders::new()
-        });
+        let renders = match self.spent_set {
+            _ if store.spends_renders() => {
+                if self.spent_set.is_some() {
+                    tracing::info!("the state store spends the renders itself (#176): the spent set is not used");
+                }
+                renders::Renders::Store
+            }
+            Some(set) => renders::Renders::Shared(renders::SharedRenders::new(set, &secret)),
+            None => {
+                tracing::info!(
+                    "the state store does not spend renders (#176): this server keeps the spent renders in its \
+                     memory, so an event sent again to another server runs again; a spent set the servers share \
+                     keeps them for all (#198)"
+                );
+                renders::Renders::Memory(renders::MemoryRenders::new())
+            }
+        };
         let duplicate_tabs = Tabs::new(self.duplicate_tabs, &self.routes, self.page_duplicate_tabs);
         let sign_in = self.sign_in_page.map(|(type_id, url)| SignInPage {
             type_id,
@@ -1650,8 +1693,8 @@ where
 pub(crate) struct Inner {
     pub(crate) routes: Routes,
     store: Box<dyn StateStore>,
-    /// The spent renders (#176), when the store does not keep them.
-    renders: Option<renders::MemoryRenders>,
+    /// Where the renders are spent (#176).
+    renders: renders::Renders,
     pub(crate) mode: Mode,
     /// What refuses the public peers of an application in development mode (#272).
     development: development::Guard,

@@ -69,7 +69,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   tabs or the back button make never overwrite each other. The stores in memory, in a SQL database and in Redis spend a
   render with `StateStore::spend`: in one atomic step, it marks the render spent and gives the number of the version
   its event makes, higher than every one of the page's; for other stores, as the sealed one, each server keeps the
-  spent renders in its memory. `bails-axum` runs each event on a task of its own, so an event whose browser stops
+  spent renders in its memory, or, with `AppBuilder::spent_set`, all the servers keep them in a `SpentSet` they share
+  (#198), Redis's (`RedisStore::spent_set`) or a SQL database's (`DatabaseStore::spent_set`, in the table
+  `bails_spent`): a render's mark and the note of what its first event made, both derived and sealed with the
+  application's secret, so the set gets no session, page or state, and a double submit whose requests reach two
+  servers without sticky sessions runs once; `bails_test::stores::SpentSetSuite` checks a set, with two applications
+  on it as two servers. `bails-axum` runs each event on a task of its own, so an event whose browser stops
   waiting runs to its end once its render is spent, up to `AppBuilder::detached_events` at once, 256 by default.
   A page a second tab shows, a duplicated tab or a `?s=` URL opened in a new tab while its tab is open, goes to the
   home page before it sends any event (#180): the client keeps the tab's id and the instances it opened in its
