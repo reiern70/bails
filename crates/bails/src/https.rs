@@ -24,9 +24,11 @@
 //! - or a proxy the application trusts, [`Https::behind_proxy`], ended TLS in front of it and said so with
 //!   `Forwarded: proto=https` or `X-Forwarded-Proto: https`. Its address is the request's
 //!   [`PeerAddress`], which `bails-axum` copies from Axum's `ConnectInfo<SocketAddr>`. The value
-//!   read is the last one, the one the trusted proxy wrote: a proxy that adds its own to a header the browser sent is
-//!   not fooled by it. The same headers from any other peer are ignored, since a browser can send them over plain
-//!   HTTP. By default no proxy is trusted.
+//!   read of each header is the last one, the one the trusted proxy wrote, so the proxy must overwrite the header it
+//!   sets, or append its value to the browser's, never leave it as the browser sent it. When both headers name a
+//!   protocol, both must say `https`: a proxy that sets only `X-Forwarded-Proto` and passes on the browser's own
+//!   `Forwarded: proto=https`, or the reverse, is not fooled by it. The same headers from any other peer are ignored,
+//!   since a browser can send them over plain HTTP. By default no proxy is trusted.
 //!
 //! With [`AppBuilder::https`](crate::AppBuilder::https), that judgment is also the one of
 //! [HSTS](crate::headers#hsts), which is sent only to requests that came over HTTPS, and only when the configured host is
@@ -231,19 +233,22 @@ impl Guard {
     }
 }
 
-/// Whether the proxy that reached the application says the request came over HTTPS: the protocol of the last element
-/// of `Forwarded`, else the last value of `X-Forwarded-Proto`.
+/// Whether the proxy that reached the application says the request came over HTTPS: each of `Forwarded` and
+/// `X-Forwarded-Proto` that names a protocol in its last value, the one the proxy wrote, names `https`, and one of them
+/// at least does. A last element of `Forwarded` without `proto` names none. A browser's own header that the proxy
+/// passes on untouched, beside the one it sets, so cannot make a request over plain HTTP count as HTTPS.
 fn forwarded_https(headers: &HeaderMap) -> bool {
     let forwarded = last(headers, &FORWARDED).and_then(|element| {
         element.split(';').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
             key.trim()
                 .eq_ignore_ascii_case("proto")
-                .then(|| value.trim().trim_matches('"').to_owned())
+                .then(|| value.trim().trim_matches('"'))
         })
     });
-    let proto = forwarded.or_else(|| last(headers, &X_FORWARDED_PROTO).map(str::to_owned));
-    proto.is_some_and(|proto| proto.eq_ignore_ascii_case("https"))
+    let protocols = [forwarded, last(headers, &X_FORWARDED_PROTO)];
+    let mut named = protocols.into_iter().flatten().peekable();
+    named.peek().is_some() && named.all(|proto| proto.eq_ignore_ascii_case("https"))
 }
 
 /// The last of the comma-separated values of header `name`, the one the nearest proxy wrote.
@@ -339,6 +344,27 @@ mod tests {
             &[("forwarded", "proto=https, for=1.2.3.4;proto=http")]
         )));
         assert!(!https.over_https(&request("/", Some("127.0.0.1:4000"), &[("x-forwarded-proto", "http")])));
+        // Both headers: each that names a protocol must say HTTPS, so the browser's own one, passed on, is not believed.
+        let local = Some("127.0.0.1:4000");
+        assert!(!https.over_https(&request(
+            "/",
+            local,
+            &[("forwarded", "proto=https"), ("x-forwarded-proto", "http")]
+        )));
+        assert!(!https.over_https(&request(
+            "/",
+            local,
+            &[("x-forwarded-proto", "https"), ("forwarded", "for=1.2.3.4;proto=http")]
+        )));
+        assert!(https.over_https(&request(
+            "/",
+            local,
+            &[
+                ("forwarded", "proto=https, for=1.2.3.4"),
+                ("x-forwarded-proto", "https")
+            ]
+        )));
+        assert!(!https.over_https(&request("/", local, &[("forwarded", "proto=https, for=1.2.3.4")])));
     }
 
     #[test]

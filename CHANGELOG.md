@@ -203,8 +203,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `AppBuilder::https(Https::host("example.com"))` with `.require_https::<P>()`, or `Https::everywhere()`, answers a
   `GET` or `HEAD` over plain HTTP with a `308` to the configured host and port, never the request's `Host`, and any
   other method with a `403` (`bails::https`). A request came over HTTPS by its URI's scheme, by the mark `Tls` a server
-  that ends TLS puts into its extensions, or by `Forwarded: proto=` or `X-Forwarded-Proto` from a proxy the application
-  trusts, `Https::behind_proxy`, none by default; `Strict-Transport-Security` (#188) and the `Secure` Bails adds to
+  that ends TLS puts into its extensions, or by `Forwarded: proto=` and `X-Forwarded-Proto` from a proxy the
+  application trusts, `Https::behind_proxy`, none by default: the last value of each, and each that names a protocol
+  must say `https`; `Strict-Transport-Security` (#188) and the `Secure` Bails adds to
   the cookies of an answer over HTTPS follow that judgment then.
 - **A fallback for the paths nothing is mounted at** (#184): `AppBuilder::fallback(…)`, an `async` closure that gets
   the request as an `Unmatched`, its credentials left out, and answers with a `Mapped` redirect or answer, or `None`

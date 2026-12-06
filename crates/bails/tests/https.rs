@@ -174,6 +174,22 @@ async fn the_forwarded_protocol_is_believed_from_trusted_proxies_only() {
     assert_eq!(unknown_peer.status(), StatusCode::PERMANENT_REDIRECT);
     let (appended, _) = get(&app, "/account/7", Some(PROXY), &[("x-forwarded-proto", "https, http")]).await;
     assert_eq!(appended.status(), StatusCode::PERMANENT_REDIRECT);
+    // A proxy that sets one header and passes on the browser's own other one: each that names a protocol must say so.
+    let mixed = [("forwarded", "proto=https"), ("x-forwarded-proto", "http")];
+    let (browsers_forwarded, _) = get(&app, "/account/7", Some(PROXY), &mixed).await;
+    assert_eq!(browsers_forwarded.status(), StatusCode::PERMANENT_REDIRECT);
+    let mixed = [("x-forwarded-proto", "https"), ("forwarded", "for=1.2.3.4;proto=http")];
+    let (browsers_proto, _) = get(&app, "/account/7", Some(PROXY), &mixed).await;
+    assert_eq!(browsers_proto.status(), StatusCode::PERMANENT_REDIRECT);
+    let (posted, _) = send(&app, Method::POST, "/account/7", Some(PROXY), &mixed, false).await;
+    assert_eq!(posted.status(), StatusCode::FORBIDDEN);
+    // A last element of `Forwarded` that names no protocol does not count.
+    let agreeing = [
+        ("forwarded", "proto=https, for=1.2.3.4"),
+        ("x-forwarded-proto", "https"),
+    ];
+    let (agreeing, _) = get(&app, "/account/7", Some(PROXY), &agreeing).await;
+    assert_eq!(agreeing.status(), StatusCode::OK);
     // No proxy is trusted by default.
     let untrusting = builder(Https::host("app.example")).build();
     let (spoofed, _) = get(&untrusting, "/account/7", Some(PROXY), &says_https).await;

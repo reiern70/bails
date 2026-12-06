@@ -181,7 +181,9 @@ plain HTTP with a `308` to `https://` and the configured host and port, never on
 any other method with a `403`, since what was posted has already crossed the network in clear. It never sends a request
 back to plain HTTP. A request came over HTTPS when its URI says so, when the server that ended TLS put
 `bails::https::Tls` into its extensions, or when a proxy the application trusts, `Https::behind_proxy([…])`, says so in
-`Forwarded` or `X-Forwarded-Proto`; the same headers from any other peer are ignored, and no proxy is trusted by default.
+`Forwarded` or `X-Forwarded-Proto`: the last value of each, which the proxy must overwrite or append to, and each that
+names a protocol must say `https`, so a browser's own header the proxy passes on beside the one it sets is not
+believed. The same headers from any other peer are ignored, and no proxy is trusted by default.
 `Strict-Transport-Security` follows that judgment then. The paths no page is mounted at, which Wicket leaves to a
 request mapper of one's own added after the others, go to `AppBuilder::fallback(…)`, an `async` closure that gets the
 request's method, path, query and headers but the credentials and answers with a `Mapped` redirect or answer, or with
