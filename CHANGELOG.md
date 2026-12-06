@@ -226,6 +226,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   chooses with `EventContext::set_language`; Bails' own paths never do. The path's language is kept as the user's
   choice, in the session and the language cookie, only for a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`,
   never for another site's link. A page mounted under a language's segment panics at `build`. Off by default.
+- **Templates' white space compressed** (#184), as Wicket's `compressWhitespace`, but in every build and mode: each
+  run of white space in a template's text becomes one newline, when it holds one, or one space, when the crate
+  compiles and when development reads the template again. A run is never removed, so the space between two inline
+  elements stays. The text inside `<pre>`, `<textarea>`, `<script>`, `<style>`, `<listing>`, `<xmp>` and an element
+  with `bails:keep-whitespace` stays as it is, as do comments, CDATA sections and attributes; `bails:keep-whitespace`
+  takes no value and is never written. `#[template("page.html", whitespace = "keep")]` keeps a template's white space,
+  and that of the layouts it extends, as written; `whitespace = "compress"` is the default. A rendered page's text can
+  differ from before in its white space only.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the

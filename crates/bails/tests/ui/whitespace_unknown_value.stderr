@@ -1,0 +1,5 @@
+error: unknown whitespace `strip`: it is "keep" or "compress"
+ --> tests/ui/whitespace_unknown_value.rs:1:59
+  |
+1 | #[bails::template("whitespace_setting.html", whitespace = "strip")]
+  |                                                           ^^^^^^^

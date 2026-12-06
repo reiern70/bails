@@ -38,7 +38,7 @@ use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{AssetKind, HeadPiece, Kind, Piece, Slot};
+use bails_template::template::{AssetKind, HeadPiece, Kind, Piece, Slot, Whitespace};
 
 use crate::markup::{Attribute, Element, ElementKind, Enclosure, HeadPart, Message, Node, TemplateInfo};
 use crate::{Error, ErrorKind, Markup, Mode, Result};
@@ -64,6 +64,8 @@ pub struct Source {
     roots: &'static [&'static Markup],
     /// The names of its fragments, in the order of the file.
     fragments: &'static [&'static str],
+    /// Whether its white space is kept as it is written, rather than compressed (#184).
+    keep_whitespace: bool,
     /// The roots, for a source made in a test, whose roots refer to it.
     #[cfg(test)]
     later: Option<&'static std::sync::OnceLock<&'static [&'static Markup]>>,
@@ -71,13 +73,15 @@ pub struct Source {
 
 impl Source {
     /// The template of `files`, its own then its layouts', which held what `hashes` are the hashes of, in the crate at
-    /// `crate_dir`; the macro wrote `roots`, the template's then its fragments', named `fragments`.
+    /// `crate_dir`; the macro wrote `roots`, the template's then its fragments', named `fragments`, with its white space
+    /// kept as it is written when `keep_whitespace` says so, else compressed (#184).
     pub const fn new(
         files: &'static [&'static str],
         hashes: &'static [u64],
         crate_dir: &'static str,
         roots: &'static [&'static Markup],
         fragments: &'static [&'static str],
+        keep_whitespace: bool,
     ) -> Self {
         Self {
             files,
@@ -85,6 +89,7 @@ impl Source {
             crate_dir,
             roots,
             fragments,
+            keep_whitespace,
             #[cfg(test)]
             later: None,
         }
@@ -396,7 +401,17 @@ fn build(
     label: &str,
     contents: &[String],
 ) -> std::result::Result<Vec<&'static Markup>, String> {
-    let first = Read::new(PathBuf::from(source.files[0]), label.to_owned(), contents[0].clone())?;
+    let whitespace = if source.keep_whitespace {
+        Whitespace::Keep
+    } else {
+        Whitespace::Compress
+    };
+    let first = Read::new(
+        PathBuf::from(source.files[0]),
+        label.to_owned(),
+        contents[0].clone(),
+        whitespace,
+    )?;
     let mut next = 0;
     let chain = layouts::chain(
         first,

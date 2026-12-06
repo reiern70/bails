@@ -78,13 +78,36 @@ fn nested_ids_are_filled_through_the_structs_of_their_elements() {
         Mode::Production,
     );
 
+    // Each run of white space between the tags is one newline (#184).
     assert_eq!(
         html,
-        "<form method=\"post\" id=\"bails-form\">\n  \
-         <input type=\"text\" name=\"name\" value=\"Ana &quot;la grande&quot;\" id=\"bails-form:name\">\n  \
+        "<form method=\"post\" id=\"bails-form\">\n\
+         <input type=\"text\" name=\"name\" value=\"Ana &quot;la grande&quot;\" id=\"bails-form:name\">\n\
          <button data-bails-on-click=\"/e/form:buttons:save/click\" id=\"bails-form:buttons:save\">Save</button>\n\
          </form>\n"
     );
+}
+
+#[template("templates/form.html", whitespace = "keep")]
+struct KeptFormView;
+
+#[test]
+fn a_template_keeps_its_white_space_when_it_says_so() {
+    let view = KeptFormView {
+        form: Container::new(kept_form_view::Form {
+            name: Container::empty(),
+            buttons: Container::new(kept_form_view::form::Buttons {
+                save: Link::new(|_: &mut Person, _| {}),
+            }),
+        }),
+    };
+    let person = Person { name: "Ana".into() };
+
+    for mode in [Mode::Production, Mode::Development] {
+        let html = render(&view, &person, mode);
+        assert!(html.contains("\">\n  <input "), "{html}");
+        assert!(html.contains("\">\n  <button "), "{html}");
+    }
 }
 
 struct Directory {

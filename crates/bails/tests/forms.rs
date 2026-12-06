@@ -1392,7 +1392,7 @@ async fn a_form_writes_the_pages_tokens_first_as_hidden_fields() {
     let tokens = |tester: &Tester| {
         format!(
             " bails:path=\"form\"><input type=\"hidden\" name=\"bails-state\" value=\"{}\">\
-             <input type=\"hidden\" name=\"bails-token\" value=\"{}\">\n  <input",
+             <input type=\"hidden\" name=\"bails-token\" value=\"{}\">\n<input",
             meta(tester, "bails-state"),
             meta(tester, "bails-token")
         )

@@ -140,6 +140,21 @@ use proc_macro::TokenStream;
 /// name it. A child that is not there, an enclosure with no id or several and no child, and `bails:enclosure` on an
 /// element with a `bails:id` do not compile. The element of the attribute form carries an id, so an Ajax update of the
 /// child alone shows or hides it; `<bails:enclosure>` has none, so the update renders the closest component around it.
+///
+/// # White space
+///
+/// The text between the tags is written with each run of white space made one newline, when it holds one, or one
+/// space (#184), in every build and mode, development's reading again included: the page shows the same, in fewer
+/// bytes. A run is never removed, since even the space between two inline elements shows. The text inside `<pre>`,
+/// `<textarea>`, `<script>`, `<style>`, `<listing>` and `<xmp>`, and inside an element with `bails:keep-whitespace`, is
+/// written as it is, as are comments and attributes. `bails:keep-whitespace` takes no value and is never written; it is
+/// for an element whose white space shows because of its style, such as `white-space: pre`. A template, with the
+/// layouts it extends, keeps all of its white space with `whitespace = "keep"`; `"compress"` is the default:
+///
+/// ```ignore
+/// #[template("poem.html", whitespace = "keep")]
+/// pub struct Poem;
+/// ```
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();

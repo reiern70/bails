@@ -45,15 +45,16 @@ impl UrlPrefix {
 }
 
 /// The language `path` begins with, one of `languages` exactly as it writes it, and the path without it: `/es/orders`
-/// gives `es` and `/orders`, and `/es` gives `es` and `/`. `None` when its first segment names none of them, or when
-/// the rest is one of Bails' own paths, which are never written with a language.
+/// gives `es` and `/orders`, and `/es` gives `es` and `/`. `None` when its first segment names none of them, when the
+/// rest is one of Bails' own paths, which are never written with a language, or when it begins with an empty segment,
+/// which would make it look like another site's URL, `//other.example/`.
 pub(crate) fn strip<'l>(path: &str, mut languages: impl Iterator<Item = &'l Language>) -> Option<(Language, String)> {
     let rest = path.strip_prefix('/')?;
     let (first, rest) = match rest.find('/') {
         Some(slash) => (&rest[..slash], &rest[slash..]),
         None => (rest, "/"),
     };
-    if first.is_empty() || is_bails_path(rest) {
+    if first.is_empty() || rest.starts_with("//") || is_bails_path(rest) {
         return None;
     }
     let language = languages.find(|language| language.to_string() == first)?;
@@ -113,6 +114,9 @@ mod tests {
         assert_eq!(stripped("/espresso"), None);
         assert_eq!(stripped("/"), None);
         assert_eq!(stripped("//es/orders"), None);
+        // Nor a rest that would look like another site's URL.
+        assert_eq!(stripped("/es//other.example/x"), None);
+        assert_eq!(stripped("/es//"), None);
         // Bails' own paths never carry a language.
         assert_eq!(stripped("/es/_bails/client.js"), None);
         assert_eq!(stripped("/es/_bails"), None);

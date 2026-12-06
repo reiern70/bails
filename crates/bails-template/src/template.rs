@@ -2,6 +2,7 @@
 //! `<bails:message>`s, the layout it extends and where it holds `<bails:child/>`, its `<bails:head>`s (#36), its
 //! `<bails:fragment>`s (#157) and its enclosures (#158).
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -212,6 +213,108 @@ const HEAD: &str = "bails:head";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
 const ASSET: &str = "bails:asset";
+/// The attribute of an element whose text keeps its white space as written (#184).
+pub const KEEP_WHITESPACE: &str = "bails:keep-whitespace";
+
+/// The elements whose text keeps its white space whatever the template says (#184): where it shows as written, or is
+/// code.
+const KEEPS_WHITESPACE: &[&str] = &["pre", "textarea", "script", "style", "listing", "xmp"];
+
+/// What a template does with the white space of its text (#184): `#[template("page.html", whitespace = "keep")]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Whitespace {
+    /// Each run of white space in the text becomes one newline, when it holds one, or one space: what a browser shows
+    /// is the same, in fewer bytes. Never inside `<pre>`, `<textarea>`, `<script>`, `<style>`, `<listing>`, `<xmp>`, an
+    /// element with `bails:keep-whitespace`, or a comment; nor in attributes. A run is never removed. The default.
+    #[default]
+    Compress,
+    /// The text is written as the template has it.
+    Keep,
+}
+
+impl Whitespace {
+    /// The setting named `name`: `compress` or `keep`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "compress" => Some(Self::Compress),
+            "keep" => Some(Self::Keep),
+            _ => None,
+        }
+    }
+}
+
+/// `text`, the text of a template between its tags, with each run of white space made one newline, when it holds one,
+/// or one space; its comments and CDATA sections as they are (#184). White space is that of HTML: spaces, tabs, line
+/// feeds, form feeds and carriage returns, never a no-break space.
+pub fn compress(text: &str) -> Cow<'_, str> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("<!") {
+        let close = if rest[at..].starts_with("<!--") {
+            Some(("<!--", "-->"))
+        } else if rest[at..].starts_with("<![CDATA[") {
+            Some(("<![CDATA[", "]]>"))
+        } else {
+            None
+        };
+        let Some((open, close)) = close else {
+            collapse(&rest[..at + 2], &mut out);
+            rest = &rest[at + 2..];
+            continue;
+        };
+        collapse(&rest[..at], &mut out);
+        let from = at + open.len();
+        let end = rest[from..]
+            .find(close)
+            .map_or(rest.len(), |found| from + found + close.len());
+        out.push_str(&rest[at..end]);
+        rest = &rest[end..];
+    }
+    collapse(rest, &mut out);
+    if out == text {
+        Cow::Borrowed(text)
+    } else {
+        Cow::Owned(out)
+    }
+}
+
+/// Adds `text` to `out`, each run of white space made one newline, when it holds one, or one space.
+fn collapse(text: &str, out: &mut String) {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        let start = at;
+        if is_space(bytes[at]) {
+            let mut newline = false;
+            while at < bytes.len() && is_space(bytes[at]) {
+                newline |= matches!(bytes[at], b'\n' | b'\r');
+                at += 1;
+            }
+            out.push(if newline { '\n' } else { ' ' });
+        } else {
+            while at < bytes.len() && !is_space(bytes[at]) {
+                at += 1;
+            }
+            // A run of white space is ASCII, so the text between two runs is whole characters.
+            out.push_str(&text[start..at]);
+        }
+    }
+}
+
+/// Whether `byte` is white space, as HTML has it.
+fn is_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+}
+
+/// Whether the text inside `element` keeps its white space: an element where it shows as written or is code, or one
+/// with `bails:keep-whitespace`.
+fn keeps_whitespace(element: &Element) -> bool {
+    KEEPS_WHITESPACE.iter().any(|name| element.is(name))
+        || element
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
+}
 
 /// The elements of a file that say what its template is.
 #[derive(Default)]
@@ -222,9 +325,15 @@ struct Found<'n> {
     fragments: Vec<&'n Element>,
 }
 
-/// Reads a template; `label` names it in locations. When it holds a `<bails:panel>` or a `<bails:extend>`, only what
-/// is inside it counts: the rest lets the file be previewed in a browser. Its `<bails:head>`s count wherever they are.
+/// Reads a template, its white space compressed; `label` names it in locations. When it holds a `<bails:panel>` or a
+/// `<bails:extend>`, only what is inside it counts: the rest lets the file be previewed in a browser. Its
+/// `<bails:head>`s count wherever they are.
 pub fn read(source: &str, label: &str) -> Result<Template, Error> {
+    read_with(source, label, Whitespace::Compress)
+}
+
+/// Reads a template as [`read`] does, with its white space as `whitespace` says (#184).
+pub fn read_with(source: &str, label: &str, whitespace: Whitespace) -> Result<Template, Error> {
     let nodes = html::parse(source)?;
     let mut found = Found::default();
     find(&nodes, None, &mut found)?;
@@ -265,6 +374,8 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
         child: None,
         in_fragment: false,
         enclosures: 0,
+        whitespace,
+        kept: 0,
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
@@ -406,6 +517,10 @@ struct Reader<'s> {
     in_fragment: bool,
     /// How many enclosures are around the nodes being read (#158).
     enclosures: usize,
+    /// What the template does with the white space of its text (#184).
+    whitespace: Whitespace,
+    /// How many elements around the nodes being read keep the white space of their text (#184).
+    kept: usize,
 }
 
 impl Reader<'_> {
@@ -418,11 +533,27 @@ impl Reader<'_> {
     ) -> Result<(), Error> {
         for node in nodes {
             match node {
-                Node::Text { start, end } => push_text(out, &self.source[*start..*end]),
-                Node::Element(element) => self.element(element, out, siblings)?,
+                Node::Text { start, end } => self.text(*start, *end, out),
+                Node::Element(element) => {
+                    let keeps = keeps_whitespace(element);
+                    self.kept += usize::from(keeps);
+                    self.element(element, out, siblings)?;
+                    self.kept -= usize::from(keeps);
+                }
             }
         }
         Ok(())
+    }
+
+    /// Adds the text of the template from `start` to `end` to `out`, its white space compressed unless the template or
+    /// an element around it keeps it (#184).
+    fn text(&self, start: usize, end: usize, out: &mut Vec<Piece>) {
+        let text = &self.source[start..end];
+        if self.whitespace == Whitespace::Keep || self.kept > 0 {
+            push_text(out, text);
+        } else {
+            push_text(out, &compress(text));
+        }
     }
 
     fn element(
@@ -454,11 +585,21 @@ impl Reader<'_> {
                 enclosure = Some(attribute);
                 continue;
             }
+            if attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE) {
+                if attribute.value.is_some() {
+                    return Err(Error {
+                        offset: attribute.offset,
+                        message: "bails:keep-whitespace takes no value".into(),
+                    });
+                }
+                continue;
+            }
             if !attribute.name.eq_ignore_ascii_case(ID) {
                 return Err(Error {
                     offset: attribute.offset,
                     message: format!(
-                        "unknown attribute `{}`: the `bails:` attributes are bails:id and bails:enclosure",
+                        "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:enclosure and \
+                         bails:keep-whitespace",
                         attribute.name
                     ),
                 });
@@ -895,11 +1036,17 @@ impl Reader<'_> {
         for node in &element.children {
             match node {
                 Node::Text { start: from, end } => {
-                    let text = &self.source[*from..*end];
+                    let source = &self.source[*from..*end];
+                    let text = match self.whitespace {
+                        Whitespace::Compress => compress(source),
+                        Whitespace::Keep => Cow::Borrowed(source),
+                    };
+                    let text = text.as_ref();
                     if markup.is_empty() {
                         let trimmed = text.trim_start();
                         if !trimmed.is_empty() {
-                            start = from + (text.len() - trimmed.len());
+                            // Where it starts in the file, whose white space may be longer than the text's.
+                            start = from + (source.len() - source.trim_start().len());
                             push_text(&mut markup, trimmed);
                         }
                     } else {
@@ -961,12 +1108,15 @@ impl Reader<'_> {
         }
         refuse_nonce(element)?;
         self.start_tag(element, out);
+        let keeps = keeps_whitespace(element);
+        self.kept += usize::from(keeps);
         for node in &element.children {
             match node {
-                Node::Text { start, end } => push_text(out, &self.source[*start..*end]),
+                Node::Text { start, end } => self.text(*start, *end, out),
                 Node::Element(child) => self.head_markup(child, out)?,
             }
         }
+        self.kept -= usize::from(keeps);
         if let Some((start, end)) = element.end_tag {
             push_text(out, &self.source[start..end]);
         }
@@ -980,8 +1130,21 @@ impl Reader<'_> {
     /// nonce vouches for nothing read at runtime.
     fn start_tag(&self, element: &Element, out: &mut Vec<Piece>) {
         let tag = &self.source[element.start..element.start_tag_end];
+        // `bails:keep-whitespace` tells the template how to read the element; the page never sees it (#184).
+        let tag: Cow<'_, str> = match element
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
+        {
+            Some(attribute) => {
+                let (from, to) = (attribute.offset - element.start, attribute.end - element.start);
+                let from = tag[..from].trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
+                Cow::Owned(format!("{}{}", &tag[..from], &tag[to..]))
+            }
+            None => Cow::Borrowed(tag),
+        };
         if !takes_nonce(element) {
-            push_text(out, tag);
+            push_text(out, &tag);
             return;
         }
         let end = tag.len() - if element.self_closing { 2 } else { 1 };
@@ -1107,6 +1270,7 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
     element
         .attributes
         .iter()
+        .filter(|a| !a.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
         .map(|a| {
             let value = a.value.as_ref().map(|v| {
                 if a.single_quoted {
@@ -1872,7 +2036,119 @@ mod tests {
         );
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
-            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id and bails:enclosure"
+            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:enclosure and \
+             bails:keep-whitespace"
+        );
+    }
+
+    #[test]
+    fn a_run_of_white_space_becomes_one_newline_or_one_space() {
+        assert_eq!(compress("a  \t b"), "a b");
+        assert_eq!(compress("a \n\n   b"), "a\nb");
+        assert_eq!(compress("a\r\n\tb"), "a\nb");
+        assert_eq!(compress("a\x0c\x0cb"), "a b");
+        // White space alone stays: it may be the space between two words.
+        assert_eq!(compress("   "), " ");
+        assert_eq!(compress("\n  \n"), "\n");
+        // A no-break space is not white space to HTML.
+        assert_eq!(compress("a \u{a0}\u{a0} b"), "a \u{a0}\u{a0} b");
+        assert_eq!(compress("¿Qué  tal?"), "¿Qué tal?");
+        // Comments and CDATA sections stay as they are.
+        assert_eq!(compress("a  <!--  x\n\n y -->  b"), "a <!--  x\n\n y --> b");
+        assert_eq!(compress("<![CDATA[  x  ]]>  b"), "<![CDATA[  x  ]]> b");
+        assert_eq!(compress("<!DOCTYPE  html>\n\n<!  x"), "<!DOCTYPE html>\n<! x");
+        assert_eq!(compress("a <!-- open  "), "a <!-- open  ");
+        assert!(
+            matches!(compress("a b\nc"), Cow::Borrowed(_)),
+            "nothing to do, nothing copied"
+        );
+        assert_eq!(Whitespace::parse("keep"), Some(Whitespace::Keep));
+        assert_eq!(Whitespace::parse("compress"), Some(Whitespace::Compress));
+        assert_eq!(Whitespace::parse("Keep"), None);
+        assert_eq!(Whitespace::default(), Whitespace::Compress);
+    }
+
+    #[test]
+    fn a_template_is_compressed_but_where_white_space_shows() {
+        let source = "<div class=\"a   b\">\n    <p>Hello,   <b>world</b> !</p>\n\n    <span bails:id=\"n\">  1  </span>\n</div>";
+        assert_eq!(
+            texts_and_ids(&read(source).unwrap()),
+            [
+                "<div class=\"a   b\">\n<p>Hello, <b>world</b> !</p>\n",
+                "[n]",
+                "\n</div>"
+            ]
+        );
+        let compressed = read(source).unwrap();
+        assert_eq!(texts_and_ids(compressed.children().next().unwrap()), [" 1 "]);
+        let kept = read_with(source, "t.html", Whitespace::Keep).unwrap().root;
+        assert_eq!(
+            texts_and_ids(&kept),
+            [
+                "<div class=\"a   b\">\n    <p>Hello,   <b>world</b> !</p>\n\n    ",
+                "[n]",
+                "\n</div>"
+            ]
+        );
+        assert_eq!(texts_and_ids(kept.children().next().unwrap()), ["  1  "]);
+
+        // The elements where white space shows as written, or that hold code, keep it, with what is inside them.
+        for kept in [
+            "<pre>  a\n\n   <b> b  c </b>\n</pre>",
+            "<textarea>  a\n\n  b  </textarea>",
+            "<script>if (a)  {\n\n  b(\"  \");\n}</script>",
+            "<style>p  {\n\n  margin: 0;\n}</style>",
+            "<listing>  a\n\n  b</listing>",
+            "<xmp>  a\n\n  b</xmp>",
+            "<PRE>  a\n\n  b</PRE>",
+        ] {
+            let pieces: String = texts_and_ids(&read(kept).unwrap())
+                .into_iter()
+                .filter(|piece| piece != "{nonce}")
+                .collect();
+            assert_eq!(pieces, kept);
+        }
+        let pre = read("<p>  <pre bails:id=\"code\">  a\n\n  b  </pre>  </p>").unwrap();
+        assert_eq!(texts_and_ids(&pre), ["<p> ", "[code]", " </p>"]);
+        assert_eq!(texts_and_ids(pre.children().next().unwrap()), ["  a\n\n  b  "]);
+        // Its siblings and what comes after it are compressed again.
+        assert_eq!(
+            texts_and_ids(&read("<pre> a  b </pre>  <i>  c  </i>").unwrap()),
+            ["<pre> a  b </pre> <i> c </i>"]
+        );
+    }
+
+    #[test]
+    fn bails_keep_whitespace_keeps_an_elements_white_space_and_is_not_written() {
+        assert_eq!(
+            texts_and_ids(&read("<p class=\"x\" bails:keep-whitespace>  a  \n\n <b>  b  </b></p>  c").unwrap()),
+            ["<p class=\"x\">  a  \n\n <b>  b  </b></p> c"]
+        );
+        assert_eq!(
+            texts_and_ids(&read("<p\n   bails:keep-whitespace\n   class=\"x\">  a  </p>").unwrap()),
+            ["<p\n   class=\"x\">  a  </p>"]
+        );
+        assert_eq!(texts_and_ids(&read("<p BAILS:KEEP-WHITESPACE/>").unwrap()), ["<p/>"]);
+        let slot = read("<span bails:keep-whitespace bails:id=\"s\">  a  </span>").unwrap();
+        let span = slot.children().next().unwrap();
+        assert_eq!(
+            span.element.as_ref().unwrap().attributes,
+            [("bails:id".into(), Some("s".into()))]
+        );
+        assert_eq!(texts_and_ids(span), ["  a  "]);
+        assert_eq!(
+            refused("<p bails:keep-whitespace=\"yes\">a</p>"),
+            "bails:keep-whitespace takes no value"
+        );
+    }
+
+    #[test]
+    fn a_heads_text_is_compressed_but_where_white_space_shows() {
+        assert_eq!(
+            head(
+                "<bails:head>\n\n    <meta   name=\"a\">\n\n    <title>  A  </title>\n    <style>p  {}</style>\n</bails:head>"
+            ),
+            ["3:5 <meta   name=\"a\">\n<title> A </title>\n<style|{nonce}|>p  {}</style>"]
         );
     }
 }

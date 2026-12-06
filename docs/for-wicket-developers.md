@@ -58,6 +58,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `<wicket:extend>`, `<wicket:child>`, `<wicket:head>` | `<bails:extend>`, `<bails:child/>`, `<bails:head>` |
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
+| `MarkupSettings.setCompressWhitespace`, `setStripWicketTags` | Both in every build: one space or newline for each run of white space, `whitespace = "keep"` and `bails:keep-whitespace` to keep it; the `bails:` markup never written in production (#184) |
 | `findParent(Class)`, `visitParents` to read a setting of a component around | `Component::provide` gives it, `RenderContext::given::<T>()` reads the nearest (#287) |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
@@ -74,6 +75,8 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
 | Serialized pages, `detach()`, the page store | None: the state is a small `serde` struct, the tree lives for one request |
 | The page lock, the render count, `StalePageException` | A render's id in its events' state token, spent once by the server (#176) |
+
+Wicket's settings objects, one by one, are in [Wicket's settings in Bails](#wickets-settings-in-bails).
 
 ## The application
 
@@ -370,6 +373,15 @@ also has an attribute form, `<p bails:enclosure="phone">`, whose element carries
 alone shows or hides it, where Wicket needs the enclosure's own markup id or a `setOutputMarkupPlaceholderTag` around it.
 A component inside a hidden enclosure takes no request, as one that is not visible. A `Border` is a layout with a slot
 ([Layouts](layouts.md)).
+
+Wicket compresses a template's white space when `MarkupSettings.setCompressWhitespace(true)` asks, off by default, and
+strips its `wicket:` tags in deployment. Bails does both in every build and mode (#184), so a page is the same in
+development and in production: each run of white space between the tags becomes one newline, when it holds one, or
+one space. A run is never removed, since the space between two inline elements shows. The text inside `<pre>`,
+`<textarea>`, `<script>`, `<style>`, `<listing>` and `<xmp>` stays as written, as do comments and attributes. Where a
+style makes white space show, as `white-space: pre` on a `<div>`, the element takes `bails:keep-whitespace`, which is
+never written; `#[template("poem.html", whitespace = "keep")]` keeps all of a template's. The `bails:` markup is never
+written in production; development keeps the `bails:id`s and adds each component's `bails:path`.
 
 ## Models: `IModel`, `PropertyModel`, `CompoundPropertyModel`
 
@@ -1842,6 +1854,72 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IChoiceRenderer<T>` | `ChoiceRenderer<T>` |
 | `IConverter<C>` | `Convert`, implemented by the value's type itself |
 | `IColumn<T, S>` | `Column<S, R>` |
+
+## Wicket's settings in Bails
+
+Wicket gathers its options in settings objects, `getApplicationSettings()`, `getMarkupSettings()` and the rest, set in
+`init()`. Bails' options are the methods of `AppBuilder`, each with its default in its documentation, and the
+arguments of `#[template]`. Many of Wicket's settings have nothing to set in Bails, because what they tune is not
+there: the serialized pages and their store, the page lock, jQuery, the markup read at runtime.
+
+| Wicket | Bails |
+|---|---|
+| **Application settings** | |
+| `getHomePage()` | `AppBuilder::home::<P>()`, or the page mounted at `/` (#184) |
+| `setAccessDeniedPage`, `setInternalErrorPage`, `setPageExpiredErrorPage` | `AppBuilder::error_pages` with an `ErrorPages`; `DefaultErrorPages` by default |
+| `setDefaultMaximumUploadSize` | `AppBuilder::body_limit`, `file_limit`, `file_count_limit`, `upload_dir` |
+| `setUploadProgressUpdatesEnabled` | The `UploadProgress` component, which needs no setting |
+| `setFeedbackMessageCleanupFilter` | None: feedback messages live for the request that renders them |
+| **Page settings** | |
+| `setRecreateBookmarkablePagesAfterExpiry` | `AppBuilder::expired_pages(ExpiredPages::Recreate { notice })`; off by default, where Wicket's is on (#184) |
+| `setCallListenerAfterExpiry` | None: an event of an expired page is never run (#184) |
+| `setVersionPagesByDefault` | Always: each event's state is a new version, kept `AppBuilder::state_ttl`, up to `state_limit` bytes |
+| `addComponentResolver` | None: each `bails:id` is a field of the template's struct, filled by the code |
+| **Markup settings** | |
+| `setCompressWhitespace` | On in every build: `#[template("…", whitespace = "keep")]` or `bails:keep-whitespace` to keep it (#184) |
+| `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` |
+| `setStripComments` | Not yet: comments are written as the template has them, [#322](https://github.com/reiern70/bails/issues/322) |
+| `setAutomaticLinking` | Not yet, [#159](https://github.com/reiern70/bails/issues/159) |
+| `setDefaultMarkupEncoding` | None: templates are UTF-8, as Rust's sources are |
+| `setMarkupFactory`, the markup cache | None: templates are compiled into the program; development reads a changed one again (#255) |
+| **Debug settings** | |
+| `setComponentUseCheck`, `setLinePreciseReportingOnAddComponentEnabled` | Always, when the crate compiles: a missing or extra component does not compile, and template errors name a line and column |
+| `setComponentPathAttributeName` | `bails:path` on each component's element, in `Mode::Development` only (#184) |
+| `setAjaxDebugModeEnabled` | `AppBuilder::client_log`, the Ajax calls in the browser's console, in `Mode::Development` only (#184) |
+| `setDevelopmentUtilitiesEnabled`, `DebugBar` | `AppBuilder::debug_bar`, in `Mode::Development` only (#184) |
+| **Exception settings** | |
+| `setUnexpectedExceptionDisplay` | `Mode`: the default error pages show the details in `Mode::Development` only; `AppBuilder::forward_panics` |
+| `setThreadDumpStrategy` | None: no page lock to wait on (#176) |
+| **Request cycle settings** | |
+| `setRenderStrategy` | One: a non-Ajax event answers `303 See Other` to the page's new version, as `REDIRECT_TO_BUFFER` does, without the buffer |
+| `setGatherExtendedBrowserInfo` | `ComponentExt::on_client_info` (#186) |
+| `setResponseRequestEncoding` | None: always UTF-8 |
+| `setTimeout` | None for a page lock; `AppBuilder::stale_wait` is how long a double submit waits for the first (#176) |
+| **Request logger settings** | |
+| `setRequestLoggerEnabled`, `setRequestsWindowSize`, `setRecordSessionSize` | `AppBuilder::request_stats(RequestStats::new())`, read with `App::request_stats()`; bounded, with no session ids nor URLs (#184) |
+| **Resource settings** | |
+| `setResourcePollFrequency` | `AppBuilder::poll_interval`, in `Mode::Development` (#255) |
+| `setCachingStrategy` | The content's hash in each asset's URL (#61); `AppBuilder::asset_integrity` |
+| `setJavaScriptCompressor`, `setCssCompressor`, `setUseMinifiedResources` | Not yet: assets are served as written, [#323](https://github.com/reiern70/bails/issues/323) |
+| `setLocalizer`, `getStringResourceLoaders`, `setThrowExceptionOnMissingResource` | `Texts` with `TextsBuilder::dir`, `add`, `add_template`; `Texts::check` in a test finds the missing ones |
+| `setPackageResourceGuard` | None: only the files named with `asset!` or `bails:asset` are served, and none outside their folder |
+| **Security settings** | |
+| `setAuthorizationStrategy`, `setUnauthorizedComponentInstantiationListener` | `AppBuilder::access_rule`, `DataPage::access`, `AppBuilder::sign_in_page` (#160) |
+| `setCryptFactory` | `AppBuilder::secret`, `previous_secrets` |
+| `setEnforceMounts` | None: only mounted pages answer, there are no URLs by class name |
+| **Store settings and the framework's** | |
+| `setMaxSizePerSession`, `setInmemoryCacheSize`, `setFileStoreFolder`, `setAsynchronous` | `AppBuilder::store` with a `StateStore`: in memory, sealed, SQL or Redis |
+| `setSerializer` | None: the states and sessions are `serde`; `page_state_format`, `session_format` for rolling deploys (#233) |
+| `setDetachListener` | None: nothing outlives the request but the state |
+| **JavaScript library settings** | |
+| `setJQueryReference`, `setWicketAjaxReference` | None: no jQuery; Bails' own client at `/_bails/` |
+| **Request mappers** | |
+| `HttpsConfig`, `HttpsMapper` | `AppBuilder::https(Https::host("example.com"))`, `.require_https::<P>()`, `Https::everywhere()` (#184) |
+| A mapper of one's own after the mounted ones | `AppBuilder::fallback(…)` (#184) |
+| The locale in the first segment, as `LocaleFirstMapper` | `AppBuilder::language_prefix(true)` (#184) |
+| **CSP and WebSocket settings** | |
+| `getCspSettings()` | `AppBuilder::security_headers` with a `Csp` (#183) |
+| `WebSocketSettings` | `AppBuilder::websockets`, `push_heartbeat`, `push_limits` |
 
 ## What has no equivalent, and why
 
