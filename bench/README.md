@@ -10,4 +10,10 @@ bench/run.sh                                    # everything
 SERVERS=bails-memory SCENARIOS="new list" USERS=1 RUNS=3 bench/run.sh build latency
 ```
 
+Before the first step that drives the pages (`latency`, `scaling`, `memory`, `alloc`, `profile`), `run.sh` has the
+driver follow each scenario once on both servers (`check`, which can also be named alone), and stops, with why, when a
+page no longer answers as the driver expects: the driver reads each link's event URL from its `href`, as the client
+does, and sends the events as `docs/ajax-protocol.md` says, so a change of what the page writes or of how its events go
+shows there first (#348).
+
 The Rust side is a Cargo workspace of its own, outside Bails' workspace, so Bails' builds, tests and CI leave it out.

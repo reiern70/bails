@@ -5,6 +5,7 @@
 //! bench-driver run <bails|wicket> <scenario> [--base URL] [--users N] [--warmup SECS] [--secs SECS] [--pid PID]
 //! bench-driver sessions <bails|wicket> <count> [--base URL]
 //! bench-driver ready <bails|wicket> --since-ns <unix ns> [--base URL]
+//! bench-driver check <bails|wicket> [--base URL]
 //! bench-driver quiet [--secs SECS]
 //! ```
 //!
@@ -22,10 +23,17 @@
 //! `run` warms up for `--warmup` seconds (not counted), resets the server's counts, measures for `--secs` seconds, and
 //! prints one JSON object: the latencies the users saw, the throughput, the server's CPU time per request (from
 //! `/proc/<pid>/stat`, all its threads), the server's own times and store counts (`/bench/stats`), and the load of
-//! the machine. `sessions` opens `count` sessions, each holding the page after one Ajax click, and keeps them. `ready`
-//! waits for the page's first answer and prints the time since `--since-ns`. `quiet` prints how many CPUs the machine
+//! the machine; it fails when no request of the measured ones succeeded. `sessions` opens `count` sessions, each
+//! holding the page after one Ajax click, and keeps them. `ready` waits for the page's first answer and prints the time
+//! since `--since-ns`. `check` follows each scenario once and fails, with why, when the page no longer answers as the
+//! driver expects, so that `run.sh` stops before it measures anything (#348). `quiet` prints how many CPUs the machine
 //! used, on average, over `--secs` seconds (3), for the script to measure only when nothing else is running.
+//!
+//! Bails' events go as the client sends them (`docs/ajax-protocol.md`): each link's event URL is read from its `href`,
+//! as the client reads it (#140), and posted by Ajax with the page's state and request tokens from its `meta`
+//! elements, the state of each answer for the next.
 
+use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use regex::Regex;
@@ -59,6 +67,9 @@ struct User {
     state: String,
     /// Bails: the session's request token. Wicket: the page id.
     token: String,
+    /// Bails: the event URL of each link of the page, by its component's path, as the client reads it from the
+    /// link's `href`.
+    links: HashMap<String, String>,
     seed: u64,
     rows: usize,
     sequence: u64,
@@ -83,6 +94,39 @@ fn meta<'a>(page: &'a str, name: &str) -> Option<&'a str> {
     Some(&page[start..end])
 }
 
+/// The event URLs of the links of a Bails page, by their components' paths: an `<a>` whose `data-bails-on-click` has
+/// no value posts to the URL its `href` holds without its `s`, and with its `e` cut at the key's `~` (#140).
+fn links(page: &str) -> HashMap<String, String> {
+    let anchors =
+        Regex::new(r#"<a\s[^>]*?\bhref="([^"]*)"[^>]*?\sdata-bails-on-click[\s>/]"#).expect("the pattern compiles");
+    anchors
+        .captures_iter(page)
+        .filter_map(|found| event_url(&found[1]))
+        .collect()
+}
+
+/// The path of the component a link's `href` sends its event to, and the event's URL: see [`links`].
+fn event_url(href: &str) -> Option<(String, String)> {
+    let href = href.replace("&amp;", "&");
+    let (path, query) = href.split_once('?')?;
+    let mut event = None;
+    let mut params = Vec::new();
+    for param in query.split('&') {
+        if param.starts_with("s=") {
+            continue;
+        }
+        match param.strip_prefix("e=") {
+            Some(keyed) => {
+                let (e, _key) = keyed.split_once('~')?;
+                event = Some(e.rsplit_once('.')?.0.to_owned());
+                params.push(format!("e={e}"));
+            }
+            None => params.push(param.to_owned()),
+        }
+    }
+    Some((event?, format!("{path}?{}", params.join("&"))))
+}
+
 impl User {
     fn new(target: Target, base: &str, seed: u64) -> Self {
         Self {
@@ -92,6 +136,7 @@ impl User {
             cookie: None,
             state: String::new(),
             token: String::new(),
+            links: HashMap::new(),
             seed: seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407),
             rows: 0,
             sequence: 0,
@@ -174,7 +219,10 @@ impl User {
                 self.token = meta(page, "bails-token")
                     .ok_or("the page has no request token")?
                     .to_owned();
-                self.rows = page.matches("data-bails-on-click=\"/big?e=table:rows:").count();
+                self.links = links(page);
+                self.rows = (0..)
+                    .take_while(|row| self.links.contains_key(&format!("table:rows:{row}:click")))
+                    .count();
             }
             Target::Wicket => {
                 let urls = Regex::new(r"\?(\d+)-(\d+)\.0-table-rows-\d+-click").expect("the pattern compiles");
@@ -203,7 +251,11 @@ impl User {
         self.sequence += 1;
         match self.target {
             Target::Bails => {
-                let url = format!("{}/big?e={path}.click", self.base);
+                let link = self
+                    .links
+                    .get(path)
+                    .ok_or_else(|| format!("the page has no link to `{path}`"))?;
+                let url = format!("{}{link}", self.base);
                 let body = format!("bails-state={}&bails-token={}", self.state, self.token);
                 let response = self
                     .client
@@ -469,6 +521,12 @@ async fn run(target: Target, scenario: Scenario, options: Options) -> Result<Val
     let started = Instant::now();
     let (mut times, errors, last_error, users) =
         drive(warm, scenario, started + Duration::from_secs(options.secs)).await;
+    if times.is_empty() {
+        return Err(format!(
+            "no request succeeded, {errors} failed; the last: {}",
+            last_error.unwrap_or_default()
+        ));
+    }
     let mut first: Vec<f64> = users
         .iter()
         .flat_map(|user| user.first_requests.iter().copied())
@@ -571,6 +629,28 @@ async fn ready(target: Target, options: Options) -> Result<Value> {
     }
 }
 
+/// Follows each scenario once, as `run` does, and says which it followed: an error when the page no longer answers as
+/// the driver expects (#348).
+async fn check(target: Target, options: Options) -> Result<Value> {
+    let mut checked = Vec::new();
+    let mut rows = 0;
+    for scenario in [Scenario::New, Scenario::Row, Scenario::List, Scenario::Get] {
+        let mut user = User::new(target, &options.base, 1);
+        let name = format!("{scenario:?}").to_lowercase();
+        user.prepare(scenario)
+            .await
+            .map_err(|error| format!("{name}: {error}"))?;
+        user.once(scenario).await.map_err(|error| format!("{name}: {error}"))?;
+        // Again, as `run` follows a scenario more than once: a row and the whole list after their first update too.
+        user.once(scenario)
+            .await
+            .map_err(|error| format!("{name}, again: {error}"))?;
+        checked.push(name);
+        rows = user.rows;
+    }
+    Ok(json!({ "target": format!("{target:?}").to_lowercase(), "checked": checked, "rows": rows }))
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -581,7 +661,7 @@ async fn main() {
         println!("{:.2}", (busy_jiffies() - before) as f64 / 100.0 / secs);
         return;
     }
-    let usage = "bench-driver run|sessions|ready bails|wicket ...";
+    let usage = "bench-driver run|sessions|ready|check bails|wicket ...";
     let target = match args.get(1).map(String::as_str) {
         Some("bails") => Target::Bails,
         Some("wicket") => Target::Wicket,
@@ -606,6 +686,7 @@ async fn main() {
             sessions(target, count, options(&args[3..], target)).await
         }
         Some("ready") => ready(target, options(&args[2..], target)).await,
+        Some("check") => check(target, options(&args[2..], target)).await,
         _ => panic!("{usage}"),
     };
     match result {

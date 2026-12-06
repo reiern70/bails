@@ -5,6 +5,7 @@
 		"module": "esnext",
 		"moduleResolution": "bundler",
 		"moduleDetection": "force",
+		"allowImportingTsExtensions": true,
 		"types": [],
 		"strict": true,
 		"noEmit": true,

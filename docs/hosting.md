@@ -24,7 +24,10 @@ gives away, and what it does not (#210).
   (`AppBuilder::previous_secrets`) while a new one rolls out. It signs the session id's cookie, the request token and
   the pages' keys; a server with another secret takes none of them.
 - **The clocks**: the timeouts and the expiry of the states are the servers' clocks, so they are kept in step, as
-  with NTP.
+  with NTP. So is the age of a page's renders (#218): a render's id carries when its server made it, and a store
+  that forgot a page's older renders refuses those made no later than the newest it forgot; a server whose clock
+  lags by more than the span of a page's last 64 renders has its renders of that page refused, and the page reloads,
+  never runs an event twice.
 
 ## Rolling deploys
 
@@ -105,8 +108,8 @@ Bails writes no such secret of its own (#210). What a page holds of its session 
     pad. The server unmasks it before it compares it, in constant time; the client sends it as the page holds it,
     and never needs it unmasked.
   - The links' keys (#131), which each answer makes with a random nonce of its own, which the key carries.
-  - The render's id in the state token of the events (#176), the download tickets (#179) and the nonce of the
-    Content Security Policy (#183).
+  - The render's id in the state token of the events (#176), when it was made and 20 random bits (#218), the
+    download tickets (#179) and the nonce of the Content Security Policy (#183).
   - The pad and the nonce come from the operating system's generator. An answer for which it gives none fails, with
     `500`; it never goes out without them.
 - **Bound to the page instance**, which each fresh visit makes anew, with a random id. They stay the same only over

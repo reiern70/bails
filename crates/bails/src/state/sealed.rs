@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::future::ready;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -12,7 +12,9 @@ use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
-use super::{InstanceId, SessionId, StateKey, StateStore, StateToken, StoredState, random_bytes};
+use super::{
+    InstanceId, RenderKey, SessionId, StateKey, StateStore, StateToken, StoredState, now_millis, random_bytes,
+};
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -86,6 +88,9 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 /// need a [`SpentSet`](super::SpentSet) they share, given with
 /// [`AppBuilder::spent_set`](crate::AppBuilder::spent_set) (#198), such as Redis's or a SQL database's: else a double
 /// submit whose two requests reach two servers runs twice.
+///
+/// It [keeps](StateStore::keep) the version an event left as it was (#218) by giving back its token, the same, while
+/// the first key sealed it and more than half the time to live is left in it; else the application seals it anew.
 #[derive(Debug)]
 pub struct SealedStore {
     keys: Vec<SealingKey>,
@@ -186,6 +191,11 @@ impl SealedStore {
     }
 
     pub(crate) fn open(&self, session: &SessionId, token: &StateToken) -> Result<Option<StoredState>> {
+        Ok(self.opened(session, token)?.map(|opened| opened.stored))
+    }
+
+    /// The version `token` seals within `session`, with the key that sealed it and when it expires.
+    fn opened(&self, session: &SessionId, token: &StateToken) -> Result<Option<Opened>> {
         let bytes = URL_SAFE_NO_PAD.decode(token.as_str()).map_err(|_| tampered())?;
         let [format, key_id, rest @ ..] = bytes.as_slice() else {
             return Err(tampered());
@@ -233,15 +243,40 @@ impl SealedStore {
         if sealed_session != session.as_str().as_bytes() || now_millis() >= expires {
             return Ok(None);
         }
-        Ok(Some(StoredState {
-            key: StateKey {
-                session: session.clone(),
-                instance,
-                version,
+        Ok(Some(Opened {
+            stored: StoredState {
+                key: StateKey {
+                    session: session.clone(),
+                    instance,
+                    version,
+                },
+                state: Bytes::copy_from_slice(state),
             },
-            state: Bytes::copy_from_slice(state),
+            key: *key_id,
+            expires,
         }))
     }
+
+    /// `token` again, for the version `render` rendered, which its event left as it was (#218): while the first key
+    /// sealed it and more than half of `ttl` is left in it.
+    fn kept(&self, render: &RenderKey, token: &StateToken, ttl: Duration) -> Result<Option<StateToken>> {
+        let Some(opened) = self.opened(&render.session, token)? else {
+            return Ok(None);
+        };
+        let half = u64::try_from(ttl.as_millis() / 2).unwrap_or(u64::MAX);
+        let fresh = opened.key == self.keys[0].id && opened.expires.saturating_sub(now_millis()) > half;
+        let same = opened.stored.key.instance == render.instance && opened.stored.key.version == render.version;
+        Ok((fresh && same).then(|| token.clone()))
+    }
+}
+
+/// A version a token sealed, as [`SealedStore::opened`] found it.
+struct Opened {
+    stored: StoredState,
+    /// The id of the key that sealed it.
+    key: u8,
+    /// When it expires, in milliseconds since the Unix epoch.
+    expires: u64,
 }
 
 fn tampered() -> Error {
@@ -251,11 +286,6 @@ fn tampered() -> Error {
     )
 }
 
-fn now_millis() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-}
-
 impl StateStore for SealedStore {
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(ready(Ok(self.seal(key, &state, ttl))))
@@ -263,6 +293,15 @@ impl StateStore for SealedStore {
 
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
         Box::pin(ready(self.open(session, token)))
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(ready(self.kept(render, token, ttl)))
     }
 }
 
@@ -423,6 +462,55 @@ mod tests {
             None,
             "a token of a retired key has expired"
         );
+    }
+
+    #[tokio::test]
+    async fn a_version_left_as_it_was_keeps_its_token_while_it_is_fresh() {
+        let old = SealingKey::new(1, [7; 32]);
+        let new = SealingKey::new(2, [8; 32]);
+        for store in [
+            SealedStore::signed(vec![new.clone(), old.clone()]),
+            SealedStore::encrypted(vec![new.clone(), old.clone()]),
+        ] {
+            let session = SessionId::generate();
+            let rendered = RenderKey {
+                session: session.clone(),
+                instance: InstanceId(77),
+                version: 4,
+                render: 9,
+            };
+            let token = store
+                .save(&key(&session), Bytes::from_static(b"x"), HOUR)
+                .await
+                .unwrap();
+            assert_eq!(store.keep(&rendered, &token, HOUR).await.unwrap(), Some(token.clone()));
+
+            // Half its time is gone: it is sealed anew.
+            assert_eq!(store.keep(&rendered, &token, 3 * HOUR).await.unwrap(), None);
+            // Another version, or another session, is not the one rendered.
+            let other = RenderKey {
+                version: 5,
+                ..rendered.clone()
+            };
+            assert_eq!(store.keep(&other, &token, HOUR).await.unwrap(), None);
+            let elsewhere = RenderKey {
+                session: SessionId::generate(),
+                ..rendered.clone()
+            };
+            assert_eq!(store.keep(&elsewhere, &token, HOUR).await.unwrap(), None);
+            // A key that no longer seals: sealed anew with the first.
+            let retiring = if store.encrypt {
+                SealedStore::encrypted(vec![old.clone()])
+            } else {
+                SealedStore::signed(vec![old.clone()])
+            };
+            let sealed_before = retiring
+                .save(&key(&session), Bytes::from_static(b"x"), HOUR)
+                .await
+                .unwrap();
+            assert!(store.load(&session, &sealed_before).await.unwrap().is_some());
+            assert_eq!(store.keep(&rendered, &sealed_before, HOUR).await.unwrap(), None);
+        }
     }
 
     #[test]

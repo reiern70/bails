@@ -24,8 +24,11 @@
 //!
 //! - `bails:{<session>}:<instance>:<version>`: a version of a page's state, which expires with it;
 //! - `bails:{<session>}:<instance>:versions`: the versions of a page, a sorted set by when they were saved;
-//! - `bails:{<session>}:<instance>:renders`: the page's last 64 spent renders (#176), a sorted set by the number of
-//!   the version each one's event makes;
+//! - `bails:{<session>}:<instance>:renders`: the page's last 64 spent renders (#176), each its id in 16 hexadecimal
+//!   digits, a sorted set by the number of the version each one's event makes;
+//! - `bails:{<session>}:<instance>:spent`: a hash of what else the page's spent renders hold (#218): for each render
+//!   whose event left the version it rendered as it was, the number of that version, which the store kept; and
+//!   `forgotten`, when the newest render the page forgot past the 64 was made, in milliseconds since the Unix epoch;
 //! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved;
 //! - `bails:{<session>}:session`: the user's session, for the store's [`sessions`](RedisStore::sessions), which
 //!   expires with it;
@@ -37,9 +40,14 @@
 //! The sets live as long as the longest-lived state they name, or render. A save keeps the last versions of its page and the
 //! last pages of its session ([`RedisStoreLimits`]), in a Lua script, so it is one round trip and happens at once;
 //! ending a session removes its keys the same way. An event's render is spent (#176) in a script too, in one round
-//! trip: the render's score, if it was spent, or else the next version number, one higher than the highest of the
-//! page's spent renders, its versions kept and the version rendered. All the keys of a session share the hash tag `{<session>}`, so in
-//! a cluster they are on one node, where the scripts can reach them all.
+//! trip: the version the render's event kept, or its score, if it was spent; else, when it was made no later than the
+//! newest render the page forgot (#218), an error of kind [`Expired`](ErrorKind::Expired); or else the next version
+//! number, one higher than the highest of the page's spent renders, its versions kept and the version rendered. A
+//! version an event left as it was is kept (#218) in a script as well, in one round trip: its time to live renewed,
+//! the newest of its page and its page the newest of its session, as a save would, and the render's event noted as
+//! having kept it. The ids of the renders are written in hexadecimal so that the scripts read when each was made from
+//! its first 11 digits exactly, which Lua's numbers could not from the id. All the keys of a session share the hash
+//! tag `{<session>}`, so in a cluster they are on one node, where the scripts can reach them all.
 //!
 //! # Sessions that ended on their own
 //!
@@ -130,7 +138,7 @@ for _, page in ipairs(gone) do
     for _, version in ipairs(redis.call('ZRANGE', versions, 0, -1)) do
         redis.call('DEL', session .. page .. ':' .. version)
     end
-    redis.call('DEL', versions, session .. page .. ':renders')
+    redis.call('DEL', versions, session .. page .. ':renders', session .. page .. ':spent')
     redis.call('ZREM', KEYS[3], page)
 end
 return 1
@@ -148,7 +156,7 @@ for _, page in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
     for _, version in ipairs(redis.call('ZRANGE', versions, 0, -1)) do
         redis.call('DEL', session .. page .. ':' .. version)
     end
-    redis.call('DEL', versions, session .. page .. ':renders')
+    redis.call('DEL', versions, session .. page .. ':renders', session .. page .. ':spent')
 end
 redis.call('DEL', KEYS[1])
 return 1
@@ -156,18 +164,27 @@ return 1
     )
 });
 
-/// Spends a render (#176): its version number when it was spent, or else the next one, which it takes.
+/// Spends a render (#176): its version number when it was spent, the one it kept if it kept one (#218), or else the
+/// next one, which it takes; unless the render was made no later than the newest one the page forgot.
 ///
-/// KEYS: the page's spent renders, the page's versions, the session's pages. ARGV: the render, the version rendered,
-/// the time to live in milliseconds, how many spent renders the page keeps, the time for the session's pages, and the
-/// instance. Gives whether the render was spent now (1) or before (0), and the version number. The page joins the
-/// session's pages, so its renders go with them.
+/// KEYS: the page's spent renders, the page's versions, the session's pages, what else the page's renders hold. ARGV:
+/// the render, in 16 hexadecimal digits, the version rendered, the time to live in milliseconds, how many spent renders
+/// the page keeps, the time for the session's pages, the instance, when the render was made, and the latest time a
+/// render may have been made, now and the time to live. Gives whether the render was spent now (1), before (0), or is
+/// older than those the page remembers (2), and the version number. The page joins the session's pages, so its renders
+/// go with them. A render forgotten past the limit notes when it was made, from the first 11 digits of its id, for the
+/// page, unless that is later than the latest time, as a render an older Bails noted in decimal digits reads.
 static SPEND: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"
 local spent = redis.call('ZSCORE', KEYS[1], ARGV[1])
 if spent then
-    return {0, tonumber(spent)}
+    local kept = redis.call('HGET', KEYS[4], ARGV[1])
+    return {0, tonumber(kept or spent)}
+end
+local forgotten = tonumber(redis.call('HGET', KEYS[4], 'forgotten') or '-1')
+if tonumber(ARGV[7]) <= forgotten then
+    return {2, 0}
 end
 local version = tonumber(ARGV[2])
 local top = redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')
@@ -181,15 +198,57 @@ for _, saved in ipairs(redis.call('ZRANGE', KEYS[2], 0, -1)) do
 end
 version = version + 1
 redis.call('ZADD', KEYS[1], version, ARGV[1])
-redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -(tonumber(ARGV[4]) + 1))
+local gone = redis.call('ZRANGE', KEYS[1], 0, -(tonumber(ARGV[4]) + 1))
+if #gone > 0 then
+    for _, render in ipairs(gone) do
+        local made = tonumber(string.sub(render, 1, 11), 16)
+        if made and made > forgotten and made <= tonumber(ARGV[8]) then
+            forgotten = made
+        end
+        redis.call('HDEL', KEYS[4], render)
+    end
+    redis.call('HSET', KEYS[4], 'forgotten', string.format('%.0f', forgotten))
+    redis.call('ZREMRANGEBYRANK', KEYS[1], 0, -(tonumber(ARGV[4]) + 1))
+end
 redis.call('ZADD', KEYS[3], ARGV[5], ARGV[6])
 local ttl = tonumber(ARGV[3])
-for _, set in ipairs({KEYS[1], KEYS[3]}) do
+for _, set in ipairs({KEYS[1], KEYS[3], KEYS[4]}) do
     if redis.call('PTTL', set) < ttl then
         redis.call('PEXPIRE', set, ttl)
     end
 end
 return {1, version}
+",
+    )
+});
+
+/// Keeps a version whose render's event left it as it was (#218): its time to live renewed, the newest of its page, its
+/// page the newest of its session, and, while the page remembers the render, the render noted as having kept it.
+///
+/// KEYS: the version, the page's versions, the session's pages, the page's spent renders, what else they hold. ARGV:
+/// the render, in 16 hexadecimal digits, the version's number, the time to live in milliseconds, the time for the
+/// version and its page, and the instance. Gives 1 when it kept the version, 0 when the version is gone.
+static KEEP: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local ttl = tonumber(ARGV[3])
+if ttl <= 0 or redis.call('EXISTS', KEYS[1]) == 0 then
+    return 0
+end
+if redis.call('PTTL', KEYS[1]) < ttl then
+    redis.call('PEXPIRE', KEYS[1], ttl)
+end
+redis.call('ZADD', KEYS[2], ARGV[4], ARGV[2])
+redis.call('ZADD', KEYS[3], ARGV[4], ARGV[5])
+if redis.call('ZSCORE', KEYS[4], ARGV[1]) then
+    redis.call('HSET', KEYS[5], ARGV[1], ARGV[2])
+end
+for _, set in ipairs({KEYS[2], KEYS[3], KEYS[5]}) do
+    if redis.call('PTTL', set) < ttl then
+        redis.call('PEXPIRE', set, ttl)
+    end
+end
+return 1
 ",
     )
 });
@@ -450,20 +509,31 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
         };
         let instance = render.instance.0;
         let ttl = i64::try_from(ttl.min(LONGEST_TTL).as_millis()).expect("a hundred years of milliseconds fit");
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let latest = i64::try_from(now.as_millis()).unwrap_or(i64::MAX);
         let mut connection = self.connection.clone();
         let (first, version): (i64, i64) = SPEND
             .key(format!("{session}{instance}:renders"))
             .key(format!("{session}{instance}:versions"))
             .key(format!("{session}pages"))
-            .arg(render.render)
+            .key(format!("{session}{instance}:spent"))
+            .arg(member(render))
             .arg(render.version)
             .arg(ttl)
             .arg(RENDERS_PER_PAGE)
             .arg(self.tick())
             .arg(instance)
+            .arg(render.minted())
+            .arg(latest.saturating_add(ttl))
             .invoke_async(&mut connection)
             .await
             .map_err(|error| Error::internal("the Redis store cannot spend a render", error))?;
+        if first == 2 {
+            return Err(Error::new(
+                ErrorKind::Expired,
+                "the render is older than those its page remembers spent",
+            ));
+        }
         let version = u32::try_from(version).map_err(|_| {
             Error::new(
                 ErrorKind::Internal,
@@ -478,6 +548,30 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
                 token: StateToken::new(format!("{instance}.{version}")),
             }
         })
+    }
+
+    async fn keep_now(&self, render: &RenderKey, ttl: Duration) -> bails::Result<Option<StateToken>> {
+        let Some(session) = self.session_keys(&render.session) else {
+            return Ok(None);
+        };
+        let instance = render.instance.0;
+        let ttl = i64::try_from(ttl.min(LONGEST_TTL).as_millis()).expect("a hundred years of milliseconds fit");
+        let mut connection = self.connection.clone();
+        let kept: i64 = KEEP
+            .key(format!("{session}{instance}:{}", render.version))
+            .key(format!("{session}{instance}:versions"))
+            .key(format!("{session}pages"))
+            .key(format!("{session}{instance}:renders"))
+            .key(format!("{session}{instance}:spent"))
+            .arg(member(render))
+            .arg(render.version)
+            .arg(ttl)
+            .arg(self.tick())
+            .arg(instance)
+            .invoke_async(&mut connection)
+            .await
+            .map_err(|error| Error::internal("the Redis store cannot keep a page state", error))?;
+        Ok((kept == 1).then(|| StateToken::new(format!("{instance}.{}", render.version))))
     }
 
     async fn remove_session_now(&self, session: &SessionId) -> bails::Result<()> {
@@ -519,6 +613,21 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> StateStore for RedisStor
     fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
         Box::pin(self.spend_now(render, ttl))
     }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        _token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, bails::Result<Option<StateToken>>> {
+        Box::pin(self.keep_now(render, ttl))
+    }
+}
+
+/// A render as the page's spent renders name it: its id in 16 hexadecimal digits, whose first 11 tell when it was made
+/// (#218).
+fn member(render: &RenderKey) -> String {
+    format!("{:016x}", render.render)
 }
 
 /// The renders spent by the pages of a store that keeps their states in the page, such as a

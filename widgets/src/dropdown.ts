@@ -14,13 +14,34 @@
  * and copies the template's parts. A MutationObserver on each drop-down restores, idempotently, what an update takes
  * away: the list open, its active option, its filter and its place. A change the server refuses leaves the drop-down
  * as the server last took it. Without the client, or without script, the drop-downs are as the server rendered them.
+ * What it shares with the other lists, the build puts into it from shared/listbox.ts.
  */
+
+import {
+	CHIP,
+	CHIP_MORE,
+	CHIP_REMOVE,
+	CHIP_TEXT,
+	type Changes,
+	PAGE,
+	changed,
+	chipped,
+	copied,
+	fill,
+	fold,
+	follow,
+	marked,
+	named,
+	place,
+	printable,
+	set,
+	settled,
+	shown,
+	stepped
+} from './shared/listbox.ts';
 
 /** The attribute of a drop-down's wrapper. */
 const HOST = 'data-antilia-dropdown';
-
-/** The attribute of the wrapper that holds the classes the look gives the active option. */
-const ACTIVE_CLASS = 'data-active-class';
 
 /** The attribute of the wrapper that holds the text of the chip of the others, `{0}` standing for their number. */
 const MORE = 'data-more';
@@ -61,18 +82,6 @@ const TEXT = 'antilia-dropdown-text';
 /** The class of the text shown when the filter matches nothing. */
 const EMPTY = 'antilia-dropdown-empty';
 
-/** The class of a chip. */
-const CHIP = 'antilia-chip';
-
-/** The class of the text of a chip. */
-const CHIP_TEXT = 'antilia-chip-text';
-
-/** The class of a chip's x. */
-const CHIP_REMOVE = 'antilia-chip-remove';
-
-/** The class of the chip of the chosen options the button shows no chip of. */
-const CHIP_MORE = 'antilia-chip-more';
-
 /** The options of the listbox, each with the index of its <option>. */
 const OPTIONS = '[role="option"][data-index]';
 
@@ -84,15 +93,6 @@ const PART_VALUE = 0;
 const PART_PLACEHOLDER = 1;
 const PART_CHIP = 2;
 const PART_MORE = 3;
-
-/** The pixels kept between the list and the window's edges. */
-const MARGIN = 8;
-
-/** The pixels between the button and its list. */
-const GAP = 4;
-
-/** The options PageUp and PageDown move by. */
-const PAGE = 10;
 
 /** The milliseconds within which keys typed one after the other go into the same search. */
 const TYPEAHEAD = 600;
@@ -129,7 +129,7 @@ interface Parts {
 }
 
 /** What this module keeps of a drop-down. */
-interface Memory {
+interface Memory extends Changes {
 	/** Whether its list is open. */
 	open: boolean;
 	/** The index of the active option's <option>, or -1. */
@@ -139,31 +139,10 @@ interface Memory {
 	/** What was typed to search the options, and when last. */
 	typed: string;
 	typedAt: number;
-	/** The values the server last took. */
-	accepted: string[];
-	/** The calls of its changes on their way. */
-	pending: number;
-	/** Whether one of them was refused. */
-	refused: boolean;
-}
-
-/** What the client says of an Ajax call. */
-interface Call {
-	e: string;
-	element: Element;
 }
 
 /** What this module keeps of the drop-downs, by the id of their elements, or by the elements without one. */
 const memories = new Map<string | HTMLElement, Memory>();
-
-/** The watchers of the drop-downs' elements. */
-const observers = new WeakMap<HTMLElement, MutationObserver>();
-
-/** The values each change of a drop-down sent, by its call. */
-const sent = new WeakMap<object, string[]>();
-
-/** The calls of changes the server took. */
-const taken = new WeakSet<object>();
 
 /** The drop-down whose list is open, if any: one at a time. */
 let current: HTMLElement | null = null;
@@ -216,39 +195,6 @@ function memoryOf(host: HTMLElement): Memory {
 	return memory;
 }
 
-/** Sets `name` to `value`, or removes it for null, unless it is so already. */
-function set(element: Element, name: string, value: string | null): void {
-	if (value === null) {
-		if (element.hasAttribute(name)) {
-			element.removeAttribute(name);
-		}
-	} else if (element.getAttribute(name) !== value) {
-		element.setAttribute(name, value);
-	}
-}
-
-/** Sets or removes the CSSOM property `name` of `element`, unless it is so already. */
-function style(element: HTMLElement, name: string, value: string | null): void {
-	if (value === null) {
-		if (element.style.getPropertyValue(name) !== '') {
-			element.style.removeProperty(name);
-		}
-	} else if (element.style.getPropertyValue(name) !== value) {
-		element.style.setProperty(name, value);
-	}
-	if (element.style.length === 0 && element.hasAttribute('style')) {
-		element.removeAttribute('style');
-	}
-}
-
-function toggleClasses(element: Element, classes: string[], on: boolean): void {
-	for (const name of classes) {
-		if (element.classList.contains(name) !== on) {
-			element.classList.toggle(name, on);
-		}
-	}
-}
-
 /** The values of the chosen options of `select`. */
 function values(select: HTMLSelectElement): string[] {
 	return Array.from(select.selectedOptions, (option) => option.value);
@@ -287,22 +233,6 @@ function textOf(item: Element | null): string {
 function usable(parts: Parts, item: HTMLElement): boolean {
 	const option = parts.select.options[indexOf(item)];
 	return !item.hidden && item.getAttribute('aria-disabled') !== 'true' && option !== undefined && !option.disabled;
-}
-
-/** Text folded for a search: no case, no accents. */
-function fold(text: string): string {
-	return text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase();
-}
-
-/** `text` with `{0}` in it standing for `value`. */
-function fill(text: string, value: string): string {
-	return text.replace('{0}', () => value);
-}
-
-/** A copy of the template's part at `at`. */
-function partOf(parts: Parts, at: number): HTMLElement | null {
-	const part = parts.template?.content.children[at];
-	return part instanceof HTMLElement ? (document.importNode(part, true) as HTMLElement) : null;
 }
 
 /**
@@ -347,9 +277,9 @@ function shows(host: HTMLElement, value: HTMLElement, labels: [number, string][]
 /** What the button shows of the choice `labels`, copied from the template's parts. */
 function drawn(host: HTMLElement, parts: Parts, labels: [number, string][], multiple: boolean): HTMLElement | null {
 	if (labels.length === 0) {
-		return partOf(parts, PART_PLACEHOLDER);
+		return copied(parts.template, PART_PLACEHOLDER);
 	}
-	const value = partOf(parts, PART_VALUE);
+	const value = copied(parts.template, PART_VALUE);
 	if (!value) {
 		return null;
 	}
@@ -359,24 +289,16 @@ function drawn(host: HTMLElement, parts: Parts, labels: [number, string][], mult
 	}
 	const remove = host.getAttribute(REMOVE) ?? '';
 	for (const [index, label] of labels.slice(0, CHIPS)) {
-		const chip = partOf(parts, PART_CHIP);
+		const chip = copied(parts.template, PART_CHIP);
 		if (!chip) {
 			return null;
 		}
 		chip.setAttribute('data-index', String(index));
-		const text = chip.querySelector(`.${CHIP_TEXT}`);
-		if (text) {
-			text.textContent = label;
-		}
-		const x = chip.querySelector(`.${CHIP_REMOVE}`);
-		if (x) {
-			x.setAttribute('aria-label', fill(remove, label));
-			x.setAttribute('title', fill(remove, label));
-		}
+		chipped(chip, label, remove);
 		value.append(chip);
 	}
 	if (labels.length > CHIPS) {
-		const more = partOf(parts, PART_MORE);
+		const more = copied(parts.template, PART_MORE);
 		const text = more?.querySelector(`.${CHIP_TEXT}`);
 		if (more && text) {
 			text.textContent = fill(host.getAttribute(MORE) ?? '', String(labels.length - CHIPS));
@@ -418,46 +340,6 @@ function draw(host: HTMLElement, parts: Parts): void {
 	}
 }
 
-/**
- * Gives the button and the listbox the name of the <select>'s labels: by their ids when they all have one and none
- * holds the drop-down, else by their own text, without the drop-down's.
- */
-function name(host: HTMLElement, parts: Parts): void {
-	const labels = Array.from(parts.select.labels ?? []);
-	if (labels.length === 0) {
-		return;
-	}
-	if (labels.every((label) => label.id !== '' && !label.contains(host))) {
-		const ids = labels.map((label) => label.id).join(' ');
-		for (const element of [parts.toggle, parts.list]) {
-			set(element, 'aria-labelledby', ids);
-			set(element, 'aria-label', null);
-		}
-		return;
-	}
-	const text = labels
-		.map((label) => ownText(label, host))
-		.filter((text) => text !== '')
-		.join(' ');
-	for (const element of [parts.toggle, parts.list]) {
-		if (!element.hasAttribute('aria-labelledby') && text !== '') {
-			set(element, 'aria-label', text);
-		}
-	}
-}
-
-/** The text of `label` outside `host`, its spaces folded. */
-function ownText(label: HTMLLabelElement, host: HTMLElement): string {
-	const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
-	const texts: string[] = [];
-	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-		if (!host.contains(node)) {
-			texts.push(node.textContent ?? '');
-		}
-	}
-	return texts.join('').replace(/\s+/g, ' ').trim();
-}
-
 /** Shows the options whose text holds `query`, the groups that keep one, and the text when none does. */
 function filter(parts: Parts, query: string): void {
 	const needle = fold(query.trim());
@@ -480,27 +362,6 @@ function filter(parts: Parts, query: string): void {
 	}
 }
 
-/** Places the open list under the button, or above it where there is more room, inside the window. */
-function place(parts: Parts): void {
-	const { toggle, menu, list } = parts;
-	const button = toggle.getBoundingClientRect();
-	style(menu, 'min-width', `${button.width}px`);
-	style(list, 'max-height', null);
-	let box = menu.getBoundingClientRect();
-	const below = window.innerHeight - button.bottom - GAP - MARGIN;
-	const above = button.top - GAP - MARGIN;
-	const up = box.height > below && above > below;
-	const room = up ? above : below;
-	if (box.height > room && list.clientHeight > 0) {
-		style(list, 'max-height', `${Math.max(list.clientHeight - (box.height - room), 0)}px`);
-		box = menu.getBoundingClientRect();
-	}
-	const top = up ? button.top - GAP - box.height : button.bottom + GAP;
-	const left = Math.max(MARGIN, Math.min(button.left, window.innerWidth - MARGIN - box.width));
-	style(menu, 'left', `${left}px`);
-	style(menu, 'top', `${top}px`);
-}
-
 /** Shows the drop-down as this module keeps it: its list open or closed, filtered and placed, its active option. */
 function restore(host: HTMLElement): void {
 	const parts = partsOf(host);
@@ -511,7 +372,7 @@ function restore(host: HTMLElement): void {
 	const { select, toggle, menu, filter: field, list } = parts;
 	set(select, 'tabindex', '-1');
 	set(select, 'aria-hidden', 'true');
-	name(host, parts);
+	named(Array.from(select.labels ?? []), host, [toggle, list]);
 	draw(host, parts);
 	const open = memory.open && !toggle.disabled && host.isConnected;
 	if (!open && memory.open) {
@@ -528,38 +389,16 @@ function restore(host: HTMLElement): void {
 		field.value = open ? memory.query : '';
 	}
 	filter(parts, open ? memory.query : '');
-	if (open) {
-		if (menu.hidden) {
-			menu.hidden = false;
-		}
-		if (menu.hasAttribute('popover') && !menu.matches(':popover-open')) {
-			menu.showPopover();
-		}
-		place(parts);
-	} else {
-		if (menu.hasAttribute('popover') && menu.matches(':popover-open')) {
-			menu.hidePopover();
-		}
-		if (!menu.hidden) {
-			menu.hidden = true;
-		}
-		for (const name of ['min-width', 'left', 'top']) {
-			style(menu, name, null);
-		}
-		style(list, 'max-height', null);
-	}
+	shown(toggle, menu, list, open);
 	const item = open && memory.active >= 0 ? itemAt(parts, memory.active) : null;
 	const active = item && usable(parts, item) ? item : null;
-	const classes = (host.getAttribute(ACTIVE_CLASS) ?? '').split(/\s+/).filter((name) => name !== '');
-	for (const each of items(parts)) {
-		toggleClasses(each, classes, each === active);
-	}
+	marked(host, items(parts), active);
 	const holder = field ?? list;
 	set(holder, 'aria-activedescendant', active?.id || null);
 	if (field) {
 		set(list, 'aria-activedescendant', null);
 	}
-	observers.get(host)?.takeRecords();
+	settled(host);
 }
 
 /** Makes the option at `index` the active one, and shows it. */
@@ -608,12 +447,6 @@ function close(host: HTMLElement, focus: boolean): void {
 	}
 }
 
-/** Sends the <select>'s input and change events, as the browser does when the user changes it. */
-function changed(select: HTMLSelectElement): void {
-	select.dispatchEvent(new Event('input', { bubbles: true }));
-	select.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
 /** Chooses the option at `index`: the one choice, which closes the list; or one more of several, or one less. */
 function pick(host: HTMLElement, parts: Parts, index: number): void {
 	const { select } = parts;
@@ -660,17 +493,7 @@ function move(host: HTMLElement, parts: Parts, by: number | 'first' | 'last'): v
 	}
 	const memory = memoryOf(host);
 	const at = options.findIndex((item) => indexOf(item) === memory.active);
-	let next: number;
-	if (by === 'first') {
-		next = 0;
-	} else if (by === 'last') {
-		next = options.length - 1;
-	} else if (at < 0) {
-		next = by > 0 ? 0 : options.length - 1;
-	} else {
-		next = Math.max(0, Math.min(options.length - 1, at + by));
-	}
-	activate(host, parts, indexOf(options[next]));
+	activate(host, parts, indexOf(options[stepped(options.length, at, by)]));
 }
 
 /** Makes the next option whose text starts with what was typed the active one, opening the list. */
@@ -692,11 +515,6 @@ function typeahead(host: HTMLElement, parts: Parts, key: string): void {
 	} else if (found) {
 		activate(host, parts, indexOf(found));
 	}
-}
-
-/** Whether the key types a character, with no key that makes it a shortcut. */
-function printable(event: KeyboardEvent): boolean {
-	return event.key.length === 1 && event.key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
 /** The keys of the button, while the list is closed. */
@@ -902,17 +720,6 @@ document.addEventListener('pointermove', (event) => {
 	}
 });
 
-// A press outside the open list's drop-down closes it.
-document.addEventListener(
-	'pointerdown',
-	(event) => {
-		if (current && !(event.target instanceof Node && current.contains(event.target))) {
-			close(current, false);
-		}
-	},
-	true
-);
-
 // A <label> pressed passes a click on to its <select>, on which browsers open their own list of it, over the drop-down
 // and taking the keys: the <select> opens nothing, and the focus the <label> gave it goes to the drop-down's button.
 document.addEventListener(
@@ -954,146 +761,49 @@ document.addEventListener('reset', (event) => {
 	});
 });
 
-for (const type of ['scroll', 'resize']) {
-	window.addEventListener(
-		type,
-		() => {
-			const parts = current && partsOf(current);
-			if (parts && memoryOf(current as HTMLElement).open) {
-				place(parts);
-			}
-		},
-		{ capture: true, passive: true }
-	);
-}
-
-/** Watches the drop-down's element, and shows it as this module keeps it. */
-function start(host: HTMLElement): void {
-	if (!observers.has(host)) {
-		const observer = new MutationObserver((records) => {
-			const memory = memoryOf(host);
-			const parts = partsOf(host);
-			// The server wrote other choices, or other chosen ones: they are those it took.
-			if (parts && memory.pending === 0 && records.some((record) => parts.select.contains(record.target))) {
-				memory.accepted = Array.from(parts.select.options)
-					.filter((option) => option.defaultSelected)
-					.map((option) => option.value);
-			}
-			restore(host);
-		});
-		observer.observe(host, {
-			subtree: true,
-			childList: true,
-			characterData: true,
-			attributes: true,
-			attributeFilter: WATCHED
-		});
-		observers.set(host, observer);
-	}
-	memoryOf(host);
-	restore(host);
-}
-
-/** Starts the drop-downs an update put into the page. */
-function added(element: Element): void {
-	const around = hostOf(element);
-	if (around) {
-		start(around);
-	}
-	for (const host of element.querySelectorAll<HTMLElement>(`[${HOST}]`)) {
-		start(host);
-	}
-}
-
-/** Stops the drop-downs an update takes out of the page; one written again with its id keeps what this module kept. */
-function removing(element: Element): void {
-	const hosts = element.hasAttribute(HOST)
-		? [element as HTMLElement]
-		: Array.from(element.querySelectorAll<HTMLElement>(`[${HOST}]`));
-	for (const host of hosts) {
-		observers.get(host)?.disconnect();
-		observers.delete(host);
-		if (current === host) {
-			current = null;
+follow({
+	host: HOST,
+	watched: WATCHED,
+	restore,
+	updated(host, records) {
+		const memory = memoryOf(host);
+		const parts = partsOf(host);
+		// The server wrote other choices, or other chosen ones: they are those it took.
+		if (parts && memory.pending === 0 && records.some((record) => parts.select.contains(record.target))) {
+			memory.accepted = Array.from(parts.select.options)
+				.filter((option) => option.defaultSelected)
+				.map((option) => option.value);
 		}
-		queueMicrotask(() => {
-			const key = keyOf(host);
-			const again = typeof key === 'string' ? document.getElementById(key) : null;
-			if (again?.hasAttribute(HOST)) {
-				if (memories.get(key)?.open) {
-					current = again;
-				}
-			} else {
-				memories.delete(key);
-			}
-		});
+	},
+	keyOf,
+	isOpen: (key) => memories.get(key)?.open ?? false,
+	forget: (key) => {
+		memories.delete(key);
+	},
+	current: () => current,
+	setCurrent: (host) => {
+		current = host;
+	},
+	close,
+	place: (host) => {
+		const parts = partsOf(host);
+		if (parts) {
+			place(parts.toggle, parts.menu, parts.list);
+		}
+	},
+	changes: memoryOf,
+	values: (host) => {
+		const parts = partsOf(host);
+		return parts ? values(parts.select) : null;
+	},
+	refused(host, accepted) {
+		const parts = partsOf(host);
+		if (!parts) {
+			return;
+		}
+		for (const option of parts.select.options) {
+			option.selected = accepted.includes(option.value);
+		}
+		restore(host);
 	}
-}
-
-/** The drop-down whose change the call sends, if any. */
-function changing(call: Call): HTMLElement | null {
-	if (call?.e !== 'change' || !(call.element instanceof Element)) {
-		return null;
-	}
-	const host = call.element.hasAttribute(HOST) ? (call.element as HTMLElement) : hostOf(call.element);
-	return host;
-}
-
-/** A change is sent: what it sends is kept, to be what the server took. */
-function init(_event: unknown, call: Call): void {
-	const host = changing(call);
-	const parts = host && partsOf(host);
-	if (host && parts) {
-		sent.set(call, values(parts.select));
-		memoryOf(host).pending += 1;
-	}
-}
-
-function success(_event: unknown, call: Call): void {
-	if (sent.has(call)) {
-		taken.add(call);
-	}
-}
-
-/** A change is over: when none other is on its way and one was refused, the drop-down shows what the server took. */
-function done(_event: unknown, call: Call): void {
-	const host = changing(call);
-	const kept = sent.get(call);
-	if (!host || !kept) {
-		return;
-	}
-	const memory = memoryOf(host);
-	memory.pending = Math.max(0, memory.pending - 1);
-	if (taken.has(call)) {
-		memory.accepted = kept;
-	} else {
-		memory.refused = true;
-	}
-	if (memory.pending > 0 || !memory.refused) {
-		return;
-	}
-	memory.refused = false;
-	const parts = partsOf(host);
-	if (!parts) {
-		return;
-	}
-	for (const option of parts.select.options) {
-		option.selected = memory.accepted.includes(option.value);
-	}
-	restore(host);
-}
-
-// The client is loaded before the widgets' modules; without it, the drop-downs still open and choose, and a form
-// sends their <select>s.
-const client = window.Bails;
-if (client) {
-	const { Topic } = client.Event;
-	client.Event.subscribe(Topic.AJAX_CALL_INIT, init);
-	client.Event.subscribe(Topic.AJAX_CALL_SUCCESS, success);
-	client.Event.subscribe(Topic.AJAX_CALL_DONE, done);
-	client.onNodeAdded(added);
-	client.onNodeRemoving(removing);
-}
-for (const host of document.querySelectorAll<HTMLElement>(`[${HOST}]`)) {
-	start(host);
-}
+});

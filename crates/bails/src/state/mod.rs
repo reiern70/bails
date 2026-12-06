@@ -21,6 +21,12 @@
 //! that keeps the state in the page spends nothing: the application keeps the spent renders in its memory, or, for
 //! several servers without sticky sessions, in a [`SpentSet`] they share (#198).
 //!
+//! An event whose handler leaves the version as it was, the same state and the same feedback, need make no new one
+//! (#218): the store [keeps](StateStore::keep) the version it rendered, as the newest of its page and for a time to
+//! live from then on, and the render's later events find that version. A render's id carries when it was made
+//! ([`RenderKey::minted`]), so a render older than what the application and its store remember is refused as expired,
+//! never run twice, however long its version is kept.
+//!
 //! Each version Bails stores starts with the number of its format, [`PAGE_STATE_FORMAT`] (#233), so servers of two
 //! versions of Bails share a store in a rolling deploy: see [rolling deploys](crate::session#rolling-deploys). The
 //! spent renders are kept in the stores' own structures, columns in SQL and sorted sets in Redis, with nothing encoded
@@ -144,9 +150,23 @@ pub struct StoredState {
 /// One render of a version of a page (#176): the first event that comes from it spends it, with
 /// [`StateStore::spend`].
 ///
-/// Each time a version renders, whole or in an Ajax answer, the render gets an id of its own, random, which the page's
-/// forms, links and Ajax requests bring back with the version's token. An event of a render spent already runs no
-/// handler: a double click, or a second tab showing the same render, is answered with the version the first event made.
+/// Each time a version renders, whole or in an Ajax answer, the render gets an id of its own, which the page's forms,
+/// links and Ajax requests bring back with the version's token, signed for the session. An event of a render spent
+/// already runs no handler: a double click, or a second tab showing the same render, is answered with the version the
+/// first event made.
+///
+/// The id tells when the render was made (#218): its top [`RENDER_MINT_BITS`] bits are the time, in milliseconds since
+/// the Unix epoch, and its low [`RENDER_RANDOM_BITS`] bits are random; see [`render_id`]. A store that remembers a page's
+/// spent renders up to a number of them refuses, as expired, a render it does not remember that was made no later than
+/// the newest one it forgot: so the render of an event whose version is still kept, as by an event that changed
+/// nothing, does not run again once the store forgot it. The servers' clocks are compared, so they are kept in step,
+/// as with NTP: a server whose clock lags by more than the span of a page's last remembered renders has its renders of
+/// that page refused, and the page reloads; none runs twice.
+///
+/// Of n renders of one page made in the same millisecond, two share an id with a chance of about n² / 2²¹: the second
+/// is then taken for a render spent already, and its event goes to what the first one's made, the page's newest
+/// version, without running. The id needs no more randomness: the signature that binds it to its session and its
+/// version keeps anyone from making one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenderKey {
     /// The session the page belongs to.
@@ -155,8 +175,42 @@ pub struct RenderKey {
     pub instance: InstanceId,
     /// The version that rendered.
     pub version: u32,
-    /// The render's id.
+    /// The render's id: when it was made, then random bits; see [`render_id`].
     pub render: u64,
+}
+
+impl RenderKey {
+    /// When the render was made (#218), in milliseconds since the Unix epoch: the top [`RENDER_MINT_BITS`] bits of its
+    /// id.
+    pub fn minted(&self) -> u64 {
+        self.render >> RENDER_RANDOM_BITS
+    }
+}
+
+/// How many bits of a render's id tell when it was made (#218), in milliseconds since the Unix epoch: enough until
+/// the year 2527.
+pub const RENDER_MINT_BITS: u32 = 44;
+
+/// How many low bits of a render's id are random (#218).
+pub const RENDER_RANDOM_BITS: u32 = 64 - RENDER_MINT_BITS;
+
+/// The id of a render made at `minted`, in milliseconds since the Unix epoch, with the low [`RENDER_RANDOM_BITS`] bits
+/// of `random` (#218); a time past the bits it has keeps its low ones.
+pub const fn render_id(minted: u64, random: u64) -> u64 {
+    (minted << RENDER_RANDOM_BITS) | (random & ((1 << RENDER_RANDOM_BITS) - 1))
+}
+
+/// A new render's id: made now, with random bits from the operating system (#218).
+pub fn new_render_id() -> u64 {
+    render_id(now_millis(), u64::from_ne_bytes(random_bytes()))
+}
+
+/// The time now, in milliseconds since the Unix epoch.
+pub(crate) fn now_millis() -> u64 {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// What [`StateStore::spend`] found.
@@ -169,9 +223,10 @@ pub enum Spend {
         version: u32,
     },
     /// An earlier event spent the render: its handler does not run again. The earlier one makes the version `version`,
-    /// which `token` finds once it is saved.
+    /// which `token` finds once it is saved; or, once the store [kept](StateStore::keep) the version it rendered, as
+    /// the event changed nothing (#218), `version` is that one, which `token` finds.
     Spent {
-        /// The number of the version the earlier event makes.
+        /// The number of the version the earlier event makes, or kept.
         version: u32,
         /// The token of that version.
         token: StateToken,
@@ -220,8 +275,14 @@ pub trait StateStore: Send + Sync {
     /// the store keeps, the rendered one's included, and than every number it gave the instance that it still
     /// remembers: so a version never replaces another, even when an event acts on an older version, after the back
     /// button or in another tab. Every later call for the same render, also one at the same time on another server, is
-    /// [`Spend::Spent`], with the same number and the token of that version. The store remembers a spent render for at least `ttl`, the time a version is kept;
-    /// it may forget it sooner when the page has had many renders spent since, or is gone.
+    /// [`Spend::Spent`], with the same number and the token of that version; once the store [kept](Self::keep) the
+    /// version the render rendered, with that version's number and token. The store remembers a spent render for at
+    /// least `ttl`, the time a version is kept; it may forget it sooner when the page has had many renders spent since,
+    /// or is gone. A store that forgets a page's spent renders for their number, past the last so many, remembers when
+    /// the newest of those it forgot was made ([`RenderKey::minted`], #218), as long as it keeps the page: a render it
+    /// does not remember made no later than that is refused with an error of kind [`Expired`](ErrorKind::Expired),
+    /// which spends nothing. A store that forgets them only once their time ran out need not: the application refuses
+    /// a render made longer than the time to live ago itself.
     ///
     /// By default an error: a store that does not spend renders is never asked to.
     fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
@@ -230,6 +291,31 @@ pub trait StateStore: Send + Sync {
             ErrorKind::Internal,
             "this state store does not spend renders",
         ))))
+    }
+
+    /// Keeps the version that `render` rendered, which `token` finds, for the render's first event, whose handler left
+    /// it as it was (#218): the application then saves no new version, and answers with `token` and a render of its own.
+    ///
+    /// The version is kept as if it had just been saved: for at least `ttl` from now, and as the newest of its page and
+    /// of its session, for the limits of the versions of a page and of the pages of a session; so a page whose timer
+    /// ticks on a state that does not change never sees it expire. A store that [spends renders](Self::spends_renders)
+    /// also notes, once it kept the version, that the render's event kept it, so the render's later spends are
+    /// [`Spend::Spent`] with this version's number and token; the number its first spend took is never given again.
+    /// Should the store fail between the two, it gives an error: the version is kept, and the render still names that
+    /// number, whose version the application then saves as failed, as after any event that failed.
+    ///
+    /// Gives the token that finds the version from now on, `token` itself or one of the same version; `None` when the
+    /// store does not keep it: the version is gone, or the store keeps none, as by default, or would rather save it
+    /// again, as a store in the page whose token is near its end does. The application then saves the event's version
+    /// as for one that changed it, under the number its render's spend took.
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        let _ = (render, token, ttl);
+        Box::pin(std::future::ready(Ok(None)))
     }
 }
 

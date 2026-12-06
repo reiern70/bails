@@ -376,7 +376,10 @@ the error the page goes on as before. Only a submit with files sent again, which
 page as it was. One that failed after it saved its version, as while its Ajax answer was made, did its handler's work:
 the next event of the render goes to that version, which the browser loads whole. A render's id that is missing, that
 is not the session's or that was forged is `410`, or `reload` to the client, as a page whose state is gone: so is a page
-whose session a login in another tab renewed.
+whose session a login in another tab renewed. So is a render that may have been forgotten (#218), as a render's id
+tells when it was made: one made longer than `AppBuilder::state_ttl` ago, or later than that from now, or one the
+store, or the server's memory, does not remember that was made no later than the newest render of its page it forgot
+for their number.
 
 A browser that sends a form again before the first answer came drops the first request, and a server cancels what a
 dropped request was doing. An event whose render was spent runs to its end all the same, so the one sent again finds
