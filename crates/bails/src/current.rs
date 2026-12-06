@@ -73,6 +73,7 @@ use std::sync::Arc;
 use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION};
 use http::{HeaderName, HeaderValue};
 
+use crate::access::{AccessContext, Answers, Requested, Target};
 use crate::app::{Exchange, Inner};
 use crate::resource::{STATE_HEADER, TOKEN_HEADER};
 use crate::session::SessionGuard;
@@ -91,6 +92,8 @@ pub(crate) struct Scope {
     /// What it reached, for the log of a panic (#156) and for [`CurrentRequest`]: none when nothing is mounted at its
     /// path.
     pub(crate) answering: Option<Answering>,
+    /// What the access rule answered for its components' needs (#160), kept for the request alone.
+    answers: Answers,
 }
 
 impl Scope {
@@ -99,7 +102,26 @@ impl Scope {
             app,
             exchange,
             answering,
+            answers: Answers::default(),
         })
+    }
+
+    /// What the access rule answered for the request's components' needs (#160).
+    pub(crate) fn answers(&self) -> &Answers {
+        &self.answers
+    }
+
+    /// The application, and what its access rule reads of the request (#160).
+    pub(crate) fn access_context(&self) -> (&Inner, AccessContext<'_>) {
+        let answering = self.answering.as_ref();
+        let target = answering.and_then(|answering| answering.target);
+        let requested = answering
+            .and_then(|answering| answering.requested)
+            .unwrap_or(Requested::Visit);
+        let route = answering.map_or("", |answering| &*answering.route);
+        let sign_in = target.is_some_and(|target| !target.resource && self.app.access.is_sign_in_page(target.type_id));
+        let cx = AccessContext::new(&self.exchange, target, route, requested, sign_in);
+        (&self.app, cx)
     }
 }
 
@@ -108,6 +130,10 @@ impl Scope {
 pub(crate) struct Answering {
     /// The type of the page, for a page's request.
     pub(crate) page: Option<&'static str>,
+    /// The page or the resource, for the access rule (#160).
+    pub(crate) target: Option<Target>,
+    /// The kind of request, for the access rule (#160): none for one of a page that is none of its kinds.
+    pub(crate) requested: Option<Requested>,
     /// The path the page or the resource is mounted at, as written: `/customers/{id}`.
     pub(crate) route: Arc<str>,
     /// The component an event or a resource of a component is for: `form:save`.
@@ -168,6 +194,11 @@ fn with<T>(read: impl FnOnce(&Scope) -> Option<T>) -> Option<T> {
         .try_with(|current| current.try_borrow().ok()?.as_deref().and_then(read))
         .ok()
         .flatten()
+}
+
+/// The request being answered, as its scope holds it; `None` outside a request.
+pub(crate) fn answered() -> Option<Arc<Scope>> {
+    held()
 }
 
 /// The request being answered; `None` outside a request. See the [module](self).
@@ -268,7 +299,7 @@ impl CurrentRequest {
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when the application's session data is not an `S`, or
     /// a guard of it lives still, a context's or another view.
     pub fn session<S: SessionData>(&self) -> Result<SessionView<'_, S>> {
-        self.exchange().session.data().map(SessionView)
+        self.exchange().session.data().map(SessionView::new)
     }
 
     /// The request's header `name`, as `accept-language` or `User-Agent`: the first, when it has several. Never those
@@ -362,6 +393,12 @@ impl fmt::Debug for CurrentRequest {
 /// cannot be kept across an `.await`.
 pub struct SessionView<'a, S>(SessionGuard<'a, S>);
 
+impl<'a, S> SessionView<'a, S> {
+    pub(crate) fn new(guard: SessionGuard<'a, S>) -> Self {
+        Self(guard)
+    }
+}
+
 impl<S: SessionData> Deref for SessionView<'_, S> {
     type Target = S;
 
@@ -404,6 +441,8 @@ mod tests {
         let (parts, ()) = request.into_parts();
         let answering = Answering {
             page: Some("Shop"),
+            target: None,
+            requested: Some(Requested::Event),
             route: Arc::from(route),
             component: Some("form:save".parse().unwrap()),
             event: Some("submit".to_owned()),

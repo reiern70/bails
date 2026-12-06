@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
+use crate::access::{Need, Needed, Shown};
 use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
     TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
@@ -455,6 +456,18 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).enabled_when(enabled)
     }
 
+    /// Shown, disabled or hidden as the application's [access rule](crate::access::AccessRule::component) answers for
+    /// `need` (#160), besides what shows it already: a role of the application's, say. Hidden or disabled, it refuses
+    /// its events and its resources, as with [`visible_when`](Self::visible_when) and
+    /// [`enabled_when`](Self::enabled_when). The rule is asked once a request for each need, through the request
+    /// being answered; outside a request the component is hidden. See [Components](crate::access#components).
+    ///
+    /// `need` is of the rule's [`Need`](crate::access::AccessRule::Need) type: one of another type, or in an
+    /// application without a rule, hides the component, and panics in a build with debug assertions.
+    fn needs<N: PartialEq + Clone + Send + Sync + 'static>(self, need: N) -> Decorated<S, Self> {
+        Decorated::new(self).needs(need)
+    }
+
     /// Renders a placeholder with its id while invisible, so an Ajax update can show it (#10).
     fn with_placeholder(self) -> Decorated<S, Self> {
         Decorated::new(self).with_placeholder()
@@ -887,6 +900,8 @@ pub struct Decorated<S, C> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    /// What it needs of the access rule (#160).
+    needs: Vec<Box<dyn Needed>>,
     placeholder: bool,
     behaviors: Vec<Behavior<S>>,
     handlers: Vec<Handler<S>>,
@@ -948,6 +963,7 @@ impl<S, C> Decorated<S, C> {
             inner,
             visible: None,
             enabled: None,
+            needs: Vec::new(),
             placeholder: false,
             behaviors: Vec::new(),
             handlers: Vec::new(),
@@ -970,6 +986,13 @@ impl<S, C> Decorated<S, C> {
     /// Takes events only while `enabled` gives `true`.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
         self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    /// Shown, disabled or hidden as the application's access rule answers for `need` (#160), besides the needs given
+    /// before: see [`ComponentExt::needs`].
+    pub fn needs<N: PartialEq + Clone + Send + Sync + 'static>(mut self, need: N) -> Self {
+        self.needs.push(Box::new(Need(need)));
         self
     }
 
@@ -1391,11 +1414,15 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.visible.as_ref().is_none_or(|visible| visible.get(state)) && self.inner.is_visible(state)
+        self.visible.as_ref().is_none_or(|visible| visible.get(state))
+            && self.needs.iter().all(|need| need.shown() != Shown::Hidden)
+            && self.inner.is_visible(state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.enabled.as_ref().is_none_or(|enabled| enabled.get(state)) && self.inner.is_enabled(state)
+        self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
+            && self.needs.iter().all(|need| need.shown() == Shown::Visible)
+            && self.inner.is_enabled(state)
     }
 
     fn placeholder(&self) -> bool {
