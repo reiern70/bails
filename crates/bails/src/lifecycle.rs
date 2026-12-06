@@ -1224,7 +1224,9 @@ impl<'a> PageInfo<'a> {
         self.instance
     }
 
-    /// The number of the version of the page's state: 0 for a fresh visit's.
+    /// The number of the version of the page's state: 0 for a fresh visit's. With a store that keeps the state in the
+    /// page, as a [`SealedStore`](crate::SealedStore), two versions of one instance may share a number, as when two
+    /// servers make them (#198): it names no version alone.
     pub fn version(&self) -> u32 {
         self.version
     }

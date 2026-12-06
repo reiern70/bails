@@ -29,7 +29,10 @@
 //! - `bails:{<session>}:pages`: the pages of the session, a sorted set by when they were last saved;
 //! - `bails:{<session>}:session`: the user's session, for the store's [`sessions`](RedisStore::sessions), which
 //!   expires with it;
-//! - `bails:{sessions}:expiries`: the sessions by when they expire (#181), a sorted set, for all the sessions.
+//! - `bails:{sessions}:expiries`: the sessions by when they expire (#181), a sorted set, for all the sessions;
+//! - `bails:spent:<mark>`: a render spent by a page of a store that keeps its state in the page, for the store's
+//!   [`spent_set`](RedisStore::spent_set) (#198), with the note of what its first event made, empty until then, which
+//!   expires with it.
 //!
 //! The sets live as long as the longest-lived state they name, or render. A save keeps the last versions of its page and the
 //! last pages of its session ([`RedisStoreLimits`]), in a Lua script, so it is one round trip and happens at once;
@@ -70,7 +73,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{InstanceId, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState};
+use bails::state::{
+    InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken, StoredState,
+};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use redis::aio::{ConnectionLike, ConnectionManager};
@@ -513,6 +518,103 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> StateStore for RedisStor
 
     fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
         Box::pin(self.spend_now(render, ttl))
+    }
+}
+
+/// The renders spent by the pages of a store that keeps their states in the page, such as a
+/// [`SealedStore`](bails::SealedStore), kept in a [`RedisStore`]'s Redis as a [`SpentSet`] (#198), so several servers
+/// without sticky sessions run a double submit once. The store's [`spent_set`](RedisStore::spent_set) gives it, and it
+/// shares the store's connection and prefix.
+///
+/// Each mark is a key of its own, `<prefix>:spent:<mark>`, which Redis lets expire: `SET … NX PX` spends it, in one
+/// round trip and one atomic step, with an empty value; `SET … XX PX` notes what the render's first event made in its
+/// place, unless the mark is gone; `GET` reads it. A key alone, it needs no hash tag, and works on a cluster as on one
+/// node. The marks and the notes are the application's own, sealed with its secret: Redis gets no session, no page and
+/// no state.
+///
+/// ```
+/// # async fn example(keys: Vec<bails::SealingKey>, secret: [u8; 32]) -> bails::Result<()> {
+/// use bails::{App, SealedStore};
+/// use bails_redis::RedisStore;
+///
+/// let redis = RedisStore::connect("redis://127.0.0.1:6379").await?;
+/// let app = App::builder()
+///     .secret(secret)
+///     .store(SealedStore::encrypted(keys))
+///     .spent_set(redis.spent_set())
+///     .build();
+/// # let _ = app;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct RedisSpentSet<C = ConnectionManager> {
+    store: RedisStore<C>,
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
+    /// The renders spent by the pages of a store that keeps their states in the page (#198), in the same Redis, under
+    /// the same prefix.
+    pub fn spent_set(&self) -> RedisSpentSet<C> {
+        RedisSpentSet { store: self.clone() }
+    }
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisSpentSet<C> {
+    fn key(&self, id: &SpentId) -> String {
+        format!("{}:spent:{}", self.store.prefix, id.as_str())
+    }
+}
+
+/// A time to live in milliseconds, as `SET … PX` takes it: at least 1, and at most [`LONGEST_TTL`].
+fn px(ttl: Duration) -> i64 {
+    i64::try_from(ttl.min(LONGEST_TTL).as_millis())
+        .expect("a hundred years of milliseconds fit")
+        .max(1)
+}
+
+impl<C: ConnectionLike + Clone + Send + Sync + 'static> SpentSet for RedisSpentSet<C> {
+    fn spend<'a>(&'a self, id: &'a SpentId, ttl: Duration) -> BoxFuture<'a, bails::Result<bool>> {
+        Box::pin(async move {
+            let mut connection = self.store.connection.clone();
+            let set: Option<String> = redis::cmd("SET")
+                .arg(self.key(id))
+                .arg("")
+                .arg("NX")
+                .arg("PX")
+                .arg(px(ttl))
+                .query_async(&mut connection)
+                .await
+                .map_err(|error| Error::internal("the Redis store cannot spend a render's mark", error))?;
+            Ok(set.is_some())
+        })
+    }
+
+    fn note<'a>(&'a self, id: &'a SpentId, note: Bytes, ttl: Duration) -> BoxFuture<'a, bails::Result<()>> {
+        Box::pin(async move {
+            let mut connection = self.store.connection.clone();
+            let _: Option<String> = redis::cmd("SET")
+                .arg(self.key(id))
+                .arg(note.as_ref())
+                .arg("XX")
+                .arg("PX")
+                .arg(px(ttl))
+                .query_async(&mut connection)
+                .await
+                .map_err(|error| Error::internal("the Redis store cannot note what an event made", error))?;
+            Ok(())
+        })
+    }
+
+    fn noted<'a>(&'a self, id: &'a SpentId) -> BoxFuture<'a, bails::Result<Option<Bytes>>> {
+        Box::pin(async move {
+            let mut connection = self.store.connection.clone();
+            let note: Option<Vec<u8>> = connection
+                .get(self.key(id))
+                .await
+                .map_err(|error| Error::internal("the Redis store cannot read what an event made", error))?;
+            Ok(note.filter(|note| !note.is_empty()).map(Bytes::from))
+        })
     }
 }
 

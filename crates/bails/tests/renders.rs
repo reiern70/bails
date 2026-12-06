@@ -6,8 +6,10 @@
 //! after one that failed later, it goes to that version.
 //!
 //! The tests run with each kind of store: one that spends renders itself, a [`SealedStore`], and one on the server that
-//! does not, whose renders the application spends in its memory.
+//! does not, whose renders the application spends in its memory; and a [`SealedStore`] whose renders the application
+//! spends in a [`SpentSet`] (#198), which two servers share, so a double submit whose requests reach both runs once.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,8 +18,8 @@ use bails::form::FeedbackPanel;
 use bails::push::Timer;
 use bails::{
     App, BoxFuture, Button, Component, EventContext, Form, Label, Link, MemoryStore, Mode, Page, PageContext,
-    RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
-    template,
+    RenderKey, Result, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    StoredState, template,
 };
 use bails_test::without_renders;
 use bytes::Bytes;
@@ -35,6 +37,8 @@ struct RendersView;
 #[derive(Default, Serialize, Deserialize)]
 struct Tally {
     count: u32,
+    /// Makes the state's token larger than what the application notes of a version (#198).
+    padding: String,
 }
 
 /// How many times the handlers ran, in every request's extensions.
@@ -71,6 +75,11 @@ impl Page for RendersPage {
             add: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
+            }),
+            grow: Link::new(|tally: &mut Tally, cx| {
+                ran(cx);
+                tally.count += 1;
+                tally.padding = "x".repeat(4096);
             }),
             away: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
@@ -126,13 +135,15 @@ enum Kind {
     Sealed,
     /// A store on the server that does not spend renders, so the application does, in its memory.
     Forgetful,
+    /// A store that keeps the state in the page, whose renders the application spends in a [`SpentSet`].
+    Shared,
 }
 
-const KINDS: [Kind; 3] = [Kind::Spending, Kind::Sealed, Kind::Forgetful];
+const KINDS: [Kind; 4] = [Kind::Spending, Kind::Sealed, Kind::Forgetful, Kind::Shared];
 
-/// A store in memory whose next save, once armed, waits until it is released: an event that takes long.
+/// A store whose next save, once armed, waits until it is released: an event that takes long.
 struct Gate {
-    store: MemoryStore,
+    store: Box<dyn StateStore>,
     spends: bool,
     lights: Lights,
 }
@@ -194,25 +205,106 @@ impl StateStore for Gate {
 fn app(kind: Kind, stale_wait: Duration) -> (Browser, Runs, Lights) {
     let runs = Runs::default();
     let lights = Lights::default();
-    let builder = App::builder()
+    let gate = |store: Box<dyn StateStore>, spends| Gate {
+        store,
+        spends,
+        lights: lights.clone(),
+    };
+    let builder = builder(&runs, stale_wait, Mode::Development);
+    let app = match kind {
+        Kind::Spending => builder.store(gate(Box::new(MemoryStore::new()), true)),
+        Kind::Sealed => builder.store(gate(Box::new(sealed(&SealingKey::generate(1))), false)),
+        Kind::Forgetful => builder.store(gate(Box::new(MemoryStore::new()), false)),
+        Kind::Shared => builder
+            .store(gate(Box::new(sealed(&SealingKey::generate(1))), false))
+            .spent_set(Set::default()),
+    }
+    .build();
+    (Browser::new(app), runs, lights)
+}
+
+/// An application's builder with the pages, whose handlers count their runs in `runs`.
+fn builder(runs: &Runs, stale_wait: Duration, mode: Mode) -> bails::AppBuilder {
+    App::builder()
         .mount::<RendersPage>("/renders")
         .mount::<DonePage>("/done")
         .extension(runs.clone())
         .extension(Timer::new(|duration| Box::pin(tokio::time::sleep(duration))))
         .stale_wait(stale_wait)
-        .mode(Mode::Development);
-    let gate = |spends| Gate {
-        store: MemoryStore::new(),
-        spends,
-        lights: lights.clone(),
-    };
-    let app = match kind {
-        Kind::Spending => builder.store(gate(true)),
-        Kind::Sealed => builder.store(SealedStore::signed(vec![SealingKey::generate(1)])),
-        Kind::Forgetful => builder.store(gate(false)),
+        .mode(mode)
+}
+
+fn sealed(key: &SealingKey) -> SealedStore {
+    SealedStore::signed(vec![key.clone()])
+}
+
+/// A [`SpentSet`] in memory, which its clones share, as servers share one in Redis or a database.
+#[derive(Clone, Default)]
+struct Set {
+    marks: Arc<Mutex<HashMap<SpentId, Option<Bytes>>>>,
+    /// Whether it fails, as when its server is down.
+    down: Arc<AtomicBool>,
+}
+
+impl Set {
+    fn check(&self) -> Result<()> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err(bails::Error::new(
+                bails::ErrorKind::Internal,
+                "connection refused by spent-set.internal:6379",
+            ));
+        }
+        Ok(())
     }
-    .build();
-    (Browser::new(app), runs, lights)
+}
+
+impl SpentSet for Set {
+    fn spend<'a>(&'a self, id: &'a SpentId, _ttl: Duration) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            self.check()?;
+            let mut marks = self.marks.lock().unwrap();
+            let first = !marks.contains_key(id);
+            marks.entry(id.clone()).or_insert(None);
+            Ok(first)
+        })
+    }
+
+    fn note<'a>(&'a self, id: &'a SpentId, note: Bytes, _ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.check()?;
+            if let Some(kept) = self.marks.lock().unwrap().get_mut(id) {
+                *kept = Some(note);
+            }
+            Ok(())
+        })
+    }
+
+    fn noted<'a>(&'a self, id: &'a SpentId) -> BoxFuture<'a, Result<Option<Bytes>>> {
+        Box::pin(async move {
+            self.check()?;
+            Ok(self.marks.lock().unwrap().get(id).cloned().flatten())
+        })
+    }
+}
+
+/// Two servers of one application, with a [`SealedStore`] each, of the same key, and the same secret; sharing `set`,
+/// when given. Their handlers count their runs in the same [`Runs`].
+fn servers(set: Option<&Set>, stale_wait: Duration) -> (App, App, Runs, SealingKey) {
+    let runs = Runs::default();
+    let key = SealingKey::generate(1);
+    let secret = [7; 32];
+    let server = || {
+        let builder = builder(&runs, stale_wait, Mode::Development)
+            .secret(secret)
+            .store(sealed(&key));
+        match set {
+            Some(set) => builder.spent_set(set.clone()),
+            None => builder,
+        }
+        .build()
+    };
+    let (one, two) = (server(), server());
+    (one, two, runs, key)
 }
 
 /// The default wait of a double submit.
@@ -292,6 +384,14 @@ impl Browser {
         Self {
             app,
             cookie: Mutex::new(None),
+        }
+    }
+
+    /// The same browser, with its cookies, sending its requests to another server, `app`.
+    fn to(&self, app: &App) -> Self {
+        Self {
+            app: app.clone(),
+            cookie: Mutex::new(self.cookie.lock().unwrap().clone()),
         }
     }
 
@@ -587,7 +687,7 @@ async fn after_an_ajax_answer_failed_the_next_event_of_its_render_goes_to_the_ve
 
 #[tokio::test]
 async fn an_event_sent_again_while_the_first_is_still_saving_waits_for_it() {
-    for kind in [Kind::Spending, Kind::Forgetful] {
+    for kind in KINDS {
         let (browser, runs, lights) = app(kind, WAIT);
         let page = browser.get("/renders").await;
         lights.arm();
@@ -609,7 +709,7 @@ async fn an_event_sent_again_while_the_first_is_still_saving_waits_for_it() {
 
 #[tokio::test]
 async fn an_event_sent_again_while_the_first_takes_too_long_goes_to_a_copy_with_a_warning() {
-    for kind in [Kind::Spending, Kind::Forgetful] {
+    for kind in KINDS {
         let (browser, runs, lights) = app(kind, Duration::from_millis(200));
         let page = browser.get("/renders").await;
         lights.arm();
@@ -643,4 +743,174 @@ async fn an_event_sent_again_while_the_first_takes_too_long_goes_to_a_copy_with_
         assert_eq!(browser.count(from_copy.location()).await, 1, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
     }
+}
+
+// Two servers, without sticky sessions (#198).
+
+/// The version of the state token the `s` of `url` carries, opened with `key`.
+async fn version(key: &SealingKey, browser: &Browser, url: &str) -> u32 {
+    let token = url
+        .split("s=")
+        .nth(1)
+        .expect("a state token")
+        .split('&')
+        .next()
+        .unwrap();
+    let cookie = browser.cookie.lock().unwrap().clone().expect("a session cookie");
+    // `<name>=<id>.<signature>`.
+    let (_, value) = cookie.split_once('=').expect("a cookie");
+    let session = SessionId::new(value.split_once('.').expect("a signed id").0);
+    sealed(key)
+        .load(&session, &StateToken::new(token))
+        .await
+        .unwrap()
+        .expect("the version")
+        .key
+        .version
+}
+
+#[tokio::test]
+async fn a_double_submit_whose_requests_reach_two_servers_runs_once_with_a_spent_set() {
+    let set = Set::default();
+    let (one, two, runs, _) = servers(Some(&set), WAIT);
+    let here = Browser::new(one);
+    let page = here.get("/renders").await;
+    let there = here.to(&two);
+
+    let first = here.submit(&page).await;
+    let second = there.submit(&page).await;
+    let link = there.get(&page.link("add.click")).await;
+    let ajax = there
+        .fire_with(&page, &page.meta("bails-state"), "add.click", true)
+        .await;
+    let again = here.get(&page.link("add.click")).await;
+
+    // Each, on either server, goes where the first event of the render went.
+    for location in [
+        second.location(),
+        link.location(),
+        &ajax.ajax_redirect(),
+        again.location(),
+    ] {
+        assert_eq!(location, first.location());
+    }
+    assert_eq!(there.count(first.location()).await, 10);
+    assert_eq!(here.count(first.location()).await, 10);
+    assert_eq!(runs.count(), 1);
+    assert!(
+        set.marks.lock().unwrap().keys().all(|mark| mark.as_str().len() == 32),
+        "the set got its marks"
+    );
+
+    // At once, on both.
+    let page = here.get("/renders").await;
+    let (a, b, c, d) = tokio::join!(
+        here.fire(&page, "add.click"),
+        there.fire(&page, "add.click"),
+        here.fire(&page, "add.click"),
+        there.fire(&page, "add.click"),
+    );
+    for answer in [&a, &b, &c, &d] {
+        assert_eq!(answer.location(), a.location(), "{}", answer.body);
+    }
+    assert_eq!(runs.count(), 2);
+}
+
+#[tokio::test]
+async fn without_a_spent_set_a_double_submit_whose_requests_reach_two_servers_runs_twice() {
+    let (one, two, runs, _) = servers(None, WAIT);
+    let here = Browser::new(one);
+    let page = here.get("/renders").await;
+
+    here.submit(&page).await;
+    here.to(&two).submit(&page).await;
+
+    assert_eq!(runs.count(), 2);
+}
+
+#[tokio::test]
+async fn versions_two_servers_give_one_number_never_take_each_others_place() {
+    let set = Set::default();
+    let (one, two, runs, key) = servers(Some(&set), WAIT);
+    let here = Browser::new(one);
+    let page = here.get("/renders").await;
+    let there = here.to(&two);
+    // The same version in a second tab, rendered by the other server.
+    let tab = there
+        .get(&format!("/renders?s={}", without_renders(&page.meta("bails-state"))))
+        .await;
+
+    let added = here.fire(&page, "add.click").await;
+    let saved = there.submit(&tab).await;
+
+    assert_eq!(version(&key, &here, added.location()).await, 1);
+    assert_eq!(
+        version(&key, &here, saved.location()).await,
+        1,
+        "each server gave its version the number 1"
+    );
+    for browser in [&here, &there] {
+        assert_eq!(browser.count(added.location()).await, 1);
+        assert_eq!(browser.count(saved.location()).await, 10);
+    }
+    // Each tab's double submit, on the other server, goes to its own version.
+    assert_eq!(there.fire(&page, "add.click").await.location(), added.location());
+    assert_eq!(here.submit(&tab).await.location(), saved.location());
+    assert_eq!(runs.count(), 2);
+}
+
+#[tokio::test]
+async fn a_version_too_large_to_note_sends_a_double_submit_on_another_server_to_a_copy_with_a_warning() {
+    let set = Set::default();
+    let (one, two, runs, _) = servers(Some(&set), Duration::from_millis(200));
+    let here = Browser::new(one);
+    let page = here.get("/renders").await;
+
+    let first = here.fire(&page, "grow.click").await;
+    let second = here.to(&two).fire(&page, "grow.click").await;
+
+    assert!(first.location().len() > 4096);
+    assert_ne!(second.location(), first.location());
+    let copy = here.get(second.location()).await;
+    assert_eq!(copy.count(), 0, "the page as it was");
+    assert!(
+        copy.body.contains("Your earlier request is still being processed."),
+        "{}",
+        copy.body
+    );
+    assert_eq!(here.count(first.location()).await, 1);
+    assert_eq!(runs.count(), 1);
+}
+
+#[tokio::test]
+async fn an_event_whose_render_the_spent_set_cannot_spend_runs_no_handler_and_tells_nothing_of_the_set() {
+    let set = Set::default();
+    let runs = Runs::default();
+    let app = builder(&runs, WAIT, Mode::Production)
+        .store(sealed(&SealingKey::generate(1)))
+        .spent_set(set.clone())
+        .build();
+    let browser = Browser::new(app);
+    let page = browser.get("/renders").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    set.down.store(true, Ordering::SeqCst);
+
+    let submitted = browser.submit(&page).await;
+    let ajax = browser
+        .fire_with(&page, &page.meta("bails-state"), "add.click", true)
+        .await;
+    let link = browser.get(&page.link("add.click")).await;
+
+    for answer in [&submitted, &ajax, &link] {
+        assert_eq!(answer.status, StatusCode::INTERNAL_SERVER_ERROR, "{}", answer.body);
+        assert!(!answer.body.contains("spent"), "{}", answer.body);
+        assert!(!answer.body.contains("6379"), "{}", answer.body);
+    }
+    assert_eq!(runs.count(), 0);
+
+    // Back up, the render is still unspent.
+    set.down.store(false, Ordering::SeqCst);
+    let added = browser.fire(&page, "add.click").await;
+    assert_eq!(browser.count(added.location()).await, 1);
+    assert_eq!(runs.count(), 1);
 }
