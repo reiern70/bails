@@ -11,6 +11,8 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
+use bails_template::template::{CAPTION_TYPES, caption_types, takes_no_text, where_texts_go};
+
 use crate::access::{Need, Needed, Shown};
 use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
@@ -23,9 +25,9 @@ use crate::html::escape_owned;
 use crate::path::shows_as;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
-    Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
-    ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, TrustedHtml,
-    WithChildren,
+    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
+    ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, Text,
+    TrustedHtml, WithChildren,
 };
 
 fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -43,7 +45,8 @@ fn needs_body(markup: &Markup, what: &str) -> Result<()> {
     }
 }
 
-/// Shows a model's value as text, escaped, in place of its element's body.
+/// Shows a model's value as text, escaped, in place of its element's body: a value with [`Display`], or a [`Text`] of
+/// the bundles, in the page's language (#243).
 pub struct Label<M> {
     model: M,
 }
@@ -55,19 +58,62 @@ impl<M> Label<M> {
     }
 }
 
+impl Label<()> {
+    /// A label showing the text `key` of its component, with the arguments `args` reads from the state, in the
+    /// language of each render (#243): `Label::text("count", |book: &Book| Args::new().with("count", book.len()))` for
+    /// `{ $count } entries`. The same as a model that gives a [`Text`]: see there how it is looked up, and what fails.
+    pub fn text<S, F>(key: impl Into<Cow<'static, str>>, args: F) -> Label<impl Fn(&S) -> Text + Send + Sync>
+    where
+        F: Fn(&S) -> Args + Send + Sync,
+    {
+        let key = key.into();
+        Label::new(move |state: &S| Text::new(key.clone()).with_args(args(state)))
+    }
+}
+
 impl<S, M> Component<S> for Label<M>
 where
     M: Model<S>,
-    M::Value: Display,
+    M::Value: LabelValue,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
-        let text = self.model.get(state).to_string();
+        let text = self
+            .model
+            .get(state)
+            .into_label(cx)
+            .map_err(|error| at(markup, "the label's text", error))?;
         cx.open_tag(markup);
         cx.out().text(&text);
         cx.close_tag(markup);
         Ok(())
     }
+}
+
+/// What a [`Label`] shows: a value with [`Display`], as it writes itself, or a [`Text`], in the page's language (#243).
+pub trait LabelValue {
+    /// The text to show, not yet escaped; an error when it is a [`Text`] that cannot be found or formatted.
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String>;
+}
+
+impl<T: Display> LabelValue for T {
+    fn into_label(self, _cx: &RenderContext<'_>) -> Result<String> {
+        Ok(self.to_string())
+    }
+}
+
+impl LabelValue for Text {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        cx.text_with(self.key(), self.args())
+    }
+}
+
+/// `error`, of the text of `what` at `markup`, with where the template has it.
+fn at(markup: &Markup, what: &str, error: Error) -> Error {
+    Error::new(
+        error.kind(),
+        format!("at {}: {what}: {}", markup.location(), error.message()),
+    )
 }
 
 /// Shows a model's HTML as it is, in place of its element's body. The model gives [`TrustedHtml`], so the code
@@ -428,27 +474,44 @@ impl<S> Component<S> for RepeatingView<S> {
     }
 }
 
-/// A value an attribute behavior can set: text, or `None` for no attribute.
+/// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), or `None` for no attribute.
 pub trait AttributeValue {
-    /// The value; `None` removes the attribute, or adds nothing.
-    fn into_attribute(self) -> Option<String>;
+    /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
+    const TEXT: bool = false;
+
+    /// The value, not yet escaped, for the component being rendered; `None` removes the attribute, or adds nothing. An
+    /// error when it is a [`Text`] that cannot be found or formatted.
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>>;
 }
 
 impl AttributeValue for String {
-    fn into_attribute(self) -> Option<String> {
-        Some(self)
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+        Ok(Some(self))
     }
 }
 
 impl AttributeValue for &str {
-    fn into_attribute(self) -> Option<String> {
-        Some(self.to_owned())
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> Result<Option<String>> {
+        Ok(Some(self.to_owned()))
+    }
+}
+
+impl AttributeValue for Text {
+    const TEXT: bool = true;
+
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        cx.text_with(self.key(), self.args()).map(Some)
     }
 }
 
 impl<T: AttributeValue> AttributeValue for Option<T> {
-    fn into_attribute(self) -> Option<String> {
-        self.and_then(AttributeValue::into_attribute)
+    const TEXT: bool = T::TEXT;
+
+    fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>> {
+        match self {
+            Some(value) => value.into_attribute(cx),
+            None => Ok(None),
+        }
     }
 }
 
@@ -513,7 +576,19 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).with_markup_id()
     }
 
-    /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`.
+    /// Sets the attribute `name` to `value`'s value, escaped, or removes it when that is `None`.
+    ///
+    /// The value may be a [`Text`] of the bundles, which shows in the language of each render (#243), looked up as a
+    /// text of this component: `.set_attribute("title", |row: &Row| Text::new("remove.title").with("name", …))`. A
+    /// text goes only into an attribute people read or hear, those a template's `bails:message-…` takes (#242):
+    /// `title`, `alt`, `placeholder`, `label`, `abbr`, the `aria-` labels and descriptions, and `value` on an
+    /// `<input>` whose `type`, in the template, is `submit`, `button` or `reset`, else the render fails. A plain string
+    /// goes into any attribute, as it always did.
+    ///
+    /// # Panics
+    ///
+    /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear, as `onclick` or `href`: a
+    /// text is never code, nor a URL. A mistake of the code.
     fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Decorated<S, Self>
     where
         S: 'static,
@@ -523,7 +598,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).set_attribute(name, value)
     }
 
-    /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`.
+    /// Appends `value`'s value, escaped, to the attribute `name`, after `separator`; adds nothing when that is `None`.
+    /// A [`Text`] goes only where [`set_attribute`](Self::set_attribute) takes one.
+    ///
+    /// # Panics
+    ///
+    /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear.
     fn append_attribute<M>(
         self,
         name: impl Into<Cow<'static, str>>,
@@ -990,8 +1070,13 @@ type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Resul
 struct Behavior<S> {
     name: Cow<'static, str>,
     kind: BehaviorKind,
-    value: Option<Box<dyn Model<S, Value = Option<String>>>>,
+    value: Option<Box<AttributeFn<S>>>,
+    /// Whether the value is a [`Text`] (#243), whose attribute is checked at render.
+    text: bool,
 }
+
+/// What an attribute behavior reads its value with, for the component being rendered.
+type AttributeFn<S> = dyn Fn(&S, &RenderContext<'_>) -> Result<Option<String>> + Send + Sync;
 
 enum BehaviorKind {
     Set,
@@ -1051,7 +1136,12 @@ impl<S, C> Decorated<S, C> {
         self
     }
 
-    /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`.
+    /// Sets the attribute `name` to `value`'s value, or removes it when that is `None`; a [`Text`] only into an
+    /// attribute people read or hear: see [`ComponentExt::set_attribute`].
+    ///
+    /// # Panics
+    ///
+    /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear.
     pub fn set_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M) -> Self
     where
         S: 'static,
@@ -1061,7 +1151,12 @@ impl<S, C> Decorated<S, C> {
         self.behavior(name, BehaviorKind::Set, Some(value))
     }
 
-    /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`.
+    /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`. A
+    /// [`Text`] goes only where [`set_attribute`](Self::set_attribute) takes one.
+    ///
+    /// # Panics
+    ///
+    /// When `value` gives a [`Text`] and `name` is not an attribute people read or hear.
     pub fn append_attribute<M>(self, name: impl Into<Cow<'static, str>>, value: M, separator: &'static str) -> Self
     where
         S: 'static,
@@ -1077,6 +1172,7 @@ impl<S, C> Decorated<S, C> {
             name: name.into(),
             kind: BehaviorKind::Remove,
             value: None,
+            text: false,
         });
         self
     }
@@ -1317,16 +1413,52 @@ impl<S, C> Decorated<S, C> {
         M: Model<S> + 'static,
         M::Value: AttributeValue,
     {
-        let value = value.map(|model| -> Box<dyn Model<S, Value = Option<String>>> {
-            Box::new(move |state: &S| model.get(state).into_attribute())
+        let name = name.into();
+        let text = <M::Value as AttributeValue>::TEXT;
+        if text && let Some(why) = takes_no_text(&name.to_ascii_lowercase()) {
+            panic!(
+                "a text cannot go into the attribute `{name}`: {why}. {}",
+                where_texts_go()
+            );
+        }
+        let value = value.map(|model| -> Box<AttributeFn<S>> {
+            Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
         self.behaviors.push(Behavior {
-            name: name.into(),
+            name,
             kind,
             value,
+            text,
         });
         self
     }
+}
+
+/// Refuses a [`Text`] in the `value` of `markup`'s element unless it is an `<input>` whose `type`, in the template, makes
+/// its value its caption (#243), as a template's `bails:message-value` (#242): a field's value is what it holds, never
+/// a text.
+fn caption(markup: &Markup, cx: &RenderContext<'_>) -> Result<()> {
+    let element = markup.element();
+    let is_caption = element.is_some_and(|element| {
+        element.name().eq_ignore_ascii_case("input")
+            && element
+                .attribute("type")
+                .is_some_and(|kind| CAPTION_TYPES.iter().any(|caption| kind.eq_ignore_ascii_case(caption)))
+    });
+    if is_caption {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::Internal,
+        format!(
+            "at {}: a text goes into the `value` of `{}`'s <{}> only when it is an <input> whose `type` is {}, \
+             written in the template: its value is its caption; a field's value is what it holds, never a text",
+            markup.location(),
+            cx.path(),
+            element.map_or("", |element| element.name()),
+            caption_types()
+        ),
+    ))
 }
 
 /// The names of the events `events` names, separated by spaces, each once.
@@ -1406,7 +1538,15 @@ impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
 impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         for behavior in &self.behaviors {
-            let value = behavior.value.as_ref().and_then(|model| model.get(state));
+            if behavior.text && behavior.name.eq_ignore_ascii_case("value") {
+                caption(markup, cx)?;
+            }
+            let value = match &behavior.value {
+                Some(value) => {
+                    value(state, cx).map_err(|error| at(markup, &format!("the text of `{}`", behavior.name), error))?
+                }
+                None => None,
+            };
             let change = match (&behavior.kind, value) {
                 (BehaviorKind::Set, Some(value)) => ChangeKind::Set(Some(RenderContext::escape(&value))),
                 (BehaviorKind::Set, None) | (BehaviorKind::Remove, _) => ChangeKind::Remove,

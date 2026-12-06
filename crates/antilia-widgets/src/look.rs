@@ -323,8 +323,8 @@ impl fmt::Debug for Look {
 }
 
 impl AttributeValue for Look {
-    fn into_attribute(self) -> Option<String> {
-        Some(self.element_classes())
+    fn into_attribute(self, _cx: &RenderContext<'_>) -> bails::Result<Option<String>> {
+        Ok(Some(self.element_classes()))
     }
 }
 

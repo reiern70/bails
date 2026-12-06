@@ -22,9 +22,9 @@
 //! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, in the language the
 //! browser's `Accept-Language` chooses (#224): the page's, the labels of the fields in the messages of their checks,
 //! the names of the countries, their continents, the rooms, the extras and the wishes suggested, and the summary. The
-//! form keeps a choice as a word of its own, `sea`, and shows its text, `room-sea`; the summary, the countries' groups
-//! and the choices' labels read their texts from the request being answered, as their functions are given the choice
-//! alone (#243, #264).
+//! form keeps a choice as a word of its own, `sea`, and shows its text, `room-sea`. The summary, a sentence put
+//! together of texts (#364), and the countries' groups and the choices' labels, whose functions are given the choice
+//! alone (#264), read their texts from the request being answered.
 //!
 //! `main.rs` serves the application on Axum, and `tests/booking.rs` drives it with the tester.
 
@@ -230,10 +230,10 @@ pub const WISHES: [&str; 6] = [
     "vegan-breakfast",
 ];
 
-/// The application's text `key` with `args`, in the language of the request being answered: what the summary, the
-/// countries' groups and the choices' labels show, whose functions are given the state or the choice alone (#243,
-/// #264).
-/// The key itself when there is no such text, which the tests' check of the texts rules out.
+/// The application's text `key` with `args`, in the language of the request being answered: what the summary shows, a
+/// sentence of parts that are texts of their own, put together, which a `Text`'s arguments cannot hold yet (#364); and
+/// the countries' groups and the choices' labels, whose functions are given the choice alone (#264). The key itself
+/// when there is no such text, which the tests' check of the texts rules out.
 fn text(key: &str, args: &Args) -> String {
     current::request()
         .and_then(|request| request.text_with(key, args).ok())

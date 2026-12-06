@@ -27,8 +27,8 @@ use bails::component::{child_of, for_each_child_of};
 use bails::lifecycle::{Rendered, Resolved};
 use bails::{
     App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Head,
-    Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, Texts, WithChildren, current,
-    template,
+    Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, Text, Texts, WithChildren,
+    current, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -129,11 +129,8 @@ impl DataPage for LifecyclePage {
                 })
                 .with_markup_id(),
                 sessions: Container::new(page::Sessions {
-                    live: Label::new(|page: &View| {
-                        text(
-                            "sessions-live",
-                            &Args::new().with("count", counts(page).sessions.live()),
-                        )
+                    live: Label::text("sessions-live", |page: &View| {
+                        Args::new().with("count", counts(page).sessions.live())
                     }),
                     created: Label::new(|page: &View| counts(page).sessions.created),
                     renewed: Label::new(|page: &View| counts(page).sessions.renewed),
@@ -141,8 +138,8 @@ impl DataPage for LifecyclePage {
                     logouts: Label::new(|page: &View| counts(page).sessions.logouts),
                     otherwise: Label::new(|page: &View| counts(page).sessions.otherwise),
                     you: Label::new(|page: &View| match &page.data().user {
-                        Some(user) => text("signed-in", &Args::new().with("user", user.as_str())),
-                        None => text("signed-out", &Args::new()),
+                        Some(user) => Text::new("signed-in").with("user", user.as_str()),
+                        None => Text::new("signed-out"),
                     }),
                     // A sign-in keeps the user in the session and gives it a new id: a session created, or renewed when
                     // it was kept already.
@@ -169,8 +166,8 @@ impl DataPage for LifecyclePage {
                 })
                 .with_markup_id(),
                 requests: Container::new(page::Requests {
-                    answered: Label::new(|page: &View| {
-                        text("answered", &Args::new().with("count", counts(page).answered))
+                    answered: Label::text("answered", |page: &View| {
+                        Args::new().with("count", counts(page).answered)
                     }),
                     rows: ListView::new(
                         |page: &View| (0..page.data().requests.len()).collect::<Vec<_>>(),
@@ -180,16 +177,18 @@ impl DataPage for LifecyclePage {
                             status: Label::new(move |page: &View| {
                                 row(page, index, |summary| summary.status.to_string())
                             }),
+                            // A row renders while its summary is there: the outcome of none is never shown.
                             outcome: Label::new(move |page: &View| {
-                                row(page, index, |summary| {
-                                    text(journal::outcome_key(summary.outcome), &Args::new())
-                                })
+                                let summary = page.data().requests.get(index);
+                                Text::new(
+                                    summary.map_or("outcome-kept", |summary| journal::outcome_key(summary.outcome)),
+                                )
                             }),
-                            time: Label::new(move |page: &View| {
-                                row(page, index, |summary| {
-                                    let micros = u64::try_from(summary.duration.as_micros()).unwrap_or(u64::MAX);
-                                    text("micros", &Args::new().with("micros", micros))
-                                })
+                            time: Label::text("micros", move |page: &View| {
+                                let duration = page.data().requests.get(index).map(|summary| summary.duration);
+                                let micros = duration
+                                    .map_or(0, |duration| u64::try_from(duration.as_micros()).unwrap_or(u64::MAX));
+                                Args::new().with("micros", micros)
                             }),
                             components: Label::new(move |page: &View| {
                                 row(page, index, |summary| summary.components.to_string())
@@ -300,9 +299,9 @@ fn what(resolved: &Resolved) -> String {
     }
 }
 
-/// The application's text `key` with `args`, in the language of the request being answered: what a label shows,
-/// whose model reads the page alone (#243). The key itself when there is no such text, which the tests' check of the
-/// texts rules out.
+/// The application's text `key` with `args`, in the language of the request being answered: what was heard and what a
+/// request was for, texts that hold another text (`heard-resolved` holds `for-page`), which a `Text`'s arguments
+/// cannot yet (#364). The key itself when there is no such text, which the tests' check of the texts rules out.
 fn text(key: &str, args: &Args) -> String {
     current::request()
         .and_then(|request| request.text_with(key, args).ok())
