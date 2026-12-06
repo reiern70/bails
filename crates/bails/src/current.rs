@@ -240,7 +240,7 @@ impl CurrentRequest {
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.0.app.texts.find(
+        self.exchange().texts.find(
             &self.exchange().language,
             &text::Scope::default(),
             &ComponentPath::root(),
@@ -251,7 +251,7 @@ impl CurrentRequest {
 
     /// The application's text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
-        self.0.app.texts.find(
+        self.exchange().texts.find(
             &self.exchange().language,
             &text::Scope::default(),
             &ComponentPath::root(),

@@ -142,7 +142,7 @@ struct Seen {
 }
 
 /// A file's time and size.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Stamp {
     modified: Option<SystemTime>,
     len: u64,
@@ -221,7 +221,7 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
 /// Looks at the files of `source`, labelled `label` and `layouts`, and builds the template anew when what they hold
 /// changed.
 fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen) {
-    let stamps: Vec<Option<Stamp>> = source.files.iter().map(|file| stamp(file)).collect();
+    let stamps: Vec<Option<Stamp>> = source.files.iter().map(stamp).collect();
     if stamps == seen.stamps {
         return;
     }
@@ -283,7 +283,7 @@ fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen)
 }
 
 /// The time and size of `file`, when it can be looked at.
-pub(crate) fn stamp(file: &str) -> Option<Stamp> {
+pub(crate) fn stamp(file: impl AsRef<std::path::Path>) -> Option<Stamp> {
     let metadata = std::fs::metadata(file).ok()?;
     Some(Stamp {
         modified: metadata.modified().ok(),

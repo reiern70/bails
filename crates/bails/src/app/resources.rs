@@ -101,7 +101,7 @@ impl Inner {
             &body,
             &exchange.language,
             &self.routes,
-            &self.texts,
+            &exchange.texts,
         );
         let answer = resource.respond(route, path, query, &cx).await?;
         Ok(answer.into_response(parts)?)
