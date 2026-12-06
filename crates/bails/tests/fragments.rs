@@ -132,7 +132,7 @@ async fn a_fragment_renders_in_its_slot_and_not_where_it_is_written() {
     assert_eq!(
         body(tester.html()),
         "<body>\n<h1>People</h1>\n<p id=\"bails-person\"><i>Nobody yet</i></p>\n\
-         <a href=\"/people?s=…&amp;e=add.click~…\" data-bails-on-click=\"/people?e=add.click\" \
+         <a href=\"/people?s=…&amp;e=add.click~…\" data-bails-on-click \
          id=\"bails-add\">Add</a>\n\n\n\n</body>\n</html>\n",
         "the slot's element with the fragment's markup; the fragments leave only what was around them"
     );

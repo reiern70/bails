@@ -76,7 +76,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
-  (#131). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
+  (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
   drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
   prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
   reads (`cx.child()`); extra parameters (`.param`) and dynamic ones, from functions the page's script registers
@@ -219,6 +219,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   name routes as they are mounted and kinds of requests, never a URL, a query, a session's id or a token, and their
   memory is bounded by the routes. They count with a request and a session listener of Bails' own, so the server's
   adapter sweeps the sessions that ended on their own.
+- **A language in the path** (#184): `AppBuilder::language_prefix(true)` lets a path begin with one of the texts'
+  languages, as they are written: `/es/orders/7` is the page at `/orders/7`, answered in Spanish before the language
+  cookie, the session and `Accept-Language`, and `/es` the one at `/`. The URLs of pages and resources Bails writes in
+  answer, links, forms, events, redirects and the sign-in page's, begin with it too, or with the language an event
+  chooses with `EventContext::set_language`; Bails' own paths never do. The path's language is kept as the user's
+  choice, in the session and the language cookie, only for a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`,
+  never for another site's link. A page mounted under a language's segment panics at `build`. Off by default.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
@@ -494,8 +501,8 @@ Changes to interfaces that were on `main` before this release, for applications 
 
 ### Known limitations
 
-- Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
-  (#140). Rendering escapes HTML slowly (#141).
+- Every component's element carries an id: pages are larger than they need to be (#140). Rendering escapes HTML
+  slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), fields bound to a getter and a setter (#69).
 - What is pushed to an open page reaches it after the access rule took the right away, until the page reloads or its

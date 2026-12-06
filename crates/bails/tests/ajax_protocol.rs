@@ -12,6 +12,7 @@ const RELOAD: &str = include_str!("../../../docs/ajax/reload.json");
 const HEAD: &str = include_str!("../../../docs/ajax/head.json");
 const PUSH: &str = include_str!("../../../docs/ajax/push.json");
 const DOWNLOAD: &str = include_str!("../../../docs/ajax/download.json");
+const LINK_EVENT_URLS: &str = include_str!("../../../docs/ajax/link-event-urls.json");
 
 fn read(fixture: &str) -> AjaxResponse {
     serde_json::from_str(fixture).expect("the fixture is an answer of the protocol")
@@ -183,4 +184,20 @@ fn a_push_orders_no_download() {
     };
 
     assert_eq!(bails::push::Push::answer(answer).answer.download, None);
+}
+
+/// The event's URL of each link's `href` in the fixture (#140), which the client's tests read too, so both sides take
+/// the same URL from a link.
+#[test]
+fn the_event_url_of_a_link_is_the_one_its_href_holds() {
+    let cases: Vec<Value> = serde_json::from_str(LINK_EVENT_URLS).unwrap();
+    assert!(cases.len() >= 10);
+    for case in cases {
+        let href = case["href"].as_str().unwrap();
+        assert_eq!(
+            bails::ajax::link_event_url(href).as_deref(),
+            case["url"].as_str(),
+            "{href}"
+        );
+    }
 }

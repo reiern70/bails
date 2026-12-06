@@ -331,7 +331,7 @@ async fn hiding_a_component_leaves_its_placeholder_to_show_it_again() {
     tester
         .assert_visible("panel")
         .assert_text("panel:note", "Note 1")
-        .assert_attribute("panel:more", "data-bails-on-click", "/board?e=panel:more.click");
+        .assert_event_url("panel:more", "click", "/board?e=panel:more.click");
     let href = tester
         .element("panel:more")
         .unwrap()

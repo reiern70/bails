@@ -13,6 +13,14 @@ the browser download without leaving the page (#179). The names are constants in
 - An element that sends an event has one attribute per event, `data-bails-on-<event>="<url>"`:
   `data-bails-on-click`, `data-bails-on-change`, `data-bails-on-submit`. The URL is the server's business; the client
   only posts to it.
+- A link of a page, an `<a>` whose `href` is its link URL with a key (see [Links](#links)), writes its event's URL once
+  (#140): its `data-bails-on-click` has no value, and the event's URL is the one its `href` holds, the same URL without
+  its `s` and with its `e` cut at the key's `~`, byte for byte the URL the attribute would hold:
+  `<a href="/counter?s=…&amp;e=increment.click~<key>" data-bails-on-click>` posts to `/counter?e=increment.click`
+  (`bails::ajax::link_event_url`; `docs/ajax/link-event-urls.json` holds examples both sides test). The client takes
+  it so only from an `<a>` whose `href` is of the page's own origin and holds one `e` with a key; an attribute without
+  a value on any other element, or on such an `<a>` without such an `href`, sends nothing, and the browser does with
+  the click what it does without the client.
 - A link's `href` and a form's `action` and hidden token fields are for a browser without the client (see
   [Pages without the client](#pages-without-the-client)); the client keeps them at the page's version.
 - The client listens on the document, so the page needs no inline JavaScript and works under a strict Content Security
@@ -374,6 +382,13 @@ comes from the file's content, with `Cache-Control: public, max-age=31536000, im
 are Bails' own: no page is mounted there. The crates built on Bails serve their scripts and style sheets there too, in
 the same way (`bails::asset::Asset`, #61). The client's `<script>` comes right after the meta elements, at the end of
 the page's `<head>`. It is not deferred, so the scripts after it, deferred or not, find the client.
+
+A page always loads the client of the server that rendered it, as its URL holds the hash of its content. Only a page
+left open across a deploy keeps the client it loaded, and talks to the new server's answers. Where its markup changed
+in a way the older client does not read, it falls back to what the browser does without it: a link of a page whose
+`data-bails-on-click` has no value (#140), which a client from before reads as no event, is followed as a link, the
+`GET` of [Pages without the client](#pages-without-the-client), which sends the same event once and loads the page's
+new version. The answers' JSON is the same, so the protocol stays at version 1.
 
 While a request waits or is on its way, `<html>` has the class `bails-busy`. When it takes longer than a moment
 (`veilDelay`), the client puts the veil over the page: an element of class `bails-veil` that takes the clicks. On an
@@ -966,8 +981,9 @@ first button, so the form that button belongs to processes it, or the outer form
 
 ### Links
 
-A `Link` on an `<a>` has two URLs. `data-bails-on-click` is the event's URL, which the client posts to. `href` is the
-URL the browser follows without the client, a `GET` of the page's URL with the version and the event with a key:
+A `Link` on an `<a>` has two URLs. The event's URL, which the client posts to, and `href`, the URL the browser follows
+without the client, a `GET` of the page's URL with the version and the event with a key. The `href` holds the event's
+URL, so the page writes it there alone, and `data-bails-on-click` has no value (#140, see [Markup](#markup)):
 
 ```
 /counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~Xq3v9mJb2LkPq0aZ1yB7cQ
