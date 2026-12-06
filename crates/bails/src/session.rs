@@ -146,7 +146,13 @@
 //! format needs neither. The application's own types, its [`SessionData`] and its pages' states, are encoded with
 //! `postcard`, which has no formats: once one changes, what the other version wrote no longer reads, so the session's
 //! data starts from its default and the page expires. Change them in two releases as well: one that reads both, then
-//! one that writes the new. The repository's `docs/hosting.md` says more of running Bails on several servers.
+//! one that writes the new.
+//!
+//! The other sites the browser may be sent to, [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins),
+//! are each server's own (#374), and each checks every push the bus brings it against them, whoever sent it: while a
+//! deploy adds an origin, the servers that do not list it yet drop the pushes that send the browser there, and refuse
+//! such a redirect, so deploy the origin before the code that sends the browser there. The repository's
+//! `docs/hosting.md` says more of running Bails on several servers.
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::{HashMap, VecDeque};

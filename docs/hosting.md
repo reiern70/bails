@@ -91,6 +91,12 @@ version refuses the other's, `403`. A page another version rendered gets that an
 client shows as an error, and a reload gives it the tokens of the server that answers. Deploy that release with sticky
 sessions, or at an hour when few pages are open.
 
+The other sites the browser may be sent to, `AppBuilder::redirect_origins`, are each server's own (#374), and every
+server checks every push that the bus brings it against them, whichever server sent it. While a deploy adds an origin,
+a push that sends the browser there is dropped by the servers that do not list it yet, with an error in their log, and
+the pages connected to them stay where they are; a redirect answered by such a server is refused, as an error. Deploy
+the origin before the code that sends the browser there, or with sticky sessions.
+
 ## Compressing the answers
 
 A proxy in front of the application compresses its answers, as the examples' site's Caddy does

@@ -984,14 +984,20 @@ impl AppBuilder {
         self
     }
 
-    /// Lets an event's handler and a page send the browser to the sites of `origins` (#372), with
+    /// Lets the application send the browser to the sites of `origins` (#372): an event's handler and a page with
     /// [`EventContext::redirect_to_site`](crate::EventContext::redirect_to_site) and
-    /// [`PageContext::redirect_to_site`](crate::PageContext::redirect_to_site): a payment provider's hosted form, an
-    /// identity provider's sign-in. Each origin is a scheme, a host and maybe a port, `https://pay.example` or
-    /// `https://login.example:8443`, and a URL goes only when its origin is one of them, whole: no subdomain of it and
-    /// no wildcard. `http://`, such as `http://localhost:8107`, only when the application runs in
-    /// [development](Mode::Development). By default there are none, and the browser goes to the application's own
-    /// pages alone; each call adds to them.
+    /// [`PageContext::redirect_to_site`](crate::PageContext::redirect_to_site), to a payment provider's hosted form or
+    /// an identity provider's sign-in, and every other redirect too (#374): a request listener's [`Mapped`], the
+    /// fallback's, a resource's [`Answer`](crate::Answer), an Ajax listener's and a
+    /// [push](crate::push::Push::redirect)'s. Each origin is a scheme, a host and maybe a port, `https://pay.example`
+    /// or `https://login.example:8443`, and a URL goes only when its origin is one of them, whole: no subdomain of it
+    /// and no wildcard. `http://`, such as `http://localhost:8107`, only when the application runs in
+    /// [development](Mode::Development). By default there are none, and the browser goes to the application's own pages
+    /// alone, by their paths; each call adds to them. A redirect to the application's own origin written whole,
+    /// `https://shop.example/orders`, is one to another site's too, which goes when that origin is listed: Bails writes
+    /// its own URLs as paths. So Bails never sends the browser to an origin the application did not list, but for the
+    /// HTTPS host it is configured to move plain requests to, [`https`](Self::https): see [another
+    /// site](crate::lifecycle#another-site).
     ///
     /// ```
     /// use bails::App;
@@ -1675,8 +1681,12 @@ impl AppBuilder {
             self.security_headers.under(base);
         }
         let delivered = Arc::downgrade(&hub);
+        // Every push the bus brings, from this server or another, is checked before the hub takes it (#374).
+        let sites = Arc::clone(self.routes.sites());
         bus.listen(Arc::new(move |pushed| {
-            if let Some(hub) = delivered.upgrade() {
+            if let Some(hub) = delivered.upgrade()
+                && let Some(pushed) = push::sent_to_sites(pushed, &sites)
+            {
                 hub.deliver(pushed);
             }
         }));
@@ -2690,7 +2700,7 @@ impl Inner {
                 if let Some(mapped) = fallback(Unmatched::new(&exchange.parts, app)).await {
                     return Ok(match mapped {
                         Mapped::Redirect(url) | Mapped::Intercept(url) => self.redirect(exchange, &url)?,
-                        Mapped::Answer(answer) => answer.into_response(&exchange.parts)?,
+                        Mapped::Answer(answer) => answer.into_response(&exchange.parts, self.routes.sites())?,
                     });
                 }
             }
@@ -3021,17 +3031,15 @@ impl Inner {
         }
     }
 
-    /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so. An error of kind
-    /// [`Internal`](ErrorKind::Internal) for a URL a browser takes for another host's, `//…` or `/\…` (#339), and for
-    /// one of what is not a page, `javascript:` (#372): Bails never writes one, and another site's URL is written whole,
-    /// `https://…`. The `303` to another site's sends it no `Referer` (#372).
+    /// Sends the browser to `url`: a `303 See Other`, or the Ajax answer that says so. Every redirect of a page, an
+    /// event, an intercept, the sign-in, a request listener and the fallback goes through here, and its URL is checked
+    /// here, last, wherever it came from (#374), as [`Sites::fit`](sites::Sites::fit) says: an error of kind
+    /// [`Internal`](ErrorKind::Internal) for a URL a browser takes for another host's, `//…` or `/\…` (#339), for one
+    /// of what is not a page, `javascript:` (#372), and for another site's of an origin the application does not allow
+    /// (#374); another site's goes as it was parsed. The `303` to another site's sends it no `Referer` (#372).
     pub(crate) fn redirect(&self, exchange: &Exchange, url: &str) -> Result<Response<Body>> {
-        if let Some(problem) = sites::unfit(url) {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("cannot redirect to `{}`: {problem}", url.escape_debug()),
-            ));
-        }
+        let url = self.routes.sites().fit(url)?;
+        let url = url.as_str();
         if exchange.ajax {
             return Ok(json_response(&AjaxResponse {
                 redirect: Some(url.to_owned()),
@@ -3039,7 +3047,7 @@ impl Inner {
             }));
         }
         let location = HeaderValue::from_str(url)
-            .map_err(|error| Error::internal(format!("cannot redirect to `{url}`"), error))?;
+            .map_err(|error| Error::internal(format!("cannot redirect to `{}`", url.escape_debug()), error))?;
         let mut response = Response::new(Body::empty());
         *response.status_mut() = StatusCode::SEE_OTHER;
         let headers = response.headers_mut();

@@ -228,7 +228,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   holds `*`, panics where it is given; an `http://` origin panics at build outside development. The `303`, or the Ajax
   answer, sends the site no `Referer`, and the calls kept for the next page are dropped. A policy's `form-action`, when
   it has one, gets the allowed origins. The tester stops at a redirect to another site and names it,
-  `Tester::left_for`.
+  `Tester::left_for`. Every other redirect is held to the same origins (#374).
 - **Authorization in one place** (#160), `bails::access`, as Wicket's `IAuthorizationStrategy` and wicket-auth-roles:
   a page says what it needs with `DataPage::access`, given its parameters (the URL's on a fresh visit, those its stored
   state gives on the other requests, never the URL's there), and a mounted resource with `Resource::access`; the
@@ -322,8 +322,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   client follows an answer's or a push's `redirect` only to an `http:` or `https:` URL, so one to `javascript:` runs no
   script with a policy that would let it. A redirect to another site's URL carries `Referrer-Policy: no-referrer`, and
   the client adds `<meta name="referrer" content="no-referrer">` before it goes to another origin, so the page's URL,
-  with its state token, never reaches the other site, whatever the application's `Referrer-Policy`. That these send
-  the browser only to an origin of `AppBuilder::redirect_origins` too is #374.
+  with its state token, never reaches the other site, whatever the application's `Referrer-Policy`.
+- **Security: Bails never sends the browser to an origin the application did not list** (#374), but for the HTTPS host
+  `AppBuilder::https` names. Every redirect it answers with is checked at the last moment, as it becomes the answer,
+  against `AppBuilder::redirect_origins`, whichever code wrote it: a request listener's `Mapped::Redirect`,
+  `Mapped::Intercept` and `Mapped::Answer`, the fallback's, a resource's or a component's resource's `Answer`, any
+  `3xx` whose `Location` it set, with `Answer::header` or `Answer::with_status` too, a redirect an Ajax listener puts
+  into an answer, the URL a double submit goes to again, and a push's, `Push::redirect` or written by hand. A path of
+  the application's goes as before; another site's URL goes only to a listed origin, as it was parsed, with
+  `Referrer-Policy: no-referrer`. Any other is an `Internal` error, logged with the URL's origin alone, never its path
+  or query: a request listener's mapping is logged and the failure's own answer goes; the fallback's, a resource's and
+  an Ajax listener's answer is the error's; a push is dropped whole on each server the bus brings it to, before any
+  page gets it or it is kept. So a value of the request passed to any of them is no open redirect.
 - **Security: a render spent in a SQL database whose commit fails is not spent** (#362). `bails-sqlx` reads every
   statement to its end: `sqlx`'s `fetch_optional` stops after the first row and drops the error the statement's end
   brings, and a database commits a statement outside a transaction at its end. A spend's `INSERT … RETURNING` whose
@@ -804,6 +814,13 @@ Changes to interfaces that were on `main` before this release, for applications 
   that compare two answers of one version; a test that read the request token or a link's key as the same over a
   session's answers reads each answer's own.
 
+- A redirect to another site's URL, written whole, goes only to an origin of `AppBuilder::redirect_origins` (#374):
+  a request listener's `Mapped::Redirect`, `Mapped::Intercept` or `Mapped::Answer`, the fallback's, a resource's
+  `Answer::redirect` or a `3xx` whose `Location` it set, a `redirect` an Ajax listener sets, and a push's,
+  `Push::redirect`. An application that sends the browser to another site through them lists its origin, and one that
+  redirects to its own origin written whole, `https://shop.example/orders`, lists that too, or writes the path:
+  `App::builder().redirect_origins(["https://pay.example"])`. A push to an unlisted origin is now dropped, with an
+  error in the log, and such a redirect is an `Internal` error, where both went before.
 - `AttributeValue::into_attribute`, which an attribute behavior's value implements, takes the render context and
   gives a `Result` (#243): `fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>>`, so a `Text`
   is formatted in the page's language. A value of the application's own returns `Ok(…)` of what it returned.

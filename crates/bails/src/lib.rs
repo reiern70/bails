@@ -115,6 +115,13 @@
 //! - [`https`]: the pages served over HTTPS only, and the proxies trusted to say a request came over it, as Wicket's
 //!   `HttpsMapper` (#184).
 //!
+//! Bails never sends the browser to an origin the application did not list (#372, #374), except the HTTPS host it is
+//! configured to move plain requests to ([`https`]): every redirect it answers with, a `303` or the `redirect` of an
+//! Ajax answer or of a push, goes to a path of the application's, or to another site's URL of an origin
+//! [`AppBuilder::redirect_origins`] lists, as it was parsed and without a `Referer`, whichever code wrote it: a page,
+//! an event's handler, a request listener, the fallback, a resource's [`Answer`], an Ajax listener or a push. Any other
+//! is an error, and the browser goes nowhere. See [another site](lifecycle#another-site).
+//!
 //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
 
 pub mod access;

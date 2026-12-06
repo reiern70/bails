@@ -254,7 +254,9 @@ pub struct AjaxResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<DownloadOrder>,
 
-    /// A URL to go to instead of applying anything.
+    /// A URL to go to instead of applying anything: a path of the application's, or another site's of an origin the
+    /// application lists with [`AppBuilder::redirect_origins`](crate::AppBuilder::redirect_origins), as it was parsed
+    /// (#374). Whoever set it, an answer with another is not sent, and a push with another is dropped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<String>,
 
