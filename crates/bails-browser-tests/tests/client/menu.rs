@@ -1,15 +1,24 @@
-//! The menu of Advanced Widgets (#113) in a browser, on the notes example: the menu bar and the menu down the side
-//! start with the page, the notebook shown open in place; a click opens a drop-down and its submenu, and an item's
-//! click sends its event by Ajax without loading the page, which closes the drop-downs; the keys open a drop-down and
-//! choose an item; the menu the answer brings with other items enabled or shown starts again; a disabled item does
-//! nothing; and the look chosen in the menu paints the page.
+//! The menu of Advanced Widgets (#113), rendered on the server with Bails' own module (#229), in a browser. On the
+//! notes example: the menu bar and the menu down the side come with the page, the notebook shown open in place; a click
+//! opens a drop-down and its submenu, and an item's click sends its event by Ajax without loading the page, which
+//! closes the drop-downs; the keys open a drop-down and choose an item; the menu the answer brings with other items
+//! enabled or shown works on; a disabled item does nothing; and the look chosen in the menu paints the page. On a page
+//! of its own: the keys of the menu bar and of a menu walked as a tree, the pointer, the drop-downs placed inside the
+//! window as it scrolls, an update of the menu that keeps what the user opened, an item the server refuses, which
+//! leaves the menu as the server rendered it, and one of a page whose state expired, which loads it again.
 
+use antilia_widgets::menu::{Design, Orientation};
+use antilia_widgets::{Menu, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::Mode;
+use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
 
-/// Waits until the menu whose element has the `id` is started: its bar is a menu bar.
+use crate::board::Forgetful;
+
+/// Waits until the menu whose element has the `id` is in the page: its bar is a menu bar.
 async fn started(tab: &Tab, id: &str) {
     tab.wait_for(&format!(
         "document.querySelector('#{id} > .antilia-menu-list')?.getAttribute('role') === 'menubar'"
@@ -61,8 +70,8 @@ async fn the_menu_opens_its_drop_downs_and_sends_its_items_events_by_ajax() {
     assert!(!tab.eval::<bool>(&open("menu", "file")).await, "the drop-downs close");
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
 
-    // The keys: down into the drop-down, at its first item, which Enter chooses. The answer brings the menu with «Save»
-    // enabled, which starts again.
+    // The keys: down into the drop-down, at its first item, which Enter chooses. The answer brings the menu with
+    // «Save» enabled, which starts again.
     tab.run("document.getElementById('menu-item-file').focus()").await;
     tab.press("ArrowDown").await;
     tab.wait_for(&format!(
@@ -129,5 +138,522 @@ async fn the_menu_opens_its_drop_downs_and_sends_its_items_events_by_ajax() {
     tab.wait_for("document.getElementById('menu-item-dark').getAttribute('aria-current') === 'page'")
         .await;
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
+    browser.close().await;
+}
+
+#[template("menu_page.html")]
+struct MenusView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Menus {
+    /// Whether «Purge» is hidden: the server no longer shows it, though the page still does.
+    hidden: bool,
+    /// How many times the menus were updated: «Paste» is enabled once they were.
+    again: u32,
+    /// The item chosen last.
+    last: String,
+}
+
+struct MenusPage;
+
+/// An item whose event says it was chosen.
+fn said(key: &'static str) -> MenuItem<Menus> {
+    MenuItem::event(key, move |menus: &mut Menus, cx| {
+        menus.last = key.to_owned();
+        cx.add("last");
+    })
+}
+
+impl Page for MenusPage {
+    type Params = ();
+    type State = Menus;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Menus> {
+        Ok(Menus::default())
+    }
+
+    fn build(_menus: &Menus) -> Box<dyn Component<Menus>> {
+        Box::new(MenusView {
+            hide: Link::new(|menus: &mut Menus, cx| {
+                menus.hidden = true;
+                cx.keep_page();
+            }),
+            again: Link::new(|menus: &mut Menus, cx| {
+                menus.again += 1;
+                cx.add("bar");
+                cx.add("side");
+                cx.add("count");
+            }),
+            last: Label::new(|menus: &Menus| menus.last.clone()),
+            count: Label::new(|menus: &Menus| menus.again),
+            bar: Menu::new()
+                .open_on_hover()
+                .item(MenuItem::submenu(
+                    "file",
+                    [
+                        said("new"),
+                        said("open"),
+                        MenuItem::separator(),
+                        MenuItem::submenu("export", [said("pdf"), said("html")]),
+                        said("purge").visible_when(|menus: &Menus| !menus.hidden),
+                        said("close"),
+                    ],
+                ))
+                .item(MenuItem::submenu(
+                    "edit",
+                    [
+                        said("cut"),
+                        said("copy"),
+                        said("paste").enabled_when(|menus: &Menus| menus.again > 0),
+                    ],
+                ))
+                .item(said("about")),
+            side: Menu::new()
+                .orientation(Orientation::Vertical)
+                .design(Design::Sidebar)
+                .inline()
+                .item(MenuItem::submenu(
+                    "docs",
+                    [
+                        said("guide").current_when(|_: &Menus| true),
+                        MenuItem::submenu("api", [said("types"), said("traits")]),
+                    ],
+                ))
+                .item(said("news")),
+        })
+    }
+}
+
+/// Serves the page of the menus, with a store that forgets when told.
+async fn menus(store: &Forgetful) -> (Server, Browser, Tab) {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "file = File\nnew = New\nopen = Open\nexport = Export\npdf = PDF\nhtml = HTML\npurge = Purge\n\
+             close = Close\nedit = Edit\ncut = Cut\ncopy = Copy\npaste = Paste\nabout = About\ndocs = Docs\n\
+             guide = Guide\napi = API\ntypes = Types\ntraits = Traits\nnews = News\n",
+        )
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<MenusPage>("/menu")
+        .widgets()
+        .texts(texts)
+        .store(store.clone())
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/menu")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    (server, browser, tab)
+}
+
+/// The `id` of the element with the focus.
+async fn focused(tab: &Tab) -> String {
+    tab.eval("document.activeElement?.id ?? ''").await
+}
+
+/// Presses `key` and waits until the focus is on the item `id`.
+async fn press_to(tab: &Tab, key: &str, id: &str) {
+    tab.press(key).await;
+    tab.wait_for(&format!("document.activeElement?.id === '{id}'")).await;
+}
+
+/// The JavaScript expression of whether no submenu of the menu `menu` pops up.
+fn closed(menu: &str) -> String {
+    format!(
+        "[...document.querySelectorAll('#{menu} [role=\"menu\"]')].every((submenu) => submenu.hidden) && \
+         [...document.querySelectorAll('#{menu} [aria-expanded]')]\
+             .every((item) => item.getAttribute('aria-expanded') === 'false')"
+    )
+}
+
+/// The box of the element `id`, as the window places it: left, top, right and bottom.
+async fn bounds(tab: &Tab, id: &str) -> [f64; 4] {
+    tab.eval(&format!(
+        "(() => {{ const box = document.getElementById('{id}').getBoundingClientRect(); \
+         return [box.left, box.top, box.right, box.bottom]; }})()"
+    ))
+    .await
+}
+
+/// Whether the box `inner` is inside the window, of `width` and `height`.
+fn inside(inner: [f64; 4], width: f64, height: f64) -> bool {
+    inner[0] >= 0.0 && inner[1] >= 0.0 && inner[2] <= width && inner[3] <= height
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_move_along_the_bar_and_through_its_drop_downs() {
+    let (_server, browser, tab) = menus(&Forgetful::default()).await;
+
+    // One item of the bar takes the focus with Tab: the first, as none is current.
+    tab.press("Tab").await;
+    tab.press("Tab").await;
+    tab.press("Tab").await;
+    tab.wait_for("document.activeElement?.id === 'bar-item-file'").await;
+
+    // Along the bar, round its ends, Home and End, and a letter to the next item starting with it.
+    press_to(&tab, "ArrowRight", "bar-item-edit").await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(
+            "[...document.querySelectorAll('#bar > ul > li > [role=menuitem]')].map((item) => item.tabIndex + '')"
+        )
+        .await,
+        ["-1", "0", "-1"],
+        "the item the focus is on takes it with Tab"
+    );
+    press_to(&tab, "ArrowRight", "bar-item-about").await;
+    press_to(&tab, "ArrowRight", "bar-item-file").await;
+    press_to(&tab, "ArrowLeft", "bar-item-about").await;
+    press_to(&tab, "Home", "bar-item-file").await;
+    press_to(&tab, "End", "bar-item-about").await;
+    press_to(&tab, "e", "bar-item-edit").await;
+    press_to(&tab, "f", "bar-item-file").await;
+    tab.wait_for(&closed("bar")).await;
+
+    // Down into a drop-down at its first item, up round to its last, Home and End, and a letter.
+    press_to(&tab, "ArrowDown", "bar-item-new").await;
+    tab.wait_for(&open("bar", "file")).await;
+    press_to(&tab, "ArrowUp", "bar-item-close").await;
+    press_to(&tab, "ArrowDown", "bar-item-new").await;
+    press_to(&tab, "End", "bar-item-close").await;
+    press_to(&tab, "Home", "bar-item-new").await;
+    press_to(&tab, "e", "bar-item-export").await;
+
+    // Into a submenu beside its item, and out of it again; Escape closes the drop-down, back on its item.
+    press_to(&tab, "ArrowRight", "bar-item-pdf").await;
+    tab.wait_for(&open("bar", "export")).await;
+    press_to(&tab, "ArrowLeft", "bar-item-export").await;
+    tab.wait_for(&format!("!{}", open("bar", "export"))).await;
+    press_to(&tab, "Escape", "bar-item-file").await;
+    tab.wait_for(&closed("bar")).await;
+
+    // Across from an item of a drop-down: the next item of the bar, its drop-down open at its first item, and back.
+    press_to(&tab, "Enter", "bar-item-new").await;
+    press_to(&tab, "ArrowRight", "bar-item-cut").await;
+    tab.wait_for(&format!("{} && !{}", open("bar", "edit"), open("bar", "file")))
+        .await;
+    press_to(&tab, "ArrowLeft", "bar-item-new").await;
+    tab.wait_for(&format!("{} && !{}", open("bar", "file"), open("bar", "edit")))
+        .await;
+
+    // Up on the bar opens a drop-down at its last item; a disabled item is passed over by no key.
+    press_to(&tab, "Escape", "bar-item-file").await;
+    press_to(&tab, "ArrowRight", "bar-item-edit").await;
+    press_to(&tab, "ArrowUp", "bar-item-paste").await;
+    assert_eq!(
+        tab.eval::<String>("document.activeElement.getAttribute('aria-disabled')")
+            .await,
+        "true"
+    );
+    tab.press("Enter").await;
+    assert!(
+        tab.eval::<bool>(&open("bar", "edit")).await,
+        "a disabled item does nothing"
+    );
+
+    // Space chooses an item, which sends its event and closes the drop-down, the focus back on its item of the bar.
+    press_to(&tab, "ArrowUp", "bar-item-copy").await;
+    tab.press(" ").await;
+    tab.wait_for("document.getElementById('bails-last').textContent === 'copy'")
+        .await;
+    tab.wait_for(&closed("bar")).await;
+    assert_eq!(focused(&tab).await, "bar-item-edit");
+
+    // Enter on an item of the bar without a drop-down sends its event.
+    press_to(&tab, "ArrowRight", "bar-item-about").await;
+    tab.press("Enter").await;
+    tab.wait_for("document.getElementById('bails-last').textContent === 'about'")
+        .await;
+
+    // Tab leaves the menu, and closes its drop-downs.
+    press_to(&tab, "Home", "bar-item-file").await;
+    press_to(&tab, "ArrowDown", "bar-item-new").await;
+    tab.press("Tab").await;
+    tab.wait_for(&format!(
+        "{} && !document.getElementById('bar').contains(document.activeElement)",
+        closed("bar")
+    ))
+    .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_pointer_opens_the_drop_downs_which_stay_in_the_window() {
+    let (_server, browser, tab) = menus(&Forgetful::default()).await;
+    let width: f64 = tab.eval("document.documentElement.clientWidth").await;
+    let height: f64 = tab.eval("window.innerHeight").await;
+
+    // A click opens a drop-down below its item, its start under the item's, and leaves the focus where it was.
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    let item = bounds(&tab, "bar-item-file").await;
+    let file = bounds(&tab, "bar-submenu-file").await;
+    assert!(
+        (file[0] - item[0]).abs() < 1.0 && (file[1] - item[3]).abs() < 1.0,
+        "{file:?} below {item:?}"
+    );
+    assert!(inside(file, width, height), "{file:?}");
+
+    // A submenu opens beside its item, as the pointer rests on it.
+    tab.hover(&by_id("bar-item-export")).await;
+    tab.wait_for(&open("bar", "export")).await;
+    let item = bounds(&tab, "bar-item-export").await;
+    let export = bounds(&tab, "bar-submenu-export").await;
+    assert!((export[0] - item[2]).abs() < 1.0, "{export:?} beside {item:?}");
+
+    // Another click on the item closes its drop-down; a click outside the menu closes it too.
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&closed("bar")).await;
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    tab.click("#heading").await;
+    tab.wait_for(&closed("bar")).await;
+
+    // This bar opens its drop-downs as the pointer rests on their items, and closes them once it went away.
+    tab.hover(&by_id("bar-item-edit")).await;
+    tab.wait_for(&open("bar", "edit")).await;
+    tab.hover(&by_id("bar-item-file")).await;
+    tab.wait_for(&format!("{} && !{}", open("bar", "file"), open("bar", "edit")))
+        .await;
+    tab.hover("#heading").await;
+    tab.wait_for(&closed("bar")).await;
+
+    // At the end of the window: the drop-down's end under its item's end, and the submenu before its item.
+    tab.run(
+        "const bar = document.getElementById('bar'); bar.style.width = 'max-content'; \
+         bar.style.marginInlineStart = (document.documentElement.clientWidth - \
+             document.getElementById('bar-item-file').getBoundingClientRect().width - 20) + 'px';",
+    )
+    .await;
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    let item = bounds(&tab, "bar-item-file").await;
+    let file = bounds(&tab, "bar-submenu-file").await;
+    assert!(inside(file, width, height), "{file:?}");
+    assert!((file[2] - item[2]).abs() < 1.0, "{file:?} ends under {item:?}");
+    tab.hover(&by_id("bar-item-export")).await;
+    tab.wait_for(&open("bar", "export")).await;
+    let item = bounds(&tab, "bar-item-export").await;
+    let export = bounds(&tab, "bar-submenu-export").await;
+    assert!(inside(export, width, height), "{export:?}");
+    assert!((export[2] - item[0]).abs() < 1.0, "{export:?} before {item:?}");
+
+    // The page scrolls: the drop-down stays by its item.
+    tab.run("document.body.style.minHeight = '3000px'; window.scrollBy(0, 40);")
+        .await;
+    tab.wait_for(
+        "Math.abs(document.getElementById('bar-submenu-file').getBoundingClientRect().top - \
+         document.getElementById('bar-item-file').getBoundingClientRect().bottom) < 1",
+    )
+    .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_menu_that_opens_its_submenus_in_place_is_walked_as_a_tree() {
+    let (_server, browser, tab) = menus(&Forgetful::default()).await;
+
+    // The submenu holding the current item is open, and its item takes the focus with Tab.
+    tab.wait_for(&open("side", "docs")).await;
+    assert!(!tab.eval::<bool>(&open("side", "api")).await);
+    tab.run("document.querySelector('#side [tabindex=\"0\"]').focus()")
+        .await;
+    assert_eq!(focused(&tab).await, "side-item-docs");
+
+    // Down through the items shown, across into a submenu and out, and up to the top.
+    press_to(&tab, "ArrowDown", "side-item-guide").await;
+    press_to(&tab, "ArrowDown", "side-item-api").await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&open("side", "api")).await;
+    assert_eq!(
+        focused(&tab).await,
+        "side-item-api",
+        "the focus stays on the item it opened"
+    );
+    press_to(&tab, "ArrowRight", "side-item-types").await;
+    press_to(&tab, "ArrowDown", "side-item-traits").await;
+    press_to(&tab, "ArrowDown", "side-item-news").await;
+    press_to(&tab, "ArrowDown", "side-item-news").await;
+    press_to(&tab, "ArrowLeft", "side-item-news").await;
+    press_to(&tab, "Home", "side-item-docs").await;
+    press_to(&tab, "End", "side-item-news").await;
+    press_to(&tab, "ArrowUp", "side-item-traits").await;
+    press_to(&tab, "ArrowLeft", "side-item-api").await;
+    tab.press("ArrowLeft").await;
+    tab.wait_for(&format!("!{}", open("side", "api"))).await;
+    press_to(&tab, "ArrowLeft", "side-item-docs").await;
+    tab.press("ArrowLeft").await;
+    tab.wait_for(&format!("!{}", open("side", "docs"))).await;
+    press_to(&tab, "n", "side-item-news").await;
+
+    // A click opens a submenu in place, another closes it; choosing an item leaves the submenus as they are.
+    tab.click(&by_id("side-item-docs")).await;
+    tab.wait_for(&open("side", "docs")).await;
+    tab.click(&by_id("side-item-api")).await;
+    tab.wait_for(&open("side", "api")).await;
+    tab.click(&by_id("side-item-types")).await;
+    tab.wait_for("document.getElementById('bails-last').textContent === 'types'")
+        .await;
+    assert!(tab.eval::<bool>(&open("side", "api")).await);
+
+    // An update writes the menu as the server renders it: the submenus the user opened stay open, those the user
+    // closed closed, and the item that took the focus with Tab takes it still.
+    tab.click(&by_id("bails-again")).await;
+    tab.wait_for("document.getElementById('bails-count').textContent === '1'")
+        .await;
+    assert!(
+        tab.eval::<bool>(&format!("{} && {}", open("side", "docs"), open("side", "api")))
+            .await,
+        "the submenus the user opened"
+    );
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('#side [tabindex=\"0\"]').id")
+            .await,
+        "side-item-docs"
+    );
+    tab.click(&by_id("side-item-docs")).await;
+    tab.wait_for(&format!("!{} && !{}", open("side", "docs"), open("side", "api")))
+        .await;
+    tab.click(&by_id("bails-again")).await;
+    tab.wait_for("document.getElementById('bails-count').textContent === '2'")
+        .await;
+    assert!(
+        !tab.eval::<bool>(&open("side", "docs")).await,
+        "the submenu the user closed, which the server writes open as it holds the current item"
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_update_of_the_menu_keeps_what_the_user_opened() {
+    let (_server, browser, tab) = menus(&Forgetful::default()).await;
+
+    // A drop-down and its submenu open, the focus in it: the server updates the menu, with «Paste» enabled now.
+    tab.click(&by_id("bar-item-file")).await;
+    tab.hover(&by_id("bar-item-export")).await;
+    tab.wait_for(&open("bar", "export")).await;
+    tab.run("document.getElementById('bar-item-html').focus()").await;
+    tab.run("document.getElementById('bails-again').click()").await;
+    tab.wait_for("document.getElementById('bails-count').textContent === '1'")
+        .await;
+    assert_eq!(
+        tab.eval::<Option<String>>("document.getElementById('bar-item-paste').getAttribute('aria-disabled')")
+            .await,
+        None,
+        "the update brought what the server changed"
+    );
+
+    // They are open still, in their places, the focus where it was, and the bar's item that takes Tab is theirs.
+    assert!(
+        tab.eval::<bool>(&format!("{} && {}", open("bar", "file"), open("bar", "export")))
+            .await
+    );
+    let item = bounds(&tab, "bar-item-export").await;
+    let export = bounds(&tab, "bar-submenu-export").await;
+    assert!((export[0] - item[2]).abs() < 1.0, "{export:?} beside {item:?}");
+    assert_eq!(focused(&tab).await, "bar-item-html");
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('#bar [tabindex=\"0\"]').id")
+            .await,
+        "bar-item-file"
+    );
+    tab.press("Escape").await;
+    tab.wait_for(&format!("{} && !{}", open("bar", "file"), open("bar", "export")))
+        .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_item_the_server_refuses_leaves_the_menu_as_it_rendered_it() {
+    let (server, browser, tab) = menus(&Forgetful::default()).await;
+    tab.run("window.marker = 'kept'").await;
+
+    // The server hides «Purge», which the page still shows: choosing it is refused, as the event of any hidden
+    // component is, and nothing changes but the drop-down closing, as choosing any item does.
+    tab.click(&by_id("bails-hide")).await;
+    server.wait_for_answers(1).await;
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    tab.click(&by_id("bar-item-purge")).await;
+    let ajax = server.wait_for_answers(2).await;
+    assert_eq!(ajax[1].status, Some(StatusCode::FORBIDDEN));
+    tab.wait_for(&closed("bar")).await;
+    assert_eq!(tab.text(&by_id("bails-last")).await, "");
+    assert_eq!(tab.eval::<String>("window.marker").await, "kept");
+    assert!(
+        tab.has(&by_id("bar-item-purge")).await,
+        "the menu is as the server rendered it"
+    );
+
+    // The menu works on.
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    tab.click(&by_id("bar-item-new")).await;
+    tab.wait_for("document.getElementById('bails-last').textContent === 'new'")
+        .await;
+
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_item_of_a_page_whose_state_expired_loads_it_again() {
+    let store = Forgetful::default();
+    let (server, browser, tab) = menus(&store).await;
+    tab.run("window.marker = 'kept'").await;
+
+    store.forget();
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    tab.click(&by_id("bar-item-new")).await;
+
+    // The answer loads the page's address again: a fresh page, with its menu as the server renders it.
+    tab.wait_for("window.marker === undefined && window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    let ajax = server.ajax();
+    assert_eq!(
+        ajax.last().and_then(|last| last.answer.clone()),
+        Some(serde_json::json!({ "v": 1, "reload": true }))
+    );
+    started(&tab, "bar").await;
+    tab.wait_for(&closed("bar")).await;
+    assert_eq!(tab.text(&by_id("bails-last")).await, "");
+    tab.click(&by_id("bar-item-file")).await;
+    tab.wait_for(&open("bar", "file")).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn right_to_left_the_arrows_and_the_drop_downs_turn_round() {
+    let (_server, browser, tab) = menus(&Forgetful::default()).await;
+    tab.run("document.documentElement.dir = 'rtl'").await;
+
+    // Along the bar, the arrow to the left goes to the next item.
+    tab.run("document.getElementById('bar-item-file').focus()").await;
+    press_to(&tab, "ArrowLeft", "bar-item-edit").await;
+    press_to(&tab, "ArrowRight", "bar-item-file").await;
+
+    // The drop-down's end is under its item's, and its submenu opens on its left, the arrow to the left going into it.
+    press_to(&tab, "ArrowDown", "bar-item-new").await;
+    let item = bounds(&tab, "bar-item-file").await;
+    let file = bounds(&tab, "bar-submenu-file").await;
+    assert!((file[2] - item[2]).abs() < 1.0, "{file:?} ends under {item:?}");
+    press_to(&tab, "e", "bar-item-export").await;
+    press_to(&tab, "ArrowLeft", "bar-item-pdf").await;
+    let item = bounds(&tab, "bar-item-export").await;
+    let export = bounds(&tab, "bar-submenu-export").await;
+    assert!((export[2] - item[0]).abs() < 1.0, "{export:?} on the left of {item:?}");
+    press_to(&tab, "ArrowRight", "bar-item-export").await;
+    tab.wait_for(&format!("!{}", open("bar", "export"))).await;
     browser.close().await;
 }

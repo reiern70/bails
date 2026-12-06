@@ -207,12 +207,12 @@ async fn an_ajax_answer_puts_the_url_of_the_new_state_into_the_address_bar() {
     );
     // What the answer renders starts its URLs with the new version's.
     tester
-        .assert_attribute("next", "data-bails-on-click", "/finder?q=shoes&page=2&e=next.click")
+        .assert_event_url("next", "click", "/finder?q=shoes&page=2&e=next.click")
         .assert_attribute("here", "href", "/finder?q=shoes&page=2");
 
     // The version is loaded again at its URL.
     tester.reload().await.assert_text("shown", "shoes 2");
-    tester.assert_attribute("next", "data-bails-on-click", "/finder?q=shoes&page=2&e=next.click");
+    tester.assert_event_url("next", "click", "/finder?q=shoes&page=2&e=next.click");
 }
 
 #[tokio::test]
@@ -220,7 +220,7 @@ async fn an_event_from_an_element_rendered_with_an_older_url_keeps_the_url_of_th
     let mut tester = finder().await;
     tester.click("next").await;
     // `count` was rendered at the first version, and its event's URL has the parameters of then.
-    tester.assert_attribute("count", "data-bails-on-click", "/finder?q=shoes&page=1&e=count.click");
+    tester.assert_event_url("count", "click", "/finder?q=shoes&page=1&e=count.click");
 
     tester.click("count").await;
 

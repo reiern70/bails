@@ -13,7 +13,8 @@ writes each widget's element and brings its script and style sheets into the pag
 The widgets become plain Bails components one by one (#229): the server renders each, in the markup Advanced Widgets'
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
-[The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications and the tabs so far.
+[The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs and the menu so
+far.
 
 For the others, this folder holds no code of the widgets:
 
@@ -47,8 +48,8 @@ elements the server writes, by their `data-antilia-*` attributes, and talks to t
 interface, `window.Bails` (`fire`, `register`, `onNodeAdded`, `onNodeRemoving` and the topics of `Event`;
 `src/bails.d.ts`). It writes no markup from text, only moves the server's elements, sets their attributes and classes,
 clones its `<template>`s and sets texts with `textContent`, so it runs under the pages' strict Content Security Policy
-(#183), and a page without JavaScript still shows what the server rendered: the tabs' links, and their menu's, are
-followed then.
+(#183), and a page without JavaScript still shows what the server rendered: the tabs' links, and their menu's, and
+the menu's links are followed then.
 
 - `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`) and minified by
   the client's `minify.mjs`, into `crates/antilia-widgets/modules/<widget>.js`, committed, as the client's build is, so

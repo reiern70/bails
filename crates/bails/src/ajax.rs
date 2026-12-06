@@ -34,6 +34,37 @@ pub const TOKEN_FIELD: &str = "bails-token";
 /// the `s` of such a link's URL at the page's version.
 pub const LINK_KEY_SEPARATOR: char = '~';
 
+/// The URL of the event of a link with a key (#140): its `href`, `/counter?s=7f3a.4~<render>&e=more.click~<key>`,
+/// without its `s` and with its `e` cut at the key's [`LINK_KEY_SEPARATOR`], `/counter?e=more.click`, byte for byte
+/// the URL of the event ([`RenderContext::event_url`](crate::RenderContext::event_url)).
+///
+/// A [`Link`](crate::Link) on an `<a>` of a page writes its event's attribute, `data-bails-on-click`, without a value,
+/// so the page holds each link's URL once, and the client posts the event to the URL this gives. The page's other query
+/// parameters stay as they are, in their order: the page's URL never holds Bails' own, so the link's `s` and `e` are
+/// the only ones of those names. `None` when `href` has no query, no `e`, more than one, or one without a key.
+pub fn link_event_url(href: &str) -> Option<String> {
+    let (path, query) = href.split_once('?')?;
+    let mut url = String::with_capacity(href.len());
+    url.push_str(path);
+    let mut first = true;
+    let mut events = 0;
+    for pair in query.split('&') {
+        let name = pair.split_once('=').map_or(pair, |(name, _)| name);
+        let kept = match name {
+            "s" => continue,
+            "e" => {
+                events += 1;
+                pair.split_once(LINK_KEY_SEPARATOR)?.0
+            }
+            _ => pair,
+        };
+        url.push(if first { '?' } else { '&' });
+        url.push_str(kept);
+        first = false;
+    }
+    (events == 1).then_some(url)
+}
+
 /// The name of the `<meta>` element that holds the calls a page makes once it has loaded, as JSON: those kept for the
 /// next page the browser shows ([`EventContext::call_on_next_page`](crate::EventContext::call_on_next_page), #63),
 /// `<meta name="bails-calls" content="[{&quot;name&quot;:...}]">`. A page without such calls has none.

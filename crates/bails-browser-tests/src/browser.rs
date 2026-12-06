@@ -373,6 +373,20 @@ impl Tab {
         self.click_at(point, 2).await;
     }
 
+    /// Moves the mouse to the middle of the element `selector` names, scrolled into view, where it rests: whatever is
+    /// on top there gets the pointer.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element, or it has no box to point at.
+    pub async fn hover(&self, selector: &str) {
+        let point = self.middle(selector).await;
+        self.page
+            .move_mouse(point)
+            .await
+            .unwrap_or_else(|error| panic!("cannot move the mouse to {point:?}: {error}"));
+    }
+
     async fn middle(&self, selector: &str) -> Point {
         let element = self
             .page

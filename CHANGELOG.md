@@ -82,7 +82,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
-  (#131). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
+  (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). The attributes of an element's Ajax calls, as Wicket's `AjaxRequestAttributes` (#186): channels that queue,
   drop or keep to the active call, all in the page's one queue; throttles and debounces; the browser's default action
   prevented; propagation to the elements around; a timeout per call; a child selector, whose child's id the handler
   reads (`cx.child()`); extra parameters (`.param`) and dynamic ones, from functions the page's script registers
@@ -225,6 +225,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   name routes as they are mounted and kinds of requests, never a URL, a query, a session's id or a token, and their
   memory is bounded by the routes. They count with a request and a session listener of Bails' own, so the server's
   adapter sweeps the sessions that ended on their own.
+- **A language in the path** (#184): `AppBuilder::language_prefix(true)` lets a path begin with one of the texts'
+  languages, as they are written: `/es/orders/7` is the page at `/orders/7`, answered in Spanish before the language
+  cookie, the session and `Accept-Language`, and `/es` the one at `/`. The URLs of pages and resources Bails writes in
+  answer, links, forms, events, redirects and the sign-in page's, begin with it too, or with the language an event
+  chooses with `EventContext::set_language`; Bails' own paths never do. The path's language is kept as the user's
+  choice, in the session and the language cookie, only for a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`,
+  never for another site's link. A page mounted under a language's segment panics at `build`. Off by default.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
@@ -425,7 +432,20 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   the pointer or the keys, Escape, a click outside, a scroll or a resize closing it, its entry choosing its tab, which
   comes into view. They take their look as the other parts the server writes (`Tabs::look`), and give it to the
   widgets in their panels. `TabsOptions` is gone, the tabs' element is no longer a widget's (`data-antilia`,
-  `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced Widgets' `tabs.js`.
+  `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced Widgets' `tabs.js`. The menu is
+  the third: `Menu` writes its bar and its submenus whole, with their roles and states (`menubar`, `menu`,
+  `menuitem`, `aria-haspopup`, `aria-expanded`, the current item and the items holding it, the one item of the bar
+  that takes the focus with Tab), and a menu whose submenus open in place has those holding the current item open, so
+  a page without JavaScript shows them too; the drop-downs that pop up still need it (#313). Its module opens and
+  closes the submenus by a click, as the pointer rests on them when the menu says so, and by the keys of the WAI-ARIA
+  menu bar, reversed right to left, a menu opening its submenus in place walked as a tree; places those that pop up
+  below or beside their items, inside the window as the page scrolls; closes them on an item chosen, a click outside,
+  Tab and the focus leaving; and keeps across an update of the menu, which morphs it as any component, the submenus
+  the user opened or closed and the item of the bar that takes Tab. An item's event the server refuses leaves the menu
+  as it rendered it. It takes its look as the other parts the server writes (`Menu::look`). `MenuOptions` is gone,
+  the menu's element is no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the
+  page no longer loads Advanced Widgets' `menu.js`. A tooltip per item and items read from the state wait for #314
+  and #315.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -435,13 +455,13 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Looks** (#223): the looks of Advanced Widgets, Antilia's own, Bootstrap's and daisyUI's, and looks made of others
   aspect by aspect, which give the widgets' parts the framework's classes, `btn btn-primary`. A component takes one on
   its element with `.look(model)`, which chains with `.theme(model)`; `Themed`, which `.theme` gave, is now `Styled`.
-  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the tabs', the CRUD panel's, the
-  wizard's, the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the nearest
-  component around it in one, which gives it to those inside it (`Component::provide`), else the application's, from
-  the request (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take the one of the
-  element around them (#301); `Look::around` gives it to a component of the application's own. It holds in an Ajax
-  update of a widget alone, and a component whose look changed by Ajax renders again with every widget inside it in
-  the new one (#104).
+  `LookChoice` changes it by Ajax. The parts the server writes, the notifications', the tabs', the menu's, the CRUD
+  panel's, the wizard's, the dialog's and the data table's, take the widget's own `.look(model)`, else the look of the
+  nearest component around it in one, which gives it to those inside it (`Component::provide`), else the
+  application's, from the request (`WidgetsExt::default_look`), else Antilia's, as the widgets the browser draws take
+  the one of the element around them (#301); `Look::around` gives it to a component of the application's own. It
+  holds in an Ajax update of a widget alone, and a component whose look changed by Ajax renders again with every
+  widget inside it in the new one (#104).
   The examples' site bar gives the look of its cookie, read only from the fixed list of looks, Antilia's for any other
   value. Without a look anywhere, the parts are written as before. `Styled::brings` asks for
   the framework's own style sheet before the others; the booking example offers every theme and look, and loads
@@ -487,8 +507,8 @@ Changes to interfaces that were on `main` before this release, for applications 
 
 ### Known limitations
 
-- Every component's element carries an id, and links write their URL twice: pages are larger than they need to be
-  (#140). Rendering escapes HTML slowly (#141).
+- Every component's element carries an id: pages are larger than they need to be (#140). Rendering escapes HTML
+  slowly (#141).
 - A submit of a form leaves the forms inside it out (#163).
 - Not there yet: links to a page by its type (#159), fields bound to a getter and a setter (#69).
 - What is pushed to an open page reaches it after the access rule took the right away, until the page reloads or its

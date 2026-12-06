@@ -589,13 +589,15 @@ impl Guard {
                 let Some(sign_in) = self.sign_in.as_ref().filter(|_| !cx.sign_in) else {
                     return Err(denied());
                 };
+                // The sign-in page in the language of the request's URLs, when its path began with one (#184).
+                let sign_in_url = exchange.prefixed(&sign_in.url);
                 if !exchange.resource && !security::is_prefetch(&exchange.parts) {
-                    let destination = security::destination(&exchange.base, &sign_in.url);
+                    let destination = security::destination(&exchange.page_url(), &sign_in_url);
                     if let Some(destination) = destination {
                         exchange.session.lock().remember(destination, false);
                     }
                 }
-                app.redirect(exchange, &sign_in.url).map(Some)
+                app.redirect(exchange, &sign_in_url).map(Some)
             }
         }
     }
@@ -612,7 +614,7 @@ impl Guard {
         match (access, &self.sign_in) {
             (Access::Allow, _) => Ok(None),
             (Access::SignIn, Some(sign_in)) if !cx.sign_in && is_navigation(exchange) => {
-                app.redirect(exchange, &sign_in.url).map(Some)
+                app.redirect(exchange, &exchange.prefixed(&sign_in.url)).map(Some)
             }
             _ => Err(denied()),
         }

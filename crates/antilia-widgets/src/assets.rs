@@ -7,7 +7,6 @@ assets! {
     script AUTOCOMPLETE_JS "autocomplete.js";
     style CHIPS_CSS "chips.css";
     script CHIPS_JS "chips.js";
-    chunk CHUNK_C4WFXWSF_JS "chunk-C4WFXWSF.js";
     chunk CHUNK_FY3K7ZHN_JS "chunk-FY3K7ZHN.js";
     chunk CHUNK_ILT7WLY2_JS "chunk-ILT7WLY2.js";
     chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
@@ -29,7 +28,6 @@ assets! {
     style LOOK_DAISYUI_CSS "look-daisyui.css";
     style LOOK_CSS "look.css";
     style MENU_CSS "menu.css";
-    script MENU_JS "menu.js";
     style NOTIFICATIONS_CSS "notifications.css";
     style TABS_CSS "tabs.css";
     style THEMES_CSS "themes.css";

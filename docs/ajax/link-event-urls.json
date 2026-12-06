@@ -1,0 +1,21 @@
+[
+	{ "href": "/counter?s=7f3a.4~QmF6&e=increment.click~fEf6RtOqvH6ZG7_-qHWwuw", "url": "/counter?e=increment.click" },
+	{
+		"href": "/big?s=3916657083531873584.0~B0hQNC0GrdxJ1Mn7kCMnx2bxDwYxzIim&e=table:rows:0:click.click~fEf6RtOqvH6ZG7_-qHWwuw",
+		"url": "/big?e=table:rows:0:click.click"
+	},
+	{
+		"href": "/customers/42?tab=orders&utm_source=mail%20x&s=7.1~A&e=next.click~K",
+		"url": "/customers/42?tab=orders&utm_source=mail%20x&e=next.click"
+	},
+	{ "href": "/finder?q=a%26b%3Dc~d&page=2&s=7.1~A&e=next.click~K", "url": "/finder?q=a%26b%3Dc~d&page=2&e=next.click" },
+	{
+		"href": "/caf%C3%A9?q=%E2%82%AC+%2B&empty=&flag&s=7.1~A&e=cart:items:3:remove.key-up~K",
+		"url": "/caf%C3%A9?q=%E2%82%AC+%2B&empty=&flag&e=cart:items:3:remove.key-up"
+	},
+	{ "href": "/counter", "url": null },
+	{ "href": "/counter?s=7.1~A", "url": null },
+	{ "href": "/counter?s=7.1~A&e=increment.click", "url": null },
+	{ "href": "/counter?e=a.click~K&e=b.click~K", "url": null },
+	{ "href": "/counter?es=a.click~K", "url": null }
+]

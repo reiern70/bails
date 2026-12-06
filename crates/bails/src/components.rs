@@ -147,7 +147,9 @@ impl<S, C: Children<S>> Component<S> for Container<C> {
 ///
 /// It sets the element's `data-bails-on-click` to the event's URL, for the JavaScript client (#18), and an `<a>`'s
 /// `href` to the [link URL](RenderContext::link_url), which a browser without the client follows (#131): a `GET` of the
-/// page's version with the event and a key that lets it go for this session alone. Disabled, it has neither, and gets
+/// page's version with the event and a key that lets it go for this session alone. That URL holds the event's, so in a
+/// page an `<a>`'s `data-bails-on-click` has no value, and the client posts the click to the event's URL its `href`
+/// gives ([`link_event_url`](crate::ajax::link_event_url), #140). Disabled, it has neither, and gets
 /// `aria-disabled="true"`. Its body may hold other components, with [`with_children`](Self::with_children).
 ///
 /// The client sends the click by Ajax. A handler that [adds](EventContext::add) components updates just them; one that
@@ -190,10 +192,28 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.is_enabled() {
             let url = cx.event_url("click");
-            if markup.element().is_some_and(|element| element.is("a")) {
-                cx.set_bails_attribute("href", &cx.link_url("click"));
+            let link = markup
+                .element()
+                .is_some_and(|element| element.is("a"))
+                .then(|| cx.link_url("click"));
+            match link {
+                // In a page the link's URL holds the event's, with a key (#131): the client takes it from there, so
+                // the page holds it once (#140).
+                Some(link) if link != url => {
+                    debug_assert_eq!(
+                        crate::ajax::link_event_url(&link).as_deref(),
+                        Some(url.as_str()),
+                        "a link's URL holds its event's"
+                    );
+                    cx.set_bails_attribute("href", &link);
+                    cx.set_bails_flag("data-bails-on-click");
+                }
+                Some(link) => {
+                    cx.set_bails_attribute("href", &link);
+                    cx.set_bails_attribute("data-bails-on-click", &url);
+                }
+                None => cx.set_bails_attribute("data-bails-on-click", &url),
             }
-            cx.set_bails_attribute("data-bails-on-click", &url);
         } else {
             cx.remove_bails_attribute("href");
             cx.set_attribute("aria-disabled", "true");

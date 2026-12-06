@@ -641,8 +641,7 @@ async fn a_url_listener_maps_every_page_url_and_the_page_s_events_still_verify()
 
     // A visit without it: the page's events, links and resources are written from its mapped URL.
     tester.get("/counter").await;
-    let events = tester.element("add").expect("the link");
-    let event_url = events.attribute("data-bails-on-click").expect("its event's URL");
+    let event_url = tester.event_url("add", "click");
     assert!(event_url.starts_with("/counter?tenant=acme&"), "{event_url}");
 
     // By Ajax.

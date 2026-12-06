@@ -236,14 +236,30 @@ impl Routes {
         self.url_listeners.push(listener);
     }
 
+    /// Whether a page or a resource is mounted under `prefix`, its first literal segments (#184).
+    pub(crate) fn any_under(&self, prefix: &[String]) -> bool {
+        self.routes.iter().any(|route| route.is_under(prefix))
+    }
+
     /// Whether URL listeners map the URLs (#181).
     pub(crate) fn maps_urls(&self) -> bool {
         !self.url_listeners.is_empty()
     }
 
     /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
-    /// (#181): itself when there are none.
+    /// (#181), itself when there are none, and with the language the current request's URLs begin with, when its path
+    /// began with one (#184).
     pub(crate) fn mapped(&self, route: &Route, url: String) -> Result<String> {
+        let url = self.listened(route, url)?;
+        Ok(match crate::current::answered() {
+            Some(scope) => scope.exchange.prefixed(&url),
+            None => url,
+        })
+    }
+
+    /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
+    /// (#181): itself when there are none, without a language in front.
+    pub(crate) fn listened(&self, route: &Route, url: String) -> Result<String> {
         if self.url_listeners.is_empty() {
             return Ok(url);
         }

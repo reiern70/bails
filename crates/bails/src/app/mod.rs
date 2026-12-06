@@ -134,6 +134,7 @@ pub(crate) mod live_reload;
 mod multipart;
 mod pages;
 pub(crate) mod panics;
+pub(crate) mod prefix;
 pub(crate) mod push;
 mod renders;
 pub(crate) mod resources;
@@ -256,7 +257,17 @@ impl App {
     /// An error of kind [`NotFound`](ErrorKind::NotFound) when a request for `url` would not go to `P`, and of kind
     /// [`BadRequest`](ErrorKind::BadRequest) when its parameters do not fit [`P::Params`](DataPage::Params).
     pub fn params_of<P: DataPage>(&self, url: &str) -> Result<P::Params> {
-        self.inner.routes.params_of::<P>(url)
+        match url.split_once('?') {
+            _ if !self.inner.language_prefix => self.inner.routes.params_of::<P>(url),
+            Some((path, query)) => match self.inner.url_language(path) {
+                Some((_, path)) => self.inner.routes.params_of::<P>(&format!("{path}?{query}")),
+                None => self.inner.routes.params_of::<P>(url),
+            },
+            None => match self.inner.url_language(url) {
+                Some((_, path)) => self.inner.routes.params_of::<P>(&path),
+                None => self.inner.routes.params_of::<P>(url),
+            },
+        }
     }
 
     /// The URL of the application's [home page](AppBuilder::home) (#184), as the URL listeners map it (#181): `/`, or
@@ -337,6 +348,8 @@ pub struct AppBuilder {
     origins: Vec<String>,
     cookie_domains: Vec<String>,
     language_cookie: Option<LanguageCookie>,
+    /// Whether a path may begin with one of the texts' languages, `/es/…` (#184).
+    language_prefix: bool,
     error_pages: Option<Box<dyn ErrorPages>>,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
@@ -439,6 +452,7 @@ impl Default for AppBuilder {
             origins: Vec::new(),
             cookie_domains: Vec::new(),
             language_cookie: None,
+            language_prefix: false,
             error_pages: None,
             expired_pages: ExpiredPages::default(),
             https: None,
@@ -843,6 +857,31 @@ impl AppBuilder {
             self = self.cookie_domain(domain);
         }
         self.language_cookie = Some(cookie);
+        self
+    }
+
+    /// Lets a path begin with one of the [texts'](Self::texts) languages, as they are written, `es` or `pt-BR` (#184):
+    /// `/es/orders/7` is then the page mounted at `/orders/7`, answered in Spanish whatever the user chose before, and
+    /// `/es` the one at `/`. A first segment that names no language of the texts is a path as any other. Off by
+    /// default.
+    ///
+    /// The URLs of the pages and the resources Bails writes in answer to such a request begin with its language too,
+    /// links, forms, events and redirects, and with the language an event's handler chooses with
+    /// [`EventContext::set_language`](crate::EventContext::set_language), so the browser stays in it; Bails' own paths,
+    /// under `/_bails/`, never do. A request without a language in its path is answered as before: in the language of
+    /// the [cookie](Self::language_cookie), the session or `Accept-Language`, and its URLs have none.
+    ///
+    /// Such a request keeps its language as the user's choice, in the session and in the language cookie, only when it
+    /// is the browser's navigation from the application's own pages or one the user made, typing the URL or choosing a
+    /// bookmark: a `GET` whose `Sec-Fetch-Site` is `same-origin` or `none`. A link of another site to `/es/…` shows the
+    /// page in Spanish, but changes nothing of what the user chose.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when a page or a resource is mounted under one of the texts' languages, `/es/…`,
+    /// which no request could reach.
+    pub fn language_prefix(mut self, prefix: bool) -> Self {
+        self.language_prefix = prefix;
         self
     }
 
@@ -1314,6 +1353,16 @@ impl AppBuilder {
             self.https_pages.is_empty() || self.https.is_some(),
             "pages require HTTPS, but the application has no `AppBuilder::https` that names where to send them"
         );
+        if self.language_prefix {
+            for language in self.texts.languages() {
+                let tag = language.to_string();
+                assert!(
+                    !self.routes.any_under(std::slice::from_ref(&tag)),
+                    "a page or a resource is mounted under `/{tag}`, which the language prefix takes for the language \
+                     `{tag}`"
+                );
+            }
+        }
         panics::install();
         // The statistics count with listeners of their own, after the application's (#184).
         if let Some(stats) = &self.request_stats {
@@ -1392,6 +1441,7 @@ impl AppBuilder {
                 origins: self.origins,
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
+                language_prefix: self.language_prefix,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -1522,6 +1572,8 @@ pub(crate) struct Inner {
     pub(crate) cookie_domains: Arc<[String]>,
     /// The cookie the language a user chose is kept in, besides the session (#224).
     language_cookie: Option<Arc<LanguageCookie>>,
+    /// Whether a path may begin with one of the texts' languages (#184).
+    language_prefix: bool,
     error_pages: Box<dyn ErrorPages>,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
@@ -1606,6 +1658,8 @@ pub(crate) struct Exchange {
     detached: std::sync::Mutex<Option<detach::Place>>,
     /// What the request listeners follow of the request (#181); none without listeners.
     pub(crate) tracked: Option<Tracked>,
+    /// The language the URLs it writes begin with, when its path began with one (#184).
+    pub(crate) prefix: Option<prefix::UrlPrefix>,
 }
 
 impl Exchange {
@@ -1624,6 +1678,7 @@ impl Exchange {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
             tracked: None,
+            prefix: None,
         }
     }
 
@@ -1642,7 +1697,23 @@ impl Exchange {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
             tracked: None,
+            prefix: None,
         }
+    }
+
+    /// `url`, a URL Bails wrote for the request, with the language its URLs begin with, when its path began with one
+    /// (#184).
+    pub(crate) fn prefixed(&self, url: &str) -> String {
+        match &self.prefix {
+            Some(prefix) => prefix.add(url),
+            None => url.to_owned(),
+        }
+    }
+
+    /// The page's URL without Bails' own parameters, as the browser is to ask for it: with the language its URLs begin
+    /// with (#184).
+    pub(crate) fn page_url(&self) -> String {
+        self.prefixed(&self.base)
     }
 
     /// The nonce of the answer's Content-Security-Policy (#183), which the `<script>` and `<style>` elements of its HTML
@@ -1790,6 +1861,26 @@ fn answering(route: &Route, parts: &Parts) -> Answering {
     answering
 }
 
+/// Keeps `language`, the one the path of the request of `exchange` began with, as the user's choice (#184): in the
+/// session, and in the language cookie when the application keeps one, each only when it holds another.
+fn keep_url_language(exchange: &Exchange, language: &Language) {
+    {
+        let mut session = exchange.session.lock();
+        if session.language() != Some(language) {
+            session.set_language(Some(language.clone()));
+        }
+    }
+    let cookies = exchange.session.cookies();
+    if cookies.chosen_language().as_ref() != Some(language)
+        && let Err(error) = cookies.keep_language(Some(language))
+    {
+        tracing::warn!(
+            "the language of the path cannot be kept in the language cookie: {}",
+            describe(&error)
+        );
+    }
+}
+
 /// What a request asks of its answer, read before it is answered, for the answer to a panic outside a page or a
 /// resource (#156).
 #[derive(Clone)]
@@ -1820,6 +1911,24 @@ impl Asks {
 
 impl Inner {
     /// How often the files of templates and assets are looked at, in development (#255); `None` in production.
+    /// The language `path` begins with, one of the texts' as they are written, and the path without it, when the
+    /// application takes a language prefix (#184); `None` otherwise.
+    pub(crate) fn url_language(&self, path: &str) -> Option<(Language, String)> {
+        if !self.language_prefix {
+            return None;
+        }
+        let texts = self.texts.current(self.development_poll());
+        prefix::strip(path, texts.languages())
+    }
+
+    /// The page or resource mounted at `path`, which may begin with a language (#184), and its path's parameters.
+    pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
+        match self.url_language(path) {
+            Some((_, path)) => self.routes.find(&path),
+            None => self.routes.find(path),
+        }
+    }
+
     pub(crate) fn development_poll(&self) -> Option<Duration> {
         (self.mode == Mode::Development).then_some(self.poll_interval)
     }
@@ -1844,7 +1953,8 @@ impl Inner {
         if over_https != Some(false) {
             return None;
         }
-        let mounted = self.routes.find(request.uri().path()).map(|(route, _)| route.type_id());
+        // A path that begins with a language is its page's too (#184).
+        let mounted = self.find(request.uri().path()).map(|(route, _)| route.type_id());
         guard
             .requires(mounted)
             .then(|| guard.refuse(request.method(), request.uri()))
@@ -1954,6 +2064,11 @@ impl Inner {
             extend(&mut parts.extensions);
         }
         parts.extensions.insert(self.pusher.clone());
+        // A path that begins with a language is the rest of it, in that language (#184).
+        if let Some((language, path)) = self.url_language(parts.uri.path()) {
+            parts.uri = prefix::with_path(&parts.uri, &path);
+            parts.extensions.insert(prefix::UrlLanguage(language));
+        }
         if !self.listens() {
             return self.dispatch(parts, body, None).await;
         }
@@ -2026,10 +2141,11 @@ impl Inner {
         // The URL listeners map the page's URL, which its events, links and resources are written from (#181).
         let opened = match &mounted {
             Some((route, _)) if !route.is_resource() && self.routes.maps_urls() => {
-                opened.and_then(|()| self.routes.mapped(route, base.clone()).map(|mapped| base = mapped))
+                opened.and_then(|()| self.routes.listened(route, base.clone()).map(|mapped| base = mapped))
             }
             _ => opened,
         };
+        let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| url.0.clone());
         let exchange = Exchange {
             parts,
             session: Arc::new(
@@ -2046,7 +2162,17 @@ impl Inner {
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
             tracked,
+            prefix: url_language.clone().map(prefix::UrlPrefix::new),
         };
+        // The language of the path is the user's choice once they navigate to it from the application's pages, or type
+        // it, never by another site's link (#184).
+        if let Some(language) = &url_language
+            && opened.is_ok()
+            && !resource
+            && prefix::is_own_navigation(&exchange.parts, ajax)
+        {
+            keep_url_language(&exchange, language);
+        }
         // The request is the current one while it is answered, for the code it runs (#187).
         let scope = Scope::new(Arc::clone(self), exchange, answering);
         let answered = async {
@@ -2154,7 +2280,12 @@ impl Inner {
             .language_cookie
             .as_ref()
             .and_then(|cookie| cookie.read(&parts.headers, texts.languages()));
-        let language = texts.choose(chosen.as_ref().or(session.language()), accept_language(parts));
+        // A language the path began with comes first (#184).
+        let url_language = parts.extensions.get::<prefix::UrlLanguage>().map(|url| &url.0);
+        let language = texts.choose(
+            url_language.or(chosen.as_ref()).or(session.language()),
+            accept_language(parts),
+        );
         let cookies = AnswerCookies::new(Arc::clone(&self.cookie_domains), parts)
             .with_language(self.language_cookie.clone(), chosen);
         (language, cookies)
@@ -2295,7 +2426,7 @@ impl Inner {
         if has(EVENT_PARAM) {
             // What the event did before it expired, should it have spent its render, stays as a failed version (#176).
             self.save_unsaved(exchange).await;
-            let mut url = exchange.base.clone();
+            let mut url = exchange.page_url();
             if let Some(token) = failure.brought.as_deref().map(security::without_render)
                 && expired::is_token_like(token)
             {
@@ -2625,11 +2756,12 @@ impl Inner {
             response
         } else {
             let home = self.error_home();
+            let restart = (error.kind() == ErrorKind::Expired && !exchange.resource).then(|| exchange.page_url());
             let page = ErrorPage {
                 status,
                 kind: error.kind(),
                 details: (self.mode == Mode::Development).then_some(details.as_str()),
-                restart: (error.kind() == ErrorKind::Expired && !exchange.resource).then_some(exchange.base.as_str()),
+                restart: restart.as_deref(),
                 home: home.as_deref(),
                 nonce: exchange.nonce(),
             };

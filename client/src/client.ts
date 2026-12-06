@@ -43,6 +43,7 @@ import {
 	TOPIC_FIELD,
 	UPLOAD_PROGRESS_ATTRIBUTE,
 	isReservedParam,
+	linkEventUrl,
 	type Answer,
 	type Call,
 	type CallAttributes,
@@ -662,7 +663,7 @@ export class Client {
 		const sent = fieldsOf(fields);
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
 		const source = element.closest(`[${attribute}]`);
-		const url = source?.getAttribute(attribute);
+		const url = source && eventUrlOf(source, attribute);
 		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
 		}
@@ -748,7 +749,7 @@ export class Client {
 			if (call.sel ? !child : !bubbles && source !== target) {
 				continue;
 			}
-			const url = source.getAttribute(attribute);
+			const url = eventUrlOf(source, attribute);
 			if (!url) {
 				return;
 			}
@@ -853,7 +854,7 @@ export class Client {
 	/** Sends a tick of `element`'s timer: its event `timer`, as the others, without the veil. */
 	#tick(element: Element, ticking: Ticking): void {
 		ticking.timeout = undefined;
-		const url = element.getAttribute(EVENT_ATTRIBUTE_PREFIX + TIMER_EVENT);
+		const url = eventUrlOf(element, EVENT_ATTRIBUTE_PREFIX + TIMER_EVENT);
 		if (this.#timers.get(element) !== ticking || !element.isConnected || !url) {
 			return;
 		}
@@ -873,7 +874,7 @@ export class Client {
 		}
 		const attribute = EVENT_ATTRIBUTE_PREFIX + CLIENT_INFO_EVENT;
 		for (const element of this.#document.querySelectorAll(`[${attribute}]`)) {
-			const url = element.getAttribute(attribute);
+			const url = eventUrlOf(element, attribute);
 			const key = element.id || element;
 			if (!url || this.#informed.has(key)) {
 				continue;
@@ -919,7 +920,7 @@ export class Client {
 		const form = (target as HTMLInputElement).form;
 		const attribute = EVENT_ATTRIBUTE_PREFIX + 'submit';
 		const inner = target.closest(`[${attribute}]`);
-		const url = inner?.getAttribute(attribute);
+		const url = inner && eventUrlOf(inner, attribute);
 		if (!form || !inner || !url || inner === form || !form.contains(inner)) {
 			return;
 		}
@@ -1401,7 +1402,7 @@ export class Client {
 		const event = outcome.ok ? DOWNLOADED_EVENT : DOWNLOAD_FAILED_EVENT;
 		const attribute = EVENT_ATTRIBUTE_PREFIX + event;
 		const source = typeof download.id === 'string' ? this.#document.getElementById(download.id) : null;
-		const url = source?.getAttribute(attribute);
+		const url = source && eventUrlOf(source, attribute);
 		if (source && url) {
 			const fields: Array<[string, string]> = outcome.ok
 				? []
@@ -1497,7 +1498,7 @@ export class Client {
 		}
 		const attribute = EVENT_ATTRIBUTE_PREFIX + PUSH_EVENT;
 		for (const source of this.#document.querySelectorAll(`[${PUSH_ATTRIBUTE}][${attribute}]`)) {
-			const url = source.getAttribute(attribute);
+			const url = eventUrlOf(source, attribute);
 			if (url && tokensOf(source).some((token) => token.split('~')[0] === topic)) {
 				this.#enqueue(requestOf(url, source, PUSH_EVENT, [...fields], { quiet: true }));
 			}
@@ -1970,6 +1971,29 @@ function childOf(target: Element, source: Element, selector: string, bubbles: bo
 /** A key of `element` of its own, for the throttle of its events (#186). */
 const KEYS = new WeakMap<Element, number>();
 let lastKey = 0;
+/**
+ * The URL `element` sends the event of its `attribute` to: the attribute's, or, when it has no value, on an `<a>` whose
+ * `href` is of the page's own origin, the event's URL that `href` holds, a link of the page with its key (#140). `null`
+ * for none: the client leaves the event to the browser, which follows such a link without the client (#131).
+ */
+function eventUrlOf(element: Element, attribute: string): string | null {
+	const url = element.getAttribute(attribute);
+	if (url !== '' || element.localName !== 'a') {
+		return url || null;
+	}
+	const href = element.getAttribute('href');
+	return href && isSameOrigin(element.ownerDocument, href) ? linkEventUrl(href) : null;
+}
+
+/** Whether `url`, as `document` resolves it, is of the page's own origin. */
+function isSameOrigin(document: Document, url: string): boolean {
+	try {
+		return new URL(url, document.baseURI).origin === document.location?.origin;
+	} catch {
+		return false;
+	}
+}
+
 function keyOf(element: Element): number {
 	let key = KEYS.get(element);
 	if (key === undefined) {

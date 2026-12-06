@@ -722,7 +722,7 @@ fn admit<P: DataPage>(
 fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state: &P::State) -> Result<String> {
     match P::params(state) {
         Some(params) => app.routes.url(route, &params),
-        None => Ok(exchange.base.clone()),
+        None => Ok(exchange.page_url()),
     }
 }
 
@@ -2172,6 +2172,41 @@ mod tests {
             assert_eq!(token, "7f3a.4");
             assert_eq!(urls.state_token(), Some("7f3a.4"));
             assert_eq!(urls.event_state_token(), Some(urls.events.as_str()));
+        }
+    }
+
+    #[test]
+    fn a_links_url_holds_its_events_url_byte_for_byte() {
+        let secret = [5; 32];
+        let session = crate::session::for_tests::<()>().keyed(secret, true);
+        let instance = InstanceId::generate();
+        let bases = [
+            "/counter",
+            "/customers/7?tab=orders&utm_source=mail%20x",
+            "/a%20b?q=x%26y%3Dz~w&page=2",
+            "/caf%C3%A9?q=%E2%82%AC+%2B&empty=&flag",
+        ];
+        for base in bases {
+            let page = PushPage {
+                route: "/",
+                mount: MountId(0),
+                params: Some("n".to_owned()),
+                told: AtomicBool::new(false),
+            };
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page);
+            for (path, event) in [
+                ("increment", "click"),
+                ("rows:1999:cells:4:link", "click"),
+                ("a_b-c", "key-up"),
+            ] {
+                let path: ComponentPath = path.parse().unwrap();
+                let link = urls.link_url(&path, event);
+                assert_eq!(
+                    crate::ajax::link_event_url(&link),
+                    Some(urls.event_url(&path, event)),
+                    "{link}"
+                );
+            }
         }
     }
 }
