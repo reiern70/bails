@@ -527,7 +527,42 @@ let app = App::builder().request_listener(Transactions).build();
   resource's or a download's URL are written onto the URL it mapped, so a parameter it adds, such as a tenant, is
   kept by every event, link and resource of the page, with or without JavaScript. It cannot change Bails' own
   parameters, `s`, `e` and `r`; the path stays the one the page is mounted at.
-- The listeners of rendering are the next part of [#181](https://github.com/reiern70/bails/issues/181).
+
+## Rendering: `IOnComponentTagListener` and the listeners of a component's render
+
+Wicket's `getComponentPreOnBeforeRenderListeners`, `getComponentPostOnBeforeRenderListeners` and
+`getComponentOnAfterRenderListeners` hear each component render, and its `IOnComponentTagListener` changes every
+component's tag. Bails' `ComponentListener` (#181) does both, added with `AppBuilder::component_listener`:
+`render_started` and `render_finished` for each visible component, in a page and in an Ajax answer, and `tag` for the
+start tag of its element.
+
+```rust
+use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
+
+/// Marks the elements of the components the analytics follow.
+struct Tracked;
+
+impl ComponentListener for Tracked {
+    fn tag(&self, component: &ComponentInfo<'_>, tag: &mut ComponentTag<'_>) {
+        if tag.element() == "a" {
+            tag.set("data-track", component.path().as_str()).append("class", "tracked", " ");
+        }
+    }
+}
+```
+
+Unlike `onComponentTag`, which may write anything, a `ComponentTag` keeps what Bails wired on the tag: a form's
+`action`, `method` and `enctype`, a link's `href` to its event, a control's `name`, the Ajax attributes; and `id`,
+`nonce`, `style`, `srcdoc` and the `on…` handlers. A URL it writes is checked as the head items' are, so no
+`javascript:` URL comes in. A refused change fails the render while developing, and is left out with a warning in
+production.
+
+| Wicket | Bails |
+|---|---|
+| `IComponentOnBeforeRenderListener` (pre and post) | `ComponentListener::render_started` |
+| `IComponentOnAfterRenderListener` | `ComponentListener::render_finished` |
+| `IOnComponentTagListener` | `ComponentListener::tag` |
+| `IDebugSettings.setComponentPathAttributeName` | `bails:path` in `Mode::Development`, or a `tag` that writes the path |
 
 ## Pages: guards and what is done with them
 
@@ -1458,6 +1493,7 @@ says how Bails names them, and how inheritance maps to Rust.
 | `IExceptionMapper` | No trait: `RequestListener::map_failure` |
 | `ISessionListener` | `SessionListener`, every method with a default |
 | `IAuthorizationStrategy` for pages and actions | `PageListener::making` and `PageListener::handling` |
+| `IOnComponentTagListener`, `IComponentOnBeforeRenderListener`, `IComponentOnAfterRenderListener` | `ComponentListener` |
 | `IApplicationListener` | `ApplicationListener`, every method with a default |
 | `ISessionStore` | `SessionStore`; what its `UnboundListener` hears, a store tells with `take` and `take_expired` (#181), each session's end once, on one of the servers |
 | `IPageStore` | `StateStore`, which keeps the versions of a page's state, not of the page |
@@ -1502,9 +1538,8 @@ says how Bails names them, and how inheritance maps to Rust.
 - Authorization in one place, as `IAuthorizationStrategy` and wicket-auth-roles,
   [#160](https://github.com/reiern70/bails/issues/160).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,
-  the page's root and the application; the lifecycle hooks of rendering are
-  [#181](https://github.com/reiern70/bails/issues/181), those of requests, pages, sessions and the application are
-  `RequestListener`, `PageListener`, `SessionListener` and `ApplicationListener`.
+  the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
+  are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
 - Ids only on the elements that need them, [#140](https://github.com/reiern70/bails/issues/140).
 - Moving a Wicket application page by page, with tools that convert its templates and texts and Bails and Wicket

@@ -18,10 +18,12 @@ use std::borrow::Cow;
 use std::future::ready;
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use crate::app::panics;
 use crate::app::routes::Routes;
 use crate::form::{Feedback, FormPart};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
+use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
 use crate::markup::{Element, ElementKind, Enclosure, HeadPart, Node};
 use crate::push::Topic;
@@ -157,6 +159,13 @@ pub trait Component<S>: Send + Sync {
     /// another, as [`Decorated`](crate::Decorated) does, give what the wrapped one gives.
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         None
+    }
+
+    /// The name of the component's type, which a [`ComponentListener`] reads
+    /// (#181): `std::any::type_name` of it, the default. Components that wrap another, as
+    /// [`Decorated`](crate::Decorated) does, give the wrapped one's.
+    fn type_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
     }
 }
 
@@ -382,6 +391,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         (**self).form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        (**self).type_name()
     }
 }
 
@@ -647,6 +660,15 @@ pub struct RenderContext<'r> {
     ajax: Vec<(Cow<'static, str>, AjaxAttributes)>,
     /// The application's listeners, which change the Ajax attributes of every event (#186).
     listeners: &'r [Box<dyn AjaxRequestListener>],
+    /// The application's listeners of its components' rendering (#181).
+    components: &'r [Named<dyn ComponentListener>],
+    /// Whether the panics of the component listeners go to the hook before Bails' too (#156).
+    forward_panics: bool,
+    /// The type of the component being rendered, for the component listeners (#181).
+    component: &'static str,
+    /// The first change a component listener made that Bails refused, in [`Mode::Development`] (#181): the render
+    /// fails with it.
+    refused: Option<Error>,
     /// The paths of the components on the way to the child of each enclosure being rendered (#158): it found them
     /// visible, so they render without being asked again, and the enclosure shows exactly when they do.
     enclosed: Vec<ComponentPath>,
@@ -684,6 +706,9 @@ struct AttributeChange {
     kind: ChangeKind,
     /// A behavior's change, applied after the component's own, so it wins.
     behavior: bool,
+    /// A change Bails makes to wire the element: an event's URL, a form control's name (#181). A component listener
+    /// may not change it.
+    bails: bool,
 }
 
 pub(crate) enum ChangeKind {
@@ -724,6 +749,10 @@ impl<'r> RenderContext<'r> {
             nonce: None,
             ajax: Vec::new(),
             listeners: &[],
+            components: &[],
+            forward_panics: false,
+            component: "",
+            refused: None,
             enclosed: Vec::new(),
             html: None,
         }
@@ -805,6 +834,18 @@ impl<'r> RenderContext<'r> {
         self
     }
 
+    /// Has `listeners` hear each component rendered, and change its element's start tag (#181), as the application
+    /// does; `forward_panics` as its panics go to the hook before Bails' (#156).
+    pub(crate) fn with_component_listeners(
+        mut self,
+        listeners: &'r [Named<dyn ComponentListener>],
+        forward_panics: bool,
+    ) -> Self {
+        self.components = listeners;
+        self.forward_panics = forward_panics;
+        self
+    }
+
     /// Writes the URLs of the pages and resources mounted in `routes`, as the application does.
     pub(crate) fn with_routes(mut self, routes: &'r Routes) -> Self {
         self.routes = Some(routes);
@@ -845,6 +886,7 @@ impl<'r> RenderContext<'r> {
     ) -> Result<(String, Option<String>, Vec<HeadItem>)> {
         let depth = self.path.depth() + 1;
         self.render_child_with(id, component, markup, state, true)?;
+        self.refused.take().map_or(Ok(()), Err)?;
         let own = self.first.take().filter(|(at, _)| *at == depth).map(|(_, id)| id);
         let head = std::mem::take(&mut self.head).into_items();
         Ok((self.finish(), own, head))
@@ -854,7 +896,9 @@ impl<'r> RenderContext<'r> {
     /// asks each child, and renders it into the empty markup.
     pub(crate) fn render_root<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
         root.head(state, &mut self.head)?;
-        root.render(Markup::empty(), state, self)
+        root.render(Markup::empty(), state, self)?;
+        // A start tag a component listener changed outside any component's render (#181).
+        self.refused.take().map_or(Ok(()), Err)
     }
 
     /// Looks texts up in `texts`, in `language`, as the request layer (#6) does with the application's texts and the
@@ -927,7 +971,7 @@ impl<'r> RenderContext<'r> {
         };
         let tag = if around.is_some() {
             for name in ["action", "method", "enctype"] {
-                self.remove_attribute(name);
+                self.remove_bails_attribute(name);
             }
             self.write_open_tag_as(markup, Some("div"));
             None
@@ -1181,11 +1225,15 @@ impl<'r> RenderContext<'r> {
             if let Some(FormPart::Button(_)) = component.form_part()
                 && let Some(action) = self.inner_form_action()
             {
-                self.set_attribute("formaction", &action);
+                self.set_bails_attribute("formaction", &action);
             }
-            let result = component
-                .head(state, &mut self.head)
-                .and_then(|()| component.render(markup, state, self));
+            let result = if self.components.is_empty() {
+                component
+                    .head(state, &mut self.head)
+                    .and_then(|()| component.render(markup, state, self))
+            } else {
+                self.render_heard(component, markup, state)
+            };
             self.enabled = enabled;
             result
         } else {
@@ -1199,6 +1247,73 @@ impl<'r> RenderContext<'r> {
         self.changes.clear();
         self.path.pop();
         result
+    }
+
+    /// Renders `component`, visible, for the component listeners (#181): they hear it start and finish, and a change
+    /// they made to a start tag that Bails refused fails it.
+    fn render_heard<S>(&mut self, component: &dyn Component<S>, markup: &Markup, state: &S) -> Result<()> {
+        let outer = std::mem::replace(&mut self.component, component.type_name());
+        self.tell_components(|listener, info| listener.render_started(info));
+        let result = component
+            .head(state, &mut self.head)
+            .and_then(|()| component.render(markup, state, self))
+            .and_then(|()| self.refused.take().map_or(Ok(()), Err));
+        self.tell_components(|listener, info| listener.render_finished(info));
+        self.component = outer;
+        result
+    }
+
+    /// Tells the component listeners about the component being rendered.
+    fn tell_components(&self, tell: impl Fn(&dyn ComponentListener, &ComponentInfo<'_>)) {
+        let info = ComponentInfo::new(&self.path, self.component, self.mode);
+        tell_components(self.components, self.forward_panics, &info, tell);
+    }
+
+    /// Has the component listeners change `attributes`, the start tag of an `element` (#181), but those Bails keeps and
+    /// `owned`, which it wrote on the tag. A refused change fails the render in [`Mode::Development`], and is left out
+    /// with a warning in [`Mode::Production`]; the changes of a listener that panics are left out.
+    fn tell_tag(
+        &mut self,
+        element: &str,
+        attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
+        owned: &[Cow<'static, str>],
+    ) {
+        let listeners = self.components;
+        for named in listeners {
+            let info = ComponentInfo::new(&self.path, self.component, self.mode);
+            let mut tag = ComponentTag::new(element, attributes, owned);
+            if let Err(panic) = panics::catch_now(|| named.listener.tag(&info, &mut tag), self.forward_panics) {
+                tracing::error!(listener = named.name, "a component listener {panic}");
+                continue;
+            }
+            let (changes, refused) = tag.into_parts();
+            for (attribute, reason) in refused {
+                let attribute = attribute.escape_debug();
+                if self.mode == Mode::Development {
+                    self.refused.get_or_insert_with(|| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!(
+                                "the component listener {} may not change the attribute `{attribute}` of the \
+                                 <{element}> of `{}`: {reason}",
+                                named.name, self.path
+                            ),
+                        )
+                    });
+                } else {
+                    tracing::warn!(
+                        listener = named.name,
+                        attribute = %attribute,
+                        element,
+                        component = %self.path,
+                        "a component listener's change was left out: {reason}"
+                    );
+                }
+            }
+            for (name, kind) in changes {
+                apply_change(attributes, name, kind);
+            }
+        }
     }
 
     /// Renders a body: its static chunks as they are, each `<bails:message>` as its text, and each nested id with its
@@ -1442,6 +1557,7 @@ impl<'r> RenderContext<'r> {
                     format!("the enclosure at {} writes no element", enclosure.location()),
                 )
             })?;
+        self.refused.take().map_or(Ok(()), Err)?;
         let head = std::mem::take(&mut self.head).into_items();
         Ok((self.finish(), id, head))
     }
@@ -1549,7 +1665,34 @@ impl<'r> RenderContext<'r> {
 
     /// A change of a behavior, applied after the component's own. Values are escaped here.
     pub(crate) fn change(&mut self, name: Cow<'static, str>, kind: ChangeKind, behavior: bool) {
-        self.changes.push(AttributeChange { name, kind, behavior });
+        self.changes.push(AttributeChange {
+            name,
+            kind,
+            behavior,
+            bails: false,
+        });
+    }
+
+    /// [`set_attribute`](Self::set_attribute) for an attribute that wires the element, as an event's URL or a form
+    /// control's name: a component listener may not change it (#181).
+    pub(crate) fn set_bails_attribute(&mut self, name: impl Into<Cow<'static, str>>, value: &str) {
+        self.changes.push(AttributeChange {
+            name: name.into(),
+            kind: ChangeKind::Set(Some(escape(value))),
+            behavior: false,
+            bails: true,
+        });
+    }
+
+    /// [`remove_attribute`](Self::remove_attribute) for an attribute that would wire the element: a component
+    /// listener may not put it back (#181).
+    pub(crate) fn remove_bails_attribute(&mut self, name: impl Into<Cow<'static, str>>) {
+        self.changes.push(AttributeChange {
+            name: name.into(),
+            kind: ChangeKind::Remove,
+            behavior: false,
+            bails: true,
+        });
     }
 
     /// Escapes `text` for an attribute value.
@@ -1579,6 +1722,16 @@ impl<'r> RenderContext<'r> {
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
         let element = markup.element().filter(|_| markup.has_tag())?;
+        // What Bails wrote on the tag, which the component listeners may not change (#181).
+        let owned: Vec<Cow<'static, str>> = if self.components.is_empty() {
+            Vec::new()
+        } else {
+            changes
+                .iter()
+                .filter(|change| change.bails)
+                .map(|change| change.name.clone())
+                .collect()
+        };
         // Room for the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
         let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> =
             Vec::with_capacity(element.attributes().len() + changes.len() + 2);
@@ -1590,28 +1743,13 @@ impl<'r> RenderContext<'r> {
                 .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed))),
         );
         for change in changes {
-            let at = attributes
-                .iter()
-                .position(|(name, _)| name.eq_ignore_ascii_case(&change.name));
-            match (change.kind, at) {
-                (ChangeKind::Set(value), Some(at)) => attributes[at].1 = value.map(Cow::Owned),
-                (ChangeKind::Set(value), None) => attributes.push((change.name, value.map(Cow::Owned))),
-                (ChangeKind::Append(value, separator), Some(at)) => {
-                    let joined = match attributes[at].1.take() {
-                        Some(old) if !old.is_empty() => format!("{old}{separator}{value}"),
-                        _ => value,
-                    };
-                    attributes[at].1 = Some(Cow::Owned(joined));
-                }
-                (ChangeKind::Append(value, _), None) => attributes.push((change.name, Some(Cow::Owned(value)))),
-                (ChangeKind::Remove, Some(at)) => {
-                    attributes.remove(at);
-                }
-                (ChangeKind::Remove, None) => {}
-            }
+            apply_change(&mut attributes, change.name, change.kind);
         }
         if !(ajax.is_empty() && self.listeners.is_empty()) {
             self.write_ajax_attributes(&mut attributes, &ajax);
+        }
+        if !self.components.is_empty() {
+            self.tell_tag(name.unwrap_or(element.name()), &mut attributes, &owned);
         }
         if !attributes.iter().any(|(name, _)| name.eq_ignore_ascii_case("id")) {
             attributes.push((
@@ -1747,6 +1885,31 @@ impl<'r> RenderContext<'r> {
             self.out.push_raw("\"");
         }
         self.out.push_raw("></template>");
+    }
+}
+
+/// Makes the change `kind` to the attribute `name` of `attributes`.
+fn apply_change(
+    attributes: &mut Vec<(Cow<'static, str>, Option<Cow<'static, str>>)>,
+    name: Cow<'static, str>,
+    kind: ChangeKind,
+) {
+    let at = attributes.iter().position(|(own, _)| own.eq_ignore_ascii_case(&name));
+    match (kind, at) {
+        (ChangeKind::Set(value), Some(at)) => attributes[at].1 = value.map(Cow::Owned),
+        (ChangeKind::Set(value), None) => attributes.push((name, value.map(Cow::Owned))),
+        (ChangeKind::Append(value, separator), Some(at)) => {
+            let joined = match attributes[at].1.take() {
+                Some(old) if !old.is_empty() => format!("{old}{separator}{value}"),
+                _ => value,
+            };
+            attributes[at].1 = Some(Cow::Owned(joined));
+        }
+        (ChangeKind::Append(value, _), None) => attributes.push((name, Some(Cow::Owned(value)))),
+        (ChangeKind::Remove, Some(at)) => {
+            attributes.remove(at);
+        }
+        (ChangeKind::Remove, None) => {}
     }
 }
 

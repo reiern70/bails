@@ -189,11 +189,11 @@ where
         if cx.is_enabled() {
             let url = cx.event_url("click");
             if markup.element().is_some_and(|element| element.is("a")) {
-                cx.set_attribute("href", &cx.link_url("click"));
+                cx.set_bails_attribute("href", &cx.link_url("click"));
             }
-            cx.set_attribute("data-bails-on-click", &url);
+            cx.set_bails_attribute("data-bails-on-click", &url);
         } else {
-            cx.remove_attribute("href");
+            cx.remove_bails_attribute("href");
             cx.set_attribute("aria-disabled", "true");
         }
         cx.render_element(markup, &self.children, state)
@@ -1502,5 +1502,9 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
     }
 }

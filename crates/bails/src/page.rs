@@ -368,6 +368,9 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
             FormPart::Button(_) => FormPart::Button(self),
         })
     }
+    fn type_name(&self) -> &'static str {
+        self.0.type_name()
+    }
 }
 
 /// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
@@ -503,6 +506,9 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.0.component().form_part()
+    }
+    fn type_name(&self) -> &'static str {
+        self.0.component().type_name()
     }
 }
 
