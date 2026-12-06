@@ -243,16 +243,17 @@ cargo run -p bails-axum --example hello
 Then open <http://127.0.0.1:3000/hello/Ana?times=3>, or download a greeting from the resource at
 <http://127.0.0.1:3000/cards/Ana?times=3>. Its link greets once more by Ajax, updating only the greeting.
 
-The [examples](examples/), a counter, a guestbook in English and Spanish with a form, coupons with buttons that copy
+The [examples](examples/), a counter, a guestbook with a form, coupons with buttons that copy
 them, the first widget of Advanced Widgets, a thousand people in its data table and in Bails' own, rendered on the server, contacts added in its dialogs, with
 notifications, a booking form with its drop-downs, date pickers, chips and auto-completes, an account's settings in its
 tabs, with a wizard that invites to its team, an album whose photos go to the server in pieces that pause and
 resume, a repair claim whose photo and attachments go whole with its form, with a bar of how much went, a list of
 tasks whose changes the server pushes to every browser open on it, over server-sent events or, with
 `BAILS_WEBSOCKETS=1`, WebSockets, a notebook with a menu bar, its drop-downs and submenus, a shop's products in
-SQLite in the CRUD panel, in English and Spanish, and a workshop whose seats are reserved by Ajax calls with
+SQLite in the CRUD panel, and a workshop whose seats are reserved by Ajax calls with
 attributes of their own, an indicator and the visitor's time zone, a clock a timer updates, what the visitor's browser
-told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests:
+told of itself, and a sign-up form that checks itself as the visitor types, show more, each with its tests. The
+counter, the guestbook, the coupons, the contacts and the shop speak English, Spanish, French and German (#224):
 
 ```sh
 cargo run --example counter

@@ -276,8 +276,8 @@ antilia-crud-delete-title = Delete product
 
 The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
 `label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. The example has its
-texts in English and Spanish, in [`examples/crud/texts/`](../examples/crud/texts/), and the messages of its form's
-checks worded for the shop.
+texts in English, Spanish, French and German, in [`examples/crud/texts/`](../examples/crud/texts/), and the messages
+of its form's checks worded for the shop.
 
 ## Testing
 

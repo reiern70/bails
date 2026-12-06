@@ -11,10 +11,14 @@
 //! names the version it shows: reloading shows the same numbers, and the back button the ones before. Without
 //! JavaScript, both counters work as the plain one.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`: each template's in a bundle named after it, which
+//! its `<bails:message>`s look up in the request's language, chosen by the browser's `Accept-Language`.
+//!
 //! `main.rs` serves the application on Axum, and `tests/counter.rs` drives it with the tester.
 
 use bails::{
-    App, AppBuilder, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, template,
+    App, AppBuilder, Component, ComponentExt, EventContext, Label, Link, Mode, Page, PageContext, Result, Texts,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +109,27 @@ fn answer(counter: Counter, cx: &mut EventContext<'_>) {
     }
 }
 
+/// The application's texts, in English, Spanish, French and German, English being the default: the page's and the
+/// counter panel's.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .add_template("counter", "en", include_str!("../texts/en/counter.ftl"))
+        .add_template("counter", "es", include_str!("../texts/es/counter.ftl"))
+        .add_template("counter", "fr", include_str!("../texts/fr/counter.ftl"))
+        .add_template("counter", "de", include_str!("../texts/de/counter.ftl"))
+        .default_language("en")
+        .build()
+        .expect("the counter's texts read")
+}
+
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page.
 pub fn app(mode: Mode) -> App {
@@ -114,5 +139,5 @@ pub fn app(mode: Mode) -> App {
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    App::builder().mount::<CounterPage>("/").mode(mode)
+    App::builder().mount::<CounterPage>("/").mode(mode).texts(texts())
 }

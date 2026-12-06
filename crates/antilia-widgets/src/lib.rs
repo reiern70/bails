@@ -144,7 +144,8 @@
 //! the widget's name: `antilia-table-next`. This crate has them in English, German, Spanish and French, worded as
 //! Advanced Widgets words them, and the application adds those of its languages to its own texts with
 //! [`WidgetTextsExt::widget_texts`]. In another language it writes them itself, with the same keys. A page or a panel words one of them its own way in its template's bundle, as it does
-//! any text (#11): `orders-antilia-table-next` for the table `orders`.
+//! any text (#11): `orders-antilia-table-next` for the table `orders`. A widget whose browser side shows a text the server
+//! words, as the copy button's «Copied», gets it in the page's language from [`Widget::localize`].
 //!
 //! ```
 //! use antilia_widgets::WidgetTextsExt;
@@ -265,6 +266,12 @@ pub trait Widget: Send + Sync + 'static {
     fn styles() -> Vec<&'static Asset> {
         Vec::new()
     }
+
+    /// Fills in the options a [`WidgetComponent`] read from the page state what comes from the request instead, such as
+    /// a text in the page's language, which `cx` looks up as it does the component's other texts; nothing by default.
+    fn localize(options: &mut Self::Options, cx: &RenderContext<'_>) {
+        let _ = (options, cx);
+    }
 }
 
 /// Sets the attributes of a widget `W` with `options` on the next element the component opens
@@ -376,7 +383,9 @@ where
     C: Children<S>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        mark::<W>(cx, &self.options.get(state))?;
+        let mut options = self.options.get(state);
+        W::localize(&mut options, cx);
+        mark::<W>(cx, &options)?;
         cx.render_element(markup, &self.children, state)
     }
 

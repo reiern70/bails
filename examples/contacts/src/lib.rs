@@ -15,15 +15,20 @@
 //! again, in an enclosure (#158): the paragraph shows while its child, the email's link, is visible. The handlers
 //! update the email's link alone, and the paragraph comes and goes with it.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own: the page's, its form's
+//! labels and messages, and what the handlers say, looked up in the request's language, chosen by the browser's
+//! `Accept-Language`.
+//!
 //! `main.rs` serves the application on Axum, and `tests/contacts.rs` drives it with the tester.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetsExt};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Level, ValidationError};
 use bails::{
-    App, AppBuilder, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head, Label,
-    Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
+    App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, Form, Head,
+    Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren,
+    lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,7 +70,8 @@ impl Contacts {
     /// Adds the draft, closes the dialogs and says so.
     fn add(&mut self, cx: &mut EventContext<'_>) {
         let contact = std::mem::take(&mut self.draft);
-        cx.notify(Level::Success, format!("{} was added.", contact.name));
+        let added = said(cx, "added", &contact.name);
+        cx.notify(Level::Success, added);
         self.people.push(contact);
         if self.twice.is_open() {
             self.twice.close(cx, "page:edit:twice");
@@ -112,7 +118,8 @@ impl Page for ContactsPage {
                             remove: Link::new(move |contacts: &mut Contacts, cx| {
                                 if index < contacts.people.len() {
                                     let removed = contacts.people.remove(index);
-                                    cx.success(format!("{} was removed.", removed.name));
+                                    let said = said(cx, "removed", &removed.name);
+                                    cx.success(said);
                                     contacts.chosen = match contacts.chosen {
                                         Some(chosen) if chosen == index => None,
                                         Some(chosen) if chosen > index => Some(chosen - 1),
@@ -153,7 +160,8 @@ impl Page for ContactsPage {
                     .on_close(|contacts: &mut Contacts, cx| {
                         contacts.draft = Contact::default();
                         contacts.twice = DialogState::default();
-                        cx.notify(Level::Info, "Nobody was added.");
+                        let nobody = cx.text("nobody-added").unwrap_or_else(|_| "nobody-added".into());
+                        cx.notify(Level::Info, nobody);
                     })
                     .with_children(page_view::page::Edit {
                         form: Form::new(page_view::page::edit::Form {
@@ -184,6 +192,12 @@ impl Page for ContactsPage {
             }),
         })
     }
+}
+
+/// What a handler says of the contact `name`: the page's text `key`, in the request's language.
+fn said(cx: &EventContext<'_>, key: &str, name: &str) -> String {
+    cx.text_with(key, &Args::new().with("name", name))
+        .unwrap_or_else(|_| format!("{key}: {name}"))
 }
 
 /// The contact whose email the page shows, when it has one.
@@ -234,8 +248,26 @@ fn email(value: &str) -> std::result::Result<(), ValidationError> {
     if value.is_empty() || looks_like_one {
         Ok(())
     } else {
-        Err(ValidationError::text("That is not an email address."))
+        Err(ValidationError::new("not-an-email"))
     }
+}
+
+/// The application's texts, in English, Spanish, French and German, English being the default: the page's, and the
+/// widgets'.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the contacts' texts read")
 }
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
@@ -252,4 +284,5 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .widgets()
         .asset(&STYLE)
         .mode(mode)
+        .texts(texts())
 }

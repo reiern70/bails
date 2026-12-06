@@ -1,7 +1,7 @@
 //! The copy-to-clipboard button, the first widget (#61): it needs nothing of the server once the page has it.
 
-use bails::Model;
 use bails::asset::Asset;
+use bails::{Model, RenderContext};
 use serde::{Deserialize, Serialize};
 
 use crate::{Widget, WidgetComponent, assets};
@@ -44,6 +44,14 @@ impl Widget for Clipboard {
     fn styles() -> Vec<&'static Asset> {
         vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::CLIPBOARD_CSS]
     }
+
+    /// What screen readers read once the text is copied, when the options do not say: the text
+    /// `antilia-clipboard-copied`, in the page's language (#224); without it, the browser side's `Copied`.
+    fn localize(options: &mut ClipboardOptions, cx: &RenderContext<'_>) {
+        if options.copied.is_none() {
+            options.copied = cx.text("antilia-clipboard-copied").ok();
+        }
+    }
 }
 
 /// The options of a [`Clipboard`].
@@ -53,7 +61,8 @@ pub struct ClipboardOptions {
     pub text: String,
     /// The event that copies it.
     pub on: CopyOn,
-    /// What screen readers read once the text is copied, in the page's language; `Copied` when `None`.
+    /// What screen readers read once the text is copied, in the page's language: when `None`, the text
+    /// `antilia-clipboard-copied` of the application's, or else `Copied`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copied: Option<String>,
 }

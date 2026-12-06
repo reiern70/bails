@@ -4,8 +4,8 @@
 //! cargo run --example guestbook
 //! ```
 //!
-//! Then open <http://127.0.0.1:3000/>. The browser's languages choose between English and Spanish, until the links at
-//! the top choose one. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
+//! Then open <http://127.0.0.1:3000/>. The browser's languages choose among English, Spanish, French and German, until
+//! the links at the top choose one. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`.
 
 use axum::Extension;
 use bails::Mode;

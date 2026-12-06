@@ -2,18 +2,20 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<bails:head><title>Counter</title></bails:head>
+<bails:head><title><bails:message key="title">Counter</bails:message></title></bails:head>
 </head>
 <bails:extend layout="../../layout.html">
 <body>
-<h1>Counter</h1>
-<h2>Over plain POST</h2>
-<p>Each click is sent to the server, which changes the page's state and sends the browser to the page's next version,
-which it loads whole. Reload the page, or go back, to see a version again.</p>
+<h1><bails:message key="title">Counter</bails:message></h1>
+<h2><bails:message key="over-post">Over plain POST</bails:message></h2>
+<p><bails:message key="over-post-about">Each click is sent to the server, which changes the page's state and sends the
+browser to the page's next version, which it loads whole. Reload the page, or go back, to see a version
+again.</bails:message></p>
 <div bails:id="plain"></div>
-<h2>Over Ajax</h2>
-<p>The same counter, whose clicks are answered with the counter alone, which takes the place of the old one. The rest of
-the page stays as it is, and the address changes to the new version all the same.</p>
+<h2><bails:message key="over-ajax">Over Ajax</bails:message></h2>
+<p><bails:message key="over-ajax-about">The same counter, whose clicks are answered with the counter alone, which takes
+the place of the old one. The rest of the page stays as it is, and the address changes to the new version all the
+same.</bails:message></p>
 <div bails:id="ajax"></div>
 </body>
 </bails:extend>
