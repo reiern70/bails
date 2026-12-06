@@ -17,7 +17,9 @@
 //!
 //! Each render of a version has an id, and the first event of a render spends it (#176): a store on the server does it
 //! in one atomic step with [`StateStore::spend`], which also gives the number of the version the event makes, higher
-//! than every version of the page instance before it, so a version never replaces another. See [`RenderKey`].
+//! than every version of the page instance before it, so a version never replaces another. See [`RenderKey`]. A store
+//! that keeps the state in the page spends nothing: the application keeps the spent renders in its memory, or, for
+//! several servers without sticky sessions, in a [`SpentSet`] they share (#198).
 //!
 //! Each version Bails stores starts with the number of its format, [`PAGE_STATE_FORMAT`] (#233), so servers of two
 //! versions of Bails share a store in a rolling deploy: see [rolling deploys](crate::session#rolling-deploys). The
@@ -27,6 +29,7 @@
 mod cached;
 mod memory;
 mod sealed;
+mod spent;
 
 use std::fmt;
 use std::time::Duration;
@@ -40,6 +43,7 @@ use serde::de::DeserializeOwned;
 pub use cached::CachedStore;
 pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use sealed::{SealedStore, SealingKey};
+pub use spent::{SPENT_NOTE_LIMIT, SpentId, SpentSet};
 
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
@@ -203,7 +207,8 @@ pub trait StateStore: Send + Sync {
     /// By default it does not, and the application keeps the spent renders, and the numbers of the versions, in its own
     /// memory: right on one server, and on several only while each page's requests reach the same one. A store on the
     /// server that several servers share spends them itself, as Bails' memory, SQL and Redis stores do. A store that
-    /// keeps the state in the page, as [`SealedStore`] does, keeps nothing on the server to spend them in.
+    /// keeps the state in the page, as [`SealedStore`] does, keeps nothing on the server to spend them in: the servers
+    /// then share a [`SpentSet`] (#198).
     fn spends_renders(&self) -> bool {
         false
     }

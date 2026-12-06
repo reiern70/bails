@@ -80,6 +80,12 @@ fn derive(secret: &[u8; 32], purpose: &[u8]) -> [u8; 32] {
 /// The token goes into the page's URL and forms, so the state should stay small; [`encode`](super::encode)'s limit
 /// guards it. A signed state can be read by whoever has the page; encrypt it when it holds anything the user should
 /// not see.
+///
+/// It keeps nothing on the server, so it spends no renders (#176): the application keeps the renders spent in each
+/// server's memory, which is right on one server, and on several with sticky sessions. Several servers without them
+/// need a [`SpentSet`](super::SpentSet) they share, given with
+/// [`AppBuilder::spent_set`](crate::AppBuilder::spent_set) (#198), such as Redis's or a SQL database's: else a double
+/// submit whose two requests reach two servers runs twice.
 #[derive(Debug)]
 pub struct SealedStore {
     keys: Vec<SealingKey>,

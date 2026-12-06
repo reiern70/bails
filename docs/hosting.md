@@ -12,8 +12,11 @@ and how servers of two versions share it while a deploy replaces them one by one
 - **The sessions**, in the application's `SessionStore`: `DatabaseStore::sessions`, `RedisStore::sessions`, or
   `SealedSessionStore`, in a cookie. The default, `MemorySessionStore`, suits one server.
 - **The spent renders** (#176), which make an event count once: the SQL, Redis and memory stores spend them
-  themselves. A store that does not leaves them in each server's memory, which is right only while each page's requests
-  reach the same server.
+  themselves. A store that does not, as `SealedStore`, leaves them in each server's memory, which is right only while
+  each page's requests reach the same server, unless the servers share a `SpentSet` (#198), given with
+  `AppBuilder::spent_set`: `RedisStore::spent_set` or `DatabaseStore::spent_set`, in the table `bails_spent`. It gets a
+  mark for each render spent and a sealed note of the version its first event made, derived and sealed with the
+  application's secret: no session, no page, no state.
 - **The pushes** (#13), through the application's `PushBus`: `RedisPushBus` carries them between the servers. The
   default, `MemoryPushBus`, suits one server.
 - **The application's secret** (`AppBuilder::secret`), the same on every server, and the ones it used before
@@ -43,7 +46,8 @@ release changes only when it changes what it stores: `bails::session::SESSION_FO
 The stores keep the bytes as Bails gives them, so this holds alike in memory, in SQL, in Redis and in a sealed
 cookie, where the format's byte is within what is signed or encrypted. The spent renders have no encoded bytes: SQL
 keeps them in columns and Redis in sorted sets, and a change to them would be one of the tables or the keys, which the
-changelog says, with what to run.
+changelog says, with what to run. A note in a `SpentSet` starts with the number of its format, which a server that
+cannot open it ignores: a double submit on it then waits, and goes to the page as it was.
 
 An older server never misreads what a newer one wrote, nor writes over it; but a user whose requests reach both kinds
 loses the session on the older ones, which give a new one. When a release changes a format, deploy it in two steps,

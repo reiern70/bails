@@ -7,20 +7,34 @@
 //! render was spent, or a tab duplicated with its render, runs no handler and waits a moment for what the first one
 //! made, to send the browser there.
 //!
-//! A store that spends renders ([`StateStore::spends_renders`]) keeps them with the versions, where every server finds
-//! them. Otherwise, as with a [`SealedStore`](crate::SealedStore), the application keeps them in this server's memory,
-//! bounded: its last 16 per session and 10 000 in all, each with what its event made when that is no larger than 2 KiB.
+//! A store that spends renders ([`StateStore::spends_renders`](crate::StateStore::spends_renders)) keeps them with the
+//! versions, where every server finds them. Otherwise, as with a [`SealedStore`](crate::SealedStore), the application
+//! keeps them in this server's memory, bounded: its last 16 per session and 10 000 in all, each with what its event
+//! made when that is no larger than 2 KiB; or, given a [`SpentSet`] (#198), in that set, which the servers share. The
+//! set gets a mark for each render, derived from the render, its page and its session with the application's secret,
+//! and a note of what its event made, no larger than 2 KiB either, sealed with a key derived from the secret too, so
+//! the set reads none of it and makes none the application takes. The versions' numbers stay this server's.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use chacha20poly1305::aead::{Aead, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, KeyInit, Nonce};
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
 
 use super::{Exchange, Inner};
 use crate::push::Timer;
 use crate::state::random_bytes;
-use crate::{Error, ErrorKind, InstanceId, RenderKey, Result, SessionId, Spend, StateKey, StateToken, StoredState};
+use crate::{
+    Error, ErrorKind, InstanceId, RenderKey, Result, SessionId, Spend, SpentId, SpentSet, StateKey, StateToken,
+    StoredState,
+};
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// How many spent renders the application keeps for each session, when the store does not keep them.
 const RENDERS_PER_SESSION: usize = 16;
@@ -32,11 +46,27 @@ const RENDERS_IN_ALL: usize = 10_000;
 /// does not keep the render.
 const MADE_LIMIT: usize = 2 * 1024;
 
+/// How many pages' next version numbers the application keeps, when a [`SpentSet`] keeps the spent renders.
+const PAGES_NUMBERED: usize = 10_000;
+
+/// How many requests of renders spent before wait at once for what the first events made in a [`SpentSet`], each
+/// looking in the set again and again: those past it look once.
+const SHARED_WAITERS: usize = 64;
+
 /// The first wait for what a render's first event made, which doubles up to [`LONGEST_PAUSE`].
 const FIRST_PAUSE: Duration = Duration::from_millis(10);
 
 /// The longest wait between two looks for what a render's first event made.
 const LONGEST_PAUSE: Duration = Duration::from_millis(250);
+
+/// The first byte of a note in a [`SpentSet`]: its format.
+const NOTE_FORMAT: u8 = 1;
+
+/// The second byte of a note, sealed: what it holds.
+const NOTE_TOKEN: u8 = 1;
+const NOTE_WENT: u8 = 2;
+
+const NONCE_LEN: usize = 12;
 
 /// A render's id: random, so no one guesses another's.
 pub(crate) fn new_render() -> u64 {
@@ -74,6 +104,16 @@ pub(crate) struct Unsaved {
     pub(crate) render: RenderKey,
 }
 
+/// Where the application spends the renders.
+pub(crate) enum Renders {
+    /// In the store, which [spends them](crate::StateStore::spends_renders).
+    Store,
+    /// In this server's memory.
+    Memory(MemoryRenders),
+    /// In a [`SpentSet`] the servers share (#198).
+    Shared(SharedRenders),
+}
+
 impl Inner {
     /// Spends the render `render` of the version `stored` (#176), for an event of the request.
     pub(crate) async fn spend(&self, stored: &StateKey, render: u64) -> Result<Spent> {
@@ -84,23 +124,39 @@ impl Inner {
             render,
         };
         Ok(match &self.renders {
-            None => match self.store.spend(&render, self.state_ttl).await? {
+            Renders::Store => match self.store.spend(&render, self.state_ttl).await? {
                 Spend::First { version } => Spent::First(version),
                 Spend::Spent { token, .. } => Spent::Again(Again {
                     made: Some(token),
                     render,
                 }),
             },
-            Some(renders) => match renders.spend(&render, self.state_ttl)? {
+            Renders::Memory(renders) => match renders.spend(&render, self.state_ttl)? {
                 Some(version) => Spent::First(version),
                 None => Spent::Again(Again { made: None, render }),
             },
+            Renders::Shared(shared) => {
+                if shared.spend(&render, self.state_ttl).await? {
+                    Spent::First(shared.numbers.next(&render)?)
+                } else {
+                    Spent::Again(Again { made: None, render })
+                }
+            }
         })
     }
 
     /// The number of a version made without an event, by a resource's `POST` or in a double submit's stead, from a
     /// render of its own, which nothing else spends.
     pub(crate) async fn next_version(&self, stored: &StateKey) -> Result<u32> {
+        if let Renders::Shared(shared) = &self.renders {
+            // Nothing else brings the render: the set need not know it.
+            return shared.numbers.next(&RenderKey {
+                session: stored.session.clone(),
+                instance: stored.instance,
+                version: stored.version,
+                render: new_render(),
+            });
+        }
         loop {
             if let Spent::First(version) = self.spend(stored, new_render()).await? {
                 return Ok(version);
@@ -126,10 +182,29 @@ impl Inner {
     ) -> Result<StateToken> {
         let unsaved = exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner).take();
         let token = self.save(key, state).await?;
-        if let (Some(unsaved), Some(renders)) = (unsaved, &self.renders) {
-            renders.made(&unsaved.render, &token, went);
+        if let Some(unsaved) = unsaved {
+            self.note_made(&unsaved.render, &token, went).await;
         }
         Ok(token)
+    }
+
+    /// Notes what the first event of `render` made, when the application keeps the spent renders: the version of
+    /// `token`, which `went` sent the browser on from. A set that fails to note it is logged: the event's work is done,
+    /// and a later event of the render waits for it, then goes to the page as it was.
+    async fn note_made(&self, render: &RenderKey, token: &StateToken, went: Option<&str>) {
+        match &self.renders {
+            Renders::Store => {}
+            Renders::Memory(renders) => renders.made(render, token, went),
+            Renders::Shared(shared) => {
+                if let Err(error) = shared.note(render, token, went, self.state_ttl).await {
+                    tracing::warn!(
+                        error = %error,
+                        "what an event made could not be noted in the spent set (#198): a double submit of it waits, \
+                         then shows the page as it was"
+                    );
+                }
+            }
+        }
     }
 
     /// Saves the version the request spent a render for as the page was, marked as failed, when the request failed,
@@ -148,11 +223,7 @@ impl Inner {
             }
         };
         match self.save(&unsaved.key, failed).await {
-            Ok(token) => {
-                if let Some(renders) = &self.renders {
-                    renders.made(&unsaved.render, &token, None);
-                }
-            }
+            Ok(token) => self.note_made(&unsaved.render, &token, None).await,
             Err(error) => tracing::warn!(
                 error = %error,
                 "the page's version, as it was, could not be saved for the event that failed"
@@ -161,36 +232,48 @@ impl Inner {
     }
 
     /// What the first event of the render `again` made: looked for until it is there, for up to the
-    /// [stale wait](crate::AppBuilder::stale_wait), with the runtime's [`Timer`]. Without one, it looks once.
+    /// [stale wait](crate::AppBuilder::stale_wait), with the runtime's [`Timer`]. Without one, it looks once; and so
+    /// does a request that would look in a [`SpentSet`] while [`SHARED_WAITERS`] others do.
     pub(crate) async fn made(&self, exchange: &Exchange, again: &Again) -> Result<Option<Made>> {
+        let waiting = match &self.renders {
+            Renders::Shared(shared) => match shared.wait() {
+                Some(waiting) => Some(waiting),
+                None => return self.find_made(again).await,
+            },
+            _ => None,
+        };
         let timer = exchange.parts.extensions.get::<Timer>();
         let deadline = Instant::now() + self.stale_wait;
         let mut pause = FIRST_PAUSE;
-        loop {
+        let made = loop {
             if let Some(made) = self.find_made(again).await? {
-                return Ok(Some(made));
+                break Some(made);
             }
             let Some(timer) = timer else {
-                return Ok(None);
+                break None;
             };
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(None);
+                break None;
             }
             timer.sleep(pause.min(left)).await;
             pause = (pause * 2).min(LONGEST_PAUSE);
-        }
+        };
+        drop(waiting);
+        Ok(made)
     }
 
     async fn find_made(&self, again: &Again) -> Result<Option<Made>> {
-        let token = match (&again.made, &self.renders) {
-            (Some(token), _) => token.clone(),
-            (None, Some(renders)) => match renders.made_by(&again.render) {
-                Some(Kept::Token(token)) => token,
-                Some(Kept::Went(url)) => return Ok(Some(Made::Went(url))),
-                None => return Ok(None),
-            },
-            (None, None) => return Ok(None),
+        let kept = match (&again.made, &self.renders) {
+            (Some(token), _) => Some(Kept::Token(token.clone())),
+            (None, Renders::Memory(renders)) => renders.made_by(&again.render),
+            (None, Renders::Shared(shared)) => shared.noted(&again.render).await?,
+            (None, Renders::Store) => None,
+        };
+        let token = match kept {
+            Some(Kept::Token(token)) => token,
+            Some(Kept::Went(url)) => return Ok(Some(Made::Went(url))),
+            None => return Ok(None),
         };
         Ok(self
             .store
@@ -209,11 +292,11 @@ enum Kept {
 
 /// The spent renders this server keeps, when the store does not.
 pub(crate) struct MemoryRenders {
-    kept: Mutex<Renders>,
+    kept: Mutex<SpentKept>,
 }
 
 #[derive(Default)]
-struct Renders {
+struct SpentKept {
     sessions: HashMap<SessionId, SessionRenders>,
     /// The renders by when they were spent, each by its session and its serial number, to forget the oldest past the
     /// limit; one forgotten for its session's limit stays here until it comes up, or the queue is cleaned.
@@ -241,7 +324,7 @@ struct SpentRender {
 impl MemoryRenders {
     pub(crate) fn new() -> Self {
         Self {
-            kept: Mutex::new(Renders::default()),
+            kept: Mutex::new(SpentKept::default()),
         }
     }
 
@@ -333,7 +416,7 @@ impl MemoryRenders {
     }
 }
 
-impl Renders {
+impl SpentKept {
     /// Forgets the renders spent longest ago past the limit of all of them.
     fn forget_past_limit(&mut self) {
         while self.count > RENDERS_IN_ALL {
@@ -359,6 +442,196 @@ impl Renders {
                     .is_some_and(|session| session.renders.iter().any(|spent| spent.serial == *serial))
             });
         }
+    }
+}
+
+/// The spent renders in a [`SpentSet`] the servers share (#198), and the numbers of the versions, which this server
+/// gives.
+pub(crate) struct SharedRenders {
+    set: Box<dyn SpentSet>,
+    /// The HMAC that derives the marks, keyed with the application's secret and fed its label.
+    marks: HmacSha256,
+    /// The cipher that seals the notes, with a key derived from the secret.
+    notes: ChaCha20Poly1305,
+    pub(crate) numbers: PageNumbers,
+    /// How many requests look in the set for what a render's first event made.
+    waiting: AtomicUsize,
+}
+
+impl SharedRenders {
+    pub(crate) fn new(set: Box<dyn SpentSet>, secret: &[u8; 32]) -> Self {
+        let mut marks = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        marks.update(b"bails spent render\0");
+        let mut key = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+        key.update(b"bails spent note\0");
+        let key: [u8; 32] = key.finalize().into_bytes().into();
+        Self {
+            set,
+            marks,
+            notes: ChaCha20Poly1305::new_from_slice(&key).expect("the key has 32 bytes"),
+            numbers: PageNumbers::default(),
+            waiting: AtomicUsize::new(0),
+        }
+    }
+
+    /// The mark of `render` in the set: the first 16 bytes of an HMAC of its session's id, framed with its length,
+    /// its page instance and its id, so the set learns none of them, and no two renders share a mark.
+    fn mark(&self, render: &RenderKey) -> SpentId {
+        let mut mac = self.marks.clone();
+        let session = render.session.as_str().as_bytes();
+        mac.update(&(session.len() as u64).to_be_bytes());
+        mac.update(session);
+        mac.update(&render.instance.0.to_be_bytes());
+        mac.update(&render.render.to_be_bytes());
+        let bytes: [u8; 32] = mac.finalize().into_bytes().into();
+        SpentId::from_bytes(bytes[..16].try_into().expect("16 bytes"))
+    }
+
+    /// Spends `render` in the set: `true` for its first event. An error of the set refuses the event: its handler
+    /// does not run unspent.
+    async fn spend(&self, render: &RenderKey, ttl: Duration) -> Result<bool> {
+        self.set
+            .spend(&self.mark(render), ttl)
+            .await
+            .map_err(|error| Error::new(ErrorKind::Internal, "the spent set cannot spend a render").with_source(error))
+    }
+
+    /// Notes in the set what the first event of `render` made, as [`MemoryRenders::made`] keeps it: the token of its
+    /// version, or else the address `went` sent the browser to, when it is no larger than [`MADE_LIMIT`]; else
+    /// nothing.
+    async fn note(&self, render: &RenderKey, token: &StateToken, went: Option<&str>, ttl: Duration) -> Result<()> {
+        let (kind, made) = if token.as_str().len() <= MADE_LIMIT {
+            (NOTE_TOKEN, token.as_str())
+        } else if let Some(url) = went.filter(|url| url.len() <= MADE_LIMIT) {
+            (NOTE_WENT, url)
+        } else {
+            return Ok(());
+        };
+        let mark = self.mark(render);
+        let note = self.seal(&mark, kind, made);
+        self.set.note(&mark, note, ttl).await.map_err(|error| {
+            Error::new(ErrorKind::Internal, "the spent set cannot note what an event made").with_source(error)
+        })
+    }
+
+    /// What the set noted for `render`: `None` while it has nothing, and when what it has does not open, which is
+    /// logged.
+    async fn noted(&self, render: &RenderKey) -> Result<Option<Kept>> {
+        let mark = self.mark(render);
+        let Some(note) = self.set.noted(&mark).await.map_err(|error| {
+            Error::new(ErrorKind::Internal, "the spent set cannot give what an event made").with_source(error)
+        })?
+        else {
+            return Ok(None);
+        };
+        let kept = self.open(&mark, &note);
+        if kept.is_none() {
+            tracing::warn!("a note of the spent set (#198) does not open: it is not the application's, and is ignored");
+        }
+        Ok(kept)
+    }
+
+    /// `made`, of kind `kind`, sealed for the mark `mark`: the format, a random nonce, then `kind` and `made` encrypted
+    /// with ChaCha20-Poly1305, which authenticates the format and the mark too, so a note does not open for another
+    /// render.
+    fn seal(&self, mark: &SpentId, kind: u8, made: &str) -> Bytes {
+        let nonce: [u8; NONCE_LEN] = random_bytes();
+        let mut plain = Vec::with_capacity(1 + made.len());
+        plain.push(kind);
+        plain.extend_from_slice(made.as_bytes());
+        let aad = [&[NOTE_FORMAT][..], mark.as_str().as_bytes()].concat();
+        let sealed = self
+            .notes
+            .encrypt(&Nonce::from(nonce), Payload { msg: &plain, aad: &aad })
+            .expect("encryption in memory does not fail");
+        let mut note = Vec::with_capacity(1 + NONCE_LEN + sealed.len());
+        note.push(NOTE_FORMAT);
+        note.extend_from_slice(&nonce);
+        note.extend_from_slice(&sealed);
+        Bytes::from(note)
+    }
+
+    /// What `note` holds, when it is one [`seal`](Self::seal) made for `mark`.
+    fn open(&self, mark: &SpentId, note: &[u8]) -> Option<Kept> {
+        let [NOTE_FORMAT, rest @ ..] = note else {
+            return None;
+        };
+        let (nonce, sealed) = rest.split_at_checked(NONCE_LEN)?;
+        let nonce: [u8; NONCE_LEN] = nonce.try_into().ok()?;
+        let aad = [&[NOTE_FORMAT][..], mark.as_str().as_bytes()].concat();
+        let plain = self
+            .notes
+            .decrypt(&Nonce::from(nonce), Payload { msg: sealed, aad: &aad })
+            .ok()?;
+        let (kind, made) = plain.split_first()?;
+        let made = String::from_utf8(made.to_vec()).ok()?;
+        match *kind {
+            NOTE_TOKEN => Some(Kept::Token(StateToken::new(made))),
+            NOTE_WENT => Some(Kept::Went(made)),
+            _ => None,
+        }
+    }
+
+    /// A place among the requests that wait for what a render's first event made, while fewer than
+    /// [`SHARED_WAITERS`] do; it is given back when dropped.
+    fn wait(&self) -> Option<Waiting<'_>> {
+        let waiting = Waiting(&self.waiting);
+        (self.waiting.fetch_add(1, Ordering::AcqRel) < SHARED_WAITERS).then_some(waiting)
+    }
+}
+
+/// A request's place among those that wait for what a render's first event made in a [`SpentSet`].
+struct Waiting<'a>(&'a AtomicUsize);
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// The next version number of this server's last pages, when a [`SpentSet`] keeps the spent renders: a page's first
+/// events on this server take numbers each higher than the last, as with the renders in its memory. Another server
+/// may give a version of the same page the same number: a store that keeps the state in the page keeps each version
+/// in its own token, never under its number, so neither takes the other's place.
+#[derive(Default)]
+pub(crate) struct PageNumbers {
+    kept: Mutex<Numbered>,
+}
+
+#[derive(Default)]
+struct Numbered {
+    pages: HashMap<(SessionId, InstanceId), (u32, u64)>,
+    /// The pages by when they took a number, each with its serial number, to forget the oldest past the limit.
+    order: VecDeque<((SessionId, InstanceId), u64)>,
+    serial: u64,
+}
+
+impl PageNumbers {
+    /// The number of the version the first event of `render` makes: higher than the version rendered and than the
+    /// last this server gave the page.
+    pub(crate) fn next(&self, render: &RenderKey) -> Result<u32> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = &mut *kept;
+        let page = (render.session.clone(), render.instance);
+        let last = kept.pages.get(&page).map_or(0, |(last, _)| *last);
+        let version = last.max(render.version).checked_add(1).ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the page instance has had as many versions as their numbers can count",
+            )
+        })?;
+        kept.serial += 1;
+        kept.pages.insert(page.clone(), (version, kept.serial));
+        kept.order.push_back((page, kept.serial));
+        while kept.pages.len() > PAGES_NUMBERED || kept.order.len() > 2 * PAGES_NUMBERED {
+            let Some((page, serial)) = kept.order.pop_front() else {
+                break;
+            };
+            if kept.pages.get(&page).is_some_and(|(_, last)| *last == serial) {
+                kept.pages.remove(&page);
+            }
+        }
+        Ok(version)
     }
 }
 
@@ -457,5 +730,180 @@ mod tests {
         let session = SessionId::generate();
         renders.spend(&render(&session, 1, 0, 1), Duration::ZERO).unwrap();
         assert_eq!(renders.spend(&render(&session, 1, 0, 1), HOUR).unwrap(), Some(2));
+    }
+
+    /// A spent set in memory, shared by its clones.
+    #[derive(Clone, Default)]
+    struct Set(std::sync::Arc<Mutex<HashMap<SpentId, Option<Bytes>>>>);
+
+    impl SpentSet for Set {
+        fn spend<'a>(&'a self, id: &'a SpentId, _ttl: Duration) -> crate::BoxFuture<'a, Result<bool>> {
+            let mut marks = self.0.lock().unwrap();
+            let first = !marks.contains_key(id);
+            marks.entry(id.clone()).or_insert(None);
+            Box::pin(std::future::ready(Ok(first)))
+        }
+
+        fn note<'a>(&'a self, id: &'a SpentId, note: Bytes, _ttl: Duration) -> crate::BoxFuture<'a, Result<()>> {
+            if let Some(kept) = self.0.lock().unwrap().get_mut(id) {
+                *kept = Some(note);
+            }
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn noted<'a>(&'a self, id: &'a SpentId) -> crate::BoxFuture<'a, Result<Option<Bytes>>> {
+            let note = self.0.lock().unwrap().get(id).cloned().flatten();
+            Box::pin(std::future::ready(Ok(note)))
+        }
+    }
+
+    fn shared(set: &Set, secret: u8) -> SharedRenders {
+        SharedRenders::new(Box::new(set.clone()), &[secret; 32])
+    }
+
+    #[test]
+    fn a_mark_names_one_render_of_one_page_of_one_session_and_one_secret() {
+        let set = Set::default();
+        let renders = shared(&set, 1);
+        let session = SessionId::generate();
+        let mark = renders.mark(&render(&session, 1, 0, 7));
+
+        assert_eq!(
+            mark,
+            renders.mark(&render(&session, 1, 3, 7)),
+            "the version rendered is not part of it"
+        );
+        assert_eq!(
+            mark,
+            shared(&set, 1).mark(&render(&session, 1, 0, 7)),
+            "another server makes the same"
+        );
+        for other in [
+            renders.mark(&render(&session, 1, 0, 8)),
+            renders.mark(&render(&session, 2, 0, 7)),
+            renders.mark(&render(&SessionId::generate(), 1, 0, 7)),
+            shared(&set, 2).mark(&render(&session, 1, 0, 7)),
+        ] {
+            assert_ne!(mark, other);
+        }
+        assert!(!mark.as_str().contains(session.as_str()));
+    }
+
+    #[test]
+    fn a_note_opens_for_its_mark_alone_and_hides_what_it_holds() {
+        let set = Set::default();
+        let renders = shared(&set, 1);
+        let session = SessionId::generate();
+        let (one, two) = (
+            renders.mark(&render(&session, 1, 0, 1)),
+            renders.mark(&render(&session, 1, 0, 2)),
+        );
+        let note = renders.seal(&one, NOTE_TOKEN, "secret-state-token");
+
+        assert!(
+            matches!(renders.open(&one, &note), Some(Kept::Token(token)) if token.as_str() == "secret-state-token")
+        );
+        assert!(
+            !note.windows(6).any(|window| window == b"secret"),
+            "the set reads the token"
+        );
+        assert!(
+            renders.open(&two, &note).is_none(),
+            "a note moved to another render opened"
+        );
+        assert!(
+            shared(&set, 2).open(&one, &note).is_none(),
+            "another secret opened a note"
+        );
+        for at in 0..note.len() {
+            let mut changed = note.to_vec();
+            changed[at] ^= 1;
+            assert!(
+                renders.open(&one, &changed).is_none(),
+                "a note changed at byte {at} opened"
+            );
+        }
+        assert!(renders.open(&one, &note[..note.len() - 1]).is_none());
+        assert!(renders.open(&one, b"").is_none());
+        assert!(renders.open(&one, &[NOTE_FORMAT]).is_none());
+        let went = renders.seal(&one, NOTE_WENT, "https://example.com/paid");
+        assert!(matches!(renders.open(&one, &went), Some(Kept::Went(url)) if url == "https://example.com/paid"));
+    }
+
+    #[tokio::test]
+    async fn a_render_is_spent_once_over_the_servers_and_what_its_event_made_is_noted() {
+        let set = Set::default();
+        let (here, there) = (shared(&set, 1), shared(&set, 1));
+        let session = SessionId::generate();
+        let clicked = render(&session, 1, 0, 7);
+
+        assert!(here.spend(&clicked, HOUR).await.unwrap());
+        assert!(!there.spend(&clicked, HOUR).await.unwrap());
+        assert!(there.noted(&clicked).await.unwrap().is_none());
+
+        here.note(&clicked, &StateToken::new("t1"), None, HOUR).await.unwrap();
+        assert!(matches!(there.noted(&clicked).await.unwrap(), Some(Kept::Token(token)) if token.as_str() == "t1"));
+        // A failed event's page as it was, then its try again: the last is kept.
+        here.note(&clicked, &StateToken::new("t2"), None, HOUR).await.unwrap();
+        assert!(matches!(there.noted(&clicked).await.unwrap(), Some(Kept::Token(token)) if token.as_str() == "t2"));
+
+        let large = StateToken::new("x".repeat(MADE_LIMIT + 1));
+        here.note(&clicked, &large, Some("/paid"), HOUR).await.unwrap();
+        assert!(matches!(there.noted(&clicked).await.unwrap(), Some(Kept::Went(url)) if url == "/paid"));
+        let other = render(&session, 1, 0, 8);
+        here.spend(&other, HOUR).await.unwrap();
+        here.note(&other, &large, None, HOUR).await.unwrap();
+        assert!(there.noted(&other).await.unwrap().is_none());
+        assert!(
+            set.0
+                .lock()
+                .unwrap()
+                .values()
+                .flatten()
+                .all(|note| note.len() <= crate::state::SPENT_NOTE_LIMIT)
+        );
+
+        // What the set holds that the application did not seal is no note.
+        let forged = render(&session, 1, 0, 9);
+        here.spend(&forged, HOUR).await.unwrap();
+        set.note(
+            &here.mark(&forged),
+            Bytes::from_static(b"\x01https://evil.example"),
+            HOUR,
+        )
+        .await
+        .unwrap();
+        assert!(there.noted(&forged).await.unwrap().is_none());
+    }
+
+    #[test]
+    fn the_waiters_on_a_set_are_bounded() {
+        let renders = shared(&Set::default(), 1);
+        let places: Vec<_> = (0..SHARED_WAITERS).map(|_| renders.wait().expect("a place")).collect();
+        assert!(renders.wait().is_none());
+        drop(places);
+        assert_eq!(renders.waiting.load(Ordering::Acquire), 0);
+        assert!(renders.wait().is_some());
+    }
+
+    #[test]
+    fn a_server_numbers_a_pages_versions_and_keeps_its_last_pages() {
+        let numbers = PageNumbers::default();
+        let session = SessionId::generate();
+
+        assert_eq!(numbers.next(&render(&session, 1, 3, 7)).unwrap(), 4);
+        assert_eq!(numbers.next(&render(&session, 1, 3, 8)).unwrap(), 5);
+        assert_eq!(numbers.next(&render(&session, 1, 9, 9)).unwrap(), 10);
+        assert_eq!(numbers.next(&render(&session, 2, 3, 7)).unwrap(), 4);
+        assert_eq!(numbers.next(&render(&SessionId::generate(), 1, 3, 7)).unwrap(), 4);
+        assert!(numbers.next(&render(&session, 3, u32::MAX, 1)).is_err());
+
+        for page in 0..2 * PAGES_NUMBERED as u64 {
+            numbers.next(&render(&session, 100 + page, 0, 1)).unwrap();
+        }
+        let kept = numbers.kept.lock().unwrap();
+        assert_eq!(kept.pages.len(), PAGES_NUMBERED);
+        assert!(kept.order.len() <= 2 * PAGES_NUMBERED);
+        assert!(!kept.pages.contains_key(&(session.clone(), InstanceId(1))));
     }
 }

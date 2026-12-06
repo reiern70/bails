@@ -11,14 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{InstanceId, SessionId, StateKey, StateStore};
+use bails::state::{InstanceId, SessionId, SpentId, SpentSet, StateKey, StateStore};
 use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_sqlx::{DatabaseStore, DatabaseStoreLimits, Dialect, MySqlStore, PostgresStore};
-use bails_test::stores::{SessionIdSuite, SessionStoreSuite, StoreSuite};
+use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
 use bytes::Bytes;
 use testcontainers_modules::mariadb::Mariadb;
 use testcontainers_modules::mysql::Mysql;
@@ -36,26 +36,32 @@ async fn the_postgres_store_passes_the_store_suite() {
         .await
         .expect("PostgreSQL starts");
     let port = container.get_host_port_ipv4(5432).await.unwrap();
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
-        .await
-        .expect("PostgreSQL answers");
+    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+    let pool = || async {
+        PgPoolOptions::new()
+            .max_connections(8)
+            .connect(&url)
+            .await
+            .expect("PostgreSQL answers")
+    };
 
-    check(PostgresStore::new(pool.clone()), PostgresStore::new(pool)).await;
+    check(PostgresStore::new(pool().await), PostgresStore::new(pool().await)).await;
 }
 
 #[tokio::test]
 async fn the_mysql_store_passes_the_store_suite() {
     let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
     let port = container.get_host_port_ipv4(3306).await.unwrap();
-    let pool = MySqlPoolOptions::new()
-        .max_connections(8)
-        .connect(&format!("mysql://root@127.0.0.1:{port}/test"))
-        .await
-        .expect("MySQL answers");
+    let url = format!("mysql://root@127.0.0.1:{port}/test");
+    let pool = || async {
+        MySqlPoolOptions::new()
+            .max_connections(8)
+            .connect(&url)
+            .await
+            .expect("MySQL answers")
+    };
 
-    check(MySqlStore::new(pool.clone()), MySqlStore::new(pool)).await;
+    check(MySqlStore::new(pool().await), MySqlStore::new(pool().await)).await;
 }
 
 #[tokio::test]
@@ -66,17 +72,21 @@ async fn the_mysql_store_passes_the_store_suite_on_mariadb() {
         .await
         .expect("MariaDB starts");
     let port = container.get_host_port_ipv4(3306).await.unwrap();
-    let pool = MySqlPoolOptions::new()
-        .max_connections(8)
-        .connect(&format!("mysql://root@127.0.0.1:{port}/test"))
-        .await
-        .expect("MariaDB answers");
+    let url = format!("mysql://root@127.0.0.1:{port}/test");
+    let pool = || async {
+        MySqlPoolOptions::new()
+            .max_connections(8)
+            .connect(&url)
+            .await
+            .expect("MariaDB answers")
+    };
 
-    check(MySqlStore::new(pool.clone()), MySqlStore::new(pool)).await;
+    check(MySqlStore::new(pool().await), MySqlStore::new(pool().await)).await;
 }
 
-/// The store suite with the default and with tight limits, the session store suite, the cleanup and the sessions it
-/// took, and the cleanup of two servers at once.
+/// The store suite with the default and with tight limits, the session store suite, the spent set's suite on two
+/// servers, each on a pool of its own (#198), the cleanup and the sessions it took, and the cleanup of two servers at
+/// once.
 async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<D>) {
     store.create_table().await.unwrap();
     store
@@ -91,6 +101,10 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         .await;
     SessionStoreSuite::new(&store.sessions()).run().await;
     SessionIdSuite::new(store.sessions()).run().await;
+    SpentSetSuite::new(&store.spent_set())
+        .other_server(&other_server.spent_set())
+        .run()
+        .await;
 
     let tight = other_server.table("tight_states").limits(DatabaseStoreLimits {
         pages_per_session: 2,
@@ -120,10 +134,14 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
     for id in &expired {
         store.sessions().save(id, Bytes::new(), Duration::ZERO).await.unwrap();
     }
+    for _ in 0..2 {
+        let mark = SpentId::new(SessionId::generate().as_str()).unwrap();
+        assert!(store.spent_set().spend(&mark, Duration::ZERO).await.unwrap());
+    }
     let deleted = store.clean_up().await.unwrap().expect("no one else cleans up");
     assert!(
-        deleted >= 5 + 3,
-        "the expired states of the suite, these five, and three sessions: {deleted}"
+        deleted >= 5 + 3 + 2,
+        "the expired states of the suite, these five, three sessions and two marks: {deleted}"
     );
     // The session id suite's last session expired too.
     let told = store.sessions().take_expired(10).await.unwrap();

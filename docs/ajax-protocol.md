@@ -392,7 +392,7 @@ event a push fires (#13) after the answer to the request on its way.
 
 This guards against a double submit, not against a replay: a store keeps a page's last 64 spent renders, and the
 application, for a store that does not spend them, as the `SealedStore`, the last 16 of each session and 10 000 in all,
-in each server's memory. The guards against requests from other sites stay the request token, the links' keys, the
+in each server's memory, or each for the state's time to live in a `SpentSet` the servers share (#198). The guards against requests from other sites stay the request token, the links' keys, the
 checks of `Origin` and `Sec-Fetch-Site`, and the session cookie's `SameSite`.
 
 ## A page in a second tab
