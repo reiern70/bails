@@ -200,13 +200,16 @@ pub trait Component<S>: Send + Sync {
     }
 
     /// Gives values to the component and to the components inside it, which read them with
-    /// [`RenderContext::given`] while they render (#287): each of a type of its own, `given.give(Unit("cm"))`. See the
-    /// [`given`] module. The default gives nothing.
+    /// [`RenderContext::given`] while they render (#287), and with [`EventContext::given`](crate::EventContext::given)
+    /// and [`ResourceContext::given`](crate::ResourceContext::given) in their handlers (#230): each of a type of its
+    /// own, `given.give(Unit("cm"))`. See the [`given`] module. The default gives nothing.
     ///
     /// It is asked before the component renders, when it is visible, and by an Ajax update (#10) of a component inside
     /// it, on the way down to it, once, from the page's root down; what it gives holds until the component has
-    /// rendered. So it must be pure: what it gives comes from `state` alone, and it changes nothing. The values live
-    /// for one render, and are never stored.
+    /// rendered. It is asked so too on the way down to the component an event or a request is sent to, itself or one
+    /// inside it, never when the component is hidden or disabled. So it must be pure: what it gives comes from `state`
+    /// alone, and it changes nothing, as it runs whenever a render or a request goes through the component. The values
+    /// live for one render, or one event, and are never stored.
     ///
     /// A component that wraps another, as [`Decorated`](crate::Decorated) does, gives what the wrapped one gives.
     fn provide(&self, state: &S, given: &mut Given<'_>) {

@@ -4,6 +4,7 @@ use std::future::ready;
 
 use super::{Field, FormHandler, FormPart, Level, ValidationError, default_message};
 use crate::component::shown;
+use crate::given::{Gifts, Given};
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
 
@@ -19,6 +20,9 @@ struct Part {
     kind: Kind,
     /// The form it belongs to, by its index in [`Forms::all`]: the submitted form's, `0`, or one inside it (#163).
     form: usize,
+    /// For a button, what the components around it give, its own included, as the submit came, which its handler
+    /// reads (#230); nothing for a field.
+    given: Gifts,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +54,9 @@ struct Processed {
     scope: Scope,
     /// The form around it, by its index; none for the submitted form.
     around: Option<usize>,
+    /// What the components around it give, its own included, as the submit came, which its handlers read (#230);
+    /// nothing kept for the submitted form, whose handlers read what the event's context holds.
+    given: Gifts,
 }
 
 /// The submitted form, and the forms inside it it processes with it (#163).
@@ -102,7 +109,7 @@ impl<S> Forms<'_, S> {
             &inner.segments,
             &mut |component, state| {
                 if let Some(FormPart::Form(handler)) = component.form_part() {
-                    let outer = cx.enter(path.clone(), inner.scope.clone());
+                    let outer = cx.enter(path.clone(), inner.scope.clone(), Some(inner.given.clone()));
                     f(handler, state, cx);
                     cx.leave(outer);
                 }
@@ -175,11 +182,20 @@ async fn process<S: Send + Sync>(
             segments: at.clone(),
             scope: form_scope.clone(),
             around: None,
+            given: Gifts::new(),
         }],
         innermost_first: Vec::new(),
     };
     let mut parts = Vec::new();
-    collect(form, markup, state, &mut at, &form_scope, 0, &mut forms, &mut parts)?;
+    // What the components around the form give, which those inside it add to, as the submit came (#230).
+    let mut given = cx.gifts().clone();
+    let mut way = Way {
+        at: &mut at,
+        scope: &form_scope,
+        within: 0,
+        given: &mut given,
+    };
+    collect(form, markup, state, &mut way, &mut forms, &mut parts)?;
     forms.innermost_first.push(0);
     for segments in parts
         .iter_mut()
@@ -348,18 +364,25 @@ pub(crate) async fn update_field<S: Send>(
     Ok(false)
 }
 
-/// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `at` the path from
-/// the form, in the templates of `scope`, as parts of the form `within`. A visible and enabled form inside, unless it
-/// is [independent](FormHandler::independent), is noted in `forms` and its parts are collected as its own (#163);
-/// an independent one is left out, with what it holds.
-#[allow(clippy::too_many_arguments)]
+/// Where [`collect`] is in the form: the path from the form, the templates, the form the parts belong to, and what the
+/// components around give (#230).
+struct Way<'w> {
+    at: &'w mut Vec<String>,
+    scope: &'w Scope,
+    within: usize,
+    given: &'w mut Gifts,
+}
+
+/// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `way.at` the path
+/// from the form, in the templates of `way.scope`, as parts of the form `way.within`. A visible and enabled form
+/// inside, unless it is [independent](FormHandler::independent), is noted in `forms` and its parts are collected as its
+/// own (#163); an independent one is left out, with what it holds. Each component collected is asked for the values it
+/// gives, which a button and a form inside keep for their handlers (#230).
 fn collect<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
-    at: &mut Vec<String>,
-    scope: &Scope,
-    within: usize,
+    way: &mut Way<'_>,
     forms: &mut Forms<'_, S>,
     parts: &mut Vec<Part>,
 ) -> Result<()> {
@@ -385,32 +408,46 @@ fn collect<S>(
             ),
             None => (None, false),
         };
-        at.push(id.to_owned());
-        let mut scope = scope.clone();
+        way.at.push(id.to_owned());
+        let mut scope = way.scope.clone();
         scope.down(markup, child.markup());
+        let around = way.given.len();
+        inner.provide(state, &mut Given::new(way.given));
         if let Some(kind) = kind {
             parts.push(Part {
-                segments: at.clone(),
-                name: at.join(":"),
+                segments: way.at.clone(),
+                name: way.at.join(":"),
                 scope: scope.clone(),
                 kind,
-                form: within,
+                form: way.within,
+                given: match kind {
+                    Kind::Button { .. } => way.given.clone(),
+                    Kind::Field { .. } => Gifts::new(),
+                },
             });
         }
-        let mut holder = within;
+        let mut holder = way.within;
         if is_form {
             forms.all.push(Processed {
-                segments: at.clone(),
+                segments: way.at.clone(),
                 scope: scope.clone(),
-                around: Some(within),
+                around: Some(way.within),
+                given: way.given.clone(),
             });
             holder = forms.all.len() - 1;
         }
-        let result = collect(inner, child.markup(), state, at, &scope, holder, forms, parts);
+        let mut inside = Way {
+            at: &mut *way.at,
+            scope: &scope,
+            within: holder,
+            given: &mut *way.given,
+        };
+        let result = collect(inner, child.markup(), state, &mut inside, forms, parts);
         if is_form {
             forms.innermost_first.push(holder);
         }
-        at.pop();
+        way.given.truncate(around);
+        way.at.pop();
         result
     })
 }
@@ -470,7 +507,7 @@ fn press<S>(
     let path = path_of(base, &button.segments)?;
     with_part(form, markup, state, &button.segments, &mut |component, state| {
         if let Some(FormPart::Button(submitter)) = component.form_part() {
-            let outer = cx.enter(path.clone(), button.scope.clone());
+            let outer = cx.enter(path.clone(), button.scope.clone(), Some(button.given.clone()));
             submitter.submit(state, cx);
             cx.leave(outer);
         }
@@ -490,7 +527,7 @@ fn path_of(base: &ComponentPath, segments: &[String]) -> Result<ComponentPath> {
 
 /// The text of `refusal`'s message, looked up for the component it is about.
 fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
-    let outer = cx.enter(refusal.path.clone(), refusal.scope.clone());
+    let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
     let text = text_of(cx, refusal);
     cx.leave(outer);
     text

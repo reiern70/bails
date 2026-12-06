@@ -92,6 +92,7 @@ use serde::de::DeserializeOwned;
 use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
 use crate::form::TempStore;
+use crate::given::{self, Gifts};
 use crate::multipart::{Files, Multipart, MultipartLimits};
 use crate::request_body::{self, BodyStream, ResourceBody, Taken, Unread};
 use crate::session::SessionCell;
@@ -200,6 +201,8 @@ pub struct ResourceContext<'r> {
     path: ComponentPath,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
+    /// The values the components on the way down to it give, its own included, the nearest last (#230).
+    given: Gifts,
 }
 
 impl<'r> ResourceContext<'r> {
@@ -228,6 +231,7 @@ impl<'r> ResourceContext<'r> {
             uploads,
             path: ComponentPath::root(),
             scope: Scope::default(),
+            given: Gifts::new(),
         }
     }
 
@@ -240,6 +244,20 @@ impl<'r> ResourceContext<'r> {
     /// The templates the component sits in, which the dispatch finds on its way down.
     pub(crate) fn scope_mut(&mut self) -> &mut Scope {
         &mut self.scope
+    }
+
+    /// Where the dispatch keeps the values the components on its way down give (#230).
+    pub(crate) fn given_mut(&mut self) -> &mut Gifts {
+        &mut self.given
+    }
+
+    /// For a component's resource (#27), the value of type `T` the nearest component around the component gives, or
+    /// the component itself gives, in [`Component::provide`](crate::Component::provide), as it read it while it
+    /// rendered (#230): asked on the way down to it, from the state as the request came. `None` when none does, and
+    /// always for a mounted [`Resource`], which no component is around. See the
+    /// [`given`](crate::given#in-handlers) module.
+    pub fn given<T: std::any::Any>(&self) -> Option<&T> {
+        given::nearest(&self.given)
     }
 
     /// The same context, whose body `arrived` so far, for a component's resource (#178), within the application's

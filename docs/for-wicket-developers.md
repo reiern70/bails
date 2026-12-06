@@ -60,7 +60,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
 | `MarkupSettings.setCompressWhitespace`, `setStripWicketTags` | Both in every build: one space or newline for each run of white space, `whitespace = "keep"` and `bails:keep-whitespace` to keep it; the `bails:` markup never written in production (#184) |
-| `findParent(Class)`, `visitParents` to read a setting of a component around | `Component::provide` gives it, `RenderContext::given::<T>()` reads the nearest (#287) |
+| `findParent(Class)`, `visitParents` to read a setting of a component around, as it renders or in its `onClick`; a model of it passed down through every constructor between | `Component::provide` gives it, pure, from the state alone and changing nothing; `RenderContext::given::<T>()` reads the nearest while rendering (#287), `EventContext::given::<T>()` and `ResourceContext::given::<T>()` in a handler, as the event came (#230) |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |

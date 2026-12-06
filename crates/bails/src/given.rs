@@ -10,10 +10,24 @@
 //! the whole page: an update renders the updated component alone, but first asks each component on the way down to it
 //! for its values, once, from the page's root down. So a component renders the same by Ajax as in its page.
 //!
+//! # In handlers
+//!
+//! A handler reads them too (#230): an event's with [`EventContext::given`](crate::EventContext::given), a component's
+//! resource with [`ResourceContext::given`](crate::ResourceContext::given). It reads what the components around its
+//! component give, its own included, as a render does: the dispatch asks each component on the way down to it for its
+//! values, once, from the page's root down. Nothing is asked of a component the request may not reach: the dispatch
+//! refuses one that is hidden or disabled, or sits in a hidden enclosure, before asking it.
+//!
+//! A handler reads the values given as the event came, from the state before any handler changed it: those of a
+//! form's button, and of a form inside the submitted one, are asked as the submit came too, before its fields took
+//! their input. A handler that changes the state does not change what it reads; the components it adds to the Ajax
+//! answer render with what is given from the state it left, since every render asks anew. A listener of an
+//! announcement (#185) reads what is given around it as it hears, once the handler is done.
+//!
 //! `provide` must be pure: what it gives comes from the state alone, and it changes nothing, since it runs on every
-//! render of the component and on the walk of every Ajax update that goes through it. The values live for one render,
-//! and are never stored. A page whose components give nothing pays nothing for it: nothing is kept, and nothing is
-//! allocated.
+//! render of the component, on the walk of every Ajax update that goes through it, and on the way of every event and
+//! request sent to it or to a component inside it. The values live for one render, or one event, and are never stored.
+//! A page whose components give nothing pays nothing for it: nothing is kept, and nothing is allocated.
 //!
 //! ```
 //! use bails::{Child, Component, Given, Markup, RenderContext, Result};
@@ -68,11 +82,14 @@
 
 use std::any::{Any, TypeId};
 use std::fmt;
+use std::sync::Arc;
 
-/// A value a component gives, with its type.
+/// A value a component gives, with its type; shared, so that what a form's button or a form inside it is given can be
+/// kept for its handler at no more cost than a count (#230).
+#[derive(Clone)]
 pub(crate) struct Gift {
     type_id: TypeId,
-    value: Box<dyn Any + Send + Sync>,
+    value: Arc<dyn Any + Send + Sync>,
 }
 
 /// The values given around the component being rendered, the nearest last.
@@ -104,7 +121,7 @@ impl<'g> Given<'g> {
     pub fn give<T: Any + Send + Sync>(&mut self, value: T) {
         self.gifts.push(Gift {
             type_id: TypeId::of::<T>(),
-            value: Box::new(value),
+            value: Arc::new(value),
         });
     }
 

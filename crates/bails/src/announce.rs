@@ -75,10 +75,11 @@
 //! listens with [`AppBuilder::on_announce`](crate::AppBuilder::on_announce), for every page, without its state.
 //!
 //! A listener's context acts for the listener: its [path](EventContext::path) is the listener's, its texts are found
-//! as its own events' are, and its [field name](EventContext::field_name) is its own. It changes the state through its
-//! lenses, [adds](EventContext::add) the components to render again, itself among them, which keeps the page as a
-//! handler's [`add`](EventContext::add) does, adds messages, calls the client's functions, pushes, redirects, and may
-//! announce again. Whatever a listener asks for joins what the handler asked for: the Ajax answer updates the
+//! as its own events' are, its [field name](EventContext::field_name) is its own, and it reads what the components
+//! around it give ([`EventContext::given`], #230), asked on the way down to it as it hears. It changes the state
+//! through its lenses, [adds](EventContext::add) the components to render again, itself among them, which keeps the
+//! page as a handler's [`add`](EventContext::add) does, adds messages, calls the client's functions, pushes, redirects,
+//! and may announce again. Whatever a listener asks for joins what the handler asked for: the Ajax answer updates the
 //! components that both added. A handler that adds nothing, so that the browser loads the page's new version, gets an
 //! answer that updates components alone once a listener adds one; [adding](EventContext::add) the page's root, the
 //! empty path, still loads it whole.
@@ -144,6 +145,7 @@ use std::collections::VecDeque;
 
 use crate::component::shown;
 use crate::form::FormPart;
+use crate::given::{Gifts, Given};
 use crate::text::Scope;
 use crate::{Component, ComponentPath, Error, ErrorKind, EventContext, Markup, Result};
 
@@ -429,7 +431,7 @@ pub(crate) fn deliver<S>(
     if cx.announcements().is_empty() {
         return Ok(());
     }
-    let announcer = cx.act_for(ComponentPath::root(), Scope::default(), None);
+    let announcer = cx.act_for(ComponentPath::root(), Scope::default(), None, Gifts::new());
     let result = deliver_all(root, state, cx, app);
     cx.act_again(announcer);
     cx.announcements().depth = 0;
@@ -448,7 +450,7 @@ fn deliver_all<S>(
             match hearer {
                 Hearer::App => {
                     // The application's listeners act for the page's root.
-                    let before = cx.act_for(ComponentPath::root(), Scope::default(), None);
+                    let before = cx.act_for(ComponentPath::root(), Scope::default(), None, Gifts::new());
                     for listener in app.iter().filter(|listener| listener.kind == queued.kind) {
                         (listener.hear)(payload, cx);
                     }
@@ -626,6 +628,7 @@ fn deliver_to<S>(
         scope: Scope::default(),
         form: None,
         depth: 0,
+        given: Gifts::new(),
     };
     reach(
         root,
@@ -634,7 +637,7 @@ fn deliver_to<S>(
         &segments,
         &mut way,
         &mut |component, state, way| {
-            let before = cx.act_for(path.clone(), way.scope, way.form);
+            let before = cx.act_for(path.clone(), way.scope, way.form, way.given);
             let mut to = Delivering { state, cx: &mut *cx };
             let mut announcement = Announcement {
                 payload,
@@ -651,11 +654,13 @@ fn deliver_to<S>(
 }
 
 /// What the way down to a listener finds: the templates it sits in, the depth of the outermost form around it, which
-/// names its fields, as an event's dispatch finds them.
+/// names its fields, and what the components around it give, its own included (#230), as an event's dispatch finds
+/// them.
 struct Way {
     scope: Scope,
     form: Option<usize>,
     depth: usize,
+    given: Gifts,
 }
 
 /// What runs with the listener the way down reaches.
@@ -672,6 +677,7 @@ fn reach<S>(
     if !component.is_visible(state) || !component.is_enabled(state) {
         return Ok(());
     }
+    component.provide(state, &mut Given::new(&mut way.given));
     match rest.split_first() {
         None => f(
             component,
@@ -680,6 +686,7 @@ fn reach<S>(
                 scope: std::mem::take(&mut way.scope),
                 form: way.form,
                 depth: way.depth,
+                given: std::mem::take(&mut way.given),
             },
         ),
         Some((id, rest)) => {

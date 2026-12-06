@@ -165,7 +165,7 @@ What works:
   behaviors, and the scripts and style sheets a component needs (`Component::head`), written once into the page's head
   and loaded by the client before the Ajax answer that brings them is applied. A component gives values to the
   components inside it (`Component::provide`), which read the nearest one of a type (`cx.given::<Unit>()`), in a
-  component's Ajax update as in its page.
+  component's Ajax update as in its page, and in the handlers of its events and resources.
 - **Models and lenses** into the page state (`lens!(Order => lines[key].quantity)`).
 - **The page state and its stores**: in memory, sealed into the page, in a SQL database, or in Redis; and pages with
   data loaded for each request and never stored (`DataPage`, after Wicket's `LoadableDetachableModel`).
