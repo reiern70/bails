@@ -27,6 +27,41 @@ export const EVENT_PARAM = 'e';
 /** What parts the event of a link's URL from its key (#131). */
 export const LINK_KEY_SEPARATOR = '~';
 
+/**
+ * The URL of the event of a link with a key (#140): its `href`, `/counter?s=7f3a.4~<render>&e=more.click~<key>`,
+ * without its `s` and with its `e` cut at the key's `~`, `/counter?e=more.click`, byte for byte the URL the server gives
+ * the event, as `bails::ajax::link_event_url` makes it. The page's other query parameters stay as they are, in their
+ * order. `null` when `href` has no query, no `e`, more than one, or one without a key.
+ */
+export function linkEventUrl(href: string): string | null {
+	const at = href.indexOf('?');
+	if (at < 0) {
+		return null;
+	}
+	let url = href.slice(0, at);
+	let first = true;
+	let events = 0;
+	for (const pair of href.slice(at + 1).split('&')) {
+		const equals = pair.indexOf('=');
+		const name = equals < 0 ? pair : pair.slice(0, equals);
+		let kept = pair;
+		if (name === STATE_PARAM) {
+			continue;
+		}
+		if (name === EVENT_PARAM) {
+			const key = pair.indexOf(LINK_KEY_SEPARATOR);
+			if (key < 0) {
+				return null;
+			}
+			kept = pair.slice(0, key);
+			events += 1;
+		}
+		url += (first ? '?' : '&') + kept;
+		first = false;
+	}
+	return events === 1 ? url : null;
+}
+
 /** The attribute of an element that names the Ajax call listeners of its calls, separated by spaces (#152). */
 export const CALL_LISTENERS_ATTRIBUTE = 'data-bails-call-listeners';
 

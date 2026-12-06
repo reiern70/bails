@@ -173,7 +173,7 @@ use std::future::{Future, poll_fn};
 use bails::ajax::{
     AJAX_HEADER, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH, DOWNLOADED_EVENT,
     DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR, PROTOCOL_VERSION,
-    STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD,
+    STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
 };
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
@@ -519,7 +519,7 @@ impl Tester {
         );
         let url = match &link {
             Some(_) => String::new(),
-            None => match self.event_url(path, event) {
+            None => match self.try_event_url(path, event) {
                 Ok(url) => url,
                 Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
             },
@@ -661,7 +661,7 @@ impl Tester {
     /// When the current page shows no such form, or the form is disabled: it takes no submit.
     #[track_caller]
     pub fn form(&mut self, path: &str) -> FormTester<'_> {
-        let url = match self.event_url(path, "submit") {
+        let url = match self.try_event_url(path, "submit") {
             Ok(url) => url,
             Err(why) => self.fail(format_args!("cannot fill the form `{path}`: {why}")),
         };
@@ -950,6 +950,36 @@ impl Tester {
         self
     }
 
+    /// The URL the client sends `event` of the component at `path` to: its element's attribute `data-bails-on-<event>`,
+    /// or, for a link of a page, whose attribute has no value, the event's URL its `href` holds (#140). For a test that
+    /// sends the event itself, as over a socket.
+    ///
+    /// # Panics
+    ///
+    /// When the page does not show the component, or its element sends no such event, as when it is disabled.
+    #[track_caller]
+    pub fn event_url(&self, path: &str, event: &str) -> String {
+        self.try_event_url(path, event)
+            .unwrap_or_else(|why| self.fail(format_args!("`{path}` sends no `{event}`: {why}")))
+    }
+
+    /// Asserts that the client sends `event` of the component at `path` to `url`: the URL of its element's attribute
+    /// `data-bails-on-<event>`, or, for a link of a page, whose attribute has no value, the event's URL its `href`
+    /// holds (#140).
+    #[track_caller]
+    pub fn assert_event_url(&self, path: &str, event: &str, url: &str) -> &Self {
+        match self.try_event_url(path, event) {
+            Ok(actual) if actual == url => {}
+            Ok(actual) => self.fail(format_args!(
+                "expected `{path}` to send `{event}` to {url:?}, but it sends it to {actual:?}"
+            )),
+            Err(why) => self.fail(format_args!(
+                "expected `{path}` to send `{event}` to {url:?}, but it sends none: {why}"
+            )),
+        }
+        self
+    }
+
     /// Asserts that the last step's Ajax answer updated the component at `path` (#10): it renders the component
     /// again, alone or within a component around it.
     ///
@@ -1200,9 +1230,11 @@ impl Tester {
         found
     }
 
-    /// The URL that sends `event` to the component at `path`, from its element's attribute; why there is none.
+    /// The URL that sends `event` to the component at `path`, from its element's attribute, as the client reads it; why
+    /// there is none. An `<a>` whose attribute has no value, a [`Link`](bails::Link) of a page, sends it to the event's
+    /// URL its `href` holds (#140).
     #[track_caller]
-    fn event_url(&self, path: &str, event: &str) -> Result<String, String> {
+    fn try_event_url(&self, path: &str, event: &str) -> Result<String, String> {
         let element = match self.find(path) {
             Found::Element(element) => element,
             Found::Placeholder => return Err("it is hidden".into()),
@@ -1210,6 +1242,11 @@ impl Tester {
         };
         let attribute = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
         match element.attribute(&attribute) {
+            Some("") if element.name() == "a" => element
+                .attribute("href")
+                .and_then(link_event_url)
+                .ok_or_else(|| format!("its {attribute} has no URL, and its href holds no event with a key")),
+            Some("") => Err(format!("its {attribute} has no URL")),
             Some(url) => Ok(url.to_owned()),
             None if element.attribute("aria-disabled") == Some("true") || element.attribute("disabled").is_some() => {
                 Err("it is disabled".into())

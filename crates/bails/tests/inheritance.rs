@@ -142,10 +142,10 @@ async fn a_page_renders_through_two_levels_of_layout() {
     assert_eq!(
         body,
         "<body>\n<header>Signed in as <span id=\"bails-user\">Ana</span></header>\n\n\
-         <nav><a href=\"/orders?s=…&amp;e=back.click~…\" data-bails-on-click=\"/orders?e=back.click\" id=\"bails-back\">Back to the shop</a></nav>\n\
+         <nav><a href=\"/orders?s=…&amp;e=back.click~…\" data-bails-on-click id=\"bails-back\">Back to the shop</a></nav>\n\
          <main>\n<h1 id=\"bails-heading\">2 orders</h1>\n<div id=\"bails-first\"><b id=\"bails-first:count\">2</b></div>\n\
          <div id=\"bails-second\"><b id=\"bails-second:count\">2</b></div>\n\
-         <a href=\"/orders?s=…&amp;e=more.click~…\" data-bails-on-click=\"/orders?e=more.click\" id=\"bails-more\">One more</a>\n</main>\n\n\
+         <a href=\"/orders?s=…&amp;e=more.click~…\" data-bails-on-click id=\"bails-more\">One more</a>\n</main>\n\n\
          <footer>Thanks for shopping</footer>\n</body>\n</html>\n",
         "the layouts' ids, the page's and the panels' at the page's level, the texts of each"
     );
