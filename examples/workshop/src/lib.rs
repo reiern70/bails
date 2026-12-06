@@ -25,6 +25,11 @@
 //! page then does not write itself, and its decorator moves the scripts the page's components ask for, the page's
 //! own, to the end of the `<body>`, out of the way of the first paint, in its pages and in their Ajax answers.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, in the language the browser's `Accept-Language`
+//! chooses (#224): the page's, the choices of the form, what the labels say, the messages of the handlers and of the
+//! form's checks, and the page's description, which the decorator puts in the request's language. The labels read
+//! their texts from the request being answered, as a label's model reads the state alone (#243).
+//!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
 use std::fmt;
@@ -35,12 +40,12 @@ use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::Asset;
 use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{FeedbackPanel, Length};
+use bails::form::{ChoiceRenderer, FeedbackPanel, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
-    App, AppBuilder, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container, EventContext,
-    Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, TextArea, TextField,
-    Texts, WithChildren, lens, template,
+    App, AppBuilder, Args, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container,
+    EventContext, Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result,
+    TextArea, TextField, Texts, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +79,7 @@ pub enum Session {
 }
 
 impl Session {
-    /// The session's name in the page's words.
+    /// The session's name, in the ids of the page and in its texts.
     pub fn name(self) -> &'static str {
         match self {
             Self::Morning => "morning",
@@ -86,11 +91,11 @@ impl Session {
 /// The most characters of the note for the teacher.
 pub const NOTE_LIMIT: usize = 140;
 
-/// The levels of Rust a visitor may have.
-pub const LEVELS: [&str; 3] = ["New to it", "Some Rust", "Seasoned"];
+/// The levels of Rust a visitor may have, as the form sends them; each shows its text `level-<level>`, `level-some`.
+pub const LEVELS: [&str; 3] = ["new", "some", "seasoned"];
 
-/// The topics a visitor may want to learn.
-pub const TOPICS: [&str; 4] = ["Ownership", "Async", "Web pages", "Testing"];
+/// The topics a visitor may want to learn, as the form sends them; each shows its text `topic-<topic>`.
+pub const TOPICS: [&str; 4] = ["ownership", "async", "web", "testing"];
 
 /// What the page keeps: the seats each session has left, what the last reservation said, and the sign-up form.
 #[derive(Debug, Serialize, Deserialize)]
@@ -99,12 +104,21 @@ pub struct Workshop {
     pub morning: u32,
     /// The seats the afternoon has left.
     pub afternoon: u32,
-    /// What the last reservation said.
-    pub said: Option<String>,
+    /// The last reservation, which the page tells of.
+    pub said: Option<Reservation>,
     /// What the visitor's browser told of itself.
-    pub browser: Option<String>,
+    pub browser: Option<ClientInfo>,
     /// What the visitor told about themselves.
     pub signup: Signup,
+}
+
+/// A seat reserved: of which session, and the visitor's time zone, when the call brought it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reservation {
+    /// The session.
+    pub session: Session,
+    /// The visitor's time zone, `Europe/Madrid`.
+    pub zone: Option<String>,
 }
 
 /// What the sign-up form takes.
@@ -197,23 +211,26 @@ impl Page for WorkshopPage {
                 browser: Label::new(|workshop: &Workshop| {
                     workshop
                         .browser
-                        .clone()
-                        .unwrap_or_else(|| "Your browser has told nothing of itself yet.".into())
+                        .as_ref()
+                        .map_or_else(|| text("browser-yet", &Args::new()), browser)
                 })
                 .on_client_info(|workshop: &mut Workshop, cx| {
-                    workshop.browser = cx.client_info().map(|client| browser(&client));
+                    workshop.browser = cx.client_info();
                     cx.add("page:browser");
                 }),
                 morning: Container::new(page_view::page::Morning {
                     left: seats_left(Session::Morning),
+                    seats: seats(Session::Morning),
                     reserve: reserve(Session::Morning),
                 }),
                 afternoon: Container::new(page_view::page::Afternoon {
                     left: seats_left(Session::Afternoon),
+                    seats: seats(Session::Afternoon),
                     reserve: reserve(Session::Afternoon),
                 }),
-                said: Label::new(|workshop: &Workshop| {
-                    workshop.said.clone().unwrap_or_else(|| "No seat reserved yet.".into())
+                said: Label::new(|workshop: &Workshop| match &workshop.said {
+                    Some(reservation) => said(reservation),
+                    None => text("nothing-reserved", &Args::new()),
                 }),
                 // The sign-up form checks what the visitor types as they go, and takes it when they send it.
                 signup: Form::new(page_view::page::Signup {
@@ -222,10 +239,12 @@ impl Page for WorkshopPage {
                         .required()
                         .validator(Length::between(2, 40)),
                     level: RadioChoice::new(lens!(Workshop => signup.level), |_: &Workshop| strings(&LEVELS))
+                        .renderer(Worded("level"))
                         .required(),
                     topics: CheckBoxMultipleChoice::new(lens!(Workshop => signup.topics), |_: &Workshop| {
                         strings(&TOPICS)
                     })
+                    .renderer(Worded("topic"))
                     .required(),
                     note: TextArea::new(lens!(Workshop => signup.note))
                         .validator(Length::max(NOTE_LIMIT))
@@ -236,15 +255,20 @@ impl Page for WorkshopPage {
                         }),
                     left: Label::new(|workshop: &Workshop| {
                         let left = NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count());
-                        format!("{left} characters left")
+                        text("characters-left", &Args::new().with("left", left))
                     }),
                     send: Button::new(|workshop: &mut Workshop, cx| {
                         let signup = &workshop.signup;
-                        cx.success(format!(
-                            "Thank you, {}: see you at the workshop, ready for {}.",
-                            signup.name,
-                            signup.topics.join(", ").to_lowercase()
-                        ));
+                        let topics: Vec<String> = signup
+                            .topics
+                            .iter()
+                            .map(|topic| told(cx, &format!("topic-{topic}"), &Args::new()))
+                            .collect();
+                        let args = Args::new()
+                            .with("name", signup.name.clone())
+                            .with("topics", topics.join(", "));
+                        let thanks = told(cx, "thanks", &args);
+                        cx.success(thanks);
                     }),
                 })
                 .validating(|_: &mut Workshop, cx| cx.add("page:signup")),
@@ -257,42 +281,94 @@ fn strings(all: &[&str]) -> Vec<String> {
     all.iter().map(|one| (*one).to_owned()).collect()
 }
 
+/// Shows a choice, which the form keeps as a word, `some`, with its text `<prefix>-<word>`, `level-some`, in the
+/// request's language: a renderer Bails may give itself (#264).
+struct Worded(&'static str);
+
+impl ChoiceRenderer<String> for Worded {
+    fn value(&self, choice: &String) -> String {
+        choice.clone()
+    }
+
+    fn label(&self, choice: &String, cx: &RenderContext<'_>) -> String {
+        cx.text(&format!("{}-{choice}", self.0))
+            .unwrap_or_else(|_| choice.clone())
+    }
+}
+
+/// The application's text `key` with `args`, in the language of the request being answered: what a label shows,
+/// whose model reads the state alone (#243). The key itself when there is no such text, which the tests' check of
+/// the texts rules out.
+fn text(key: &str, args: &Args) -> String {
+    current::request()
+        .and_then(|request| request.text_with(key, args).ok())
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// The text `key` with `args` in the event's language; the key itself when there is no such text.
+fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
+    cx.text_with(key, args).unwrap_or_else(|_| key.to_owned())
+}
+
+/// What the page says of `reservation`: when the reminder goes, at 9:00 of the day before in the visitor's time zone,
+/// when the call brought it, else in the workshop's.
+fn said(reservation: &Reservation) -> String {
+    let args = Args::new().with("session", reservation.session.name());
+    match &reservation.zone {
+        Some(zone) => text("reserved-in-zone", &args.with("zone", zone.clone())),
+        None => text("reserved", &args),
+    }
+}
+
 /// The time of the workshop's clock at `now`, `hh:mm:ss UTC`.
 pub fn clock(now: SystemTime) -> String {
     let seconds = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() % 86_400;
     format!("{:02}:{:02}:{:02} UTC", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
-/// What `client` says of the visitor's browser, in a sentence.
-pub fn browser(client: &ClientInfo) -> String {
+/// What `client` says of the visitor's browser, in a sentence, in the request's language.
+fn browser(client: &ClientInfo) -> String {
     let mut parts = Vec::new();
     if let Some(zone) = client.time_zone() {
-        parts.push(format!("the time zone {zone}"));
+        parts.push(text("browser-zone", &Args::new().with("zone", zone.to_owned())));
     }
     match client.languages() {
         [] => {}
-        [one] => parts.push(format!("the language {one}")),
-        [all @ .., last] => parts.push(format!("the languages {} and {last}", all.join(", "))),
+        [one] => parts.push(text("browser-language", &Args::new().with("language", one.clone()))),
+        [all @ .., last] => parts.push(text(
+            "browser-languages",
+            &Args::new().with("all", all.join(", ")).with("last", last.clone()),
+        )),
     }
+    let size = |width: u32, height: u32| {
+        Args::new()
+            .with("width", width.to_string())
+            .with("height", height.to_string())
+    };
     if let Some(window) = client.window() {
-        parts.push(format!("a window of {} × {}", window.width, window.height));
+        parts.push(text("browser-window", &size(window.width, window.height)));
     }
     if let Some(screen) = client.screen() {
-        parts.push(format!("a screen of {} × {}", screen.width, screen.height));
+        parts.push(text("browser-screen", &size(screen.width, screen.height)));
     }
     if let Some(dark) = client.dark() {
-        parts.push(if dark { "a dark scheme" } else { "a light scheme" }.to_owned());
+        parts.push(text(if dark { "browser-dark" } else { "browser-light" }, &Args::new()));
     }
     if parts.is_empty() {
-        "Your browser told nothing of itself.".to_owned()
+        text("browser-nothing", &Args::new())
     } else {
-        format!("Your browser told of {}.", parts.join(", "))
+        text("browser-told", &Args::new().with("parts", parts.join(", ")))
     }
 }
 
 /// The seats `session` has left.
 fn seats_left(session: Session) -> impl Component<Workshop> {
     Label::new(move |workshop: &Workshop| workshop.left(session))
+}
+
+/// The words after the seats `session` has left, `seats left`, in the number their count asks for.
+fn seats(session: Session) -> impl Component<Workshop> {
+    Label::new(move |workshop: &Workshop| text("seats-left", &Args::new().with("left", workshop.left(session))))
 }
 
 /// The link that reserves a seat of `session`, while it has one: its calls show the indicator next to it, and send
@@ -320,11 +396,10 @@ fn reserved(session: Session, workshop: &mut Workshop, cx: &mut EventContext<'_>
         return;
     };
     *left = now;
-    let at = zone.map_or_else(|| "the workshop's time".to_owned(), |zone| format!("your time, {zone}"));
-    workshop.said = Some(format!(
-        "A seat is yours in the {} session. The reminder goes the day before, at 9:00 {at}.",
-        session.name()
-    ));
+    workshop.said = Some(Reservation {
+        session,
+        zone: zone.map(|zone| zone.to_string()),
+    });
     cx.add("page:morning");
     cx.add("page:afternoon");
     cx.add("page:said");
@@ -367,31 +442,41 @@ pub fn app(mode: Mode) -> App {
     builder(mode).build()
 }
 
-/// The labels of the sign-up form's fields, for its messages, in the page's own bundle.
-const PAGE_TEXTS: &str = "
-page-signup-name-label = Your name
-page-signup-level-label = Your Rust
-page-signup-topics-label = What you want to learn
-page-signup-note-label = The note
-";
+/// The application's texts, in English, Spanish, French and German, English being the default: the page's, the
+/// labels' and the handlers', and the messages of the sign-up form's checks.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .default_language("en")
+        .build()
+        .expect("the workshop's texts read")
+}
+
+/// The page's description, in English: the decorator puts the text `description` in its place, in the request's
+/// language.
+const DESCRIPTION: &str = "Rust on the web: two sessions of a workshop, a seat reserved in a click";
 
 /// What [`app`] is built from.
 pub fn builder(mode: Mode) -> AppBuilder {
-    let texts = Texts::builder()
-        .add_template("page", "en", PAGE_TEXTS)
-        .build()
-        .expect("the texts read");
     App::builder()
         .mount::<WorkshopPage>("/")
         .asset(&SCRIPT)
         .asset(&STYLE)
-        .texts(texts)
-        .head(HeadItem::meta(
-            "description",
-            "Rust on the web: two sessions of a workshop, a seat reserved in a click",
-        ))
+        .texts(texts())
+        .head(HeadItem::meta("description", DESCRIPTION))
         .head(HeadItem::meta("theme-color", THEME_COLOR))
-        .head_decorator(scripts_at_body_end)
+        .head_decorator(decorated)
         .mode(mode)
 }
 
@@ -399,9 +484,13 @@ pub fn builder(mode: Mode) -> AppBuilder {
 pub const THEME_COLOR: &str = "#1f2a5c";
 
 /// Moves every script of the page to the end of its `<body>` (#182), where it no longer holds up the first paint: what
-/// Wicket's `JavaScriptFilteredIntoFooterHeaderResponse` does.
-fn scripts_at_body_end(_cx: &HeadContext<'_>, head: &mut HeadItems) {
+/// Wicket's `JavaScriptFilteredIntoFooterHeaderResponse` does. And says the page's description in the request's
+/// language.
+fn decorated(_cx: &HeadContext<'_>, head: &mut HeadItems) {
     for item in head.iter_mut().filter(|item| item.is_script()) {
         item.set_body_end(true);
+    }
+    if let Some(description) = current::request().and_then(|request| request.text("description").ok()) {
+        head.replace("name description", HeadItem::meta("description", description));
     }
 }

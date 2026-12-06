@@ -1,12 +1,14 @@
 //! The booking form, driven by the tester: its inputs, the choices of its guests, a booking, a refused one, the
 //! pickup told by Ajax, another theme and another look by Ajax, a look or a theme of another framework, which loads the
-//! page anew with the framework's style sheet, and the form without the client.
+//! page anew with the framework's style sheet, the form without the client, and all of it in English, Spanish, French
+//! and German.
 
 use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::{Look, Theme};
 use bails::Mode;
 use bails_test::Tester;
-use booking::BookingPage;
+use booking::{BookingPage, texts};
+use http::header::ACCEPT_LANGUAGE;
 
 /// The version of the widget at `path`.
 #[track_caller]
@@ -88,9 +90,9 @@ async fn the_form_has_each_input_of_advanced_widgets() {
         tester.assert_attribute(path, "data-antilia", widget);
     }
     tester
-        .assert_values("page:form:extras", &["Breakfast"])
+        .assert_values("page:form:extras", &["breakfast"])
         .assert_contains(r#"<optgroup label="Asia"><option value="JP">Japan</option>"#)
-        .assert_contains(r#"<option value="Sea suite">Sea suite</option>"#)
+        .assert_contains(r#"<option value="sea">Sea suite</option>"#)
         .assert_text("page:summary", "Nothing yet.");
     assert_eq!(options(&tester, "page:form:arrival")["min"], "2027-01-01");
     assert_eq!(options(&tester, "page:form:pickup")["minuteStep"], 15);
@@ -115,8 +117,8 @@ async fn a_booking_writes_what_each_input_converted() {
         .fill("guest", r#"[{"id":"16","label":"Mariana Paz"}]"#)
         .fill("companions", r#"["15"]"#)
         .select("country", "PA")
-        .select("room", "Sea suite")
-        .select_many("extras", &["Breakfast", "Spa"])
+        .select("room", "sea")
+        .select_many("extras", &["breakfast", "spa"])
         .fill("arrival", "2027-02-14")
         .fill("pickup", "2027-02-14T09:30")
         .fill("wishes", r#"["Sea view","Late dinner"]"#)
@@ -125,7 +127,7 @@ async fn a_booking_writes_what_each_input_converted() {
 
     tester.assert_feedback("page:messages", &["Booked."]).assert_text(
         "page:summary",
-        "Mariana Paz; with Luis Mora; from Panamá; in the Sea suite; arriving 2027-02-14; picked up 2027-02-14 09:30; \
+        "Mariana Paz; with Luis Mora; from Panama; in the Sea suite; arriving 2027-02-14; picked up 2027-02-14 09:30; \
          extras: Breakfast, Spa; wishes: Sea view, Late dinner",
     );
 }
@@ -145,9 +147,9 @@ async fn a_refused_booking_shows_the_errors_on_the_inputs() {
         .assert_feedback(
             "page:messages",
             &[
-                "guest must be one of the choices.",
-                "country is required.",
-                "arrival must be at least 2027-01-01.",
+                "Guest must be one of the choices.",
+                "Country is required.",
+                "Arrival must be at least 2027-01-01.",
             ],
         )
         .assert_text("page:summary", "Nothing yet.")
@@ -184,7 +186,7 @@ async fn the_form_works_without_the_client() {
 
     tester.assert_feedback("page:messages", &["Booked."]).assert_text(
         "page:summary",
-        "Ana Pérez; from España; arriving 2027-01-01; extras: Breakfast; wishes: Crib, Quiet room",
+        "Ana Pérez; from Spain; arriving 2027-01-01; extras: Breakfast; wishes: Crib, Quiet room",
     );
 }
 
@@ -295,4 +297,102 @@ async fn a_theme_of_bootstraps_colors_brings_bootstraps_sheet_in_any_look() {
             .iter()
             .any(|url| url.contains("/widgets/look-bootstrap-"))
     );
+}
+
+#[tokio::test]
+async fn the_booking_speaks_english_spanish_french_and_german() {
+    for (language, title, asia, room, nothing, refused, booked, summary) in [
+        (
+            "en",
+            "Booking",
+            r#"<optgroup label="Asia"><option value="JP">Japan</option>"#,
+            r#"<option value="sea">Sea suite</option>"#,
+            "Nothing yet.",
+            [
+                "Guest must be one of the choices.",
+                "Country is required.",
+                "Arrival must be at least 2027-01-01.",
+            ],
+            "Booked.",
+            "Ana Pérez; from Spain; in the Sea suite; arriving 2027-01-01; extras: Breakfast",
+        ),
+        (
+            "es",
+            "Reserva",
+            r#"<optgroup label="Asia"><option value="JP">Japón</option>"#,
+            r#"<option value="sea">Suite con vista al mar</option>"#,
+            "Nada todavía.",
+            [
+                "Elija el huésped entre las opciones.",
+                "Falta el país.",
+                "Para la llegada, lo mínimo es 2027-01-01.",
+            ],
+            "Reserva hecha.",
+            "Ana Pérez; de España; habitación: Suite con vista al mar; llega el 2027-01-01; extras: Desayuno",
+        ),
+        (
+            "fr",
+            "Réservation",
+            r#"<optgroup label="Asie"><option value="JP">Japon</option>"#,
+            r#"<option value="sea">Suite vue mer</option>"#,
+            "Rien pour l’instant.",
+            [
+                "Choisissez le client parmi les choix proposés.",
+                "Indiquez le pays.",
+                "Pour l’arrivée, le minimum est 2027-01-01.",
+            ],
+            "Réservation faite.",
+            // The tester's text collapses white space, the no-break spaces of French too.
+            "Ana Pérez; pays : Espagne; chambre : Suite vue mer; arrivée le 2027-01-01; suppléments : Petit-déjeuner",
+        ),
+        (
+            "de",
+            "Buchung",
+            r#"<optgroup label="Asien"><option value="JP">Japan</option>"#,
+            r#"<option value="sea">Suite mit Meerblick</option>"#,
+            "Noch nichts.",
+            [
+                "Bitte wählen Sie den Gast aus den Vorschlägen.",
+                "Bitte geben Sie das Land an.",
+                "Für die Ankunft ist das Minimum 2027-01-01.",
+            ],
+            "Gebucht.",
+            "Ana Pérez; aus Spanien; Zimmer: Suite mit Meerblick; Ankunft am 2027-01-01; Extras: Frühstück",
+        ),
+    ] {
+        let mut tester = Tester::new(booking::app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<BookingPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(asia)
+            .assert_contains(room)
+            .assert_text("page:summary", nothing);
+
+        tester
+            .form("page:form")
+            .fill("guest", r#"["99"]"#)
+            .fill("arrival", "2026-12-24")
+            .submit_with("book")
+            .await;
+        tester.assert_feedback("page:messages", &refused);
+
+        tester
+            .form("page:form")
+            .fill("guest", r#"["1"]"#)
+            .select("country", "ES")
+            .select("room", "sea")
+            .fill("arrival", "2027-01-01")
+            .submit_with("book")
+            .await;
+        tester
+            .assert_feedback("page:messages", &[booked])
+            .assert_text("page:summary", summary);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 const LANGUAGES: [&str; 4] = ["en", "es", "fr", "de"];
 
 /// The examples whose texts are still to come (#224).
-const PENDING: &[&str] = &[
-    "account", "album", "booking", "claims", "notes", "people", "tasks", "workshop",
-];
+const PENDING: &[&str] = &["album", "claims", "tasks"];
 
 /// The crates in `examples/` that are not applications: the favicon's files, and the style sheets of the frameworks
 /// of CSS that the widgets' looks are made of (#223).

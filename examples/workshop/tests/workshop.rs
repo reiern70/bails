@@ -1,8 +1,8 @@
 //! The workshop, driven by the tester, with the client and without it: the reserve links carry their attributes, a
 //! reservation reads the visitor's time zone typed and refuses one that is none, a full session's link is disabled,
 //! the clock ticks, the page says what the browser told of itself, and the sign-up form checks what is typed as it
-//! goes and takes it when it is sent. What the client does with the attributes, the indicator and the page script's
-//! parameters, is tested in a real Chromium by `bails-browser-tests`.
+//! goes and takes it when it is sent, all of it in English, Spanish, French and German. What the client does with the
+//! attributes, the indicator and the page script's parameters, is tested in a real Chromium by `bails-browser-tests`.
 
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -11,7 +11,8 @@ use bails::ajax::{AJAX_ATTRIBUTE, TIMER_ATTRIBUTE};
 use bails::client_info::CLIENT_INFO_EVENT;
 use bails::head::HeadItem;
 use bails_test::{StatusCode, Tester};
-use workshop::{SCRIPT, SEATS, STYLE, THEME_COLOR, WorkshopPage, clock};
+use http::header::ACCEPT_LANGUAGE;
+use workshop::{SCRIPT, SEATS, STYLE, THEME_COLOR, WorkshopPage, clock, texts};
 
 async fn started() -> Tester {
     let mut tester = Tester::new(workshop::app(Mode::Development));
@@ -217,8 +218,8 @@ async fn the_sign_up_form_checks_what_is_typed_as_it_goes_and_takes_it_when_it_i
             "page:signup:feedback",
             &[
                 "Your name must be between 2 and 40 characters long.",
-                "Your Rust is required.",
-                "What you want to learn is required.",
+                "Please choose how much Rust you know.",
+                "Please choose what you want to learn.",
             ],
         )
         .assert_value("page:signup:name", "A")
@@ -227,8 +228,8 @@ async fn the_sign_up_form_checks_what_is_typed_as_it_goes_and_takes_it_when_it_i
     tester
         .form("page:signup")
         .fill("name", "Ana")
-        .select("level", "Some Rust")
-        .select_many("topics", &["Async", "Ownership"])
+        .select("level", "some")
+        .select_many("topics", &["async", "ownership"])
         .validate()
         .await;
     tester.assert_feedback("page:signup:feedback", &[]);
@@ -236,13 +237,13 @@ async fn the_sign_up_form_checks_what_is_typed_as_it_goes_and_takes_it_when_it_i
     tester
         .form("page:signup")
         .fill("name", "Ana")
-        .select("level", "Some Rust")
-        .select_many("topics", &["Async", "Ownership"])
+        .select("level", "some")
+        .select_many("topics", &["async", "ownership"])
         .submit_with("send")
         .await;
     tester.assert_feedback(
         "page:signup:feedback",
-        &["Thank you, Ana: see you at the workshop, ready for ownership, async."],
+        &["Thank you, Ana: see you at the workshop. Your topics: Ownership, Async."],
     );
 }
 
@@ -266,4 +267,138 @@ async fn the_note_says_how_many_characters_are_left_as_it_is_typed() {
         "page:signup:feedback",
         &["The note must be at most 140 characters long."],
     );
+}
+
+#[tokio::test]
+async fn the_workshop_speaks_english_spanish_french_and_german() {
+    for (language, [title, description, said, browser, left, seats, level, required, thanks]) in [
+        (
+            "en",
+            [
+                "A workshop",
+                "Rust on the web: two sessions of a workshop, a seat reserved in a click",
+                "A seat is yours in the morning session. The reminder goes the day before, at 9:00 your time, \
+                 Europe/Madrid.",
+                "Your browser told of the time zone Europe/Madrid, the languages es-ES and en, a window of 1280 × 720, \
+                 a dark scheme.",
+                "1 character left",
+                "seats left",
+                "Some Rust",
+                "Please write your name.",
+                "Thank you, Ana: see you at the workshop. Your topics: Ownership, Web pages.",
+            ],
+        ),
+        (
+            "es",
+            [
+                "Un taller",
+                "Rust en la web: dos sesiones de un taller, una plaza reservada con un clic",
+                "Tiene una plaza en la sesión de la mañana. El recordatorio le llega el día anterior a las 9:00, en su \
+                 hora (Europe/Madrid).",
+                "Su navegador indicó la zona horaria Europe/Madrid, los idiomas es-ES y en, una ventana de 1280 × 720, \
+                 un esquema de color oscuro.",
+                "Queda 1 carácter",
+                "plazas libres",
+                "Algo de Rust",
+                "Escriba su nombre.",
+                "Gracias, Ana: nos vemos en el taller. Sus temas: Propiedad, Páginas web.",
+            ],
+        ),
+        (
+            "fr",
+            [
+                "Un atelier",
+                "Rust sur le web\u{a0}: deux séances d’un atelier, une place réservée en un clic",
+                // The tester's texts collapse white space, the no-break spaces of French too, but not the head's.
+                "Une place vous attend à la séance du matin. Le rappel part la veille à 9 h, à votre heure \
+                 (Europe/Madrid).",
+                "Votre navigateur a indiqué le fuseau horaire Europe/Madrid, les langues es-ES et en, une fenêtre de \
+                 1280 × 720, un thème sombre.",
+                "1 caractère restant",
+                "places libres",
+                "Un peu de Rust",
+                "Saisissez votre nom.",
+                "Merci, Ana : à bientôt à l’atelier. Vos sujets : Possession, Pages web.",
+            ],
+        ),
+        (
+            "de",
+            [
+                "Ein Workshop",
+                "Rust im Web: zwei Termine eines Workshops, ein Platz mit einem Klick reserviert",
+                "Sie haben einen Platz im Vormittagstermin. Die Erinnerung kommt am Vortag um 9:00 Uhr Ihrer Zeit \
+                 (Europe/Madrid).",
+                "Ihr Browser hat Folgendes verraten: die Zeitzone Europe/Madrid, die Sprachen es-ES und en, ein Fenster \
+                 von 1280 × 720, ein dunkles Farbschema.",
+                "Noch 1 Zeichen",
+                "Plätze frei",
+                "Etwas Rust",
+                "Bitte geben Sie Ihren Namen ein.",
+                "Danke, Ana: bis bald im Workshop. Ihre Themen: Ownership, Webseiten.",
+            ],
+        ),
+    ] {
+        let mut tester = Tester::new(workshop::app(Mode::Development));
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<WorkshopPage>(()).await;
+        tester
+            .assert_contains(&format!("<html lang=\"{language}\">"))
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_text("page:morning:seats", seats)
+            .assert_contains(level);
+        assert!(
+            tester.head().contains(&HeadItem::meta("description", description)),
+            "{language}: {:?}",
+            tester.head()
+        );
+
+        tester
+            .fire_with("page:morning:reserve", "click", &[("zone", "Europe/Madrid")])
+            .await;
+        tester.assert_text("page:said", said);
+        tester
+            .fire_with(
+                "page:browser",
+                CLIENT_INFO_EVENT,
+                &[
+                    ("time-zone", "Europe/Madrid"),
+                    ("language", "es-ES"),
+                    ("language", "en"),
+                    ("window-width", "1280"),
+                    ("window-height", "720"),
+                    ("dark", "true"),
+                ],
+            )
+            .await;
+        tester.assert_text("page:browser", browser);
+        tester
+            .fire_with("page:signup:note", "input", &[("note", "x".repeat(139).as_str())])
+            .await;
+        tester.assert_text("page:signup:left", left);
+
+        tester.form("page:signup").submit_with("send").await;
+        assert!(
+            tester
+                .element("page:signup:feedback")
+                .expect("the feedback shows")
+                .text()
+                .contains(required),
+            "{language}: {}",
+            tester.html()
+        );
+        tester
+            .form("page:signup")
+            .fill("name", "Ana")
+            .select("level", "some")
+            .select_many("topics", &["ownership", "web"])
+            .fill("note", "")
+            .submit_with("send")
+            .await;
+        tester.assert_feedback("page:signup:feedback", &[thanks]);
+    }
+}
+
+#[test]
+fn every_language_has_every_text() {
+    texts().check().unwrap();
 }

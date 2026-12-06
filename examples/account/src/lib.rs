@@ -9,6 +9,10 @@
 //! when the user asks for one, and a last look before the invitation. Next checks the step shown, Previous keeps what
 //! was typed, and Finish adds the invitee to the team.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, in the language the
+//! browser's `Accept-Language` chooses. The roles a member and an invitation have are texts of the page, shown as the
+//! state says.
+//!
 //! `main.rs` serves the application on Axum, and `tests/account.rs` drives it with the tester.
 
 use antilia_widgets::wizard::WizardState;
@@ -104,7 +108,7 @@ impl Page for AccountPage {
                         upgrade: Link::new(|account: &mut Account, cx| {
                             account.plan = "Pro".into();
                             account.invoices.push(Invoice {
-                                what: "Pro plan".into(),
+                                what: "Pro".into(),
                                 amount: "12.00".into(),
                             });
                             cx.add("tabs:plan");
@@ -127,12 +131,11 @@ impl Page for AccountPage {
                             |account: &Account| (0..account.team.len()).collect::<Vec<_>>(),
                             |index: usize| page_view::tabs::team::Members {
                                 who: Label::new(move |account: &Account| account.team[index].name.clone()),
-                                role: Label::new(move |account: &Account| {
-                                    if account.team[index].admin {
-                                        "administrator"
-                                    } else {
-                                        "member"
-                                    }
+                                role: Container::new(page_view::tabs::team::members::Role {
+                                    admin: Container::empty()
+                                        .visible_when(move |account: &Account| account.team[index].admin),
+                                    member: Container::empty()
+                                        .visible_when(move |account: &Account| !account.team[index].admin),
                                 }),
                             },
                         ),
@@ -181,13 +184,12 @@ impl Page for AccountPage {
                                 confirm: Container::new(page_view::tabs::team::invite::Confirm {
                                     summary: Label::new(|account: &Account| {
                                         let invitation = &account.invitation;
-                                        let role = if invitation.admin {
-                                            "an administrator"
-                                        } else {
-                                            "a member"
-                                        };
-                                        format!("{} <{}> as {role}", invitation.name, invitation.email)
+                                        format!("{} <{}>", invitation.name, invitation.email)
                                     }),
+                                    as_admin: Container::empty()
+                                        .visible_when(|account: &Account| account.invitation.admin),
+                                    as_member: Container::empty()
+                                        .visible_when(|account: &Account| !account.invitation.admin),
                                 }),
                             }),
                     }),
@@ -196,26 +198,27 @@ impl Page for AccountPage {
     }
 }
 
-/// The titles of the tabs and of the wizard's steps, and the messages of its checks, in English.
-const TEXTS: &str = "
-profile = Profile
-plan = Plan
-invoices = Invoices
-team = Team
-person = Who to invite
-access = What they may do
-note = A note for them
-confirm = Send the invitation?
-not-an-email = { $input } is not an email address.
-already-invited = { $label } is in the team already.
-";
-
-/// The labels of the wizard's fields, for its messages, in the page's own bundle.
-const PAGE_TEXTS: &str = "
-person-name-label = The name
-person-email-label = The email
-note-message-label = The note
-";
+/// The application's texts, in English, Spanish, French and German, English being the default: the titles of the tabs
+/// and of the wizard's steps and the messages of its checks, the page's, and the widgets'.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add("en", include_str!("../texts/en.ftl"))
+        .add("es", include_str!("../texts/es.ftl"))
+        .add("fr", include_str!("../texts/fr.ftl"))
+        .add("de", include_str!("../texts/de.ftl"))
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the account's texts read")
+}
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and their texts with the page's.
@@ -226,15 +229,9 @@ pub fn app(mode: Mode) -> App {
 /// What [`app`] is built from, for a server that sets its own stores and limits before it builds it, as the
 /// examples' site does (#175).
 pub fn builder(mode: Mode) -> AppBuilder {
-    let texts = Texts::builder()
-        .add("en", TEXTS)
-        .add_template("page", "en", PAGE_TEXTS)
-        .widget_texts(&["en"])
-        .build()
-        .expect("the texts read");
     App::builder()
         .mount::<AccountPage>("/")
         .widgets()
-        .texts(texts)
+        .texts(texts())
         .mode(mode)
 }

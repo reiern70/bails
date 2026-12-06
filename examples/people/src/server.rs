@@ -79,10 +79,7 @@ impl DataPage for TablePage {
         Box::new(TableView {
             look: Look,
             form: bails::Form::new(table_view::Form { people }),
-            greeted: Label::new(|page: &View| match &page.greeted {
-                Some(name) => format!("Hello, {name}!"),
-                None => "Nobody greeted yet.".to_owned(),
-            }),
+            greeted: Label::new(|page: &View| crate::greeted(page.greeted.as_deref())),
         })
     }
 }
