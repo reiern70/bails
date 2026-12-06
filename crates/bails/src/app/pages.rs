@@ -49,8 +49,9 @@ use crate::{
 
 /// The render an event's state token names (#176), and whether the request spent it already.
 pub(crate) enum EventRender {
-    /// Not spent yet: the page spends it once it found the event's target, shown and enabled.
-    Unspent(u64),
+    /// Not spent yet: the page spends it once it found the event's target, shown and enabled. With the token of the
+    /// version it is of.
+    Unspent(u64, StateToken),
     /// Spent already, as a submit with files spends it before their bytes come (#177).
     Spent(Spent),
 }
@@ -135,6 +136,12 @@ pub(crate) trait PageHandler: Send + Sync {
     /// The event spends `render` (#176) once its target is found, shown and enabled, before its handler runs: its first
     /// event makes the version of the number the spend gives. A render spent before runs no handler: the browser goes
     /// to what its first event made.
+    ///
+    /// An event whose handler left the page's state as it was and told nothing, on a page that shows no message, makes
+    /// no version (#218): the store keeps the one it came from, as if it had just been saved, and the answer goes on
+    /// with its token and a render of its own; the render's later events go to that version. A store that keeps none,
+    /// or no longer has it, makes the event save its version as any other; so does a login, a logout, a change of the
+    /// language, or a handler that sends the browser elsewhere.
     #[allow(clippy::too_many_arguments)]
     fn event<'a>(
         &'a self,
@@ -378,7 +385,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let version = match render {
                 EventRender::Spent(Spent::First(version)) => version,
                 EventRender::Spent(Spent::Again(_)) => unreachable!("answered above"),
-                EventRender::Unspent(id) => {
+                EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(&stored.key, id).await? {
                         Spent::First(version) => {
                             let render = RenderKey {
@@ -400,7 +407,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                         version,
                         ..stored.key.clone()
                     };
-                    app.unsaved(exchange, key, stored.state.clone(), render);
+                    app.unsaved(exchange, key, stored.state.clone(), render, token);
                     // From now on, a double submit waits for what this event makes: it runs to its end.
                     app.detach(exchange);
                     version
@@ -500,8 +507,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
             };
             let sealed = seal::<P>(app, route, &page.state, &feedback, None)?;
             let size = sealed.len();
-            let made = (key.instance, version);
-            if listening(app) {
+            // An event that left the page's state as it was and told nothing, on a page that shows no message, makes
+            // no new version (#218): the store keeps the one it came from, as if it had just been saved, and the page
+            // goes on with its token. A message, even one the page shows already, is new, and is saved with its
+            // version; and after a login, a logout or a change of the language, a new version is saved, under the
+            // session's id.
+            let unchanged = !anew && feedback.messages().is_empty() && sealed == stored.state;
+            let mut made = (key.instance, version);
+            if listening(app) && !unchanged {
                 let changed = changed(
                     &stored.state,
                     (&before_feedback, before_outcome.as_ref()),
@@ -514,10 +527,30 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 });
             }
             app.completing(exchange).await?;
-            let token = app.save_made(exchange, &key, sealed, None).await?;
-            tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
-                listener.saved(info)
-            });
+            let kept = if unchanged {
+                app.keep_made(exchange).await?
+            } else {
+                None
+            };
+            if kept.is_some() {
+                made.1 = stored.key.version;
+            }
+            if listening(app) && unchanged {
+                let heard = EventInfo::new(&target, event.name(), false);
+                tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                    listener.event_handled(info, &heard, false);
+                });
+            }
+            let token = match kept {
+                Some(token) => token,
+                None => {
+                    let token = app.save_made(exchange, &key, sealed, None).await?;
+                    tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
+                        listener.saved(info)
+                    });
+                    token
+                }
+            };
             // The event is handled: what its handler pushed goes (#13).
             app.push_all(pushes);
             let base = base_url::<P>(app, route, exchange, &page.state)?;

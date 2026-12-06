@@ -80,18 +80,24 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `bails_spent`): a render's mark and the note of what its first event made, both derived and sealed with the
   application's secret, so the set gets no session, page or state, and a double submit whose requests reach two
   servers without sticky sessions runs once; `bails_test::stores::SpentSetSuite` checks a set, with two applications
-  on it as two servers. A store keeps a version its render's event left as it was with `StateStore::keep` (#218): for
-  a time to live from then on, as its page's newest and its page as its session's newest, as a save would, and, in a
-  store that spends renders, with the render noted as having kept it, so the render's later spends find that version;
-  the number the render took is never given again. The stores in memory, sealed in the page (while its token is
-  fresh), in a SQL database, in Redis and the cache in front of one keep them; a store that keeps none, as by default,
-  makes the application save a new version. A render's id carries when it was made, 44 bits of milliseconds and 20
-  random bits, under the same signature; the application refuses as expired a render made further than the state's
-  time to live from now, and the memory and Redis stores, and the application's own memory of spent renders, refuse one
-  they do not remember made no later than the newest one of its page they forgot for their number: so a render never
-  runs twice, however long its version is kept; the servers' clocks are kept in step. `bails_test::stores::StoreSuite`
-  checks both: `kept_versions`, for a store that says it `keeps_versions`, and `forgotten_renders`. `bails-axum` runs each event on a task of its own, so an event whose browser stops
-  waiting runs to its end once its render is spent, up to `AppBuilder::detached_events` at once, 256 by default.
+  on it as two servers. A store keeps a version its render's event left as it was with `StateStore::keep` (#218): for a
+  time to live from then on, as its page's newest and its page as its session's newest, as a save would, and, in a store
+  that spends renders, with the render noted as having kept it, so the render's later spends find that version; the
+  number the render took is never given again. The stores in memory, sealed in the page (while its token is fresh), in a
+  SQL database, in Redis and the cache in front of one keep them; a store that keeps none, as by default, makes the
+  application save a new version. An event whose handler left the page's state as it was and told nothing, on a page
+  that shows no message, saves no version: the application has the store keep the one it came from, and answers with its
+  token and a new render, so a page whose timer ticks on a state that does not change neither fills the store nor sees
+  its version expire; a login, a logout, a change of the language or a handler that sends the browser elsewhere saves
+  one as before. A render's id carries when it was made, 44 bits of milliseconds and 20 random bits, under the same
+  signature; the application refuses as expired a render made further than the state's time to live from now, and the
+  memory and Redis stores, and the application's own memory of spent renders, refuse one they do not remember made no
+  later than the newest one of its page they forgot for their number, and the application's memory, of a page of its
+  session it forgot, or, past 10 000 sessions forgotten whole, of any: so a render never runs twice, however long its
+  version is kept; the servers' clocks are kept in step. `bails_test::stores::StoreSuite` checks both: `kept_versions`,
+  for a store that says it `keeps_versions`, and `forgotten_renders`. `bails-axum` runs each event on a task of its own,
+  so an event whose browser stops waiting runs to its end once its render is spent, up to `AppBuilder::detached_events`
+  at once, 256 by default.
   A page a second tab shows, a duplicated tab or a `?s=` URL opened in a new tab while its tab is open, goes to the
   home page before it sends any event (#180): the client keeps the tab's id and the instances it opened in its
   `sessionStorage` and asks the other tabs on a `BroadcastChannel`, from a public id of the instance the page carries;
@@ -629,6 +635,11 @@ Changes to interfaces that were on `main` before this release, for applications 
   that names its path, its type and its place in its template, and the tester fails on an `aria-*` or `for` attribute
   that points at a component's id no element has. `RenderContext::markup_id` asked for before the component's tag
   writes the id on it.
+- An event whose handler leaves the page's state as it was and tells nothing, on a page that shows no message, saves no
+  version (#218): the store keeps the one it came from. `PageListener::saved` is not told of it,
+  `PageListener::event_handled` names the version it came from, and the page's URL keeps its state token, as the debug
+  bar its version's number. A store of the application's own that wraps another forwards `StateStore::keep` to it, or
+  such events save versions as before.
 - The renders' table of the SQL store, `bails_render`, has a column more, `kept BIGINT` (#218): a table made before
   takes it with `ALTER TABLE bails_render ADD COLUMN kept BIGINT`. The Redis store names a page's spent renders by
   their ids in 16 hexadecimal digits, no longer in decimal, and keeps a hash `…:<instance>:spent` beside them: a

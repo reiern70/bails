@@ -96,8 +96,10 @@ the browser download without leaving the page (#179). The names are constants in
   other, after which the next tick loads the page anew. A tick the server gets once the timer stopped, sent before the
   answer that stopped it, runs no handler. The server does not hold the client to the interval: a script can send
   `timer` as often as any other event, so what limits an application's requests, as the examples' site's limit per
-  address (#204), limits its ticks too. Each tick saves a version of the page's state, as every event does, within the
-  store's limit of versions a page (#218).
+  address (#204), limits its ticks too. A tick whose handler leaves the page's state as it was and tells nothing, on a
+  page that shows no message, saves no version: the store keeps the one the page shows, which neither expires nor fills
+  the store's versions of the page while the timer ticks, and the answer goes on with its token (#218); a tick that
+  changes it saves one, as every event does.
 - A form that checks its input as the user types (#186, `Form::validating`) has `data-bails-on-input="<url>"`, the URL
   of its event `validate`, and the attributes of a debounce of 300 ms and `f` for `input`, which its own attributes for
   `input` replace. The `input` of each of its fields, which bubbles up to it, goes once the user stopped typing, with
@@ -355,31 +357,34 @@ drops, which the client takes as no answer.
 
 The state token a page's events bring (#176), in its `bails-state` meta element, its forms' hidden `bails-state`, its
 links' `s` and each Ajax answer's `state`, is the version's token, `~`, and the id of the render: 32 characters of
-base64url, 8 bytes of a random id and 16 of an HMAC, made with the application's secret, of the session's key, the
-version's token and the id. Each render of a page has an id of its own: the page loaded, reloaded or shown again by the
-back button, and each Ajax answer that keeps it. The address bar, an answer's `url` and the resources' URLs hold the
-version's token alone, so a reload, a bookmark or a copied URL renders the page anew, with a new id.
+base64url, 8 bytes of an id, when the render was made, in milliseconds, and 20 random bits (#218), and 16 of an HMAC,
+made with the application's secret, of the session's key, the version's token and the id. Each render of a page has an
+id of its own: the page loaded, reloaded or shown again by the back button, and each Ajax answer that keeps it. The
+address bar, an answer's `url` and the resources' URLs hold the version's token alone, so a reload, a bookmark or a
+copied URL renders the page anew, with a new id.
 
 The server checks the id first, then the link's key or the request token, then that the event's component is there,
 visible and enabled; then, before the handler runs, it spends the render. The render's first event runs, and makes a
-version with a number higher than every one of the page's: two events from two renders of one version, as after the
-back button or in two tabs, make two versions, and neither overwrites the other. A later event of the same render, a
-form or a link sent twice or an Ajax event sent again, runs no handler: the server waits for what the first made, for up
-to `AppBuilder::stale_wait`, 10 seconds by default, holding no lock and no connection to the store, and answers as the
-first did: a `303`, or `redirect`, to its version, or to where its handler sent the browser, another page or another
-site. A first event that takes longer gets the browser to a copy of the page as it was, saved as a version of its own,
-with the warning "Your earlier request is still being processed." (the text `still-processing`), from which the user
-may send the event again. A failed event runs again only when nothing of its handler was saved: one that failed before
-it saved its version, in its handler or before it, with an error, a panic or a refused input, leaves the page as it was
-as its version, marked as failed, and a later event of the render finds it at once and runs, as a try again, so after
-the error the page goes on as before. Only a submit with files sent again, which stopped before its files, goes to the
-page as it was. One that failed after it saved its version, as while its Ajax answer was made, did its handler's work:
-the next event of the render goes to that version, which the browser loads whole. A render's id that is missing, that
-is not the session's or that was forged is `410`, or `reload` to the client, as a page whose state is gone: so is a page
-whose session a login in another tab renewed. So is a render that may have been forgotten (#218), as a render's id
-tells when it was made: one made longer than `AppBuilder::state_ttl` ago, or later than that from now, or one the
-store, or the server's memory, does not remember that was made no later than the newest render of its page it forgot
-for their number.
+version with a number higher than every one of the page's: two events from two renders of one version, as after the back
+button or in two tabs, make two versions, and neither overwrites the other. A first event whose handler leaves the
+page's state as it was and tells nothing, on a page that shows no message, makes none (#218): the store keeps the
+version it came from, and the answer goes on with its token, the same `url`, and a new render. A later event of the same
+render, a form or a link sent twice or an Ajax event sent again, runs no handler: the server waits for what the first
+made, for up to `AppBuilder::stale_wait`, 10 seconds by default, holding no lock and no connection to the store, and
+answers as the first did: a `303`, or `redirect`, to its version, or to where its handler sent the browser, another page
+or another site. A first event that takes longer gets the browser to a copy of the page as it was, saved as a version of
+its own, with the warning "Your earlier request is still being processed." (the text `still-processing`), from which the
+user may send the event again. A failed event runs again only when nothing of its handler was saved: one that failed
+before it saved its version, in its handler or before it, with an error, a panic or a refused input, leaves the page as
+it was as its version, marked as failed, and a later event of the render finds it at once and runs, as a try again, so
+after the error the page goes on as before. Only a submit with files sent again, which stopped before its files, goes to
+the page as it was. One that failed after it saved its version, as while its Ajax answer was made, did its handler's
+work: the next event of the render goes to that version, which the browser loads whole. A render's id that is missing,
+that is not the session's or that was forged is `410`, or `reload` to the client, as a page whose state is gone: so is a
+page whose session a login in another tab renewed. So is a render that may have been forgotten (#218), as a render's id
+tells when it was made: one made longer than `AppBuilder::state_ttl` ago, or later than that from now, or one the store,
+or the server's memory, does not remember that was made no later than the newest render of its page it forgot for their
+number.
 
 A browser that sends a form again before the first answer came drops the first request, and a server cancels what a
 dropped request was doing. An event whose render was spent runs to its end all the same, so the one sent again finds

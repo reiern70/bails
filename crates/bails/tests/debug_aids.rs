@@ -257,7 +257,8 @@ async fn each_event_s_answer_tells_the_bar_the_page_s_sizes_and_version() {
     tester.click("remember").await;
 
     let after = tester.ajax_answer().and_then(|answer| answer.debug).expect("the sizes");
-    assert_eq!(after.version, 2);
+    // The note is the session's: the page's state is as it was, so its version is kept, not made anew (#218).
+    assert_eq!(after.version, 1);
     // The note and its length, as the store keeps them: their size, never what they are.
     assert_eq!(after.session, "a note the session keeps".len() + 1);
     let json = serde_json::to_string(tester.ajax_answer().unwrap()).unwrap();
@@ -269,7 +270,7 @@ async fn each_event_s_answer_tells_the_bar_the_page_s_sizes_and_version() {
     let html = tester.html().to_owned();
     let meta = debug_meta(&html).expect("the aids' meta");
     assert_eq!(attribute(meta, "content"), Some("bar"));
-    assert_eq!(attribute(meta, "data-version"), Some("2"), "{meta}");
+    assert_eq!(attribute(meta, "data-version"), Some("1"), "{meta}");
     assert_eq!(
         attribute(meta, "data-session"),
         Some(after.session.to_string().as_str()),

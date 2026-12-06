@@ -1,6 +1,7 @@
 //! Checking input as the user types (#186): a validating form checks every field, and its own validators, at each
 //! `input`, without taking anything, and the fields keep what they were sent; a field's `on_change` takes its input as
-//! the user changes it, once they stopped typing into a control one types into.
+//! the user changes it, once they stopped typing into a control one types into; a change that sends a field's value
+//! again leaves the page as it was, and saves no version of it (#218).
 
 use std::time::Duration;
 
@@ -197,4 +198,18 @@ async fn on_change_waits_for_the_user_to_stop_typing_into_a_control_one_types_in
 
     tester.fire_with("news", "input", &[("news", "on")]).await;
     tester.assert_updated("left");
+}
+
+#[tokio::test]
+async fn a_field_s_change_that_sends_its_value_again_keeps_the_pages_version() {
+    let mut tester = started().await;
+    tester.fire_with("slow", "input", &[("slow", "Ann")]).await;
+    let url = tester.url().to_owned();
+
+    // The same value again leaves the page as it was: no new version (#218).
+    tester.fire_with("slow", "input", &[("slow", "Ann")]).await;
+    assert_eq!(tester.url(), url);
+
+    tester.fire_with("slow", "input", &[("slow", "Bea")]).await;
+    assert_ne!(tester.url(), url);
 }

@@ -336,7 +336,7 @@ impl Inner {
                 version: stored.key.version,
                 render,
             };
-            self.unsaved(exchange, key, stored.state.clone(), render);
+            self.unsaved(exchange, key, stored.state.clone(), render, token);
             self.detach(exchange);
         }
         Ok(Some(SpentEarly { stored, spent }))

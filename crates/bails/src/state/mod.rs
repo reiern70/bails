@@ -21,11 +21,11 @@
 //! that keeps the state in the page spends nothing: the application keeps the spent renders in its memory, or, for
 //! several servers without sticky sessions, in a [`SpentSet`] they share (#198).
 //!
-//! An event whose handler leaves the version as it was, the same state and the same feedback, need make no new one
-//! (#218): the store [keeps](StateStore::keep) the version it rendered, as the newest of its page and for a time to
-//! live from then on, and the render's later events find that version. A render's id carries when it was made
-//! ([`RenderKey::minted`]), so a render older than what the application and its store remember is refused as expired,
-//! never run twice, however long its version is kept.
+//! An event whose handler leaves the version's state as it was and tells nothing, on a page that shows no message, need
+//! make no new one (#218): the store [keeps](StateStore::keep) the version it rendered, as the newest of its page and
+//! for a time to live from then on, and the render's later events find that version. A render's id carries when it was
+//! made ([`RenderKey::minted`]), so a render older than what the application and its store remember is refused as
+//! expired, never run twice, however long its version is kept.
 //!
 //! Each version Bails stores starts with the number of its format, [`PAGE_STATE_FORMAT`] (#233), so servers of two
 //! versions of Bails share a store in a rolling deploy: see [rolling deploys](crate::session#rolling-deploys). The

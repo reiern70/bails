@@ -119,10 +119,13 @@ pub(crate) enum Made {
 
 /// A version the request spent a render for, until it saves what its event made: should it fail before, `state`, the
 /// page as it was, is saved as that version, marked as failed, so the render's next event finds it and runs again.
+/// `token` is the token of the version the render is of, which the store keeps instead when the event changed nothing
+/// (#218).
 pub(crate) struct Unsaved {
     pub(crate) key: StateKey,
     pub(crate) state: Bytes,
     pub(crate) render: RenderKey,
+    pub(crate) token: StateToken,
 }
 
 /// Where the application spends the renders.
@@ -193,10 +196,22 @@ impl Inner {
         }
     }
 
-    /// Notes that the request spent `render` for the version `key`, whose state is `state` until the request saves
-    /// another.
-    pub(crate) fn unsaved(&self, exchange: &Exchange, key: StateKey, state: Bytes, render: RenderKey) {
-        *exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner) = Some(Unsaved { key, state, render });
+    /// Notes that the request spent `render`, of the version of `token`, for the version `key`, whose state is `state`
+    /// until the request saves another.
+    pub(crate) fn unsaved(
+        &self,
+        exchange: &Exchange,
+        key: StateKey,
+        state: Bytes,
+        render: RenderKey,
+        token: StateToken,
+    ) {
+        *exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner) = Some(Unsaved {
+            key,
+            state,
+            render,
+            token,
+        });
     }
 
     /// Saves the version a render's first event made, `state` under `key`, which `went` sent the browser on from.
@@ -215,6 +230,27 @@ impl Inner {
             self.note_made(&unsaved.render, &token, went).await;
         }
         Ok(token)
+    }
+
+    /// Keeps the version the request's render is of, instead of saving a new one, when its event left it as it was
+    /// (#218): the store keeps it as if it had just been saved, and the render's later events go to it, as to what its
+    /// first event made. Gives the version's token, or none when the store keeps no versions, or no longer has this
+    /// one: the request then saves what its event made, as any. Should the store fail, the request fails, and its
+    /// version is saved as the page was, marked as failed, as after any failure.
+    pub(crate) async fn keep_made(&self, exchange: &Exchange) -> Result<Option<StateToken>> {
+        let (render, token) = {
+            let unsaved = exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner);
+            match unsaved.as_ref() {
+                Some(unsaved) => (unsaved.render.clone(), unsaved.token.clone()),
+                None => return Ok(None),
+            }
+        };
+        let Some(kept) = self.store.keep(&render, &token, self.state_ttl).await? else {
+            return Ok(None);
+        };
+        exchange.unsaved.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.note_made(&render, &kept, None).await;
+        Ok(Some(kept))
     }
 
     /// Notes what the first event of `render` made, when the application keeps the spent renders: the version of
@@ -304,11 +340,22 @@ impl Inner {
             Some(Kept::Went(url)) => return Ok(Some(Made::Went(url))),
             None => return Ok(None),
         };
-        Ok(self
-            .store
-            .load(&again.render.session, &token)
-            .await?
-            .map(|stored| Made::Version(token, stored)))
+        if let Some(stored) = self.store.load(&again.render.session, &token).await? {
+            return Ok(Some(Made::Version(token, stored)));
+        }
+        // The store named the version of the number the render's first event took, which that event may have left
+        // unsaved, keeping the version it came from instead (#218): asked again, the store names the version kept.
+        if matches!(self.renders, Renders::Store)
+            && let Spend::Spent { token: kept, .. } = self.store.spend(&again.render, self.state_ttl).await?
+            && kept != token
+        {
+            return Ok(self
+                .store
+                .load(&again.render.session, &kept)
+                .await?
+                .map(|stored| Made::Version(kept, stored)));
+        }
+        Ok(None)
     }
 }
 
@@ -332,6 +379,13 @@ struct SpentKept {
     order: VecDeque<(SessionId, u64)>,
     serial: u64,
     count: usize,
+    /// The sessions whose renders were all forgotten for the limit of all of them while they were in time, oldest
+    /// first, which the server keeps for when they were made (#218); past [`RENDERS_IN_ALL`], the oldest goes, and when
+    /// its newest forgotten render was made goes to `forgotten`.
+    floored: VecDeque<SessionId>,
+    /// When the newest render was made among those of the sessions this server forgot whole (#218), which a render it
+    /// does not keep, made no later, was, of whichever session.
+    forgotten: Option<u64>,
 }
 
 #[derive(Default)]
@@ -339,6 +393,9 @@ struct SessionRenders {
     renders: VecDeque<SpentRender>,
     /// The session's last pages.
     pages: VecDeque<PageRenders>,
+    /// When the newest render was made among those forgotten whose page this server no longer remembers (#218),
+    /// which a render it does not keep, made no later, was, of whichever page of the session.
+    forgotten: Option<u64>,
 }
 
 /// What this server remembers of a page's renders besides those it keeps.
@@ -351,14 +408,24 @@ struct PageRenders {
 }
 
 impl SessionRenders {
-    /// Forgets the render spent longest ago, and notes when it was made for its page.
+    /// Forgets the render spent longest ago, and notes when it was made for its page, or, when the server no longer
+    /// remembers the page, for the session.
     fn forget_oldest(&mut self) {
         let Some(spent) = self.renders.pop_front() else {
             return;
         };
-        if let Some(page) = self.pages.iter_mut().find(|page| page.instance == spent.instance) {
-            page.forgotten = page.forgotten.max(Some(spent.minted()));
+        match self.pages.iter_mut().find(|page| page.instance == spent.instance) {
+            Some(page) => page.forgotten = page.forgotten.max(Some(spent.minted())),
+            None => self.forgotten = self.forgotten.max(Some(spent.minted())),
         }
+    }
+
+    /// When the newest render the session forgot was made, of whichever page.
+    fn newest_forgotten(&self) -> Option<u64> {
+        self.pages
+            .iter()
+            .map(|page| page.forgotten)
+            .fold(self.forgotten, Option::max)
     }
 }
 
@@ -385,11 +452,15 @@ impl MemoryRenders {
     }
 
     /// Spends `render`: the number of the version its event makes, or `None` when it was spent before. A render it does
-    /// not keep, made no later than the newest one of its page it forgot for the limits, is refused as expired (#218).
+    /// not keep, made no later than the newest one it forgot for the limits, of its page, or of a page of its session
+    /// it no longer remembers, or of a session it forgot whole, is refused as expired (#218).
     fn spend(&self, render: &RenderKey, ttl: Duration) -> Result<Option<u32>> {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = &mut *kept;
         let now = Instant::now();
+        // The application refuses a render made before this, whatever the server remembers of it.
+        let oldest = now_millis().saturating_sub(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX));
+        let all = kept.forgotten;
         let session = kept.sessions.entry(render.session.clone()).or_default();
         while session.renders.front().is_some_and(|spent| spent.expires <= now) {
             session.renders.pop_front();
@@ -402,24 +473,28 @@ impl MemoryRenders {
         {
             return Ok(None);
         }
-        let page = match session.pages.iter().position(|page| page.instance == render.instance) {
-            Some(at) => &mut session.pages[at],
+        let at = match session.pages.iter().position(|page| page.instance == render.instance) {
+            Some(at) => at,
             None => {
-                if session.pages.len() == RENDERS_PER_SESSION {
-                    session.pages.pop_front();
+                // A page the server forgets leaves when its newest forgotten render was made to its session.
+                if session.pages.len() == RENDERS_PER_SESSION
+                    && let Some(gone) = session.pages.pop_front()
+                {
+                    session.forgotten = session.forgotten.max(gone.forgotten);
                 }
                 session.pages.push_back(PageRenders {
                     instance: render.instance,
                     next: 0,
                     forgotten: None,
                 });
-                session.pages.back_mut().expect("just pushed")
+                session.pages.len() - 1
             }
         };
-        if page.forgotten.is_some_and(|forgotten| render.minted() <= forgotten) {
+        let floor = session.pages[at].forgotten.max(session.forgotten).max(all);
+        if floor.is_some_and(|floor| render.minted() <= floor) {
             return Err(forgotten());
         }
-        let next = &mut page.next;
+        let next = &mut session.pages[at].next;
         let version = (*next).max(render.version).checked_add(1).ok_or_else(|| {
             Error::new(
                 ErrorKind::Internal,
@@ -441,7 +516,7 @@ impl MemoryRenders {
             kept.count -= 1;
         }
         kept.order.push_back((render.session.clone(), kept.serial));
-        kept.forget_past_limit();
+        kept.forget_past_limit(oldest);
         Ok(Some(version))
     }
 
@@ -478,8 +553,9 @@ impl MemoryRenders {
 }
 
 impl SpentKept {
-    /// Forgets the renders spent longest ago past the limit of all of them.
-    fn forget_past_limit(&mut self) {
+    /// Forgets the renders spent longest ago past the limit of all of them; a session whose renders are all forgotten
+    /// goes with them, or, while one made at `oldest` or later was, is kept for when they were made.
+    fn forget_past_limit(&mut self, oldest: u64) {
         while self.count > RENDERS_IN_ALL {
             let Some((id, serial)) = self.order.pop_front() else {
                 break;
@@ -492,7 +568,7 @@ impl SpentKept {
                 self.count -= 1;
             }
             if session.renders.is_empty() {
-                self.sessions.remove(&id);
+                self.forget_session(id, oldest);
             }
         }
         if self.order.len() > 2 * RENDERS_IN_ALL {
@@ -502,6 +578,30 @@ impl SpentKept {
                     .get(id)
                     .is_some_and(|session| session.renders.iter().any(|spent| spent.serial == *serial))
             });
+        }
+    }
+}
+
+impl SpentKept {
+    /// Forgets the session `id`, whose renders are all forgotten (#218): at once when the newest of them was made
+    /// before `oldest`, as the application refuses every render made before then; otherwise once [`RENDERS_IN_ALL`]
+    /// sessions more were, and then when its newest forgotten render was made goes to every session's.
+    fn forget_session(&mut self, id: SessionId, oldest: u64) {
+        let newest = self.sessions.get(&id).and_then(SessionRenders::newest_forgotten);
+        if newest.is_none_or(|newest| newest < oldest) {
+            self.sessions.remove(&id);
+            return;
+        }
+        self.floored.push_back(id);
+        while self.floored.len() > RENDERS_IN_ALL {
+            let Some(id) = self.floored.pop_front() else {
+                break;
+            };
+            // A session that spent renders since is not forgotten.
+            if self.sessions.get(&id).is_some_and(|session| session.renders.is_empty()) {
+                let newest = self.sessions.remove(&id).and_then(|session| session.newest_forgotten());
+                self.forgotten = self.forgotten.max(newest);
+            }
         }
     }
 }
@@ -815,6 +915,92 @@ mod tests {
             !kept.sessions.contains_key(&sessions[0]),
             "the first session's renders were spent longest ago"
         );
+    }
+
+    /// The render `id` of version 0 of page `instance` of `session`, made `after` milliseconds after `now`.
+    fn fresh(session: &SessionId, instance: u64, (now, after): (u64, u64), id: u64) -> RenderKey {
+        render(session, instance, 0, crate::state::render_id(now + after, id))
+    }
+
+    #[test]
+    fn a_page_the_server_no_longer_remembers_leaves_when_its_forgotten_renders_were_made_to_its_session() {
+        let (renders, now) = (MemoryRenders::new(), now_millis());
+        let session = SessionId::generate();
+        let first = fresh(&session, 1, (now, 0), 1);
+        renders.spend(&first, HOUR).unwrap();
+        // A render of each of 16 pages more: the first page is forgotten, then its render.
+        for instance in 2..=17 {
+            renders
+                .spend(&fresh(&session, instance, (now, instance), 1), HOUR)
+                .unwrap();
+        }
+
+        for older in [first, fresh(&session, 1, (now, 0), 2), fresh(&session, 2, (now, 0), 2)] {
+            assert_eq!(
+                renders.spend(&older, HOUR).unwrap_err().kind(),
+                ErrorKind::Expired,
+                "a render made no later than one forgotten, of whichever page of the session"
+            );
+        }
+        assert!(
+            renders
+                .spend(&fresh(&session, 1, (now, 100), 3), HOUR)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            renders
+                .spend(&fresh(&SessionId::generate(), 1, (now, 0), 1), HOUR)
+                .unwrap()
+                .is_some(),
+            "another session forgot nothing"
+        );
+    }
+
+    #[test]
+    fn a_session_whose_renders_were_all_forgotten_while_in_time_is_kept_for_when_they_were_made() {
+        let (renders, now) = (MemoryRenders::new(), now_millis());
+        let session = SessionId::generate();
+        let early = fresh(&session, 1, (now, 0), 1);
+        renders.spend(&early, HOUR).unwrap();
+        // Ten thousand renders of other sessions: the session's is forgotten.
+        let spend_others = |count: usize, after: u64| {
+            for _ in 0..count {
+                renders
+                    .spend(&fresh(&SessionId::generate(), 1, (now, after), 1), HOUR)
+                    .unwrap();
+            }
+        };
+        spend_others(RENDERS_IN_ALL, 10);
+        assert!(renders.kept.lock().unwrap().sessions[&session].renders.is_empty());
+        assert_eq!(renders.spend(&early, HOUR).unwrap_err().kind(), ErrorKind::Expired);
+
+        // Ten thousand sessions more forgotten whole: the first goes, and when its render was made with it to all.
+        spend_others(RENDERS_IN_ALL + 1, 20);
+        {
+            let kept = renders.kept.lock().unwrap();
+            assert!(!kept.sessions.contains_key(&session));
+            assert!(kept.floored.len() <= RENDERS_IN_ALL);
+            assert!(kept.forgotten.is_some());
+        }
+        assert_eq!(renders.spend(&early, HOUR).unwrap_err().kind(), ErrorKind::Expired);
+        assert!(
+            renders
+                .spend(&fresh(&session, 1, (now, 30), 3), HOUR)
+                .unwrap()
+                .is_some()
+        );
+
+        // Renders made longer ago than the state's time to live: their sessions go at once.
+        let renders = MemoryRenders::new();
+        let old = SessionId::generate();
+        renders.spend(&render(&old, 1, 0, 7), HOUR).unwrap();
+        for _ in 0..RENDERS_IN_ALL {
+            renders.spend(&render(&SessionId::generate(), 1, 0, 7), HOUR).unwrap();
+        }
+        let kept = renders.kept.lock().unwrap();
+        assert!(!kept.sessions.contains_key(&old));
+        assert!(kept.floored.is_empty() && kept.forgotten.is_none());
     }
 
     #[test]
