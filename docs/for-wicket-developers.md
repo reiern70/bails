@@ -42,6 +42,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | The locale in the URL's first segment, as the `LocaleFirstMapper` of Wicket's examples | `AppBuilder::language_prefix(true)`: `/es/orders/7` for the texts' languages (#184) |
 | `IRequestCycleListener`, `IExceptionMapper`, a request mapper that encodes a page's URL | `RequestListener`, `RequestListener::map_failure`, `UrlListener` (#181) |
 | `RestartResponseAtInterceptPageException`, `continueToOriginalDestination()` | `request.intercept::<P>(&params)` in `map_failure`, `cx.intercept::<P>(params)`, `cx.continue_to_destination()` (#270) |
+| `RestartResponseException(P.class, parameters)`, `setResponsePage` in a page's constructor or `onConfigure` | `cx.redirect::<P>(params)?` or `cx.redirect_home()?` in the page's `init`, or in its `load` when it is shown (#296); another site's URL, `RedirectToUrlException`: [#372](https://github.com/reiern70/bails/issues/372) |
 | `IAuthorizationStrategy`, `@AuthorizeInstantiation`, `@AuthorizeAction`, `getSignInPageClass()` | `DataPage::access`, `AppBuilder::access_rule`, `ComponentExt::needs`, `AppBuilder::sign_in_page` (#160) |
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
@@ -115,8 +116,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 
 Wicket's `getHomePage()` is abstract: every application names its home page. In Bails the home page is the page mounted
 at `/`, or the one `AppBuilder::home::<P>()` names, with its default parameters (#184). The error pages link to it, a
-handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and a
-component links to it with `cx.home_url()`. An application with neither has no home page, and the error pages no such
+handler sends the browser there with `cx.redirect_home()`, as a sign-in does with nowhere to go back to, and so does
+a page's `init` (#296), and a component links to it with `cx.home_url()`. An application with neither has no home page, and the error pages no such
 link.
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
@@ -350,6 +351,16 @@ message in place of leaving. The duplicate gets no copy of the page's state, as 
 `setResponsePage(OrdersPage.class, parameters)` in a handler is `cx.redirect::<OrdersPage>(params)`. A
 `BookmarkablePageLink` to a mounted page by its type is not there yet: today a template writes the URL, or a
 component sets the `href`; [#159](https://github.com/reiern70/bails/issues/159).
+
+A constructor that throws `RestartResponseException(ReceiptPage.class, parameters)`, as one of an order paid already
+does, is `cx.redirect::<ReceiptPage>(params)?` in `init` (#296): Bails answers with a `303` there, and the page is
+neither loaded, kept nor rendered. `load` sends the browser elsewhere too when the page is shown, a fresh visit or a
+version shown again by a reload or the back button, as `onConfigure` does on a page rendered again: a page whose order
+was deleted since goes to the list. Before an event's handler `load` sends it nowhere, and says so with `false`; the
+handler does it. A redirect to the page itself with the parameters of its visit is dropped, so a page never loops on
+itself; two pages that send the browser to each other do, until the browser gives up. Another site's URL, Wicket's
+`RedirectToUrlException`, is not there yet: [#372](https://github.com/reiern70/bails/issues/372). See
+[`lifecycle`](../crates/bails/src/lifecycle.rs), a page sends the browser elsewhere.
 
 ## Panels and templates
 
@@ -2048,6 +2059,8 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 
 - Links to a mounted page by its type and `<wicket:link>`'s automatic links,
   [#159](https://github.com/reiern70/bails/issues/159).
+- An event's handler or a page's `init` that sends the browser to another site, as `RedirectToUrlException`, with no
+  open redirect, [#372](https://github.com/reiern70/bails/issues/372).
 - The pushes' connection asked by the access rule, so a right taken away stops what is pushed to an open page,
   [#297](https://github.com/reiern70/bails/issues/297).
 - The session and the request cycle as sinks of events, as their `onEvent`: Bails' announcements reach the components,

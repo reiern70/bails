@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
+use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
@@ -47,7 +48,8 @@ pub trait Page: Send + Sync + 'static {
     type State: Serialize + DeserializeOwned + Send + Sync + 'static;
 
     /// The state of a fresh visit, from the URL's parameters. An error of kind
-    /// [`NotFound`](crate::ErrorKind::NotFound) when they point at nothing.
+    /// [`NotFound`](crate::ErrorKind::NotFound) when they point at nothing. It may send the browser to another page
+    /// instead, with [`PageContext::redirect`] (#296).
     fn init(params: Self::Params, cx: &PageContext<'_>) -> impl Future<Output = Result<Self::State>> + Send;
 
     /// The component tree for `state`. It lives for one request, and may be built twice in one: before an event and
@@ -190,7 +192,8 @@ pub trait DataPage: Send + Sync + 'static {
     /// The data for `state`, read for each request: from a database pool the application put into the request's
     /// [extensions](PageContext::extension), say. An error of kind [`NotFound`](crate::ErrorKind::NotFound) when the
     /// state points at nothing, such as a customer deleted since: the page answers "not found" (404), as for
-    /// [`init`](Self::init).
+    /// [`init`](Self::init). When the page is shown, a fresh visit or a version shown again, it may send the browser
+    /// to another page instead, with [`PageContext::redirect`] (#296).
     fn load(state: &Self::State, cx: &PageContext<'_>) -> impl Future<Output = Result<Self::Data>> + Send;
 
     /// The component tree for the state and its data, as [`Page::build`]: it lives for one request and must not keep
@@ -625,23 +628,39 @@ pub struct PageContext<'r> {
     field: Option<&'r crate::ComponentPath>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
-    /// Where a fresh visit's `init` sends the browser on to, instead of making the page (#270); none elsewhere.
+    /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
+    /// `load` on a fresh visit or a version shown again; none elsewhere.
     going: Option<Going<'r>>,
+    /// The application's pages, for their URLs (#296); none in a context made outside a request.
+    routes: Option<&'r Routes>,
 }
 
-/// What a fresh visit's `init` needs to send the browser on (#270): where to, once it does, the page's own URL, which
-/// is never where to, and the application's base path (#199), which where to is below.
+/// What a page about to be shown needs to send the browser elsewhere (#270, #296): where to, once it does; the page's
+/// URL as the browser asked for it, which a remembered destination never is; the application's base path (#199), which
+/// a destination is below; and the page's route and the URL its parameters write, which a redirect never goes to.
 #[derive(Clone, Copy)]
 pub(crate) struct Going<'r> {
     pub(crate) to: &'r Mutex<Option<String>>,
     /// The page's URL as the browser asks for it, with the base path and the language (#184).
     pub(crate) page_url: &'r str,
     pub(crate) base: Option<&'r crate::app::base::BasePath>,
+    /// The page's route.
+    pub(crate) route: &'r Route,
+    /// The URL the parameters of a fresh visit write, before the URL listeners, the language and the base path; none
+    /// on a version shown again, which a redirect to the page itself starts again, and when they write none.
+    pub(crate) itself: Option<&'r str>,
+}
+
+impl Going<'_> {
+    /// Sends the browser to `url`, in place of where an earlier call sent it.
+    fn send(&self, url: String) {
+        *self.to.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(url);
+    }
 }
 
 impl<'r> PageContext<'r> {
-    pub(crate) fn new(exchange: &'r Exchange) -> Self {
-        Self::of(&exchange.parts, &exchange.session, &exchange.language)
+    pub(crate) fn new(exchange: &'r Exchange, routes: &'r Routes) -> Self {
+        Self::of(&exchange.parts, &exchange.session, &exchange.language).with_routes(routes)
     }
 
     /// The context of the request of `parts`, with its `session` and `language`.
@@ -653,12 +672,22 @@ impl<'r> PageContext<'r> {
             field: None,
             files: None,
             going: None,
+            routes: None,
         }
     }
 
-    /// The same context, for a fresh visit's `init`, which may send the browser on with
-    /// [`continue_to_destination`](Self::continue_to_destination): where to, it puts in `going` (#270).
-    pub(crate) fn initializing<'p>(self, going: Going<'p>) -> PageContext<'p>
+    /// The same context, which writes the URLs of the application's pages with `routes` (#296).
+    pub(crate) fn with_routes(self, routes: &'r Routes) -> Self {
+        Self {
+            routes: Some(routes),
+            ..self
+        }
+    }
+
+    /// The same context, for a page about to be shown, a fresh visit's `init` and the `load` of a page shown, which
+    /// may send the browser elsewhere with [`redirect`](Self::redirect), [`redirect_home`](Self::redirect_home) or
+    /// [`continue_to_destination`](Self::continue_to_destination): where to, it puts in `going` (#270, #296).
+    pub(crate) fn showing<'p>(self, going: Going<'p>) -> PageContext<'p>
     where
         'r: 'p,
     {
@@ -732,11 +761,120 @@ impl<'r> PageContext<'r> {
         self.session.data()
     }
 
-    /// Sends the browser on to where it was going when an intercept sent it to this page (#270), from the page's
-    /// [`init`](crate::Page::init) on a fresh visit, and forgets it: Bails then answers with a redirect there, and the
-    /// page is neither loaded, kept nor rendered, whatever `init` gives. A login page does so for a user who signed in
-    /// already. `false`, with nothing done, when nothing is remembered, or outside a fresh visit's `init`, where the
-    /// destination stays. See [intercepts](crate::lifecycle#intercepts).
+    /// Sends the browser to page `P` with `params` instead of showing this page (#296), as Wicket's
+    /// `RestartResponseException` does: a fresh visit to `P`'s bookmarkable URL, which the URL listeners map (#181), as
+    /// every URL Bails writes. Bails answers with a `303 See Other`, or the Ajax answer that says so, and this page is
+    /// neither rendered nor kept, whatever its `init` or `load` gives: a page that finds its order paid already sends the
+    /// browser to the receipt, and a page of something deleted since to the list. See
+    /// [redirects](crate::lifecycle#a-page-sends-the-browser-elsewhere).
+    ///
+    /// ```
+    /// # use bails::{PageContext, Result};
+    /// # #[derive(serde::Serialize, serde::Deserialize)]
+    /// # struct OrderId { id: u32 }
+    /// # #[derive(serde::Serialize, serde::Deserialize)]
+    /// # struct Order { id: u32, paid: bool }
+    /// # async fn find(id: u32) -> Result<Order> { Ok(Order { id, paid: true }) }
+    /// # struct ReceiptPage;
+    /// # impl bails::Page for ReceiptPage {
+    /// #     type Params = OrderId;
+    /// #     type State = ();
+    /// #     async fn init(_: OrderId, _: &PageContext<'_>) -> Result<()> { Ok(()) }
+    /// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+    /// # }
+    /// async fn init(params: OrderId, cx: &PageContext<'_>) -> Result<Order> {
+    ///     let order = find(params.id).await?;
+    ///     if order.paid {
+    ///         cx.redirect::<ReceiptPage>(OrderId { id: order.id })?;
+    ///     }
+    ///     Ok(order)
+    /// }
+    /// ```
+    ///
+    /// It goes from a page about to be shown: a fresh visit's [`init`](DataPage::init), where nothing of the page is
+    /// loaded, kept or rendered, and [`load`](DataPage::load) on a fresh visit, where its state is not kept, and on a
+    /// version shown again, by a reload or the back button, which stays stored as it was, its render not made. What the
+    /// page changed in the session, and the cookies it set, are kept, as for an event's
+    /// [`redirect`](crate::EventContext::redirect). The last call that sends the browser somewhere wins, this one,
+    /// [`redirect_home`](Self::redirect_home) or [`continue_to_destination`](Self::continue_to_destination); an error
+    /// `init` or `load` gives after it wins over all.
+    ///
+    /// `false`, with nothing done, where it does not go: in `load` before an event's handler, a component's resource or
+    /// a part of the page rendered again, where the handler sends the browser elsewhere with
+    /// [`EventContext::redirect`](crate::EventContext::redirect), and in a context made outside a request. `false` too
+    /// for this page with parameters that write the URL of this fresh visit, so a page never sends the browser to
+    /// itself, over and over: with others, it goes. A page that does not look at the answer renders as it would
+    /// have, there.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `P` is not mounted or `params` do not fit its
+    /// path, and the URL listener's error when one fails.
+    #[must_use = "`false` means the browser does not go there, and the page renders"]
+    pub fn redirect<P: DataPage>(&self, params: P::Params) -> Result<bool> {
+        let Some(routes) = self.routes else {
+            return Ok(false);
+        };
+        let (route, url) = routes.written_of::<P>(&params)?;
+        self.go(routes, route, url)
+    }
+
+    /// Sends the browser to the application's [home page](crate::AppBuilder::home) instead of showing this page (#184,
+    /// #296), as [`redirect`](Self::redirect) does, from where it does. `false`, with nothing done, when the
+    /// application has none, where `redirect` does nothing, and when the home page is this fresh visit's page with the
+    /// same parameters.
+    ///
+    /// The URL listener's error when one fails while it maps the home page's URL.
+    #[must_use = "`false` means the browser does not go there, and the page renders"]
+    pub fn redirect_home(&self) -> Result<bool> {
+        let Some(routes) = self.routes else {
+            return Ok(false);
+        };
+        let Some((route, url)) = routes.home_written() else {
+            return Ok(false);
+        };
+        self.go(routes, route, url.to_owned())
+    }
+
+    /// Sends the browser to `url`, written by `route` without the URL listeners, the language and the base path, from a
+    /// page about to be shown, but to the page itself.
+    fn go(&self, routes: &Routes, route: &Route, url: String) -> Result<bool> {
+        let Some(going) = self.going else {
+            tracing::debug!(
+                to = route.pattern(),
+                "a redirect from a page's `load` that does not show it, or from outside a request, does nothing"
+            );
+            return Ok(false);
+        };
+        if std::ptr::eq(route, going.route) && going.itself == Some(url.as_str()) {
+            tracing::debug!(
+                to = route.pattern(),
+                "a page's redirect to itself, with the parameters of its visit, is dropped"
+            );
+            return Ok(false);
+        }
+        let url = routes.mapped(route, url)?;
+        tracing::debug!(
+            from = going.route.pattern(),
+            to = route.pattern(),
+            "a page sends the browser elsewhere"
+        );
+        going.send(url);
+        Ok(true)
+    }
+
+    /// The URL of the application's [home page](crate::AppBuilder::home) (#184, #296), as the URL listeners map it
+    /// (#181), with the language and the base path, as [`EventContext::home_url`](crate::EventContext::home_url) gives
+    /// it; `None` when the application has none, or in a context made outside a request. An error when a URL listener
+    /// fails.
+    pub fn home_url(&self) -> Result<Option<String>> {
+        self.routes.map_or(Ok(None), Routes::home_url)
+    }
+
+    /// Sends the browser on to where it was going when an intercept sent it to this page (#270), and forgets it: Bails
+    /// then answers with a redirect there, and the page is neither rendered nor kept, whatever its `init` or `load`
+    /// gives, as with [`redirect`](Self::redirect), from where that goes (#296). A login page does so from its
+    /// [`init`](crate::Page::init) for a user who signed in already. `false`, with nothing done, when nothing is
+    /// remembered, or where `redirect` does nothing, and the destination stays. See
+    /// [intercepts](crate::lifecycle#intercepts).
     ///
     /// ```
     /// # use bails::{PageContext, Result};
@@ -746,8 +884,8 @@ impl<'r> PageContext<'r> {
     /// # struct Login;
     /// async fn init(_params: (), cx: &PageContext<'_>) -> Result<Login> {
     ///     let signed_in = cx.session::<Visit>()?.user.is_some();
-    ///     if signed_in {
-    ///         cx.continue_to_destination()?;
+    ///     if signed_in && !cx.continue_to_destination()? {
+    ///         cx.redirect_home()?;
     ///     }
     ///     Ok(Login::default())
     /// }
@@ -756,6 +894,7 @@ impl<'r> PageContext<'r> {
     /// What the session remembers is checked again before it is followed, and dropped when it is not a path of the
     /// application's, or when it is this page, so a page never sends the browser on to itself. An error of kind
     /// [`Internal`](crate::ErrorKind::Internal) while a guard of the [session](Self::session) lives.
+    #[must_use = "`false` means the browser does not go on, and the page renders"]
     pub fn continue_to_destination(&self) -> Result<bool> {
         let Some(going) = self.going else {
             return Ok(false);
@@ -768,7 +907,7 @@ impl<'r> PageContext<'r> {
             tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
             return Ok(false);
         }
-        *going.to.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(destination);
+        going.send(destination);
         Ok(true)
     }
 
@@ -819,5 +958,38 @@ impl<'r> PageContext<'r> {
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
         self.parts.extensions.get::<T>()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Elsewhere;
+
+    impl Page for Elsewhere {
+        type Params = ();
+        type State = ();
+
+        async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+            Ok(())
+        }
+
+        fn build(_state: &()) -> Box<dyn Component<()>> {
+            unimplemented!("never shown")
+        }
+    }
+
+    #[test]
+    fn a_context_made_outside_a_request_sends_the_browser_nowhere() {
+        let (parts, ()) = http::Request::new(()).into_parts();
+        let session = crate::session::for_tests::<()>();
+        let language = Language::default();
+        let cx = PageContext::of(&parts, &session, &language);
+
+        assert!(!cx.redirect::<Elsewhere>(()).unwrap());
+        assert!(!cx.redirect_home().unwrap());
+        assert_eq!(cx.home_url().unwrap(), None);
+        assert!(!cx.continue_to_destination().unwrap());
     }
 }

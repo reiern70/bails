@@ -467,7 +467,7 @@ impl<'r> ResourceContext<'r> {
     /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that reads a component's rows
     /// (#62).
     pub fn page_context(&self) -> PageContext<'r> {
-        PageContext::of(self.parts, self.session, self.language)
+        PageContext::of(self.parts, self.session, self.language).with_routes(self.routes)
     }
 
     /// The bookmarkable URL of page `P` with `params`, as [`App::url_of`](crate::App::url_of) gives it.
