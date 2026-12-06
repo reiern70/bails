@@ -1,7 +1,7 @@
-//! The inputs of Advanced Widgets as form fields (#64): the drop-down of one choice and of several, the date picker and
-//! the chips. Each writes the wrapper the widget draws in, with the widget's attributes and its texts, around the form
-//! control the form sends; converts and checks its input when the form is submitted, with or without the client, and
-//! by Ajax when it changes; and shows its errors on its control.
+//! The inputs of Advanced Widgets as form fields (#64): the drop-down of one choice and of several, which the server
+//! draws (#229), the date picker and the chips. Each writes its wrapper around the form control the form sends, with
+//! the texts of the page's language; converts and checks its input when the form is submitted, with or without the
+//! client, and by Ajax when it changes; and shows its errors on its control.
 
 use antilia_widgets::{Chips, DatePicker, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use bails::form::{Length, Range, ValidationError};
@@ -175,33 +175,37 @@ async fn each_input_writes_its_wrapper_with_the_widget_around_the_control_the_fo
     let country = tester.element("form:country").unwrap();
     assert_eq!(country.name(), "div", "the component's element is the wrapper");
     assert_eq!(country.attribute("class"), Some("antilia-dropdown"));
-    assert_eq!(country.attribute("data-antilia"), Some("dropdown"));
+    assert_eq!(country.attribute("data-antilia-dropdown"), Some(""));
+    assert_eq!(
+        country.attribute("data-antilia"),
+        None,
+        "the server draws it, no widget script does"
+    );
     let id = country
         .attribute("id")
         .expect("the wrapper has the component's id")
         .to_owned();
     tester
-        .assert_contains(&format!(r#"id="{id}-control" name="country" aria-required="true""#))
+        .assert_contains(&format!(
+            r#"id="{id}-control" name="country" aria-required="true" class="antilia-dropdown-native""#
+        ))
         .assert_contains(
-            r#"<option value="" selected></option><optgroup label="America"><option value="PA">Panamá</option><option value="CR">Costa Rica</option></optgroup><optgroup label="Europe"><option value="ES">España</option></optgroup></select></div>"#,
+            r#"<option value="" selected></option><optgroup label="America"><option value="PA">Panamá</option><option value="CR">Costa Rica</option></optgroup><optgroup label="Europe"><option value="ES">España</option></optgroup></select><button type="button" class="antilia-dropdown-toggle""#,
         )
+        .assert_contains(r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose…</span>"#)
+        .assert_contains(r#"<div class="antilia-dropdown-empty" hidden>No matches</div>"#)
         .assert_value("form:country", "")
         .assert_values("form:extras", &["Insurance"])
         .assert_value("form:leaves", "")
         .assert_value("form:tags", "beach");
-    assert_eq!(
-        options(&tester, "form:country"),
-        serde_json::json!({
-            "placeholder": "Choose…",
-            "filter": "Filter…",
-            "noMatch": "No matches",
-            "more": "+{0} more",
-            "remove": "Remove {0}",
-        })
-    );
 
     let extras = tester.element("form:extras").unwrap();
-    assert_eq!(extras.attribute("class"), Some("antilia-dropdown"));
+    assert_eq!(
+        extras.attribute("class"),
+        Some("antilia-dropdown antilia-dropdown-multiple")
+    );
+    assert_eq!(extras.attribute("data-more"), Some("+{0} more"));
+    assert_eq!(extras.attribute("data-remove"), Some("Remove {0}"));
     tester.assert_contains(r#"multiple id="bails-form:extras-control" name="extras""#);
 
     let leaves = tester.element("form:leaves").unwrap();
@@ -244,18 +248,29 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
     let tester = trip().await;
 
     let head = tester.head();
-    for name in ["dropdown", "date-picker", "chips"] {
+    let has = |kind: HeadKind, path: &str| head.iter().any(|item| item.kind == kind && item.url.contains(path));
+    for name in ["date-picker", "chips"] {
         assert!(
-            head.iter()
-                .any(|item| item.kind == HeadKind::Script && item.url.contains(&format!("/widgets/{name}-"))),
+            has(HeadKind::Script, &format!("/widgets/{name}-")),
             "the script of the {name} in {head:?}"
         );
         assert!(
-            head.iter()
-                .any(|item| item.kind == HeadKind::Style && item.url.contains(&format!("/widgets/{name}-"))),
+            has(HeadKind::Style, &format!("/widgets/{name}-")),
             "the style sheet of the {name} in {head:?}"
         );
     }
+    assert!(
+        has(HeadKind::Script, "/widgets/modules/dropdown-"),
+        "the drop-down's module in {head:?}"
+    );
+    assert!(
+        has(HeadKind::Style, "/widgets/dropdown-"),
+        "the drop-down's style sheet in {head:?}"
+    );
+    assert!(
+        has(HeadKind::Style, "/widgets/styles/no-script-"),
+        "the style sheet without the client in {head:?}"
+    );
 }
 
 #[tokio::test]
@@ -264,8 +279,11 @@ async fn the_texts_and_the_locale_are_those_of_the_pages_language() {
     tester.set_header(ACCEPT_LANGUAGE, "es-PA,es;q=0.9");
     tester.start::<TripPage>(()).await;
 
-    assert_eq!(options(&tester, "form:country")["placeholder"], "Elija…");
-    assert_eq!(options(&tester, "form:country")["more"], "+{0} más");
+    tester.assert_contains(r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Elija…</span>"#);
+    assert_eq!(
+        tester.element("form:extras").unwrap().attribute("data-more"),
+        Some("+{0} más")
+    );
     let leaves = options(&tester, "form:leaves");
     assert_eq!(leaves["locale"], "es");
     assert_eq!(leaves["open"], "Elegir fecha");
@@ -338,11 +356,18 @@ async fn an_invalid_submit_shows_the_errors_on_the_fields_and_keeps_their_input(
         .assert_value("form:leaves", "2026-12-31")
         .assert_value("form:returns", "someday")
         .assert_value("form:tags", "a very long tag");
-    for field in ["country", "leaves", "returns", "tags", "colors"] {
+    for field in ["leaves", "returns", "tags", "colors"] {
         tester.assert_contains(&format!(
             r#"aria-invalid="true" class="bails-invalid" bails:path="form:{field}">"#
         ));
     }
+    tester
+        .assert_contains(
+            r#"class="antilia-dropdown-native bails-invalid" aria-invalid="true" bails:path="form:country">"#,
+        )
+        .assert_contains(
+            r#"aria-controls="bails-form:country-control-list" aria-required="true" aria-invalid="true">"#,
+        );
     tester.assert_not_contains(r#"class="bails-invalid" bails:path="form:extras""#);
 
     tester

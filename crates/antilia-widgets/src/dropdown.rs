@@ -1,6 +1,5 @@
-//! The drop-down of Advanced Widgets (#64): a form field drawn by `@antilia/core` (`dropdown.ts`) over a `<select>`,
-//! with a button that shows the choice and a list to choose from, with a filter when it is long, the same in every
-//! browser.
+//! The drop-down of Advanced Widgets (#64), rendered on the server (#229): a form field, a `<select>` with a button
+//! that shows the choice and a list to choose from, with a filter when it is long, the same in every browser.
 //!
 //! A [`Dropdown`] chooses one value, a [`MultiDropdown`] several, shown as chips in its button. Their choices come from
 //! a [`Model`]: a list in the page's state, or the data a [`DataPage`](bails::DataPage) loads for each request (#29).
@@ -8,43 +7,81 @@
 //! [`DropDownChoice`](bails::DropDownChoice), and choices next to each other in the same group, as
 //! [`groups`](Dropdown::groups) gives it, go into one `<optgroup>`.
 //!
-//! The `<select>` stays in the page, hidden, and holds the choice: the form sends it as any `<select>`, and a page
-//! without the widget's script shows the browser's own. Input that is none of the choices is the error
-//! `not-a-choice`.
+//! # What the server writes
 //!
-//! Its texts are the widgets' (`antilia-dropdown-…`, #89); [`configure`](Dropdown::configure) changes its
-//! [`DropdownOptions`].
+//! The component's element is a wrapper, `<div class="antilia-dropdown">`, in the markup of Advanced Widgets'
+//! drop-down and with the classes of [the look around it](crate::Look::around), which holds:
+//!
+//! - the template's `<select>`, the form control, with the field's `name`, its options and the chosen ones
+//!   `selected`, `disabled` while the component is, and `aria-required` and `aria-invalid` as a field's. The form sends
+//!   it as any `<select>`;
+//! - the button that shows the choice (`aria-haspopup="listbox"`, `aria-expanded`, `aria-controls`): the chosen
+//!   option's label, the placeholder while it has none, or for a [`MultiDropdown`] a chip for each of the first three
+//!   chosen options, with an x that leaves it out, and one that says how many more there are;
+//! - the list, hidden while it is closed and a popover while it is open: a filter (`role="combobox"`) when the choices
+//!   are as many as [`DropdownOptions::filter_threshold`], 8 unless it says another number, which has no name, so a
+//!   form never sends it; a `listbox`, `aria-multiselectable` for several, of an `option` for each choice, `aria-selected`
+//!   when chosen, in a `group` for each `<optgroup>`; and the text shown when the filter matches nothing.
+//!
+//! The texts are the widgets' (`antilia-dropdown-…`, #89), in the page's language; [`configure`](Dropdown::configure)
+//! changes them through the [`DropdownOptions`].
+//!
+//! # In the browser
+//!
+//! Bails' own module, `modules/dropdown.js`, opens the list by the button, its keys and the pointer, places it under
+//! the button or above it, filters it, and moves its active option with the keys; a choice is written into the
+//! `<select>`, which sends its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update)
+//! take it as from any `<select>`. The `<select>` is then out of sight and out of the keyboard's way, and a `<label>`
+//! that names it gives the button its name and the focus, never the browser's own list of the `<select>`. The filter's
+//! own `input` and `change` events go no further than the module: they are never the drop-down's. A change the server
+//! refuses leaves the drop-down as it was before.
+//!
+//! # Without the client
+//!
+//! A browser that runs no script shows the `<select>` itself, a plain one or one of several, and hides the button and
+//! the list: Bails' own style sheet `styles/no-script.css` does so where `@media (scripting: none)` holds. The form sends
+//! the `<select>` as it would the drop-down.
+//!
+//! # What it takes
+//!
+//! Input that is none of the choices is the error `not-a-choice`, whatever the browser sent; [required](Dropdown::required)
+//! fields refuse no choice at all with `required`.
 
 use std::future::ready;
 
 use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
-use bails::{BoxFuture, Component, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result};
+use bails::markup::{Element, ElementKind};
+use bails::{
+    BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::input::{self, Configure, Control, wrapper};
-use crate::{Widget, assets};
+use crate::input::{self, Configure, Control};
+use crate::look::{Look, Part};
+use crate::{assets, modules};
 
-/// The wrapper the drop-down draws in.
-static WRAPPER: Markup = wrapper!("antilia-dropdown");
+/// The wrapper the server writes around the drop-down's `<select>`: its class is the look's.
+static WRAPPER: Markup = Markup::new(
+    "",
+    Element::new("div", &[], ElementKind::Normal),
+    &[],
+    "the wrapper of antilia-widgets' drop-down",
+);
 
-/// The drop-down as a [`Widget`]: `data-antilia="dropdown"`.
-struct DropdownWidget;
+/// The attribute of a drop-down's wrapper, by which its module finds it: `data-antilia-dropdown`.
+const HOST: &str = "data-antilia-dropdown";
 
-impl Widget for DropdownWidget {
-    const NAME: &'static str = "dropdown";
-    type Options = DropdownOptions;
+/// The class of the wrapper of a drop-down of several choices, as Advanced Widgets' drop-down has it.
+const MULTIPLE_CLASS: &str = "antilia-dropdown-multiple";
 
-    fn script() -> &'static bails::asset::Asset {
-        &assets::DROPDOWN_JS
-    }
+/// The number of chosen options a [`MultiDropdown`]'s button shows a chip of, as Advanced Widgets' drop-down; one more
+/// chip says how many others there are.
+const CHIPS: usize = 3;
 
-    fn styles() -> Vec<&'static bails::asset::Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DROPDOWN_CSS]
-    }
-}
+/// The class of the `<select>` kept out of sight, as Advanced Widgets' drop-down has it.
+const NATIVE_CLASS: &str = "antilia-dropdown-native";
 
-/// The options of a drop-down, as `@antilia/core`'s `DropdownOptions`: its texts, in the page's language, and when it
-/// shows a filter.
+/// The options of a drop-down: its texts, in the page's language, and when it shows a filter.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DropdownOptions {
@@ -58,7 +95,7 @@ pub struct DropdownOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_match: Option<String>,
     /// The chip of the chosen options a [`MultiDropdown`]'s button has no room for, `{0}` standing for their number:
-    /// `antilia-dropdown-more`.
+    /// `antilia-dropdown-more`. The module writes the number in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
     /// The label of the x of a chip, `{0}` standing for its text: `antilia-dropdown-remove`.
@@ -68,6 +105,9 @@ pub struct DropdownOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter_threshold: Option<u32>,
 }
+
+/// The number of choices from which on the list has a filter, unless the options say another.
+const FILTER_THRESHOLD: u32 = 8;
 
 impl DropdownOptions {
     /// The options with the texts of the widgets in the page's language.
@@ -120,6 +160,19 @@ struct Choices<M, R, G> {
     configure: Configure<DropdownOptions>,
 }
 
+/// Asks for the drop-down's module and style sheets: Advanced Widgets', then Bails' own for a browser without script.
+fn styles(head: &mut Head<'_>) {
+    head.script(modules::DROPDOWN_JS.url());
+    for style in [
+        &assets::THEMES_CSS,
+        &assets::LOOK_CSS,
+        &assets::DROPDOWN_CSS,
+        &modules::NO_SCRIPT_CSS,
+    ] {
+        head.style(style.url());
+    }
+}
+
 impl<M, R, G> Choices<M, R, G> {
     /// The options of the widget: the texts, then what [`configure`](Dropdown::configure) changes.
     fn options(&self, cx: &RenderContext<'_>) -> Result<DropdownOptions> {
@@ -151,37 +204,46 @@ impl<M, R, G> Choices<M, R, G> {
         )?;
         let name = input::control_name(cx, markup)?;
         let options = self.options(cx)?;
-        let mut out = HtmlWriter::new();
-        let mut group: Option<String> = None;
-        for choice in self.choices.get(state) {
-            let value = self.renderer.value(&choice);
-            let label = self.renderer.label(&choice, cx);
-            let next = self.groups.group(&choice);
-            if next != group {
-                if group.is_some() {
-                    out.markup("</optgroup>");
-                }
-                if let Some(label) = &next {
-                    out.markup("<optgroup");
-                    out.attribute("label", label);
-                    out.markup(">");
-                }
-                group = next;
-            }
-            out.markup("<option");
-            out.attribute("value", &value);
-            if chosen.contains(&value) {
-                out.markup(" selected");
-            }
-            out.markup(">");
-            out.text(&label);
-            out.markup("</option>");
-        }
-        if group.is_some() {
-            out.markup("</optgroup>");
-        }
-        let content = out.into_string();
+        let look = Look::around(cx);
+        let id = cx
+            .markup_id(markup)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
+        let entries: Vec<Entry> = self
+            .choices
+            .get(state)
+            .iter()
+            .map(|choice| Entry {
+                value: self.renderer.value(choice),
+                label: self.renderer.label(choice, cx),
+                group: self.groups.group(choice),
+            })
+            .collect();
+        let selected: Vec<bool> = entries.iter().map(|entry| chosen.contains(&entry.value)).collect();
+        // What the button shows, and the list marks chosen: those selected, or for one choice the one the browser
+        // takes, the last selected, else the first.
+        let shown: Vec<bool> = if multiple {
+            selected.clone()
+        } else {
+            let index = selected.iter().rposition(|chosen| *chosen).unwrap_or(0);
+            (0..entries.len()).map(|at| at == index).collect()
+        };
 
+        let mut class = look.classes(&[Part::DROPDOWN]);
+        if multiple {
+            class.push(' ');
+            class.push_str(MULTIPLE_CLASS);
+        }
+        cx.set_attribute("class", &class);
+        cx.set_attribute("id", &id);
+        cx.set_flag(HOST);
+        cx.set_attribute("data-active-class", &look.classes(&[Part::DROPDOWN_OPTION_ACTIVE]));
+        if multiple {
+            cx.set_attribute("data-more", options.more.as_deref().unwrap_or_default());
+            cx.set_attribute("data-remove", options.remove.as_deref().unwrap_or_default());
+        }
+        cx.open_tag(&WRAPPER);
+
+        let content = select_options(&entries, &selected);
         let control = Control {
             name,
             required: self.required,
@@ -190,10 +252,323 @@ impl<M, R, G> Choices<M, R, G> {
             flags: if multiple { &["multiple"] } else { &[] },
             content: &content,
         };
-        input::open::<DropdownWidget>(cx, markup, &WRAPPER, &options, &control)?;
+        input::open_control(cx, markup, &id, &control, Some(NATIVE_CLASS));
         input::write(cx, &content);
-        input::close(cx, markup, &WRAPPER);
+        cx.close_tag(markup);
+
+        let drawn = Drawn {
+            id: &format!("{id}-control"),
+            look: &look,
+            options: &options,
+            entries: &entries,
+            shown: &shown,
+            multiple,
+            required: self.required,
+            enabled: cx.is_enabled(),
+            invalid: cx.is_invalid(),
+        };
+        input::write(cx, &drawn.html());
+        cx.close_tag(&WRAPPER);
         Ok(())
+    }
+}
+
+/// A choice as the drop-down writes it: its option's value, its label, and its group.
+struct Entry {
+    value: String,
+    label: String,
+    group: Option<String>,
+}
+
+/// The `<option>`s of the `<select>`, in `<optgroup>`s by their groups, those `selected` so.
+fn select_options(entries: &[Entry], selected: &[bool]) -> String {
+    let mut out = HtmlWriter::new();
+    let mut group: Option<&str> = None;
+    for (entry, selected) in entries.iter().zip(selected) {
+        let next = entry.group.as_deref();
+        if next != group {
+            if group.is_some() {
+                out.markup("</optgroup>");
+            }
+            if let Some(label) = next {
+                out.markup("<optgroup");
+                out.attribute("label", label);
+                out.markup(">");
+            }
+            group = next;
+        }
+        out.markup("<option");
+        out.attribute("value", &entry.value);
+        if *selected {
+            out.markup(" selected");
+        }
+        out.markup(">");
+        out.text(&entry.label);
+        out.markup("</option>");
+    }
+    if group.is_some() {
+        out.markup("</optgroup>");
+    }
+    out.into_string()
+}
+
+/// What the server draws of the drop-down after its `<select>`: the button, the list, and the parts the module copies.
+struct Drawn<'a> {
+    /// The id of the `<select>`, which the ids of the other parts start with.
+    id: &'a str,
+    look: &'a Look,
+    options: &'a DropdownOptions,
+    entries: &'a [Entry],
+    /// Whether each choice is shown as chosen.
+    shown: &'a [bool],
+    multiple: bool,
+    required: bool,
+    enabled: bool,
+    invalid: bool,
+}
+
+impl Drawn<'_> {
+    /// The HTML of the button, the list and the parts.
+    fn html(&self) -> String {
+        let mut out = HtmlWriter::new();
+        self.button(&mut out);
+        self.menu(&mut out);
+        self.parts(&mut out);
+        out.into_string()
+    }
+
+    /// The classes of the element of the parts `parts` in the look.
+    fn classes(&self, parts: &[Part]) -> String {
+        self.look.classes(parts)
+    }
+
+    /// The labels of the choices shown as chosen, in their order.
+    fn chosen(&self) -> Vec<(usize, &str)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| self.shown[*at])
+            .map(|(at, entry)| (at, entry.label.as_str()))
+            .collect()
+    }
+
+    /// The placeholder's text.
+    fn placeholder(&self) -> &str {
+        self.options.placeholder.as_deref().unwrap_or_default()
+    }
+
+    /// The button that shows the choice and opens the list.
+    fn button(&self, out: &mut HtmlWriter) {
+        let chosen: Vec<(usize, &str)> = self
+            .chosen()
+            .into_iter()
+            .filter(|(_, label)| !label.is_empty())
+            .collect();
+        out.markup("<button type=\"button\"");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_TOGGLE]));
+        out.attribute("id", &format!("{}-toggle", self.id));
+        out.markup(" aria-haspopup=\"listbox\" aria-expanded=\"false\"");
+        out.attribute("aria-controls", &format!("{}-list", self.id));
+        if self.required {
+            out.markup(" aria-required=\"true\"");
+        }
+        if self.invalid {
+            out.markup(" aria-invalid=\"true\"");
+        }
+        if !self.enabled {
+            out.markup(" disabled");
+        }
+        if !chosen.is_empty() {
+            let labels: Vec<&str> = chosen.iter().map(|(_, label)| *label).collect();
+            out.attribute("title", &labels.join(", "));
+        }
+        out.markup(">");
+        if chosen.is_empty() {
+            out.markup("<span");
+            out.attribute(
+                "class",
+                &self.classes(&[Part::DROPDOWN_VALUE, Part::DROPDOWN_PLACEHOLDER]),
+            );
+            out.markup(">");
+            out.text(self.placeholder());
+            out.markup("</span>");
+        } else {
+            out.markup("<span");
+            out.attribute("class", &self.classes(&[Part::DROPDOWN_VALUE]));
+            out.markup(">");
+            if self.multiple {
+                for (at, label) in chosen.iter().take(CHIPS) {
+                    self.chip(out, Some((*at, label)));
+                }
+                if chosen.len() > CHIPS {
+                    let more = self.more(chosen.len() - CHIPS);
+                    self.more_chip(out, Some(&more));
+                }
+            } else {
+                out.text(chosen[0].1);
+            }
+            out.markup("</span>");
+        }
+        out.markup("<span");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_ARROW]));
+        out.markup("></span></button>");
+    }
+
+    /// A chip of a chosen option, at its index with its label; an empty one for the module to copy without them.
+    fn chip(&self, out: &mut HtmlWriter, choice: Option<(usize, &str)>) {
+        out.markup("<span");
+        out.attribute("class", &self.classes(&[Part::CHIP]));
+        out.attribute("data-index", &choice.map(|(at, _)| at.to_string()).unwrap_or_default());
+        out.markup("><span");
+        out.attribute("class", &self.classes(&[Part::CHIP_TEXT]));
+        out.markup(">");
+        if let Some((_, label)) = choice {
+            out.text(label);
+        }
+        out.markup("</span><span");
+        out.attribute("class", &self.classes(&[Part::CHIP_REMOVE]));
+        out.markup(" role=\"button\"");
+        if let Some((_, label)) = choice {
+            let remove = self.options.remove.as_deref().unwrap_or_default().replace("{0}", label);
+            out.attribute("aria-label", &remove);
+            out.attribute("title", &remove);
+        }
+        out.markup("></span></span>");
+    }
+
+    /// The text of the chip of `count` chosen options the button shows no chip of.
+    fn more(&self, count: usize) -> String {
+        self.options
+            .more
+            .as_deref()
+            .unwrap_or_default()
+            .replace("{0}", &count.to_string())
+    }
+
+    /// The chip of the chosen options the button shows no chip of, with its `text`; an empty one for the module.
+    fn more_chip(&self, out: &mut HtmlWriter, text: Option<&str>) {
+        out.markup("<span");
+        out.attribute("class", &self.classes(&[Part::CHIP, Part::CHIP_MORE]));
+        out.markup("><span");
+        out.attribute("class", &self.classes(&[Part::CHIP_TEXT]));
+        out.markup(">");
+        out.text(text.unwrap_or_default());
+        out.markup("</span></span>");
+    }
+
+    /// The list, closed: its filter when it is long, its options, and the text when the filter matches none.
+    fn menu(&self, out: &mut HtmlWriter) {
+        let list = format!("{}-list", self.id);
+        out.markup("<div");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_MENU]));
+        out.markup(" hidden popover=\"manual\">");
+        let threshold = self.options.filter_threshold.unwrap_or(FILTER_THRESHOLD);
+        if u32::try_from(self.entries.len()).unwrap_or(u32::MAX) >= threshold {
+            out.markup("<input");
+            out.attribute("class", &self.classes(&[Part::DROPDOWN_FILTER]));
+            out.markup(
+                " type=\"search\" autocomplete=\"off\" role=\"combobox\" aria-autocomplete=\"list\" \
+                 aria-expanded=\"true\"",
+            );
+            out.attribute("aria-controls", &list);
+            out.attribute("placeholder", self.options.filter.as_deref().unwrap_or_default());
+            out.markup(">");
+        }
+        out.markup("<div class=\"antilia-scrollbar\"><ul");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_LIST]));
+        out.attribute("id", &list);
+        out.markup(" tabindex=\"-1\" role=\"listbox\"");
+        if self.multiple {
+            out.markup(" aria-multiselectable=\"true\"");
+        }
+        out.markup(">");
+        let mut group: Option<&str> = None;
+        let mut groups = 0;
+        for (at, entry) in self.entries.iter().enumerate() {
+            let next = entry.group.as_deref();
+            if next != group {
+                if group.is_some() {
+                    out.markup("</ul></li>");
+                }
+                if let Some(label) = next {
+                    let id = format!("{}-group-{groups}", self.id);
+                    groups += 1;
+                    out.markup("<li");
+                    out.attribute("class", &self.classes(&[Part::DROPDOWN_GROUP]));
+                    out.markup(" role=\"group\"");
+                    out.attribute("aria-labelledby", &id);
+                    out.markup("><div");
+                    out.attribute("class", &self.classes(&[Part::DROPDOWN_GROUP_LABEL]));
+                    out.attribute("id", &id);
+                    out.markup(" role=\"presentation\">");
+                    out.text(label);
+                    out.markup("</div><ul");
+                    out.attribute("class", &self.classes(&[Part::DROPDOWN_GROUP_LIST]));
+                    out.markup(" role=\"none\">");
+                }
+                group = next;
+            }
+            self.option(out, at, entry);
+        }
+        if group.is_some() {
+            out.markup("</ul></li>");
+        }
+        out.markup("</ul></div><div");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_EMPTY]));
+        out.markup(" hidden>");
+        out.text(self.options.no_match.as_deref().unwrap_or_default());
+        out.markup("</div></div>");
+    }
+
+    /// The list's option of the choice at `at`.
+    fn option(&self, out: &mut HtmlWriter, at: usize, entry: &Entry) {
+        out.markup("<li");
+        if entry.value.is_empty() {
+            out.attribute(
+                "class",
+                &self.classes(&[Part::DROPDOWN_OPTION, Part::DROPDOWN_OPTION_NONE]),
+            );
+        } else {
+            out.attribute("class", &self.classes(&[Part::DROPDOWN_OPTION]));
+        }
+        out.attribute("id", &format!("{}-option-{at}", self.id));
+        out.markup(" role=\"option\"");
+        out.attribute("data-index", &at.to_string());
+        out.markup(if self.shown[at] {
+            " aria-selected=\"true\">"
+        } else {
+            " aria-selected=\"false\">"
+        });
+        if self.multiple {
+            out.markup("<span");
+            out.attribute("class", &self.classes(&[Part::DROPDOWN_CHECK]));
+            out.markup("></span>");
+        }
+        out.markup("<span");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_TEXT]));
+        out.markup(">");
+        out.text(&entry.label);
+        out.markup("</span></li>");
+    }
+
+    /// The parts the module copies as the choice changes in the browser, in a `<template>`: the value, the
+    /// placeholder, and for several choices a chip and the chip of those the button has no room for.
+    fn parts(&self, out: &mut HtmlWriter) {
+        out.markup("<template><span");
+        out.attribute("class", &self.classes(&[Part::DROPDOWN_VALUE]));
+        out.markup("></span><span");
+        out.attribute(
+            "class",
+            &self.classes(&[Part::DROPDOWN_VALUE, Part::DROPDOWN_PLACEHOLDER]),
+        );
+        out.markup(">");
+        out.text(self.placeholder());
+        out.markup("</span>");
+        if self.multiple {
+            self.chip(out, None);
+            self.more_chip(out, None);
+        }
+        out.markup("</template>");
     }
 }
 
@@ -336,7 +711,7 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<DropdownWidget>(head);
+        styles(head);
         Ok(())
     }
 
@@ -511,7 +886,7 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        crate::head::<DropdownWidget>(head);
+        styles(head);
         Ok(())
     }
 
@@ -566,26 +941,5 @@ impl<L, M, R, G> MultiDropdown<L, M, R, G> {
             .collect();
         self.lens.set(state, chosen);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_options_are_written_as_the_browser_side_reads_them() {
-        let options = DropdownOptions {
-            placeholder: Some("Choose…".into()),
-            no_match: Some("No matches".into()),
-            more: Some("+{0} more".into()),
-            filter_threshold: Some(5),
-            ..DropdownOptions::default()
-        };
-
-        assert_eq!(
-            serde_json::to_string(&options).unwrap(),
-            r#"{"placeholder":"Choose…","noMatch":"No matches","more":"+{0} more","filterThreshold":5}"#
-        );
     }
 }

@@ -21,7 +21,6 @@ assets! {
     script DATE_PICKER_JS "date-picker.js";
     style DIALOG_CSS "dialog.css";
     style DROPDOWN_CSS "dropdown.css";
-    script DROPDOWN_JS "dropdown.js";
     style LOOK_BOOTSTRAP_CSS "look-bootstrap.css";
     style LOOK_DAISYUI_CSS "look-daisyui.css";
     style LOOK_CSS "look.css";

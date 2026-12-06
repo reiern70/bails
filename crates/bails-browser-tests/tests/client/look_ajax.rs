@@ -139,20 +139,22 @@ fn app() -> App {
 /// Defines `window.colors()`, the colors of every widget's element and of each element inside it, in the order of
 /// the document: its background, its text's and its border's, and the color the scroll bars it holds paint below
 /// them.
-const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll('[data-antilia], [data-antilia] *'), \
+const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll(\
+     '[data-antilia], [data-antilia] *, [data-antilia-dropdown], [data-antilia-dropdown] *'), \
      (element) => { const style = getComputedStyle(element); \
      return [element.tagName, element.className?.baseVal ?? element.className, style.backgroundColor, style.color, \
      style.borderTopColor, element.style.getPropertyValue('--antilia-scrollbar-background')].join(' '); })";
 
 /// The selector of the widgets an answer that changes the theme keeps: all but the theme choice, whose value changes.
-const KEPT: &str = "'[data-antilia]:not([bails\\\\:path=\"page:theme\"])'";
+const KEPT: &str = "'[data-antilia]:not([bails\\\\:path=\"page:theme\"]), \
+     [data-antilia-dropdown]:not([bails\\\\:path=\"page:theme\"])'";
 
-/// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs their buttons, and the
-/// copy button copies.
+/// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs' module hides their
+/// `<select>`s (#229), and the copy button copies.
 async fn started(tab: &Tab) {
     tab.wait_for(&format!(
         "document.querySelectorAll('#bails-page\\\\:fruits tbody tr[data-key]').length === {} \
-         && document.querySelectorAll('[data-antilia=\"dropdown\"] [aria-haspopup=\"listbox\"]').length === 2 \
+         && document.querySelectorAll('[data-antilia-dropdown] > select[aria-hidden=\"true\"]').length === 2 \
          && byPath('page:copy').hasAttribute('data-antilia-copy')",
         FRUITS.len()
     ))
@@ -185,9 +187,20 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
     started(&fresh).await;
     let dark = fresh.eval::<Vec<String>>("colors()").await;
     assert_ne!(dark, light, "the dark theme has other colors than the light one");
+    let toggle = |colors: &[String]| {
+        colors
+            .iter()
+            .find(|colors| colors.starts_with("BUTTON antilia-dropdown-toggle "))
+            .cloned()
+    };
     assert!(
-        dark.iter().any(|colors| colors.ends_with("rgb(30, 36, 44)")),
-        "the drop-down's list has scroll bars on the dark surface: {dark:#?}"
+        toggle(&light).is_some(),
+        "the drop-downs the server draws are there: {light:#?}"
+    );
+    assert_ne!(
+        toggle(&dark),
+        toggle(&light),
+        "the drop-down's button takes the dark theme"
     );
 
     // The first tab comes back to the front (#138): behind the new one the browser draws no frames for it, so a

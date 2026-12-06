@@ -80,14 +80,17 @@ async fn the_form_has_each_input_of_advanced_widgets() {
     for (path, widget) in [
         ("page:form:guest", "autocomplete"),
         ("page:form:companions", "autocomplete"),
-        ("page:form:country", "dropdown"),
-        ("page:form:room", "dropdown"),
-        ("page:form:extras", "dropdown"),
         ("page:form:arrival", "date-picker"),
         ("page:form:pickup", "date-picker"),
         ("page:form:wishes", "chips"),
     ] {
         tester.assert_attribute(path, "data-antilia", widget);
+    }
+    // The server draws the drop-downs (#229).
+    for path in ["page:form:country", "page:form:room", "page:form:extras"] {
+        tester
+            .assert_attribute(path, "data-antilia-dropdown", "")
+            .assert_no_attribute(path, "data-antilia");
     }
     tester
         .assert_values("page:form:extras", &["breakfast"])
@@ -194,7 +197,8 @@ async fn the_form_works_without_the_client() {
 async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_were() {
     let mut tester = booking().await;
     tester.assert_attribute("page", "class", &classes(&Theme::BROWSER, &Look::ANTILIA));
-    let country = version(&tester, "page:form:country");
+    let arrival = version(&tester, "page:form:arrival");
+    let country = tester.element("page:form:country").unwrap().html().to_owned();
 
     tester
         .assert_contains("<option value=\"navy\">")
@@ -212,7 +216,12 @@ async fn another_theme_updates_the_page_by_ajax_and_leaves_the_inputs_as_they_we
         tester.ajax_answer().expect("an Ajax answer").redirect.is_none(),
         "the page is not loaded again"
     );
-    assert_eq!(version(&tester, "page:form:country"), country);
+    assert_eq!(version(&tester, "page:form:arrival"), arrival);
+    assert_eq!(
+        tester.element("page:form:country").unwrap().html(),
+        country,
+        "the drop-down the server draws is written as it was"
+    );
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! The looks of a framework of CSS (#223) on the booking example: the look chosen in its `LookChoice` loads the page
-//! anew with the framework's style sheet before every other, and the widgets the browser draws take the framework's
-//! classes; back in Antilia's look, the page loads anew without the framework's sheet, and nothing of it is left.
+//! anew with the framework's style sheet before every other, and the widgets take the framework's classes; back in
+//! Antilia's look, the page loads anew without the framework's sheet, and nothing of it is left.
 
 use axum::Router;
 use bails::Mode;
@@ -13,10 +13,10 @@ const SHEETS: &str = "Array.from(document.querySelectorAll('link[rel=\"styleshee
 /// The JavaScript expression of Bootstrap's blue, a variable its sheet puts on the root: empty without the sheet.
 const BOOTSTRAP_BLUE: &str = "getComputedStyle(document.documentElement).getPropertyValue('--bs-blue')";
 
-/// Waits until the page's widgets are drawn: the country's drop-down has its toggle.
+/// Waits until the page's widgets started: the module of the country's drop-down hid its `<select>` (#229).
 async fn started(tab: &Tab) {
     tab.wait_for(&format!(
-        "window.Bails !== undefined && byPath('{}')?.querySelector('.antilia-dropdown-toggle') != null",
+        "window.Bails !== undefined && byPath('{}')?.querySelector('select')?.getAttribute('aria-hidden') === 'true'",
         "page:form:country"
     ))
     .await;
@@ -39,7 +39,7 @@ async fn choose(tab: &Tab, text: &str, name: &str) {
     started(tab).await;
 }
 
-/// The classes of the country's drop-down toggle, which the browser draws in the page's look.
+/// The classes of the country's drop-down toggle, which the server writes in the page's look.
 async fn toggle(tab: &Tab) -> String {
     tab.eval(&format!(
         "byPath('{}').querySelector('.antilia-dropdown-toggle').className",

@@ -1,0 +1,387 @@
+//! The drop-downs the server draws (#229): around the `<select>` the form sends, a button that shows what is chosen
+//! and a listbox of the options, with their roles and ids; a filter from eight choices; chips for the choices of a
+//! drop-down of several, three of them and one for the rest; the labels escaped everywhere they are written; a
+//! disabled drop-down whose select and button are disabled; a change by Ajax, and a value that is not among the
+//! choices refused; the parts in the looks of Bootstrap and daisyUI; and the form sent without the client.
+
+use antilia_widgets::{Dropdown, Look, LookExt, MultiDropdown, WidgetTextsExt, WidgetsExt};
+use bails::{
+    App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
+    lens, template,
+};
+use bails_test::Tester;
+use serde::{Deserialize, Serialize};
+
+#[template("templates/dropdowns.html")]
+struct OrderView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Order {
+    size: String,
+    sauce: String,
+    toppings: Vec<String>,
+    bootstrap: String,
+    daisy: Vec<String>,
+    locked: bool,
+    changes: u32,
+}
+
+/// No size, then seven: eight choices, from which on the list has a filter.
+fn sizes(_: &Order) -> Vec<String> {
+    ["", "XS", "S", "M", "L", "XL", "XXL", "XXXL"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// Three sauces, whose names need escaping.
+fn sauces(_: &Order) -> Vec<String> {
+    ["Tomato & <basil>", "Pesto", r#"Cream "fresca""#]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// Six toppings.
+fn toppings(_: &Order) -> Vec<String> {
+    ["Ham", "Olives", "Pineapple", "Onion", "Basil", r#"Chili "hot""#]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+struct OrderPage;
+
+impl Page for OrderPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order {
+            sauce: "Pesto".into(),
+            toppings: ["Ham", "Olives", "Pineapple", "Onion", r#"Chili "hot""#]
+                .map(str::to_owned)
+                .to_vec(),
+            bootstrap: "Pesto".into(),
+            ..Order::default()
+        })
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(OrderView {
+            size_shown: Label::new(|order: &Order| order.size.clone()).with_markup_id(),
+            changes: Label::new(|order: &Order| order.changes.to_string()).with_markup_id(),
+            messages: FeedbackPanel::new(),
+            lock: Link::new(|order: &mut Order, cx| {
+                order.locked = true;
+                cx.add("form:size");
+            }),
+            form: Form::new(order_view::Form {
+                size: Dropdown::new(lens!(Order => size), sizes)
+                    .required()
+                    .on_update("change", |order: &mut Order, cx| {
+                        order.changes += 1;
+                        cx.add("size-shown");
+                        cx.add("changes");
+                    })
+                    .enabled_when(|order: &Order| !order.locked),
+                sauce: Dropdown::new(lens!(Order => sauce), sauces),
+                toppings: MultiDropdown::new(lens!(Order => toppings), toppings),
+                bootstrap: Dropdown::new(lens!(Order => bootstrap), sauces).look(|_: &Order| Look::BOOTSTRAP),
+                daisy: MultiDropdown::new(lens!(Order => daisy), toppings).look(|_: &Order| Look::DAISYUI),
+                order: Button::new(|_: &mut Order, cx| cx.success("Ordered.")),
+            }),
+        })
+    }
+}
+
+fn app() -> App {
+    let texts = Texts::builder()
+        .add("en", "")
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    App::builder()
+        .mount::<OrderPage>("/order")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build()
+}
+
+async fn order() -> Tester {
+    let mut tester = Tester::new(app());
+    tester.start::<OrderPage>(()).await;
+    tester
+}
+
+/// The outer HTML of the drop-down at `path`, without the paths of development.
+fn written(tester: &Tester, path: &str) -> String {
+    let html = tester.element(path).expect("the drop-down is there").html().to_owned();
+    html.replace(&format!(r#" bails:path="{path}""#), "")
+}
+
+// The markup.
+
+#[tokio::test]
+async fn a_drop_down_writes_its_select_then_a_button_and_a_listbox_with_the_labels_escaped() {
+    let tester = order().await;
+
+    assert_eq!(
+        written(&tester, "form:sauce"),
+        concat!(
+            r#"<div class="antilia-dropdown" id="bails-form:sauce" data-antilia-dropdown="" "#,
+            r#"data-active-class="antilia-dropdown-active">"#,
+            // the form's control, which the client hides
+            r#"<select bails:id="sauce" id="bails-form:sauce-control" name="sauce" class="antilia-dropdown-native">"#,
+            r#"<option value="Tomato &amp; &lt;basil&gt;">Tomato &amp; &lt;basil&gt;</option>"#,
+            r#"<option value="Pesto" selected="">Pesto</option>"#,
+            r#"<option value="Cream &quot;fresca&quot;">Cream "fresca"</option></select>"#,
+            // the button that shows the choice and opens the list
+            r#"<button type="button" class="antilia-dropdown-toggle" id="bails-form:sauce-control-toggle" "#,
+            r#"aria-haspopup="listbox" aria-expanded="false" aria-controls="bails-form:sauce-control-list" "#,
+            r#"title="Pesto"><span class="antilia-dropdown-value">Pesto</span>"#,
+            r#"<span class="antilia-dropdown-arrow"></span></button>"#,
+            // the list, hidden until the client opens it
+            r#"<div class="antilia-dropdown-menu" hidden="" popover="manual"><div class="antilia-scrollbar">"#,
+            r#"<ul class="antilia-dropdown-list" id="bails-form:sauce-control-list" tabindex="-1" role="listbox">"#,
+            r#"<li class="antilia-dropdown-option" id="bails-form:sauce-control-option-0" role="option" "#,
+            r#"data-index="0" aria-selected="false"><span class="antilia-dropdown-text">"#,
+            r#"Tomato &amp; &lt;basil&gt;</span></li>"#,
+            r#"<li class="antilia-dropdown-option" id="bails-form:sauce-control-option-1" role="option" "#,
+            r#"data-index="1" aria-selected="true"><span class="antilia-dropdown-text">Pesto</span></li>"#,
+            r#"<li class="antilia-dropdown-option" id="bails-form:sauce-control-option-2" role="option" "#,
+            r#"data-index="2" aria-selected="false"><span class="antilia-dropdown-text">Cream "fresca"</span></li>"#,
+            r#"</ul></div><div class="antilia-dropdown-empty" hidden="">No matches</div></div>"#,
+            // the parts the client draws the button with
+            r#"<template><span class="antilia-dropdown-value"></span>"#,
+            r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose…</span></template></div>"#,
+        )
+    );
+    tester.assert_not_contains("<basil>");
+}
+
+#[tokio::test]
+async fn nothing_chosen_shows_the_placeholder_and_the_none_option_and_eight_choices_bring_a_filter() {
+    let tester = order().await;
+
+    let size = written(&tester, "form:size");
+    assert!(
+        size.contains(concat!(
+            r#"aria-controls="bails-form:size-control-list" aria-required="true">"#,
+            r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose…</span>"#
+        )),
+        "{size}"
+    );
+    assert!(
+        size.contains(concat!(
+            r#"<li class="antilia-dropdown-option antilia-dropdown-option-none" "#,
+            r#"id="bails-form:size-control-option-0" role="option" data-index="0" aria-selected="true">"#
+        )),
+        "{size}"
+    );
+    assert!(
+        size.contains(concat!(
+            r#"<div class="antilia-dropdown-menu" hidden="" popover="manual">"#,
+            r#"<input class="antilia-dropdown-filter" type="search" autocomplete="off" role="combobox" "#,
+            r#"aria-autocomplete="list" aria-expanded="true" aria-controls="bails-form:size-control-list" "#,
+            r#"placeholder="Filter…">"#
+        )),
+        "the filter has no name, so the form never sends it: {size}"
+    );
+    assert!(!size.contains("title="), "nothing chosen, no title: {size}");
+    assert!(
+        !written(&tester, "form:sauce").contains("antilia-dropdown-filter"),
+        "three choices need no filter"
+    );
+}
+
+#[tokio::test]
+async fn a_drop_down_of_several_shows_three_chips_then_one_of_the_rest() {
+    let tester = order().await;
+
+    let toppings = written(&tester, "form:toppings");
+    assert!(
+        toppings.starts_with(concat!(
+            r#"<div class="antilia-dropdown antilia-dropdown-multiple" id="bails-form:toppings" "#,
+            r#"data-antilia-dropdown="" data-active-class="antilia-dropdown-active" data-more="+{0} more" "#,
+            r#"data-remove="Remove {0}"><select bails:id="toppings" multiple="" "#
+        )),
+        "{toppings}"
+    );
+    assert!(
+        toppings.contains(concat!(
+            r#"title="Ham, Olives, Pineapple, Onion, Chili &quot;hot&quot;"><span class="antilia-dropdown-value">"#,
+            r#"<span class="antilia-chip" data-index="0"><span class="antilia-chip-text">Ham</span>"#,
+            r#"<span class="antilia-chip-remove" role="button" aria-label="Remove Ham" title="Remove Ham"></span>"#,
+            r#"</span><span class="antilia-chip" data-index="1">"#
+        )),
+        "{toppings}"
+    );
+    assert!(
+        toppings.contains(concat!(
+            r#"title="Remove Pineapple"></span></span><span class="antilia-chip antilia-chip-more">"#,
+            r#"<span class="antilia-chip-text">+2 more</span></span></span>"#,
+        )),
+        "{toppings}"
+    );
+    assert!(
+        toppings.contains(r#"tabindex="-1" role="listbox" aria-multiselectable="true">"#),
+        "{toppings}"
+    );
+    assert!(
+        toppings.contains(concat!(
+            r#"data-index="4" aria-selected="false"><span class="antilia-dropdown-check"></span>"#,
+            r#"<span class="antilia-dropdown-text">Basil</span>"#
+        )),
+        "{toppings}"
+    );
+    assert!(
+        toppings.contains(concat!(
+            r#"<template><span class="antilia-dropdown-value"></span>"#,
+            r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose…</span>"#,
+            r#"<span class="antilia-chip" data-index=""><span class="antilia-chip-text"></span>"#,
+            r#"<span class="antilia-chip-remove" role="button"></span></span>"#,
+            r#"<span class="antilia-chip antilia-chip-more"><span class="antilia-chip-text"></span></span>"#,
+            r#"</template>"#,
+        )),
+        "{toppings}"
+    );
+}
+
+#[tokio::test]
+async fn a_chip_whose_label_needs_escaping_is_escaped_in_its_x() {
+    let mut tester = order().await;
+
+    tester
+        .form("form")
+        .select("size", "M")
+        .select_many("toppings", &[r#"Chili "hot""#])
+        .submit_with("order")
+        .await;
+
+    let toppings = written(&tester, "form:toppings");
+    assert!(
+        toppings.contains(concat!(
+            r#"<span class="antilia-chip-text">Chili "hot"</span><span class="antilia-chip-remove" "#,
+            r#"role="button" aria-label="Remove Chili &quot;hot&quot;" title="Remove Chili &quot;hot&quot;">"#
+        )),
+        "{toppings}"
+    );
+    assert!(
+        !toppings.contains(r#"<span class="antilia-chip-text">+"#),
+        "one chip has room: {toppings}"
+    );
+}
+
+#[tokio::test]
+async fn in_bootstraps_and_daisyuis_look_the_parts_take_their_classes() {
+    let tester = order().await;
+
+    let bootstrap = written(&tester, "form:bootstrap");
+    for part in [
+        r#"<button type="button" class="antilia-dropdown-toggle form-select""#,
+        r#"<div class="antilia-dropdown-menu dropdown-menu" hidden="""#,
+        r#"<li class="antilia-dropdown-option dropdown-item""#,
+        r#"<div class="antilia-dropdown-empty dropdown-item-text" hidden="""#,
+        r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder text-body-secondary">"#,
+    ] {
+        assert!(bootstrap.contains(part), "{part} in {bootstrap}");
+    }
+    let daisy = written(&tester, "form:daisy");
+    for part in [
+        r#"<button type="button" class="antilia-dropdown-toggle select""#,
+        r#"<div class="antilia-dropdown-menu bg-base-100 rounded-box" hidden="""#,
+        r#"<span class="antilia-chip badge badge-soft badge-primary" data-index="">"#,
+        r#"<span class="antilia-chip badge badge-soft badge-primary antilia-chip-more">"#,
+    ] {
+        assert!(daisy.contains(part), "{part} in {daisy}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
+    let tester = order().await;
+
+    let head = tester.head();
+    let urls: Vec<&str> = head.iter().map(|item| item.url.as_str()).collect();
+    assert!(
+        urls.iter().any(|url| url.contains("/widgets/modules/dropdown-")),
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter()
+            .any(|url| url.contains("/widgets/dropdown-") && url.ends_with(".css")),
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter().any(|url| url.contains("/widgets/styles/no-script-")),
+        "{urls:?}"
+    );
+    assert!(
+        !urls
+            .iter()
+            .any(|url| url.contains("/widgets/dropdown-") && url.ends_with(".js")),
+        "the browser draws no drop-down: {urls:?}"
+    );
+    tester.assert_not_contains("data-antilia-options");
+}
+
+// What the server takes.
+
+#[tokio::test]
+async fn a_change_by_ajax_chooses_and_a_value_among_no_choices_is_refused() {
+    let mut tester = order().await;
+
+    tester.fire_with("form:size", "change", &[("size", "XL")]).await;
+    tester
+        .assert_updated("size-shown")
+        .assert_text("size-shown", "XL")
+        .assert_text("changes", "1");
+
+    // A value the select never had, as a forged request or an edited page sends it: the state keeps its choice.
+    tester.fire_with("form:size", "change", &[("size", "XXXXL")]).await;
+    tester.assert_text("changes", "1");
+    tester.fire_with("form:size", "change", &[("size", "S")]).await;
+    tester.assert_text("size-shown", "S").assert_text("changes", "2");
+}
+
+#[tokio::test]
+async fn a_disabled_drop_down_disables_its_select_and_its_button_and_takes_no_event() {
+    let mut tester = order().await;
+
+    tester.click("lock").await;
+    tester.assert_updated("form:size");
+    let size = written(&tester, "form:size");
+    assert!(
+        size.contains(r#"name="size" disabled="" aria-required="true" class="antilia-dropdown-native">"#),
+        "{size}"
+    );
+    assert!(
+        size.contains(r#"aria-controls="bails-form:size-control-list" aria-required="true" disabled="">"#),
+        "{size}"
+    );
+    assert!(!size.contains("data-bails-on-change"), "it takes no change: {size}");
+
+    // The form leaves it out, as the browser does a disabled field.
+    tester.form("form").select("sauce", "Pesto").submit_with("order").await;
+    tester.assert_text("size-shown", "").assert_text("changes", "0");
+}
+
+#[tokio::test]
+async fn the_form_works_without_the_client() {
+    let mut tester = order().await;
+    tester.set_javascript(false);
+
+    tester
+        .form("form")
+        .select("size", "S")
+        .select("sauce", r#"Cream "fresca""#)
+        .select_many("toppings", &["Basil"])
+        .submit_with("order")
+        .await;
+
+    tester
+        .assert_feedback("messages", &["Ordered."])
+        .assert_text("size-shown", "S")
+        .assert_value("form:sauce", r#"Cream "fresca""#)
+        .assert_values("form:toppings", &["Basil"]);
+}

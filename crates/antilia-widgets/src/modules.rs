@@ -1,6 +1,7 @@
 //! The widgets' own modules (#229): the browser side Bails writes itself for the widgets the server renders, built from
 //! `widgets/src/` by `widgets/scripts/build.mjs` into `modules/`, and committed, so building this crate needs no Node.
-//! Each is one ES module that stands alone; the page loads it as a head item of its widget's component.
+//! Each is one ES module that stands alone; the page loads it as a head item of its widget's component. Next to them,
+//! [`NO_SCRIPT_CSS`], Bails' own style sheet of the widgets in a browser without script.
 
 use bails::asset::Asset;
 
@@ -10,6 +11,14 @@ pub(crate) static DIALOG_JS: Asset = Asset::new(
     "widgets/modules/dialog.js",
     "text/javascript; charset=utf-8",
     include_bytes!("../modules/dialog.js"),
+);
+
+/// `modules/dropdown.js`: the drop-downs' lists, opened, placed, filtered and closed, their keys, and the choice written
+/// into their `<select>`s.
+pub(crate) static DROPDOWN_JS: Asset = Asset::new(
+    "widgets/modules/dropdown.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/dropdown.js"),
 );
 
 /// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys.
@@ -33,5 +42,20 @@ pub(crate) static TABS_JS: Asset = Asset::new(
     include_bytes!("../modules/tabs.js"),
 );
 
+/// `styles/no-script.css`: Bails' own style sheet of the widgets in a browser that runs no script, written by hand,
+/// not built: a drop-down shows its `<select>` there, and hides its button and its list.
+pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
+    "widgets/styles/no-script.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/no-script.css"),
+);
+
 /// All of them.
-pub(crate) static ALL: &[&Asset] = &[&DIALOG_JS, &MENU_JS, &NOTIFICATIONS_JS, &TABS_JS];
+pub(crate) static ALL: &[&Asset] = &[
+    &DIALOG_JS,
+    &DROPDOWN_JS,
+    &MENU_JS,
+    &NOTIFICATIONS_JS,
+    &TABS_JS,
+    &NO_SCRIPT_CSS,
+];
