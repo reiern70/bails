@@ -159,7 +159,7 @@ async fn a_refused_booking_shows_the_errors_on_the_inputs() {
             &[
                 "Guest must be one of the choices.",
                 "Country is required.",
-                "Arrival must be at least 2027-01-01.",
+                "Arrival must be at least 1/1/2027.",
             ],
         )
         .assert_text("page:summary", "Nothing yet.")
@@ -327,7 +327,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Guest must be one of the choices.",
                 "Country is required.",
-                "Arrival must be at least 2027-01-01.",
+                "Arrival must be at least 1/1/2027.",
             ],
             "Booked.",
             "Ana Pérez; from Spain; in the Sea suite; arriving January 1, 2027; extras: Breakfast",
@@ -341,7 +341,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Elija el huésped entre las opciones.",
                 "Falta el país.",
-                "Para la llegada, lo mínimo es 2027-01-01.",
+                "Para la llegada, lo mínimo es 1/1/2027.",
             ],
             "Reserva hecha.",
             "Ana Pérez; de España; habitación: Suite con vista al mar; llega el 1 de enero de 2027; extras: Desayuno",
@@ -355,7 +355,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Choisissez le client parmi les choix proposés.",
                 "Indiquez le pays.",
-                "Pour l’arrivée, le minimum est 2027-01-01.",
+                "Pour l’arrivée, le minimum est 01/01/2027.",
             ],
             "Réservation faite.",
             // The tester's text collapses white space, the no-break spaces of French too.
@@ -370,7 +370,7 @@ async fn the_booking_speaks_english_spanish_french_and_german() {
             [
                 "Bitte wählen Sie den Gast aus den Vorschlägen.",
                 "Bitte geben Sie das Land an.",
-                "Für die Ankunft ist das Minimum 2027-01-01.",
+                "Für die Ankunft ist das Minimum 01.01.2027.",
             ],
             "Gebucht.",
             "Ana Pérez; aus Spanien; Zimmer: Suite mit Meerblick; Ankunft am 1. Januar 2027; Extras: Frühstück",

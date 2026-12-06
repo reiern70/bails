@@ -297,8 +297,9 @@ async fn input_the_form_or_the_panel_refuses_keeps_the_dialog_open() {
     for (field, input, message) in [
         ("name", "", "Name is required."),
         ("price", "", "Price is required."),
-        ("price", "cheap", "Price must be a number, such as 12.50."),
-        ("price", "0", "Price must be between 0.01 and 99999.99."),
+        ("price", "cheap", "Price must be a number, such as 1234.56."),
+        ("price", "15,75", "Price must be a number, such as 1234.56."),
+        ("price", "0", "Price must be between 0.01 and 99,999.99."),
         ("price", "1.255", "Price can have at most two decimals."),
         ("price", "250", "A toy costs at most 200.00."),
         ("category", "", "Category is required."),
@@ -476,14 +477,25 @@ async fn the_page_speaks_spanish_once_chosen() {
         "products:edit:form:messages",
         &[
             "El campo «Nombre» es obligatorio.",
-            "«Precio» debe estar entre 0.01 y 99999.99.",
+            "«Precio» debe estar entre 0,01 y 99.999,99.",
         ],
     );
 
+    // The price is typed as Spain writes it (#244): 7.25 would be seven thousand and twenty-five, which the
+    // field refuses rather than guess.
     tester
         .form("products:edit:form")
         .fill("fields:name", "Peonza")
         .fill("fields:price", "7.25")
+        .submit_with("save")
+        .await;
+    tester.assert_feedback(
+        "products:edit:form:messages",
+        &["«Precio» debe ser un número, como 1234,56."],
+    );
+    tester
+        .form("products:edit:form")
+        .fill("fields:price", "7,25")
         .submit_with("save")
         .await;
     assert_eq!(
@@ -548,7 +560,7 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
     assert!(is_open(&tester, "products:edit"));
     tester.assert_feedback(
         "products:edit:form:messages",
-        &["Price must be between 0.01 and 99999.99."],
+        &["Price must be between 0.01 and 99,999.99."],
     );
 
     tester

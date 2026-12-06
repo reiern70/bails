@@ -91,6 +91,12 @@
 //! [`Language::first_day_of_week`](crate::Language::first_day_of_week) and
 //! [`Language::uses_12_hours`](crate::Language::uses_12_hours) tell how a locale's calendar and clock go.
 //!
+//! # In fields
+//!
+//! A [`TextField`](crate::TextField) made [`localized`](crate::TextField::localized) shows its number, date or time as
+//! the locale writes it, without group separators, and reads what the user types strictly in the locale's convention:
+//! `1234,5` and `31/12/2026` in Spain. [`Convert`](crate::form::Convert) tells the rules.
+//!
 //! # The data
 //!
 //! With the feature `formats`, a default one, the data is that of the Unicode CLDR, compiled into the program by
@@ -113,6 +119,8 @@ use crate::{Error, ErrorKind, Language, Result};
 pub(crate) mod fluent;
 #[cfg(feature = "formats")]
 mod icu;
+#[cfg(feature = "formats")]
+pub(crate) mod input;
 #[cfg(not(feature = "formats"))]
 mod plain;
 
@@ -152,7 +160,8 @@ pub(crate) enum Value {
 }
 
 impl Number {
-    /// The exact decimal `text`, `1234.50` or `-7`, with no exponent nor group separators; `None` when it is not one.
+    /// The exact decimal `text`, `1234.50` or `-7`, with no exponent nor group separators; `None` when it is not one,
+    /// or has more than 64 digits.
     pub fn decimal(text: &str) -> Option<Self> {
         is_decimal(text).then(|| Self::new(Value::Exact(text.to_owned())))
     }
@@ -601,8 +610,14 @@ pub(crate) fn is_decimal(text: &str) -> bool {
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
     let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
     let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-    all_digits(integer) && all_digits(fraction)
+    let digits = unsigned.len() - usize::from(unsigned.contains('.'));
+    all_digits(integer) && all_digits(fraction) && digits <= MAX_DIGITS
 }
+
+/// The most digits an exact decimal has, before and after its point together: more than any integer type, 39 for a
+/// `u128`, and a `rust_decimal::Decimal`, 29, hold. A longer one is no decimal, so the text a user types, through a
+/// localized field (#244), never makes Bails format, or store, a number of a hundred thousand digits.
+pub(crate) const MAX_DIGITS: usize = 64;
 
 /// How a number is written: the options of `NUMBER`, or of a [`Number`].
 #[derive(Clone, Debug, PartialEq)]
