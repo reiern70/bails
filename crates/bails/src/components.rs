@@ -19,6 +19,7 @@ use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::html::escape_owned;
+use crate::path::shows_as;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
@@ -273,7 +274,7 @@ where
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        let key = self.keys.get(state).into_iter().find(|key| key.to_string() == id)?;
+        let key = self.keys.get(state).into_iter().find(|key| shows_as(key, id))?;
         Some(Child::owned(Box::new(Container::new((self.row)(key))), markup))
     }
 
