@@ -13,6 +13,7 @@ use serde::de::{DeserializeOwned, Visitor};
 use serde::{Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::base::{self, BasePath};
 use super::pages::PageHandler;
 use super::resources::ResourceHandler;
 use crate::ajax::RESOURCES_PATH;
@@ -72,6 +73,9 @@ pub(crate) struct Routes {
     url_listeners: Vec<Box<dyn UrlListener>>,
     /// The application's home page (#184).
     home: Option<Home>,
+    /// The base path the application is served under (#199), which the URLs written outside a request begin with: set
+    /// at build, once the URLs kept as paths within the application, the sign-in page's, are made.
+    base: Option<BasePath>,
 }
 
 /// The application's home page (#184): the page and its URL before the URL listeners map it, which they do each time it
@@ -247,14 +251,24 @@ impl Routes {
     }
 
     /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
-    /// (#181), itself when there are none, and with the language the current request's URLs begin with, when its path
-    /// began with one (#184).
+    /// (#181), itself when there are none, with the language the current request's URLs begin with, when its path
+    /// began with one (#184), and the base path in front (#199).
     pub(crate) fn mapped(&self, route: &Route, url: String) -> Result<String> {
         let url = self.listened(route, url)?;
         Ok(match crate::current::answered() {
             Some(scope) => scope.exchange.prefixed(&url),
-            None => url,
+            None => base::join(self.base.as_ref(), &url),
         })
+    }
+
+    /// The base path the application is served under (#199).
+    pub(crate) fn base(&self) -> Option<&BasePath> {
+        self.base.as_ref()
+    }
+
+    /// Writes the URLs made outside a request with `base` in front (#199).
+    pub(crate) fn set_base(&mut self, base: Option<BasePath>) {
+        self.base = base;
     }
 
     /// `url`, a URL of the page or resource at `route` without Bails' own parameters, as the URL listeners map it
@@ -891,6 +905,7 @@ mod tests {
             by_mount: HashMap::new(),
             url_listeners: Vec::new(),
             home: None,
+            base: None,
         };
 
         let (found, params) = routes.find("/customers/new").unwrap();
@@ -916,6 +931,7 @@ mod tests {
             by_mount: HashMap::new(),
             url_listeners: Vec::new(),
             home: None,
+            base: None,
         };
 
         assert!(routes.find("/_bails").is_none());

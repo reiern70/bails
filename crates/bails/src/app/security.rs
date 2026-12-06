@@ -12,10 +12,11 @@ use http::header::{HOST, ORIGIN};
 use http::request::Parts;
 use sha2::{Digest, Sha256};
 
+use super::base::BasePath;
 use super::routes::MountId;
 use crate::push::{PageKey, Topic};
-use crate::session::{HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
-use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, cookie, random_bytes};
+use crate::session::SessionCookies;
+use crate::state::{cookie, random_bytes};
 use crate::{InstanceId, SessionId, SessionKey};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -486,6 +487,13 @@ pub(crate) fn is_local_destination(url: &str) -> bool {
     })
 }
 
+/// Whether `url` may be a destination of an application under `base` (#199), or of one without a base path for
+/// `None`: one [`is_local_destination`] allows, below the base path, so an intercept never sends the browser on to
+/// another application of the site, as `/shopping` is for `/shop`.
+pub(crate) fn is_destination_under(url: &str, base: Option<&BasePath>) -> bool {
+    is_local_destination(url) && base.is_none_or(|base| base.contains(url))
+}
+
 /// The path of `url`, a path with its query: without the query.
 pub(crate) fn path_of(url: &str) -> &str {
     url.split_once('?').map_or(url, |(path, _)| path)
@@ -628,15 +636,10 @@ const COOKIES_TTL: Duration = Duration::from_secs(30);
 /// when the event went, its id's and its data's, hashed, so the sealed cookies set nothing in another browser, nor in
 /// this one once its session or its data changed. Of the id's cookie only the id counts, not whether it says the store
 /// keeps the session (#236), which an answer by Ajax may have changed while the socket's view of it had not.
-pub(crate) fn cookie_binding(headers: &HeaderMap) -> [u8; 32] {
+pub(crate) fn cookie_binding(headers: &HeaderMap, names: &SessionCookies) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"bails cookie binding");
-    for (name, id) in [
-        (SESSION_COOKIE, true),
-        (SESSION_DATA_COOKIE, false),
-        (HOST_SESSION_COOKIE, true),
-        (HOST_SESSION_DATA_COOKIE, false),
-    ] {
+    for (name, id) in [(names.id(), true), (names.data(), false)] {
         let value = cookie(headers, name).unwrap_or_default();
         let value = if id {
             value.split('.').next().unwrap_or_default()
@@ -768,6 +771,9 @@ mod tests {
     use http::Request;
 
     use super::*;
+    use crate::app::base::BasePath;
+    use crate::session::SESSION_DATA_COOKIE;
+    use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE};
 
     #[test]
     fn a_session_ids_cookie_holds_the_id_and_whether_it_is_kept_signed_for_both() {
@@ -1299,7 +1305,8 @@ mod tests {
             headers.insert(http::header::COOKIE, cookies.parse().unwrap());
             headers
         };
-        let ana = cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa; other=1")));
+        let dev = SessionCookies::new(false, None);
+        let ana = cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa; other=1")), &dev);
         let cookies = vec![
             format!("{SESSION_COOKIE}=bbbb; Path=/; Secure; HttpOnly; SameSite=Lax"),
             format!("{SESSION_DATA_COOKIE}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"),
@@ -1314,21 +1321,41 @@ mod tests {
         );
         assert_eq!(
             ana,
-            cookie_binding(&headers(&format!("other=2; {SESSION_COOKIE}=aaaa"))),
+            cookie_binding(&headers(&format!("other=2; {SESSION_COOKIE}=aaaa")), &dev),
             "the session's cookies alone bind"
         );
         assert_eq!(
-            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.n.mac1"))),
-            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.k.mac2"))),
+            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.n.mac1")), &dev),
+            cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa.k.mac2")), &dev),
             "of the id's cookie, the id alone (#236)"
         );
+        let production = SessionCookies::new(true, None);
         assert_ne!(
-            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=aaaa.n.mac1"))),
-            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=cccc.n.mac1"))),
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=aaaa.n.mac1")), &production),
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}=cccc.n.mac1")), &production),
+        );
+        // Under a base path, the cookies of its names bind (#199), and those of another application of the host do not.
+        let shop = SessionCookies::new(true, Some(&BasePath::new("/shop").unwrap()));
+        assert_ne!(
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}.shop=aaaa.n.mac1")), &shop),
+            cookie_binding(&headers(&format!("{HOST_SESSION_COOKIE}.shop=cccc.n.mac1")), &shop),
+        );
+        assert_eq!(
+            cookie_binding(
+                &headers(&format!("{HOST_SESSION_COOKIE}.shop=aaaa; {HOST_SESSION_COOKIE}=bbbb")),
+                &shop
+            ),
+            cookie_binding(
+                &headers(&format!("{HOST_SESSION_COOKIE}.shop=aaaa; {HOST_SESSION_COOKIE}=cccc")),
+                &shop
+            ),
         );
 
-        let bea = cookie_binding(&headers(&format!("{SESSION_COOKIE}=cccc")));
-        let carried = cookie_binding(&headers(&format!("{SESSION_COOKIE}=aaaa; {SESSION_DATA_COOKIE}=x")));
+        let bea = cookie_binding(&headers(&format!("{SESSION_COOKIE}=cccc")), &dev);
+        let carried = cookie_binding(
+            &headers(&format!("{SESSION_COOKIE}=aaaa; {SESSION_DATA_COOKIE}=x")),
+            &dev,
+        );
         assert_eq!(open_cookies_at(&secret, &bea, &sealed, now), None, "another browser's");
         assert_eq!(
             open_cookies_at(&secret, &carried, &sealed, now),

@@ -323,6 +323,7 @@ use http::request::Parts;
 use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};
 
 use crate::ajax::AJAX_HEADER;
+use crate::app::base::BasePath;
 use crate::app::panics;
 use crate::app::routes::{Routes, is_reserved};
 use crate::component::{ChangeKind, unescape};
@@ -474,6 +475,13 @@ impl<'r> RequestInfo<'r> {
         self.socket
     }
 
+    /// The base path the application is served under (#199), [`AppBuilder::base_path`](crate::AppBuilder::base_path),
+    /// `/shop`, which the request's path began with: with it, a log writes the request's public URL. `None` at the
+    /// site's root.
+    pub fn base_path(&self) -> Option<&'r str> {
+        self.routes.base().map(BasePath::as_str)
+    }
+
     /// The request's header `name`, but never those that carry credentials: `Cookie`, `Authorization`,
     /// `Proxy-Authorization`, `Bails-Token` and `Bails-State`, as
     /// [`CurrentRequest::header`](crate::current::CurrentRequest::header).
@@ -582,10 +590,17 @@ impl Unmatched {
         &self.parts.method
     }
 
-    /// The request's path, as the browser sent it, percent-encoded: `/old/news.php`; without the language it began
-    /// with, in an application with [`AppBuilder::language_prefix`](crate::AppBuilder::language_prefix) (#184).
+    /// The request's path, as the browser sent it, percent-encoded: `/old/news.php`; without the
+    /// [base path](Self::base_path) it began with (#199), and without the language after it, in an application with
+    /// [`AppBuilder::language_prefix`](crate::AppBuilder::language_prefix) (#184).
     pub fn path(&self) -> &str {
         self.parts.uri.path()
+    }
+
+    /// The base path the application is served under (#199), [`AppBuilder::base_path`](crate::AppBuilder::base_path),
+    /// `/shop`, which the request's path began with, and [`path`](Self::path) is without. `None` at the site's root.
+    pub fn base_path(&self) -> Option<&str> {
+        self.app.base_path()
     }
 
     /// The request's query, as the browser sent it, without its `?`: `id=7`.
@@ -648,11 +663,22 @@ pub struct RequestBegun<'r> {
     parts: &'r mut Parts,
     socket: bool,
     spans: &'r mut Vec<tracing::Span>,
+    base: Option<&'r str>,
 }
 
 impl<'r> RequestBegun<'r> {
-    pub(crate) fn new(parts: &'r mut Parts, socket: bool, spans: &'r mut Vec<tracing::Span>) -> Self {
-        Self { parts, socket, spans }
+    pub(crate) fn new(
+        parts: &'r mut Parts,
+        socket: bool,
+        spans: &'r mut Vec<tracing::Span>,
+        base: Option<&'r str>,
+    ) -> Self {
+        Self {
+            parts,
+            socket,
+            spans,
+            base,
+        }
     }
 
     /// The request's method.
@@ -673,6 +699,13 @@ impl<'r> RequestBegun<'r> {
     /// The request's header `name`, but never those that carry credentials, as [`RequestInfo::header`].
     pub fn header(&self, name: &str) -> Option<&HeaderValue> {
         header(self.parts, name)
+    }
+
+    /// The base path the application is served under (#199), [`AppBuilder::base_path`](crate::AppBuilder::base_path),
+    /// `/shop`, which the request's path began with: with it, a log writes the request's public URL. `None` at the
+    /// site's root.
+    pub fn base_path(&self) -> Option<&'r str> {
+        self.base
     }
 
     /// The value of type `T` in the request's extensions.

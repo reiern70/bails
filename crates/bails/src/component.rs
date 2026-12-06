@@ -1281,6 +1281,15 @@ impl<'r> RenderContext<'r> {
         routes.url_of_resource::<R>(params)
     }
 
+    /// The URL of `asset` (#61), for the component to write into its markup, `<img src="…">`: its
+    /// [`url`](crate::asset::Asset::url) with the application's [base path](crate::AppBuilder::base_path) in front
+    /// (#199), `/shop/_bails/shop/logo-<hash>.svg`, or as it is without one, and outside a page, as in tests of
+    /// components. A [head item](crate::HeadItem) of an asset needs no such care: the page writes it with the base
+    /// path.
+    pub fn url_of_asset(&self, asset: &crate::asset::Asset) -> String {
+        crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
+    }
+
     /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it (#181),
     /// for a link a component writes, as a site's logo is: `None` when the application has none, or outside a page, as
     /// in tests of components. An error when a URL listener fails.

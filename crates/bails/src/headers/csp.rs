@@ -7,6 +7,7 @@ use std::sync::{Arc, OnceLock};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 
+use crate::app::base::BasePath;
 use crate::state::random_bytes;
 
 /// The path of Bails' own endpoint for the reports of violations, when the policy asks for it with
@@ -65,6 +66,8 @@ pub struct Csp {
     log_reports: bool,
     /// The group of the policy's `report-to` and its URL, given by the application (#202).
     report_to: Option<(String, String)>,
+    /// The URL the reports the application logs go to: [`REPORT_PATH`], below the application's base path (#199).
+    own_report: Option<String>,
 }
 
 impl Default for Csp {
@@ -96,6 +99,7 @@ impl Csp {
             report_uris: Vec::new(),
             log_reports: false,
             report_to: None,
+            own_report: None,
         }
     }
 
@@ -238,9 +242,10 @@ impl Csp {
         self.log_reports
     }
 
-    /// The URL of Bails' own endpoint, which `report-uri` and `Reporting-Endpoints` name.
+    /// The URL of Bails' own endpoint, which `report-uri` and `Reporting-Endpoints` name: [`REPORT_PATH`], below the
+    /// application's base path (#199).
     fn own_report_url(&self) -> &str {
-        REPORT_PATH
+        self.own_report.as_deref().unwrap_or(REPORT_PATH)
     }
 
     /// The group of the policy's `report-to` and its URL, which `Reporting-Endpoints` names on answers over HTTPS: the
@@ -318,6 +323,11 @@ impl Csp {
             directive(out, "report-to", &[group.to_owned()], false)?;
         }
         Ok(())
+    }
+
+    /// Sends the reports the application logs below its base path `base` (#199).
+    pub(crate) fn under(&mut self, base: &BasePath) {
+        self.own_report = Some(base.join(REPORT_PATH));
     }
 
     /// The policy's value for an answer whose nonce is `nonce`, with `frame-ancestors` from `ancestors`, and

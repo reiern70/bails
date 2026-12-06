@@ -626,7 +626,17 @@ pub struct PageContext<'r> {
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a fresh visit's `init` sends the browser on to, instead of making the page (#270); none elsewhere.
-    going: Option<&'r Mutex<Option<String>>>,
+    going: Option<Going<'r>>,
+}
+
+/// What a fresh visit's `init` needs to send the browser on (#270): where to, once it does, the page's own URL, which
+/// is never where to, and the application's base path (#199), which where to is below.
+#[derive(Clone, Copy)]
+pub(crate) struct Going<'r> {
+    pub(crate) to: &'r Mutex<Option<String>>,
+    /// The page's URL as the browser asks for it, with the base path and the language (#184).
+    pub(crate) page_url: &'r str,
+    pub(crate) base: Option<&'r crate::app::base::BasePath>,
 }
 
 impl<'r> PageContext<'r> {
@@ -648,7 +658,7 @@ impl<'r> PageContext<'r> {
 
     /// The same context, for a fresh visit's `init`, which may send the browser on with
     /// [`continue_to_destination`](Self::continue_to_destination): where to, it puts in `going` (#270).
-    pub(crate) fn initializing<'p>(self, going: &'p Mutex<Option<String>>) -> PageContext<'p>
+    pub(crate) fn initializing<'p>(self, going: Going<'p>) -> PageContext<'p>
     where
         'r: 'p,
     {
@@ -750,14 +760,15 @@ impl<'r> PageContext<'r> {
         let Some(going) = self.going else {
             return Ok(false);
         };
-        let Some(destination) = self.session.borrow()?.take_destination() else {
+        let Some(destination) = self.session.borrow()?.take_destination(going.base) else {
             return Ok(false);
         };
-        if crate::app::security::path_of(&destination) == self.parts.uri.path() {
+        let path_of = crate::app::security::path_of;
+        if path_of(&destination) == path_of(going.page_url) {
             tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
             return Ok(false);
         }
-        *going.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(destination);
+        *going.to.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(destination);
         Ok(true)
     }
 
@@ -786,8 +797,9 @@ impl<'r> PageContext<'r> {
         self.session.cookies().set(&cookie)
     }
 
-    /// Removes the cookie `name` of the whole site, the host's own; [`set_cookie`](Self::set_cookie) with a
-    /// [`Cookie::removal`](crate::cookie::Cookie::removal) removes one set with a path or a domain.
+    /// Removes the cookie `name` of the whole site, or of the application's base path (#199), the host's own;
+    /// [`set_cookie`](Self::set_cookie) with a [`Cookie::removal`](crate::cookie::Cookie::removal) removes one set with
+    /// a path or a domain.
     pub fn remove_cookie(&self, name: &str) -> Result<()> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
     }

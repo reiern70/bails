@@ -48,7 +48,9 @@ pub const SESSION_COOKIE: &str = "bails-session";
 
 /// The name of the session id's cookie in [`Mode::Production`](crate::Mode::Production) (#236): with the `__Host-`
 /// prefix, which a browser takes only from the host itself, `Secure`, with `Path=/` and without a `Domain`, so another
-/// site under the same domain cannot set it. A cookie of the bare name is ignored there.
+/// site under the same domain cannot set it. A cookie of the bare name is ignored there. Under a
+/// [base path](crate::AppBuilder::base_path), the name ends with it (#199): see
+/// [`App::session_cookie_name`](crate::App::session_cookie_name).
 pub const HOST_SESSION_COOKIE: &str = "__Host-bails-session";
 
 /// The session a page belongs to: a random id, kept in the session id's cookie (`Secure`, `HttpOnly`,

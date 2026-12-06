@@ -960,12 +960,13 @@ impl Inner {
         };
         let texts = self.texts.current(self.development_poll());
         let (language, _) = self.language_and_cookies(&parts, &session, &texts);
-        let exchange = Exchange::for_connection(
+        let mut exchange = Exchange::for_connection(
             parts,
             SessionCell::new(session).keyed(self.secret, false),
             language,
             texts,
         );
+        exchange.base_path = self.base.clone();
         let target = access::Target {
             name: route.name(),
             type_id: route.type_id(),

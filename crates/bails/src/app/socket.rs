@@ -23,7 +23,7 @@ use super::routes::{EVENT_PARAM, RESOURCE_PARAM};
 use super::{Inner, security};
 use crate::ajax::{AJAX_HEADER, PROTOCOL_VERSION, TOKEN_FIELD};
 use crate::lifecycle::OverSocket;
-use crate::session::{HOST_SESSION_DATA_COOKIE, SESSION_DATA_COOKIE};
+use crate::session::SessionCookies;
 use crate::socket::{Accepted, COOKIE_FIELD, Close, Outgoing, Upgrades};
 use crate::state::cookie;
 use crate::{Body, BoxError, BoxFuture};
@@ -103,6 +103,8 @@ pub struct Socket {
     finished: bool,
     waker: Option<Waker>,
     max_frame: usize,
+    /// The names of the application's session cookies (#236, #199).
+    names: SessionCookies,
 }
 
 impl Socket {
@@ -206,7 +208,7 @@ impl Socket {
             Ok(request) => request,
             Err(status) => return Box::pin(ready(Handled::refused(re, status))),
         };
-        let binding = security::cookie_binding(&self.headers);
+        let binding = security::cookie_binding(&self.headers, &self.names);
         Box::pin(async move {
             let (parts, body) = inner.answer(request).await.into_parts();
             let body = match body.collect().await {
@@ -241,12 +243,17 @@ impl Socket {
     }
 
     /// The Ajax request `event` stands for: a `POST` of its body to its URL, with the upgrade's headers and extensions
-    /// and the socket's cookies. Only a page's events: `400` for another URL, `404` for one no page is mounted at.
+    /// and the socket's cookies. Only a page's events: `400` for another URL, `404` for one no page is mounted at, or
+    /// one not below the application's base path (#199), which the request's URL is then without.
     fn request(&self, inner: &Inner, event: EventFrame) -> Result<Request<Body>, StatusCode> {
         let uri: Uri = event.url.parse().map_err(|_| StatusCode::BAD_REQUEST)?;
         if uri.scheme().is_some() || uri.authority().is_some() || !uri.path().starts_with('/') {
             return Err(StatusCode::BAD_REQUEST);
         }
+        let uri = match &inner.base {
+            Some(base) => base.strip_uri(&uri).ok_or(StatusCode::NOT_FOUND)?,
+            None => uri,
+        };
         let query = form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes());
         let (mut event_param, mut resource_param) = (false, false);
         for (name, _) in query {
@@ -299,7 +306,7 @@ impl Socket {
             self.cookies.retain(|(own, _)| own != name);
             if !gone {
                 self.cookies.push((name.to_owned(), value.to_owned()));
-                if (name == SESSION_DATA_COOKIE || name == HOST_SESSION_DATA_COOKIE) && self.events {
+                if name == self.names.data() && self.events {
                     self.events = false;
                     off = true;
                 }
@@ -409,9 +416,7 @@ impl Inner {
             Err(refused) => return refused,
         };
         // A session the browser carries in a cookie sends its events by Ajax: other requests change that cookie.
-        let events = [SESSION_DATA_COOKIE, HOST_SESSION_DATA_COOKIE]
-            .into_iter()
-            .all(|name| cookie(&parts.headers, name).is_none_or(str::is_empty));
+        let events = cookie(&parts.headers, self.sessions.data_cookie()).is_none_or(str::is_empty);
         let (connection, pulse) = match self.connect(&parts, subscribed).await {
             Ok(connected) => connected,
             Err(refused) => return refused,
@@ -462,6 +467,7 @@ impl Inner {
             finished: false,
             waker: None,
             max_frame: self.body_limit.saturating_add(FRAME_OVERHEAD),
+            names: self.sessions.cookies.clone(),
         };
         socket.write_cookies();
         let mut response = Response::new(Body::empty());
@@ -509,7 +515,7 @@ impl Inner {
         if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         }
-        let binding = security::cookie_binding(&parts.headers);
+        let binding = security::cookie_binding(&parts.headers, &self.sessions.cookies);
         let Some(cookies) =
             field(COOKIE_FIELD).and_then(|sealed| security::open_cookies(&self.secret, &binding, sealed))
         else {

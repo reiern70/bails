@@ -64,7 +64,9 @@
 //! `__Host-bails-session-data`: a browser takes a cookie of such a name only from the host itself, so another site
 //! under the same domain cannot set it, and a cookie of the bare name is ignored. In
 //! [`Mode::Development`](crate::Mode::Development) they keep the bare names, as browsers differ on the prefix over
-//! `http://localhost`.
+//! `http://localhost`. An application under a [base path](crate::AppBuilder::base_path) (#199) adds it to both
+//! names after a `.`, `__Host-bails-session.shop`, so each application of a host has its own session, and keeps the
+//! path `/` the prefix needs; [`App::session_cookie_name`](crate::App::session_cookie_name) gives the name.
 //!
 //! A request takes the id its cookie brings only when the application signed it, and the store keeps a record of the
 //! session that lives, or kept none, as its `n` says: a visitor who kept nothing in the session keeps the id, and the
@@ -162,6 +164,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::Call;
+use crate::app::base::BasePath;
 use crate::app::security::{self, SentId};
 use crate::client_info::ClientInfo;
 use crate::lifecycle::SessionEnd;
@@ -967,11 +970,11 @@ impl RequestSession {
     }
 
     /// Remembers `destination` as where the browser goes on to (#270), in place of the one remembered before, the
-    /// newest standing, when it is a path of the application's (see
-    /// [`is_local_destination`](security::is_local_destination)): `false`, and nothing remembered, when it is not.
+    /// newest standing, when it is a path of the application's, below its `base` path (#199) when it has one (see
+    /// [`is_destination_under`](security::is_destination_under)): `false`, and nothing remembered, when it is not.
     /// `whatever` keeps it whatever the request's answer, as for a refusal mapped to an intercept.
-    pub(crate) fn remember(&mut self, destination: String, whatever: bool) -> bool {
-        if !security::is_local_destination(&destination) {
+    pub(crate) fn remember(&mut self, destination: String, whatever: bool, base: Option<&BasePath>) -> bool {
+        if !security::is_destination_under(&destination, base) {
             tracing::debug!("a destination that is not a path of the application's is not remembered");
             return false;
         }
@@ -980,11 +983,11 @@ impl RequestSession {
         true
     }
 
-    /// Takes the destination remembered (#270), when it is a path of the application's still: none is remembered any
-    /// longer, whatever it was.
-    pub(crate) fn take_destination(&mut self) -> Option<String> {
+    /// Takes the destination remembered (#270), when it is a path of the application's still, below its `base` path
+    /// (#199) when it has one: none is remembered any longer, whatever it was.
+    pub(crate) fn take_destination(&mut self, base: Option<&BasePath>) -> Option<String> {
         let destination = self.destination.take()?;
-        if security::is_local_destination(&destination) {
+        if security::is_destination_under(&destination, base) {
             Some(destination)
         } else {
             tracing::debug!("the destination the session kept is not a path of the application's, so it is dropped");
@@ -1223,12 +1226,55 @@ pub(crate) struct Sessions {
     /// The application's secrets the session id's cookie is signed with (#236): the current one, which signs, then
     /// those it used before, which still open.
     pub(crate) secrets: Vec<[u8; 32]>,
-    /// Whether the cookies' names have the `__Host-` prefix, as in production (#236).
-    pub(crate) host_cookies: bool,
+    /// The names of the session's cookies (#236, #199).
+    pub(crate) cookies: SessionCookies,
     /// The format the records are written in (#233): [`SESSION_FORMAT`], unless the application pinned an older one.
     pub(crate) format: u8,
     /// Whether a record of a newer format was found, which is logged once (#233).
     pub(crate) newer_found: AtomicBool,
+}
+
+/// The names of the cookies of an application's session: the id's and the data's of a session kept in the browser, with
+/// the `__Host-` prefix in production (#236), and the application's base path after a `.` when it has one (#199):
+/// `__Host-bails-session.shop`, so each application of a host has its own session.
+#[derive(Clone, Debug)]
+pub(crate) struct SessionCookies {
+    id: Box<str>,
+    data: Box<str>,
+}
+
+impl SessionCookies {
+    /// The names, with the `__Host-` prefix when `host`, and for the application under `base`.
+    pub(crate) fn new(host: bool, base: Option<&BasePath>) -> Self {
+        let (id, data) = if host {
+            (HOST_SESSION_COOKIE, HOST_SESSION_DATA_COOKIE)
+        } else {
+            (SESSION_COOKIE, SESSION_DATA_COOKIE)
+        };
+        match base {
+            Some(base) => {
+                let suffix = base.cookie_suffix();
+                Self {
+                    id: format!("{id}.{suffix}").into(),
+                    data: format!("{data}.{suffix}").into(),
+                }
+            }
+            None => Self {
+                id: id.into(),
+                data: data.into(),
+            },
+        }
+    }
+
+    /// The name of the session id's cookie.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The name of the cookie of a session kept in the browser.
+    pub(crate) fn data(&self) -> &str {
+        &self.data
+    }
 }
 
 /// What the end of a request does with its session, worked out while the session is held.
@@ -1284,22 +1330,15 @@ impl Closing {
 }
 
 impl Sessions {
-    /// The name of the session id's cookie: with the `__Host-` prefix in production (#236).
-    fn id_cookie(&self) -> &'static str {
-        if self.host_cookies {
-            HOST_SESSION_COOKIE
-        } else {
-            SESSION_COOKIE
-        }
+    /// The name of the session id's cookie: with the `__Host-` prefix in production (#236), and the base path (#199).
+    pub(crate) fn id_cookie(&self) -> &str {
+        self.cookies.id()
     }
 
-    /// The name of the cookie of a session kept in the browser: with the `__Host-` prefix in production (#236).
-    fn data_cookie(&self) -> &'static str {
-        if self.host_cookies {
-            HOST_SESSION_DATA_COOKIE
-        } else {
-            SESSION_DATA_COOKIE
-        }
+    /// The name of the cookie of a session kept in the browser: with the `__Host-` prefix in production (#236), and the
+    /// base path (#199).
+    pub(crate) fn data_cookie(&self) -> &str {
+        self.cookies.data()
     }
 
     /// The session id the request's cookie holds, when the application signed it (#236); `None` for a cookie of
@@ -1867,7 +1906,7 @@ mod tests {
             idle: HOUR,
             absolute: HOUR * 12,
             secrets: vec![[7; 32]],
-            host_cookies: false,
+            cookies: SessionCookies::new(false, None),
             format: SESSION_FORMAT,
             newer_found: AtomicBool::new(false),
         }
@@ -2062,8 +2101,8 @@ mod tests {
         ));
 
         // One that remembered as it failed keeps the destination, the newest, and nothing else it did.
-        assert!(session.remember("/orders/7?tab=lines".into(), true));
-        assert!(session.remember("/orders/8".into(), true));
+        assert!(session.remember("/orders/7?tab=lines".into(), true, None));
+        assert!(session.remember("/orders/8".into(), true, None));
         let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
             panic!("the destination is kept after a refusal");
         };
@@ -2076,7 +2115,7 @@ mod tests {
         );
 
         // A destination that is not a path of the application's is not remembered, and leaves the one before.
-        assert!(!session.remember("//evil.example/".into(), true));
+        assert!(!session.remember("//evil.example/".into(), true, None));
         assert_eq!(session.destination.as_deref(), Some("/orders/8"));
     }
 
@@ -2090,7 +2129,7 @@ mod tests {
         session.destination = Some("/older".into());
 
         // A handler's intercept, then the request failed after all.
-        assert!(session.remember("/shop".into(), false));
+        assert!(session.remember("/shop".into(), false, None));
         session.spend([7; 16], u64::MAX, 0);
         let Write::Save(bytes, _) = sessions.closing(&session, false).unwrap().write else {
             panic!("the spent ticket is kept");
@@ -2107,25 +2146,43 @@ mod tests {
     #[test]
     fn a_destination_is_taken_once_kept_by_a_renewal_and_dropped_by_a_logout() {
         let mut session = brought(Some(SessionType::of::<Visit>()), true);
-        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.take_destination(None), None);
 
-        session.remember("/orders/7".into(), false);
+        session.remember("/orders/7".into(), false, None);
         session.renew();
-        assert_eq!(session.take_destination().as_deref(), Some("/orders/7"));
-        assert_eq!(session.take_destination(), None, "taken once");
+        assert_eq!(session.take_destination(None).as_deref(), Some("/orders/7"));
+        assert_eq!(session.take_destination(None), None, "taken once");
 
-        session.remember("/orders/7".into(), true);
+        session.remember("/orders/7".into(), true, None);
         session.end();
-        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.take_destination(None), None);
         assert!(!session.remembers);
 
-        session.remember("/orders/7".into(), false);
+        session.remember("/orders/7".into(), false, None);
         session.clear_destination();
-        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.take_destination(None), None);
 
         // One the store kept that is not a path of the application's, as a forged record holds, is dropped.
         session.destination = Some("/orders\r\nSet-Cookie: x=1".into());
-        assert_eq!(session.take_destination(), None);
+        assert_eq!(session.take_destination(None), None);
+        assert_eq!(session.destination, None);
+    }
+
+    #[test]
+    fn under_a_base_path_a_destination_is_below_it() {
+        let shop = BasePath::new("/shop").unwrap();
+        let mut session = brought(Some(SessionType::of::<Visit>()), true);
+        for foreign in ["/shopping", "/shopping/orders", "/blog/", "/", "/shop%2Forders"] {
+            assert!(!session.remember(foreign.into(), false, Some(&shop)), "{foreign}");
+            assert_eq!(session.destination, None, "{foreign}");
+        }
+        for local in ["/shop", "/shop/", "/shop/orders/7?tab=lines"] {
+            assert!(session.remember(local.into(), false, Some(&shop)), "{local}");
+            assert_eq!(session.take_destination(Some(&shop)).as_deref(), Some(local));
+        }
+        // One kept that is not below the base path, as another application's would be, is dropped when taken.
+        session.destination = Some("/shopping/orders".into());
+        assert_eq!(session.take_destination(Some(&shop)), None);
         assert_eq!(session.destination, None);
     }
 
@@ -2136,7 +2193,7 @@ mod tests {
             ..sessions()
         };
         let mut session = brought(pinned.ty, false);
-        session.remember("/orders/7".into(), true);
+        session.remember("/orders/7".into(), true, None);
 
         assert!(matches!(pinned.closing(&session, false).unwrap().write, Write::Nothing));
         assert!(matches!(pinned.closing(&session, true).unwrap().write, Write::Nothing));

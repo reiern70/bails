@@ -223,6 +223,8 @@ impl Asset {
     }
 
     /// The asset's URL, a path from the site's root with the hash of its content: `/_bails/widgets/clipboard-<hash>.js`.
+    /// Under a [base path](crate::AppBuilder::base_path) (#199), the page writes it with the base path in front for a
+    /// head item, and a component writes [`RenderContext::url_of_asset`](crate::RenderContext::url_of_asset).
     /// For a request of an application in development, the hash of its file's content as it is now, when the file
     /// changed (see [In development](self#in-development)).
     pub fn url(&self) -> &str {

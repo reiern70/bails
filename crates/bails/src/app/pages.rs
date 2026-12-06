@@ -16,6 +16,7 @@ use http::{HeaderValue, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::base::{self, BasePath};
 use super::downloads::ScriptlessDownload;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
@@ -25,8 +26,8 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
-    AWAY_META, AjaxResponse, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD, TOKEN_FIELD,
-    VALIDATE_EVENT, client_url,
+    AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD,
+    TOKEN_FIELD, VALIDATE_EVENT, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -225,7 +226,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The page's `init` may send the browser on to where an intercept found it going (#270): nothing of the
             // page is loaded, kept or rendered then.
             let going = std::sync::Mutex::new(None);
-            let state = P::init(params, &cx.initializing(&going)).await?;
+            let page_url = exchange.page_url();
+            let initializing = cx.initializing(crate::page::Going {
+                to: &going,
+                page_url: &page_url,
+                base: exchange.base_path.as_ref(),
+            });
+            let state = P::init(params, &initializing).await?;
             if let Some(url) = going.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
                 return app.redirect(exchange, &url);
             }
@@ -442,7 +449,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     let mut session = exchange.session.lock();
                     session.keep_calls(kept_calls);
                     if let Some(destination) = destination {
-                        session.remember(destination, false);
+                        session.remember(destination, false, exchange.base_path.as_ref());
                     }
                 }
                 // The version the event made keeps where it sent the browser, so a double submit goes there too, to
@@ -1278,7 +1285,7 @@ fn render<P: DataPage>(
     }
     // The calls kept for the next page the browser shows are this page's to make, once (#63).
     let calls = exchange.session.lock().take_calls();
-    let socket = app.push.sockets.then_some(SOCKET_PATH);
+    let socket = app.push.sockets.then(|| exchange.based(SOCKET_PATH));
     let mark = signed_mark(app, exchange, &urls, mark);
     let tab = tab_metas::<P>(app, exchange, at.0, &base);
     let mut html = with_html_attributes(cx.finish(), &html_attributes);
@@ -1291,17 +1298,18 @@ fn render<P: DataPage>(
     // The development aids (#184), never in production.
     let debug = app
         .debug
-        .map(|aids| aids.markup(debug_sizes(exchange, size, at.1), exchange.nonce()));
+        .map(|aids| aids.markup(debug_sizes(exchange, size, at.1), exchange.nonce(), app.base.as_ref()));
     let html = with_meta(
         html,
         &urls.events,
         &urls.request,
-        socket,
+        socket.as_deref(),
         mark.as_deref(),
         &calls,
         tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
         (&head, debug.as_deref()),
         exchange.nonce(),
+        app.base.as_ref(),
     );
     route.rendered(html.len());
     Ok(html_response(StatusCode::OK, html))
@@ -1374,6 +1382,7 @@ fn with_meta(
     tab: Option<(&str, &str)>,
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
+    base: Option<&BasePath>,
 ) -> String {
     let mut meta = HtmlWriter::new();
     let calls = (!calls.is_empty()).then(|| serde_json::to_string(calls).expect("calls are JSON"));
@@ -1381,6 +1390,7 @@ fn with_meta(
         (STATE_FIELD, Some(state)),
         (TOKEN_FIELD, Some(request_token)),
         (SOCKET_META, socket),
+        (BASE_META, base.map(BasePath::as_str)),
         (MARK_META, mark),
         (CALLS_META, calls.as_deref()),
         (PAGE_META, tab.map(|(page, _)| page)),
@@ -1396,7 +1406,7 @@ fn with_meta(
         meta.markup(">");
     }
     meta.markup("<script");
-    meta.attribute("src", client_url());
+    meta.attribute("src", &base::join(base, client_url()));
     if let Some(nonce) = nonce {
         meta.attribute("nonce", nonce);
     }
@@ -1782,6 +1792,7 @@ mod tests {
             None,
             (&WrittenHead::default(), None),
             None,
+            None,
         );
 
         assert_eq!(
@@ -1805,6 +1816,7 @@ mod tests {
             &[],
             None,
             (&WrittenHead::default(), None),
+            None,
             None,
         );
 
@@ -1842,6 +1854,7 @@ mod tests {
             None,
             (&WrittenHead::default(), None),
             None,
+            None,
         );
 
         assert_eq!(
@@ -1871,6 +1884,7 @@ mod tests {
             &[],
             None,
             (&head, None),
+            None,
             None,
         );
 
@@ -1905,6 +1919,7 @@ mod tests {
                 &[],
                 None,
                 (&head, None),
+                None,
                 None
             ),
             format!(
@@ -1922,6 +1937,7 @@ mod tests {
                 &[],
                 None,
                 (&head, None),
+                None,
                 None
             ),
             format!("{meta}{}{style}<p>x</p>{item}", script()),
@@ -1961,11 +1977,33 @@ mod tests {
             let mut head = crate::Head::new();
             head.style("/a.css");
             let head = written(head);
-            let meta = with_meta(String::new(), "1", "t", None, None, &[], None, (&head, None), None);
+            let meta = with_meta(
+                String::new(),
+                "1",
+                "t",
+                None,
+                None,
+                &[],
+                None,
+                (&head, None),
+                None,
+                None,
+            );
             let at = lowercased(page);
 
             assert_eq!(
-                with_meta(page.to_owned(), "1", "t", None, None, &[], None, (&head, None), None),
+                with_meta(
+                    page.to_owned(),
+                    "1",
+                    "t",
+                    None,
+                    None,
+                    &[],
+                    None,
+                    (&head, None),
+                    None,
+                    None
+                ),
                 format!("{}{meta}{}", &page[..at], &page[at..]),
                 "{page:?}"
             );
@@ -1984,6 +2022,7 @@ mod tests {
                 &[],
                 None,
                 (&WrittenHead::default(), None),
+                None,
                 None
             ),
             format!(
@@ -2001,6 +2040,7 @@ mod tests {
                 &[],
                 None,
                 (&WrittenHead::default(), None),
+                None,
                 None
             ),
             format!(

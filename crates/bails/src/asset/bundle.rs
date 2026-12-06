@@ -10,8 +10,8 @@ use crate::head::{HeadItem, HeadKind, LinkRel};
 /// once, where the first part was asked for. [`AppBuilder::bundle`](crate::AppBuilder::bundle) adds one.
 ///
 /// - [`Bundle::styles`] joins style sheets into one when the application is built, so each reads as on its own: their
-///   relative `url()`s become paths from the root, their source map comments go, and an `@import` is refused (see
-///   [`AppBuilder::bundle`](crate::AppBuilder::bundle)).
+///   relative `url()`s are written relative to the bundle's folder, their source map comments go, and an `@import` is
+///   refused (see [`AppBuilder::bundle`](crate::AppBuilder::bundle)).
 /// - [`Bundle::covering`] is a file the application's bundler (esbuild) made of its parts, as one script of several
 ///   ES modules, which Bails could not join. Bails trusts it to hold its parts: that is the application's promise. In
 ///   [`Mode::Development`](crate::Mode::Development), where the parts load on their own, nothing hides a part it
@@ -187,7 +187,7 @@ impl Bundles {
                     );
                 }
                 let sheets: Vec<(&str, &[u8])> = bundle.parts.iter().map(|part| (part.name(), part.bytes())).collect();
-                let bytes = css::join(&sheets).unwrap_or_else(|problem| fail(&name, problem));
+                let bytes = css::join(&name, &sheets).unwrap_or_else(|problem| fail(&name, problem));
                 let integrity = integrity_of(&bytes);
                 let url = assets.add_built(&name, "text/css; charset=utf-8", bytes);
                 (url, integrity, "text/css".to_owned())
@@ -351,7 +351,7 @@ mod tests {
         );
         assert_eq!(
             served.bytes.as_ref(),
-            b"a { background: url(/_bails/widgets/img/a.svg) }\n\nb {}\n"
+            b"a { background: url(../widgets/img/a.svg) }\n\nb {}\n"
         );
         assert_eq!(served.content_type, "text/css; charset=utf-8");
         assert_eq!(built.integrity, integrity_of(&served.bytes));
