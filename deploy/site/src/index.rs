@@ -91,6 +91,7 @@ static PREVIEWS: [(&str, Asset, Asset); EXAMPLES.len()] = previews!(
     "contacts",
     "account",
     "notes",
+    "themes",
     "counter",
     "tasks",
 );
