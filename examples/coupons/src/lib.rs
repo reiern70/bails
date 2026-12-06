@@ -8,14 +8,17 @@
 //! stops. The page's theme, light, dark or the browser's, is kept in its state and written on its `<body>`, whose
 //! style sheet, an asset of this crate, reads the theme's colors.
 //!
+//! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, such as what screen readers
+//! read once a button copied its text, in the request's language, chosen by the browser's `Accept-Language`.
+//!
 //! `main.rs` serves the application on Axum, and `tests/coupons.rs` drives it with the tester.
 
-use antilia_widgets::{Clipboard, Theme, WidgetsExt};
+use antilia_widgets::{Clipboard, Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, Container, Head, Label, Link, ListView, Markup, Mode,
-    Page, PageContext, RenderContext, Result, WithChildren, template,
+    Page, PageContext, RenderContext, Result, Texts, WithChildren, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -138,6 +141,24 @@ impl<C: Children<Coupons>> Component<Coupons> for Body<C> {
     }
 }
 
+/// The application's texts, in English, Spanish, French and German, English being the default: the page's, and the
+/// widgets'.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the example, which its tests find.
+pub fn texts() -> Texts {
+    Texts::builder()
+        .add_template("page", "en", include_str!("../texts/en/page.ftl"))
+        .add_template("page", "es", include_str!("../texts/es/page.ftl"))
+        .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
+        .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .widget_texts(&["en", "es", "fr", "de"])
+        .default_language("en")
+        .build()
+        .expect("the coupons' texts read")
+}
+
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
 /// paths in the page. It serves the widgets' scripts and style sheets, and the page's.
 pub fn app(mode: Mode) -> App {
@@ -152,4 +173,5 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .widgets()
         .asset(&STYLE)
         .mode(mode)
+        .texts(texts())
 }
