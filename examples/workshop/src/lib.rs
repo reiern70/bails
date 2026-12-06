@@ -27,8 +27,9 @@
 //!
 //! Its texts are in English, Spanish, French and German, in `texts/`, in the language the browser's `Accept-Language`
 //! chooses (#224): the page's, the choices of the form, what the labels say, the messages of the handlers and of the
-//! form's checks, and the page's description, which the decorator puts in the request's language. The labels read
-//! their texts from the request being answered, as a label's model reads the state alone (#243).
+//! form's checks, and the page's description, which the decorator puts in the request's language. The labels show
+//! texts the code names, `Label::text` and `Text`, in the language of each render (#243); what the browser told, a
+//! sentence put together of texts, reads them from the request being answered (#364).
 //!
 //! `main.rs` serves the application on Axum, and `tests/workshop.rs` drives it with the tester.
 
@@ -44,7 +45,7 @@ use bails::form::{ChoiceRenderer, FeedbackPanel, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
     App, AppBuilder, Args, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container,
-    EventContext, Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result,
+    EventContext, Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, Text,
     TextArea, TextField, Texts, WithChildren, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
@@ -227,7 +228,7 @@ impl Page for WorkshopPage {
                 .with_markup_id(),
                 said: Label::new(|workshop: &Workshop| match &workshop.said {
                     Some(reservation) => said(reservation),
-                    None => text("nothing-reserved", &Args::new()),
+                    None => Text::new("nothing-reserved"),
                 })
                 .with_markup_id(),
                 // The sign-up form checks what the visitor types as they go, and takes it when they send it.
@@ -251,9 +252,8 @@ impl Page for WorkshopPage {
                             cx.add("page:signup:feedback");
                             cx.add("page:signup:note");
                         }),
-                    left: Label::new(|workshop: &Workshop| {
-                        let left = NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count());
-                        text("characters-left", &Args::new().with("left", left))
+                    left: Label::text("characters-left", |workshop: &Workshop| {
+                        Args::new().with("left", NOTE_LIMIT.saturating_sub(workshop.signup.note.chars().count()))
                     })
                     .with_markup_id(),
                     send: Button::new(|workshop: &mut Workshop, cx| {
@@ -296,9 +296,9 @@ impl ChoiceRenderer<String> for Worded {
     }
 }
 
-/// The application's text `key` with `args`, in the language of the request being answered: what a label shows,
-/// whose model reads the state alone (#243). The key itself when there is no such text, which the tests' check of
-/// the texts rules out.
+/// The application's text `key` with `args`, in the language of the request being answered: what the browser told, a
+/// sentence of parts that are texts of their own, put together, which a `Text`'s arguments cannot hold yet (#364).
+/// The key itself when there is no such text, which the tests' check of the texts rules out.
 fn text(key: &str, args: &Args) -> String {
     current::request()
         .and_then(|request| request.text_with(key, args).ok())
@@ -312,11 +312,13 @@ fn told(cx: &EventContext<'_>, key: &str, args: &Args) -> String {
 
 /// What the page says of `reservation`: when the reminder goes, at 9:00 of the day before in the visitor's time zone,
 /// when the call brought it, else in the workshop's.
-fn said(reservation: &Reservation) -> String {
-    let args = Args::new().with("session", reservation.session.name());
+fn said(reservation: &Reservation) -> Text {
+    let session = reservation.session.name();
     match &reservation.zone {
-        Some(zone) => text("reserved-in-zone", &args.with("zone", zone.clone())),
-        None => text("reserved", &args),
+        Some(zone) => Text::new("reserved-in-zone")
+            .with("session", session)
+            .with("zone", zone.clone()),
+        None => Text::new("reserved").with("session", session),
     }
 }
 
@@ -368,7 +370,9 @@ fn seats_left(session: Session) -> impl Component<Workshop> {
 
 /// The words after the seats `session` has left, `seats left`, in the number their count asks for.
 fn seats(session: Session) -> impl Component<Workshop> {
-    Label::new(move |workshop: &Workshop| text("seats-left", &Args::new().with("left", workshop.left(session))))
+    Label::text("seats-left", move |workshop: &Workshop| {
+        Args::new().with("left", workshop.left(session))
+    })
 }
 
 /// The link that reserves a seat of `session`, while it has one: its calls show the indicator next to it, and send

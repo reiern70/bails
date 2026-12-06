@@ -5,6 +5,14 @@
 
 use bails::asset::Asset;
 
+/// `modules/autocomplete.js`: the auto-completes' search at their resource as the user types, their lists, opened,
+/// placed and closed, their keys, and the choices written into their `<input>`s as chips.
+pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
+    "widgets/modules/autocomplete.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/autocomplete.js"),
+);
+
 /// `modules/dialog.js`: the dialogs' focus, kept in the one on top and given back as it closes, their closing by
 /// Escape, their cross and their backdrop, moved by their header and folded.
 pub(crate) static DIALOG_JS: Asset = Asset::new(
@@ -42,6 +50,15 @@ pub(crate) static TABS_JS: Asset = Asset::new(
     include_bytes!("../modules/tabs.js"),
 );
 
+/// `styles/autocomplete.css`: Bails' own style sheet of the auto-complete, written by hand, not built: it keeps its
+/// `<input>` out of sight, as Advanced Widgets' style sheet of the drop-down keeps its `<select>`, and in a browser that
+/// runs no script shows the `<input>` and hides the field and the list.
+pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
+    "widgets/styles/autocomplete.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/autocomplete.css"),
+);
+
 /// `styles/no-script.css`: Bails' own style sheet of the widgets in a browser that runs no script, written by hand,
 /// not built: a drop-down shows its `<select>` there, and hides its button and its list.
 pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
@@ -52,10 +69,12 @@ pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
 
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
+    &AUTOCOMPLETE_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
     &TABS_JS,
+    &AUTOCOMPLETE_CSS,
     &NO_SCRIPT_CSS,
 ];

@@ -159,7 +159,7 @@ What works:
 
 - **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
   (`<bails:extend>`, `<bails:head>`, [docs/layouts.md](docs/layouts.md)), with texts in them
-  (`<bails:message key="title">`), fragments a component renders in the slot the code chooses
+  (`<bails:message key="title">`) and in their attributes (`bails:message-placeholder="hint"`), fragments a component renders in the slot the code chooses
   (`<bails:fragment>`), and enclosures shown while the component inside them is (`<bails:enclosure>`).
 - **Components**: labels, containers, links, lists, repeating views (`RepeatingView`), panels, visibility and attribute
   behaviors, and the scripts and style sheets a component needs (`Component::head`), written once into the page's head
@@ -204,7 +204,8 @@ What works:
 - **Texts** in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language,
   looked up by component path in the language the user chose or the request's `Accept-Language` asks for, by
   components (`cx.text("title")`) and by templates, with a check for the tests that every language has the same texts
-  and the templates' texts are there (`Texts::check`).
+  and the templates' texts are there (`Texts::check`); labels and attributes of a text with arguments from the state,
+  formatted at each render (`Label::text("count", |book| Args::new().with("count", book.len()))`, a `Text`).
 - **The session data** (`cx.session::<Visit>()`): kept in memory, sealed into a cookie, in a SQL database or in Redis,
   written only when it changed, with a new id at login (`cx.renew_session()`), ended at logout (`cx.end_session()`) and
   after its timeouts.

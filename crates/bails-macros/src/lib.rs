@@ -34,7 +34,10 @@ use proc_macro::TokenStream;
 /// are unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its
 /// own. `<bails:message key="…">` is replaced by a text, in the page's language, of the component whose markup holds it
 /// (see `bails::text`), in `<title>` and `<textarea>` too; what it holds only previews the template, so it holds no
-/// `bails:` markup. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make
+/// `bails:` markup. `bails:message-placeholder="…"` on an element writes its `placeholder` with a text, the same way
+/// (#242); only attributes people read or hear take one (`title`, `alt`, `placeholder`, `label`, `abbr`, the `aria-`
+/// labels and descriptions, and `value` on a submit, button or reset `<input>`), never an event handler nor a URL, and
+/// never one the element also writes as it is. When the file holds a `<bails:panel>`, only what is inside it is the template, so the rest can make
 /// the file previewable in a browser. Errors name the template's line and column. Editing the template rebuilds the
 /// crate.
 ///

@@ -53,8 +53,46 @@
 //! ```
 //!
 //! `title`, at the root of the template, is a text of the component the template renders, the page or the panel;
-//! `intro` is a text of `form`, so in the template's bundle `form-intro` comes before `intro`. A text with
-//! arguments is written by a component, with [`RenderContext::text_with`](crate::RenderContext::text_with).
+//! `intro` is a text of `form`, so in the template's bundle `form-intro` comes before `intro`.
+//!
+//! # In code
+//!
+//! A text with arguments read from the state is a [`Text`], which a model gives a [`Label`](crate::Label) or an
+//! attribute, formatted at each render in the page's language (#243):
+//!
+//! ```
+//! # use bails::{Args, ComponentExt, Container, Label, Text};
+//! # struct Book { entries: usize, owner: String }
+//! let count = Label::text("count", |book: &Book| Args::new().with("count", book.entries));
+//! let owner =
+//!     Container::empty().set_attribute("title", |book: &Book| Text::new("owner").with("name", book.owner.as_str()));
+//! ```
+//!
+//! A component of the application's own asks for a text with
+//! [`RenderContext::text_with`](crate::RenderContext::text_with), and a handler with
+//! [`EventContext::text_with`](crate::EventContext::text_with), in the request's language: what a handler keeps in the
+//! state so stays in that language, where a `Text` it keeps takes the language of each render.
+//!
+//! An attribute whose value is a text is written `bails:message-` and its name, one each (#242):
+//!
+//! ```html
+//! <img src="logo.png" bails:message-alt="logo">
+//! <form bails:id="form"><input type="search" bails:id="query" bails:message-placeholder="hint"
+//!     bails:message-title="hint.title"> <button type="button" bails:message-title="help">?</button></form>
+//! ```
+//!
+//! On a plain element, or one with `bails:enclosure`, the text is one of the component whose markup holds it, as a
+//! `<bails:message>`'s: `logo` is the template's component's, `help` is `form`'s. On a component's element it is that
+//! component's: `hint` is a text of `form:query`, so `form-query-hint` comes before `hint`. It is escaped, written
+//! after the element's other attributes, in the page's language, and again by each Ajax update of its component in the
+//! request's. The code that writes the same attribute, as
+//! [`set_attribute`](crate::RenderContext::set_attribute), wins, as it wins over a value the template wrote.
+//!
+//! Only the attributes a person reads or hears take a text: `title`, `alt`, `placeholder`, `label`, `abbr`, the
+//! `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`, its caption.
+//! The `#[template]` macro refuses any other, since a text is never code nor a URL, and the list grows one name at a
+//! time, each argued in its issue. It refuses too a key that is not one, and an attribute the element also writes as
+//! it is.
 //!
 //! # Where a text is looked up
 //!
@@ -103,9 +141,10 @@ use fluent_bundle::concurrent::FluentBundle;
 use fluent_bundle::{FluentArgs, FluentResource};
 use fluent_langneg::{NegotiationStrategy, negotiate_languages};
 use fluent_syntax::ast;
+use serde::{Deserialize, Serialize};
 use unic_langid::{CharacterDirection, LanguageIdentifier};
 
-use crate::markup::{HeadPart, Message, Node};
+use crate::markup::{Element, HeadPart, Message, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
@@ -205,7 +244,7 @@ impl Texts {
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
-    /// every language has each text a template uses with `<bails:message>`: an error that names the keys each
+    /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242): an error that names the keys each
     /// language lacks, and in which bundle, and the texts missing where a template uses them. Meant for a test of
     /// the application:
     ///
@@ -931,7 +970,10 @@ impl fmt::Display for Language {
 }
 
 /// The arguments of a text, its Fluent variables: `Args::new().with("count", 3)` for `{ $count }`.
-#[derive(Clone, Debug, Default, PartialEq)]
+///
+/// They can be kept in a page's state, in a [`Text`] (#243).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Args {
     args: Vec<(Cow<'static, str>, Arg)>,
 }
@@ -976,10 +1018,11 @@ impl Args {
 }
 
 /// The value of an argument: text, or a number, by which a text chooses its plural form (`[one]`, `[other]`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Arg(pub(crate) ArgValue);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) enum ArgValue {
     Text(String),
     Number(f64),
@@ -1022,6 +1065,81 @@ macro_rules! number_args {
 }
 
 number_args!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32);
+
+/// A text of the application's and the templates' bundles, with its arguments, not yet in any language (#243): what a
+/// [model](crate::Model) gives a [`Label`](crate::Label) or an attribute to show, looked up and formatted at each
+/// render, in the page's language, as Wicket's `StringResourceModel` is at each of its renders.
+///
+/// ```
+/// use bails::{Args, ComponentExt, Label, Link, Text};
+/// # struct Book { entries: Vec<String>, owner: String }
+///
+/// // `count = { $count -> [one] One entry *[other] { $count } entries }`, in each language.
+/// let count = Label::text("count", |book: &Book| Args::new().with("count", book.entries.len()));
+/// // The same, with a closure that gives the text.
+/// let count = Label::new(|book: &Book| Text::new("count").with("count", book.entries.len()));
+/// // In an attribute that people read: `remove.title = Remove { $owner }'s entries`.
+/// let remove = Link::new(|book: &mut Book, _cx| book.entries.clear())
+///     .set_attribute("title", |book: &Book| Text::new("remove.title").with("owner", book.owner.as_str()));
+/// ```
+///
+/// - **Where it is looked up**: as [`RenderContext::text`](crate::RenderContext::text) looks up a text of the
+///   component being rendered: the label's, or the component whose attribute it is; see the [module](self).
+/// - **In the language of each render**: a handler that changes the language, an Ajax update in another one, show it
+///   in that language. A handler that keeps a `Text` in the page's state, rather than the text it reads in the
+///   request's language, keeps no language: it can be serialized, and shows in the language of each render.
+/// - **Escaped**: the text and its arguments are text, never HTML, and are escaped once as the body of an element or
+///   the value of an attribute: an argument with `<`, `&` or `"` shows as it is. Unicode isolation marks are not
+///   written, as for every text: in an element's body `<bdi>` isolates a right-to-left argument; in an attribute
+///   nothing does.
+/// - **A missing text** fails the render, in every mode, as `RenderContext::text` does, and so does a key that is not
+///   one, or arguments the text cannot be formatted with. [`Texts::check`] finds the texts a template uses, but not
+///   those the code names: render each page that shows one in each language in a test.
+/// - **Only into attributes people read or hear**: a text in an attribute ([`ComponentExt::set_attribute`]) goes only
+///   into those that `bails:message-…` takes in a template (#242), as `title`, `alt`, `placeholder` or `aria-label`,
+///   never into one that holds code or a URL; a plain string goes into any, as it always did.
+///
+/// It has no [`Display`](fmt::Display): it has no text until a render gives it a language.
+///
+/// [`ComponentExt::set_attribute`]: crate::ComponentExt::set_attribute
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Text {
+    key: Cow<'static, str>,
+    args: Args,
+}
+
+impl Text {
+    /// The text `key`, a Fluent message, `count`, or one of its attributes, `remove.title`, without arguments. A key
+    /// that is not one fails the render that shows it.
+    pub fn new(key: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            key: key.into(),
+            args: Args::new(),
+        }
+    }
+
+    /// The same text with the argument `name` set to `value`: `{ $count }`.
+    pub fn with(mut self, name: impl Into<Cow<'static, str>>, value: impl Into<Arg>) -> Self {
+        self.args.set(name, value);
+        self
+    }
+
+    /// The same text with `args`, in place of the arguments it had.
+    pub fn with_args(mut self, args: Args) -> Self {
+        self.args = args;
+        self
+    }
+
+    /// The key of the text.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The arguments of the text.
+    pub fn args(&self) -> &Args {
+        &self.args
+    }
+}
 
 /// Where on the page a text is looked up: the templates the component sits in, and which segments of its path are
 /// items of a repeater. Contexts keep it while they walk the tree, down and up.
@@ -1141,8 +1259,10 @@ fn head_messages(markup: &'static Markup, found: &mut Vec<(String, &'static Mess
     for part in markup.head() {
         if let HeadPart::Markup { body, .. } = part {
             for node in *body {
-                if let Node::Message(message) = node {
-                    found.push((String::new(), message));
+                match node {
+                    Node::Message(message) => found.push((String::new(), message)),
+                    Node::MessageAttribute(attribute) => found.push((String::new(), attribute.message())),
+                    _ => {}
                 }
             }
         }
@@ -1155,18 +1275,29 @@ fn messages(markup: &'static Markup, ids: &mut Vec<&'static str>, found: &mut Ve
     body_messages(markup.body(), ids, found);
 }
 
-/// The `<bails:message>`s of `body`, as [`messages`] finds them: those of its enclosures (#158) are the texts of the
-/// component whose markup holds them.
+/// The `<bails:message>`s and `bails:message-…` attributes (#242) of `body`, as [`messages`] finds them: those of its
+/// enclosures (#158), and of their elements, are the texts of the component whose markup holds them; those of a
+/// component's element, the component's.
 fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut Vec<(String, &'static Message)>) {
+    let attributes = |element: Option<&'static Element>, ids: &[&str], found: &mut Vec<(String, &'static Message)>| {
+        for attribute in element.map(Element::messages).unwrap_or_default() {
+            found.push((ids.join("-"), attribute.message()));
+        }
+    };
     for node in body {
         match node {
             Node::Message(message) => found.push((ids.join("-"), message)),
+            Node::MessageAttribute(attribute) => found.push((ids.join("-"), attribute.message())),
             Node::Child(child) => {
                 ids.push(child.id());
+                attributes(child.element(), ids, found);
                 messages(child, ids, found);
                 ids.pop();
             }
-            Node::Enclosure(enclosure) => body_messages(enclosure.body(), ids, found),
+            Node::Enclosure(enclosure) => {
+                attributes(enclosure.element(), ids, found);
+                body_messages(enclosure.body(), ids, found);
+            }
             Node::Text(_) | Node::Nonce => {}
         }
     }

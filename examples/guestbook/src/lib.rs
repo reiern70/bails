@@ -12,7 +12,8 @@
 //!
 //! Its texts are in Fluent bundles, in `texts/`: the application's in `en.ftl`, `es.ftl`, `fr.ftl` and `de.ftl`, and
 //! those of the template `guestbook.html` in `en/guestbook.ftl` and the other languages' folders. The template writes
-//! most of them with `<bails:message>`; those with a number are written by [`Text`]. Each request gets the language the
+//! most of them with `<bails:message>`; those with a number are [`Label`]s of a text with arguments read from the
+//! page, `Label::text("count", …)`, in the language of each render. Each request gets the language the
 //! user chose with the page's links, which the session keeps, or else the one its `Accept-Language` asks for, English
 //! when it asks for none of them.
 //!
@@ -25,7 +26,6 @@
 //! `main.rs` serves the application on Axum, and `tests/guestbook.rs` drives it with the tester.
 
 mod store;
-mod text;
 
 use antilia_widgets::WidgetTextsExt;
 use bails::form::Length;
@@ -38,7 +38,6 @@ use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
 
 pub use store::{Entry, Guestbook, Listing};
-pub use text::Text;
 
 /// How many entries a page of the guestbook shows.
 pub const PER_PAGE: usize = 5;
@@ -149,7 +148,7 @@ impl DataPage for GuestbookPage {
                 cx.add("book");
             }),
             book: Container::new(guestbook_view::Book {
-                count: Text::new("count", |page: &View| Args::new().with("count", page.data().total))
+                count: Label::text("count", |page: &View| Args::new().with("count", page.data().total))
                     .visible_when(|page: &View| page.data().total > 0),
                 empty: Container::empty().visible_when(|page: &View| page.data().total == 0),
                 entries: ListView::new(
@@ -173,7 +172,7 @@ impl DataPage for GuestbookPage {
                         cx.add("book");
                     })
                     .enabled_when(|page: &View| page.data().page > 0),
-                    position: Text::new("position", |page: &View| {
+                    position: Label::text("position", |page: &View| {
                         Args::new()
                             .with("page", page.data().page + 1)
                             .with("pages", page.data().pages)

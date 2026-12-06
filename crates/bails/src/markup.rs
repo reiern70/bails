@@ -5,7 +5,9 @@
 //! [`Markup`]s. All of it is `'static` data written by the macro; nothing is parsed at runtime.
 //!
 //! A `<bails:message key="…">` becomes a [`Message`] node: the text `key`, in the page's language, of the component
-//! whose markup holds it (#11).
+//! whose markup holds it (#11). An attribute whose value is a text, `bails:message-placeholder="search-hint"` (#242),
+//! becomes a [`MessageAttribute`]: a node in the start tag of a plain element, or one of the
+//! [`messages`](Element::messages) of a component's or an enclosure's element.
 //!
 //! A template that extends a layout with `<bails:extend layout="…">` is merged with its layouts at compile time (#36): its
 //! markup is the layouts' with its own content where `<bails:child/>` was, and each [`Markup`] of it knows the
@@ -104,6 +106,9 @@ pub enum Node {
     Child(&'static Markup),
     /// A `<bails:message key="…">`: a text of the component whose markup holds it, in the page's language (#11).
     Message(Message),
+    /// A `bails:message-…` attribute in the start tag of a plain element (#242): the attribute, ` name="…"`, whose value
+    /// is a text of the component whose markup holds the element, in the page's language.
+    MessageAttribute(MessageAttribute),
     /// An enclosure (#158): markup around a component, rendered only while the component is visible.
     Enclosure(&'static Enclosure),
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
@@ -117,6 +122,18 @@ pub enum Node {
 pub struct Message {
     key: &'static str,
     location: &'static str,
+}
+
+/// A `bails:message-…` attribute of a template (#242), `bails:message-placeholder="search-hint"`: the attribute
+/// `placeholder`, whose value is the text `search-hint`, in the page's language, escaped.
+///
+/// On a plain element, or one with `bails:enclosure`, the text is one of the component whose markup holds the element,
+/// as a `<bails:message>`'s; on a component's element, one of that component. The attribute is one people read or hear,
+/// never code nor a URL: the template's reader admits only those it lists.
+#[derive(Debug)]
+pub struct MessageAttribute {
+    name: &'static str,
+    message: Message,
 }
 
 /// An enclosure of a template (#158): a `<bails:enclosure child="…">`, which writes no element, or an element with
@@ -148,6 +165,7 @@ enum EnclosureBody {
 pub struct Element {
     name: &'static str,
     attributes: &'static [Attribute],
+    messages: &'static [MessageAttribute],
     kind: ElementKind,
 }
 
@@ -289,7 +307,7 @@ impl Markup {
         };
         listed.iter().copied().chain(body.iter().filter_map(|node| match node {
             Node::Child(child) => Some(*child),
-            Node::Text(_) | Node::Message(_) | Node::Nonce | Node::Enclosure(_) => None,
+            Node::Text(_) | Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce | Node::Enclosure(_) => None,
         }))
     }
 
@@ -476,7 +494,17 @@ impl Enclosure {
 impl Element {
     /// An element named `name` with its `attributes`.
     pub const fn new(name: &'static str, attributes: &'static [Attribute], kind: ElementKind) -> Self {
-        Self { name, attributes, kind }
+        Self {
+            name,
+            attributes,
+            messages: &[],
+            kind,
+        }
+    }
+
+    /// The element, with its `bails:message-…` attributes, `messages` (#242).
+    pub const fn with_messages(self, messages: &'static [MessageAttribute]) -> Self {
+        Self { messages, ..self }
     }
 
     /// The element's name as the template wrote it: `span`, `bails:container`.
@@ -484,9 +512,16 @@ impl Element {
         self.name
     }
 
-    /// The attributes as the template wrote them, `bails:id` included.
+    /// The attributes as the template wrote them, `bails:id` included; not its `bails:message-…`s, which are its
+    /// [`messages`](Self::messages).
     pub fn attributes(&self) -> &'static [Attribute] {
         self.attributes
+    }
+
+    /// Its `bails:message-…` attributes (#242), in the order the template wrote them: the attributes whose values are
+    /// texts, which its start tag gets after its [`attributes`](Self::attributes).
+    pub fn messages(&self) -> &'static [MessageAttribute] {
+        self.messages
     }
 
     /// The value of the attribute `name`, compared without case; `Some("")` for an attribute without a value.
@@ -520,9 +555,31 @@ impl Message {
         self.key
     }
 
-    /// Where the element starts in its template, `counter.html:3:5`.
+    /// Where it is in its template, `counter.html:3:5`: where the `<bails:message>` starts, or the `bails:message-…`
+    /// attribute (#242).
     pub fn location(&self) -> &'static str {
         self.location
+    }
+}
+
+impl MessageAttribute {
+    /// The attribute `name`, whose value is the text `key`. `location` is where the `bails:message-…` is in its
+    /// template: `search.html:3:12`.
+    pub const fn new(name: &'static str, key: &'static str, location: &'static str) -> Self {
+        Self {
+            name,
+            message: Message::new(key, location),
+        }
+    }
+
+    /// The attribute the text goes into, in lowercase: `placeholder`.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The text: its key, and where the `bails:message-…` is in its template.
+    pub fn message(&self) -> &Message {
+        &self.message
     }
 }
 

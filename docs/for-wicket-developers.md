@@ -72,6 +72,8 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
 | `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
+| `wicket:message="placeholder:search.hint"` on a tag | `bails:message-placeholder="search-hint"`, one per attribute (#242) |
+| `StringResourceModel` in a `Label` or an `AttributeModifier` | `Label::text("count", \|book\| Args::new().with("count", …))`, a model that gives a `Text`, `set_attribute("title", \|row\| Text::new(…))` (#243) |
 | `WicketTester`, `FormTester` | `bails_test::Tester`, `tester.form(…)` |
 | `WebSocketBehavior`, `WebSocketPushBroadcaster` | `ComponentExt::on_push`, `EventContext::push`, over server-sent events or WebSockets |
 | Security headers in the container or a filter (Tomcat's `HttpHeaderSecurityFilter`) | Sent by Bails, `AppBuilder::security_headers` |
@@ -492,7 +494,7 @@ impl DataPage for GuestbookPage {
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
         // …
-                count: Text::new("count", |page: &View| Args::new().with("count", page.data().total))
+                count: Label::text("count", |page: &View| Args::new().with("count", page.data().total))
                     .visible_when(|page: &View| page.data().total > 0),
         // …
     }
@@ -1711,9 +1713,46 @@ thanks = Thank you for writing, { $name }!
 From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
 
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
-previews the template. `getString("thanks", model)` is `cx.text_with("thanks", &Args::new().with("name", name))`.
-Fluent's plurals and selectors replace `StringResourceModel` with `ChoiceFormat`. `Texts::check`, in a test, finds the
-keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
+previews the template. A tag's `wicket:message="placeholder:search.hint,title:search.title"` is
+`bails:message-placeholder="search-hint" bails:message-title="search-title"`, one attribute each (#242): on a plain
+tag a text of the component whose markup holds it, on a component's tag that component's, escaped, and written again
+by an Ajax update in the request's language. Only attributes people read or hear take a text, `title`, `alt`,
+`placeholder`, `label`, `abbr`, the `aria-` labels and descriptions, and `value` on a submit, button or reset
+`<input>`; the template macro refuses an event handler, a URL such as `href` or `src`, `style`, `data-*` and any
+other, since a text is never code nor a URL, and the list grows one name at a time, each argued in its issue. It
+refuses too an attribute the tag also writes itself; the code that writes one, as `set_attribute`, wins over the
+template's text as over a value the template wrote. `getString("thanks", model)` in a handler is
+`cx.text_with("thanks", &Args::new().with("name", name))`.
+
+A `StringResourceModel`, a text with arguments read from a model each time its component renders, is a model that
+gives a `Text` (#243), a text of the bundles with its arguments, in no language yet:
+
+```rust
+                count: Label::text("count", |page: &View| Args::new().with("count", page.data().total))
+                    .visible_when(|page: &View| page.data().total > 0),
+```
+
+From [`examples/guestbook/src/lib.rs`](../examples/guestbook/src/lib.rs); `count`'s plural is the bundle's, above. A
+closure that gives a `Text` is one too, and so is an attribute's, as the title of a task's toggle in
+[`examples/tasks/src/lib.rs`](../examples/tasks/src/lib.rs), which is gone when the task is:
+
+```rust
+                                .set_attribute("title", move |page: &View| {
+                                    page.data().tasks.iter().find(|task| task.id == id).map(|task| {
+                                        Text::new(if task.done { "mark-not-done" } else { "mark-done" })
+                                    })
+                                }),
+```
+
+It is looked up as a text of the component that shows it, as a `StringResourceModel` given that component, and formatted
+at each render in the page's language: a label of it follows `set_language`, by Ajax too, as Wicket's follows
+`Session.setLocale`. Its arguments are escaped with it, never markup. A text goes only into the attributes a template's
+`bails:message-…` takes: in `onclick` or `href` it panics as the component is built, since a text is never code nor a
+URL; a plain string goes into any attribute, as an `AttributeModifier`'s does. A missing text fails the render, as a
+missing resource throws in Wicket, and `Texts::check` cannot know the keys the code names: render such pages in each
+language in a test. A handler that keeps a `Text` in the state, rather than the text it read, keeps no language: the
+page shows it in its own. Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
+`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in development when a file changes,
 and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket page writes `<html lang>` itself, from `getLocale()`, Bails
 writes it on a page whose `<html>` has none: the request's language, and `dir="rtl"` for one written right to left
 (#252). A tool that converts `.properties` into `.ftl` is part of
@@ -2015,6 +2054,8 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
   the page's root and the application; the lifecycle hooks of requests, pages, rendering, sessions and the application
   are `RequestListener`, `PageListener`, `ComponentListener`, `SessionListener` and `ApplicationListener` (#181).
 - Fields bound to a getter and a setter, as `LambdaModel`, [#69](https://github.com/reiern70/bails/issues/69).
+- A text as an argument of another, as a `StringResourceModel` among another's parameters: a `Text`'s arguments are
+  text and numbers, [#364](https://github.com/reiern70/bails/issues/364).
 - A duplicated tab that keeps a copy of the page it shows, as Wicket 1.4's multi-window support gave a new window,
   [#318](https://github.com/reiern70/bails/issues/318).
 - Messages that follow the browser to the next page and render on the server, as `Session.info` across a redirect:

@@ -25,7 +25,7 @@ use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Download, EventContext, Form, Keyed, Label, Link,
-    Mode, Page, PageContext, Result, TextField, Texts, current, lens, template,
+    Mode, Page, PageContext, Result, Text, TextField, Texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -213,20 +213,20 @@ impl Footer<String> for Counted {
     }
 }
 
-/// The application's text `key` with `args`, in the language of the request being answered: what a label or the
-/// footer shows, whose model reads the state alone (#243), and whose context has no texts (#261). The key itself when
-/// there is no such text, which the tests' check of the texts rules out.
+/// The application's text `key` with `args`, in the language of the request being answered: what the table's footer
+/// says, whose context has no texts (#261). The key itself when there is no such text, which the tests' check of the
+/// texts rules out.
 pub(crate) fn text(key: &str, args: &Args) -> String {
     current::request()
         .and_then(|request| request.text_with(key, args).ok())
         .unwrap_or_else(|| key.to_owned())
 }
 
-/// What the page says of the last person greeted, `name`, or that nobody is yet.
-pub(crate) fn greeted(name: Option<&str>) -> String {
+/// What the page says of the last person greeted, `name`, or that nobody is yet, in the language of each render.
+pub(crate) fn greeted(name: Option<&str>) -> Text {
     match name {
-        Some(name) => text("hello", &Args::new().with("name", name)),
-        None => text("nobody-greeted", &Args::new()),
+        Some(name) => Text::new("hello").with("name", name),
+        None => Text::new("nobody-greeted"),
     }
 }
 

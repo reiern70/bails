@@ -9,7 +9,8 @@
 //!
 //! Its texts are in English, Spanish, French and German, in `texts/`, with the widgets' own, in the language the
 //! browser's `Accept-Language` chooses: the menus' items, the page's, and what each command says it did, which its
-//! handler looks up as it runs. The notes themselves are the user's, and stay as they were written.
+//! handler keeps in the page's state as a `Text`, in no language, and the page shows in the language of each render
+//! (#243). The notes themselves are the user's, and stay as they were written.
 //!
 //! `main.rs` serves the application on Axum, and `tests/notes.rs` drives it with the tester.
 
@@ -18,8 +19,8 @@ use antilia_widgets::{Menu, MenuIcon, MenuItem, Theme, WidgetTextsExt, WidgetsEx
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Markup,
-    Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, lens, template,
+    App, AppBuilder, Child, Children, Component, ComponentExt, Container, EventContext, Head, Label, Markup, Mode,
+    Page, PageContext, RenderContext, Result, Text, Texts, WithChildren, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt, SiteLook};
@@ -52,8 +53,8 @@ pub struct Notes {
     pub saved: bool,
     /// Whether the user signed in as an administrator.
     pub admin: bool,
-    /// What the last command did.
-    pub last: String,
+    /// What the last command did: a text in no language, which the page shows in the language of each render (#243).
+    pub last: Text,
 }
 
 /// The notebook, at `/`.
@@ -73,10 +74,7 @@ impl Page for NotesPage {
             text: text.into(),
             saved: true,
             admin: false,
-            // The page starts with its first text in the request's language (#261 would let `cx` find it).
-            last: bails::current::request()
-                .and_then(|request| request.text("last-none").ok())
-                .unwrap_or_default(),
+            last: Text::new("last-none"),
         })
     }
 
@@ -106,14 +104,13 @@ fn at(id: &str) -> String {
     format!("page:{id}")
 }
 
-/// Updates the components `ids` of the page, and says what was done: the text `key`, in the request's language.
-fn done(notes: &mut Notes, cx: &mut EventContext<'_>, key: &str, ids: &[&str]) {
-    let last = cx.text(key).unwrap_or_else(|_| key.to_owned());
-    said(notes, cx, last, ids);
+/// Updates the components `ids` of the page, and says what was done: the text `key`.
+fn done(notes: &mut Notes, cx: &mut EventContext<'_>, key: &'static str, ids: &[&str]) {
+    said(notes, cx, Text::new(key), ids);
 }
 
 /// Updates the components `ids` of the page, and says `last` was done.
-fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: String, ids: &[&str]) {
+fn said(notes: &mut Notes, cx: &mut EventContext<'_>, last: Text, ids: &[&str]) {
     notes.last = last;
     cx.add(at("last"));
     for id in ids {
@@ -205,10 +202,9 @@ fn bar() -> Menu<Notes> {
 /// The item that exports the note as `format`.
 fn export(key: &'static str, format: &'static str) -> MenuItem<Notes> {
     MenuItem::event(key, move |notes: &mut Notes, cx| {
-        let args = Args::new().with("title", notes.title.clone()).with("format", format);
-        let last = cx
-            .text_with("last-exported", &args)
-            .unwrap_or_else(|_| "last-exported".into());
+        let last = Text::new("last-exported")
+            .with("title", notes.title.clone())
+            .with("format", format);
         said(notes, cx, last, &[]);
     })
 }
@@ -219,7 +215,7 @@ fn theme(key: &'static str, chosen: Theme) -> MenuItem<Notes> {
     let current = chosen.clone();
     MenuItem::event(key, move |notes: &mut Notes, cx| {
         notes.theme = chosen.clone();
-        notes.last = cx.text("last-theme").unwrap_or_else(|_| "last-theme".into());
+        notes.last = Text::new("last-theme");
         cx.add("page");
     })
     .current_when(move |notes: &Notes| notes.theme == current)

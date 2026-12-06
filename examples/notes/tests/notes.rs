@@ -243,6 +243,23 @@ async fn the_notebook_speaks_english_spanish_french_and_german() {
     }
 }
 
+#[tokio::test]
+async fn what_a_command_did_shows_in_the_language_of_each_render() {
+    let mut tester = Tester::new(app(Mode::Development));
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<NotesPage>(()).await;
+    tester.click("page:menu:new").await;
+    tester.assert_text("page:last", "A new note.");
+
+    // The page keeps what the command did as a text in no language (#243): the same version, shown again to a browser
+    // that asks for Spanish, says it in Spanish.
+    tester.set_header(ACCEPT_LANGUAGE, "es").reload().await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("page:last", "Una nota nueva.");
+}
+
 #[test]
 fn every_language_has_every_text() {
     texts().check().unwrap();

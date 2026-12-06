@@ -37,7 +37,9 @@ other getting English, until the links at the top choose one. `BAILS_ADDR` chang
 - Texts in [Fluent](https://projectfluent.org) bundles, in [`texts/`](texts/): the application's in `en.ftl`,
   `es.ftl`, `fr.ftl` and `de.ftl`, and those of the template [`src/guestbook.html`](src/guestbook.html) in
   `en/guestbook.ftl` and the other languages' folders. The template writes most of them with `<bails:message key="…">`; those with a number, such as
-  `{ $count } entries`, are written by a small component, `Text` ([`src/text.rs`](src/text.rs)).
+  `{ $count } entries`, are labels of a text with arguments read from the page,
+  `Label::text("count", |page: &View| Args::new().with("count", page.data().total))`, formatted in the language of
+  each render, so a change of the language shows them in the new one.
 - The language: each request gets the one the user chose with the page's links, English, Español, Français or Deutsch,
   which the session keeps (`cx.set_language`), or else the one its `Accept-Language` header asks for.
 - A resource mounted at a URL of its own, `/entries.json`: the entries as JSON, to download, read from the same

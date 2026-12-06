@@ -18,9 +18,10 @@
 //! The version of the wrapper's `data-bails-widget` holds what the server writes inside it, its value, choices and
 //! marks: an Ajax update leaves the widget alone while they stay, and replaces it whole when the server changed them.
 //!
-//! The [drop-down](crate::dropdown) is drawn by the server itself (#229): its wrapper holds the `<select>`, with the same
-//! `id`, `name` and marks ([`open_control`]), and after it the button and the listbox the server writes, which Bails'
-//! own module drives; it has no widget's attributes and no version.
+//! The [drop-down](crate::dropdown) and the [auto-complete](crate::autocomplete) are drawn by the server itself (#229):
+//! the wrapper holds the `<select>` or the `<input>`, with the same `id`, `name` and marks ([`open_control`]), and after
+//! it what the server writes, the button or the box to type in, and the listbox, which Bails' own modules drive; it has
+//! no widget's attributes and no version.
 
 use bails::ajax::{STATE_FIELD, TOKEN_FIELD};
 use bails::form::{INVALID_CLASS, ValidationError};
@@ -57,7 +58,7 @@ pub(crate) struct Control<'a> {
     pub(crate) name: String,
     /// Whether the field must not be left empty.
     pub(crate) required: bool,
-    /// The control's `type`, in place of the template's: `hidden` for an auto-complete's.
+    /// The control's `type`, in place of the template's, if the widget needs one.
     pub(crate) kind: Option<&'a str>,
     /// The control's `value`, for an `<input>`.
     pub(crate) value: Option<&'a str>,
@@ -187,9 +188,9 @@ pub(crate) fn close(cx: &mut RenderContext<'_>, markup: &Markup, wrapper: &Marku
     cx.close_tag(wrapper);
 }
 
-/// The values an input sends in one: a JSON array of texts or numbers, as `["a","b"]`, which `@antilia/core`'s
-/// auto-complete keeps in its hidden input; none for empty input. Other input is what a form sends without the widget:
-/// the values apart by commas, for an input of `several`, else one value.
+/// The values an input sends in one: a JSON array of texts or numbers, as `["a","b"]`, or of choices with their labels,
+/// as an auto-complete's module keeps them in its `<input>`; none for empty input. Other input is what a form sends
+/// without the widget: the values apart by commas, for an input of `several`, else one value.
 pub(crate) fn values_of(input: &[String], several: bool) -> std::result::Result<Vec<String>, ValidationError> {
     Ok(sent(input, several)?.into_iter().map(|(value, _)| value).collect())
 }

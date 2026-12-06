@@ -10,13 +10,12 @@ use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
-use antilia_widgets::{AutocompleteOptions, ChipsOptions, ChoiceItem, ClipboardOptions, CopyOn, DatePickerOptions};
+use antilia_widgets::{ChipsOptions, ClipboardOptions, CopyOn, DatePickerOptions};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 /// The fixtures, by their names, as the browser side's build carries them.
 const FIXTURES: &[(&str, &str)] = &[
-    ("autocomplete", include_str!("fixtures/autocomplete.json")),
     ("chips", include_str!("fixtures/chips.json")),
     ("clipboard", include_str!("fixtures/clipboard.json")),
     ("data-table", include_str!("fixtures/data-table.json")),
@@ -88,39 +87,6 @@ fn the_fixtures_are_those_this_test_knows() {
     assert_eq!(
         found, known,
         "a fixture of the vendored @antilia/core this test does not check, or one gone"
-    );
-}
-
-#[test]
-fn autocomplete() {
-    agrees(
-        "autocomplete",
-        &[
-            (
-                "one",
-                AutocompleteOptions {
-                    url: "/orders?r=form:customer.choices".into(),
-                    ..AutocompleteOptions::default()
-                },
-            ),
-            (
-                "many",
-                AutocompleteOptions {
-                    url: "/orders?r=form:tags.choices".into(),
-                    multiple: true,
-                    chosen: vec![ChoiceItem {
-                        id: "7".into(),
-                        label: "Ana Pérez".into(),
-                    }],
-                    min_length: Some(2),
-                    highlight_match: true,
-                    placeholder: text("Search"),
-                    no_match: text("No match"),
-                    searching: text("Searching…"),
-                    remove: text("Remove {0}"),
-                },
-            ),
-        ],
     );
 }
 

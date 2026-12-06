@@ -374,6 +374,23 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   login now moves a kept session's record to its new id even when nothing is left in it.
 - **Texts** (#11): Fluent bundles per language, the application's and each template's, looked up by component path,
   with `Texts::check` for the tests.
+- **Texts in a template's attributes** (#242): `bails:message-placeholder="search-hint"` writes the attribute
+  `placeholder` with the text `search-hint`, in the page's language, escaped: on a plain element or an enclosure's, a
+  text of the component whose markup holds it, as a `<bails:message>`'s; on a component's element, one of that
+  component. An Ajax update writes it again in the request's language, and `Texts::check` finds the texts these
+  attributes use. Only attributes people read or hear take one: `title`, `alt`, `placeholder`, `label`, `abbr`, the
+  `aria-` labels and descriptions, and `value` on an `<input>` of type `submit`, `button` or `reset`; the macro refuses
+  the others (a text is never code nor a URL), a key that is not one, and an attribute the element writes itself. The
+  code that writes the attribute wins, as over a value the template wrote.
+- **A text as a model** (#243): `Text::new("count").with("count", n)`, a text of the bundles with its arguments, in no
+  language yet, is what a model gives a `Label` or an attribute to show in the language of each render:
+  `Label::text("count", |book: &Book| Args::new().with("count", book.len()))`, a closure that gives a `Text`, and
+  `set_attribute("title", |row: &Row| Text::new("remove.title").with("name", …))`. It is looked up as a text of the
+  component that shows it, so an Ajax update, or a change of the language, shows it in the request's language; it is
+  escaped once, with its arguments; a missing text, or a key that is not one, fails the render in every mode. A text
+  goes only into the attributes a template's text goes into (#242): another name, as `onclick` or `href`, panics as
+  the component is built, and `value` takes one only on an `<input>` whose template's `type` is `submit`, `button` or
+  `reset`. A plain string goes into any attribute, as before. A `Text`, and `Args`, can be kept in a page's state.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
@@ -574,7 +591,27 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   Without JavaScript the `<select>` is the field (`styles/no-script.css`). The drop-downs' element is no longer a
   widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads Advanced
   Widgets' `dropdown.js`. Options a choice disables and Advanced Widgets' own scrollbar in the list wait for #335 and
-  #329.
+  #329. The auto-completes are the sixth: `Autocomplete` and `MultiAutocomplete` write, after the `<input>` the form
+  sends, with the keys chosen apart by commas, a field with a chip for each choice, its x named by `Remove {0}`, and a
+  box to type in, which has no name, so a form never sends it, and is hidden while an `Autocomplete` has its choice;
+  an empty listbox with its status; and a `<template>` of the option, the mark of a match and the chip the module
+  copies. Their resource `choices` gives the provider what was typed without its control characters and trimmed,
+  refuses more than 200 characters (`MAX_TERM`) as a bad request, finds nothing without asking the provider under the
+  minimum (`AutocompleteOptions::min_length`), and answers at most `max_choices` choices as JSON with `no-store` and
+  `nosniff`. Their module asks for the choices once the user stops typing for 200 ms, with the page's state, stops the
+  search before it and drops an answer to what was typed before; says it searches when the answer is slow, and that
+  nothing matches; checks the answer's shape and its number; shows the choices below the field or above it, the parts
+  of their labels that match the words typed marked without case or accents, in `<mark>`s made of text; moves the
+  active one by the arrows, Page Up and Down and the pointer; chooses by Enter and a click, a choice of several left
+  out of the list once chosen; closes the list by Escape before a dialog around it, by Tab and by a press outside;
+  takes a chip out by its x, by the keyboard on the x of one choice, and by Backspace in the empty box of several;
+  writes the choices into the `<input>` as `[{"id":"7","label":"Ana"}]` and sends its `change`, the box's own events
+  going no further; shows again the choices the server took when it refuses a change; and keeps across an update the
+  open list, its choices, the active one and what was typed. Without JavaScript the `<input>` is the field
+  (`styles/autocomplete.css`). `AutocompleteOptions` is no longer written into the page, the auto-completes' element is
+  no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer loads
+  Advanced Widgets' `autocomplete.js`. A pick mode, a search box whose value is the text, rows drawn from a template
+  and buttons on the rows wait for #351, #352, #353 and #354.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -672,6 +709,12 @@ Changes to interfaces that were on `main` before this release, for applications 
   again for new ones. `bails_test::without_answer_bytes` takes out of a page what each answer draws anew, for tests
   that compare two answers of one version; a test that read the request token or a link's key as the same over a
   session's answers reads each answer's own.
+
+- `AttributeValue::into_attribute`, which an attribute behavior's value implements, takes the render context and
+  gives a `Result` (#243): `fn into_attribute(self, cx: &RenderContext<'_>) -> Result<Option<String>>`, so a `Text`
+  is formatted in the page's language. A value of the application's own returns `Ok(…)` of what it returned.
+  `Label` shows a value with `LabelValue`, which every `Display` has, so a label of a value it showed before shows it
+  as it did.
 
 ### Known limitations
 
