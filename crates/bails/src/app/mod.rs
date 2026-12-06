@@ -121,6 +121,7 @@
 pub(crate) mod client;
 mod csp_reports;
 mod detach;
+mod development;
 mod downloads;
 mod errors;
 mod hooks;
@@ -152,6 +153,7 @@ use http_body_util::{BodyExt, LengthLimitError, Limited};
 use tower_service::Service;
 
 pub use detach::Detach;
+pub use development::PeerAddress;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 use pages::PageType;
 use panics::Panic;
@@ -258,6 +260,7 @@ pub struct AppBuilder {
     routes: Routes,
     store: Option<Box<dyn StateStore>>,
     mode: Mode,
+    development_from_anywhere: bool,
     secret: Option<[u8; 32]>,
     previous_secrets: Vec<[u8; 32]>,
     state_ttl: Duration,
@@ -331,6 +334,7 @@ impl Default for AppBuilder {
             routes: Routes::default(),
             store: None,
             mode: Mode::default(),
+            development_from_anywhere: false,
             secret: None,
             previous_secrets: Vec::new(),
             state_ttl: Duration::from_secs(30 * 60),
@@ -459,6 +463,16 @@ impl AppBuilder {
     /// Runs in `mode`; [`Mode::Production`] by default.
     pub fn mode(mut self, mode: Mode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// Whether an application in [`Mode::Development`] answers requests from anywhere (#272); by default it answers
+    /// only loopback, private and link-local peers, and refuses the rest with `403 Forbidden`, since its error pages
+    /// show the details of what failed. For a development server reached on purpose through a tunnel or from a public
+    /// test host. The peer is the [`PeerAddress`] a server's adapter puts into each request's extensions; a request
+    /// without one is answered, with a warning logged once. [`Mode::Production`] answers anyone either way.
+    pub fn development_from_anywhere(mut self, from_anywhere: bool) -> Self {
+        self.development_from_anywhere = from_anywhere;
         self
     }
 
@@ -951,6 +965,7 @@ impl AppBuilder {
                 store,
                 renders,
                 mode: self.mode,
+                development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
                 secret,
                 state_ttl: self.state_ttl,
                 state_limit: self.state_limit,
@@ -1024,7 +1039,11 @@ where
             if let Some(nonce) = &nonce {
                 request.extensions_mut().insert(nonce.clone());
             }
-            let mut response = inner.respond(request).await;
+            // An application in development mode answers only the machines near it (#272).
+            let mut response = match inner.development.check(request.extensions()) {
+                Some(refused) => refused,
+                None => inner.respond(request).await,
+            };
             inner
                 .security_headers
                 .apply(response.headers_mut(), transport, nonce.as_ref());
@@ -1040,6 +1059,8 @@ pub(crate) struct Inner {
     /// The spent renders (#176), when the store does not keep them.
     renders: Option<renders::MemoryRenders>,
     pub(crate) mode: Mode,
+    /// What refuses the public peers of an application in development mode (#272).
+    development: development::Guard,
     pub(crate) secret: [u8; 32],
     state_ttl: Duration,
     pub(crate) state_limit: usize,

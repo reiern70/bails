@@ -196,5 +196,9 @@ pub enum Mode {
     /// For development and tests: the `bails:` attributes stay in the output, each component's element also gets a
     /// `bails:path` attribute with its [`ComponentPath`], which the tester (#8) finds components by, and error pages
     /// show details.
+    ///
+    /// So that those details never face the internet, the application answers only loopback, private and link-local
+    /// peers (#272), read from the [`PeerAddress`](crate::app::PeerAddress) a server's adapter puts into each request,
+    /// unless [`AppBuilder::development_from_anywhere`](crate::AppBuilder::development_from_anywhere) says otherwise.
     Development,
 }

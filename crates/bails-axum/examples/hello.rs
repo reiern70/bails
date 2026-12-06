@@ -11,6 +11,8 @@
 //! The link "Once more" greets once more by Ajax (#10): the JavaScript client (#18) sends the click, and the answer
 //! updates the greeting alone. The counter and the guestbook, in `examples/`, show more: panels, Ajax, forms, texts.
 
+use std::net::SocketAddr;
+
 use axum::Router;
 use bails::{
     Answer, App, Component, Label, Link, Mode, Page, PageContext, Resource, ResourceContext, Result, template,
@@ -114,5 +116,6 @@ async fn main() -> std::io::Result<()> {
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, router).await
+    // With the peer's address, which the development mode checks (#272).
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
 }

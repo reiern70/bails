@@ -120,11 +120,16 @@ impl Page for SlowPage {
 /// An application with its pages below `prefix`, such as `/admin` (or `` for none): the home page at the prefix
 /// itself, the counter at `<prefix>/counter` and the slow page at `<prefix>/slow`.
 pub fn app(prefix: &str) -> App {
+    app_in(prefix, Mode::Development)
+}
+
+/// The application of [`app`], in `mode`.
+pub fn app_in(prefix: &str, mode: Mode) -> App {
     let home = if prefix.is_empty() { "/" } else { prefix };
     App::builder()
         .mount::<HomePage>(home)
         .mount::<CounterPage>(&format!("{prefix}/counter"))
         .mount::<SlowPage>(&format!("{prefix}/slow"))
-        .mode(Mode::Development)
+        .mode(mode)
         .build()
 }

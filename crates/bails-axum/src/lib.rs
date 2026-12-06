@@ -85,6 +85,30 @@
 //! The events a page sends over its socket reach the application without the middleware in front of it: what a
 //! layer puts into the extensions of the request that opened the socket, each event's request has too.
 //!
+//! # Development mode
+//!
+//! An application in [`Mode::Development`](bails::Mode::Development) answers only loopback, private and link-local
+//! peers (#272), since its error pages show the details of what failed. It reads the peer from Axum's
+//! [`ConnectInfo`], which [`bails`](RouterExt::bails) and [`with_timer`] pass on as a [`PeerAddress`], so serve the
+//! router with `into_make_service_with_connect_info`:
+//!
+//! ```no_run
+//! use std::net::SocketAddr;
+//!
+//! use axum::Router;
+//! use bails::{App, Mode};
+//! use bails_axum::RouterExt;
+//!
+//! # async fn serve() -> std::io::Result<()> {
+//! let app = App::builder().mode(Mode::Development).build();
+//! let router = Router::new().bails(app);
+//! let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+//! axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+//! # }
+//! ```
+//!
+//! Served without it, the application cannot tell where a request comes from: it answers, and logs a warning once.
+//!
 //! # Start and stop
 //!
 //! An application with [session listeners](bails::lifecycle#sessions) (#181) has its sessions swept now and then,
@@ -111,12 +135,13 @@
 //! ```
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::task::{Context, Poll};
 
 use axum::Router;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
-use axum::extract::{FromRequestParts, Request};
-use bails::app::Detach;
+use axum::extract::{ConnectInfo, FromRequestParts, Request};
+use bails::app::{Detach, PeerAddress};
 use bails::push::Timer;
 use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
@@ -168,6 +193,10 @@ impl Service<Request> for WithTimer {
             tokio::spawn(sweeping);
         }
         request.extensions_mut().insert(self.timer.clone());
+        // The peer, which an application in development mode checks (#272).
+        if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+            request.extensions_mut().insert(PeerAddress(peer));
+        }
         if request.uri().path() == SOCKET_PATH {
             let app = self.app.clone();
             return Box::pin(async move { Ok(upgrade(app, request).await) });

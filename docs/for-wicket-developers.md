@@ -22,6 +22,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | Wicket | Bails |
 |---|---|
 | `WebApplication.init()`, `mountPage`, `mountResource` | `App::builder().mount::<P>(…)`, `.mount_resource::<R>(…)`, served by Axum |
+| `RuntimeConfigurationType.DEVELOPMENT` and its warning in the log | `Mode::Development`, which answers only the machines near it (#272) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
 | `wicket:id` | `bails:id`, checked at compile time |
@@ -94,11 +95,31 @@ let router = Router::new().bails(app);
 From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello.rs).
 
 `Mode::Development` is Wicket's development mode: the `bails:` attributes stay in the HTML, each component's element
-gets its path, and error pages show details. `Mode::Production`, the default, strips them.
+gets its path, and error pages show details. `Mode::Production`, the default, strips them. See [Development
+mode](#development-mode).
 
 A panic in a page, a handler or a resource is Wicket's runtime exception: it is answered with the internal error page,
 and an Ajax call with an error, which the client reports as Wicket's Ajax client reports a failed call (#156). The
 state the request changed is not stored. A program built with `panic = "abort"` cannot catch it.
+
+## Development mode
+
+Wicket's `RuntimeConfigurationType.DEVELOPMENT` logs a warning that it must not run in production. A Bails application
+in `Mode::Development` goes further (#272): its error pages show the details of what failed, so it answers only the
+machines near it, loopback, private and link-local addresses, and every other request with `403 Forbidden`, logged
+once. Bails does not bind the server's socket, so it checks each request's peer, the `bails::app::PeerAddress` the
+server's adapter puts into it: `bails-axum` copies it from Axum's `ConnectInfo`, there when the router is served with
+`into_make_service_with_connect_info`, as the examples are:
+
+```rust
+let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+```
+
+Served without it, the application cannot tell where a request comes from, and answers it, with a warning logged
+once. Behind a proxy on the same machine every request comes from loopback. A development server reached on purpose
+through a tunnel or from a public test host is built with `AppBuilder::development_from_anywhere(true)`.
+`Mode::Production` answers anyone.
 
 ## Pages and `PageParameters`
 

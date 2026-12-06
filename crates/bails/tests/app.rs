@@ -6,7 +6,10 @@
 //! Ajax answers, and the requests no page would send, go through a `Browser` that builds its requests by hand.
 
 use bails::ajax::client_url;
+use bails::app::PeerAddress;
 use bails::asset::Asset;
+use bails::push::PUSH_PATH;
+use bails::socket::SOCKET_PATH;
 use bails::{
     App, Component, ComponentExt, DefaultErrorPages, Error, ErrorKind, ErrorPage, ErrorPages, Label, Link, Mode, Page,
     PageContext, Result, template,
@@ -1032,4 +1035,73 @@ fn a_page_is_mounted_once() {
 #[should_panic(expected = "cannot mount at `counter`: a path starts with `/`")]
 fn a_malformed_path_is_refused_at_startup() {
     App::builder().mount::<CounterPage>("counter");
+}
+
+// Development mode answers only the machines near it (#272).
+
+/// The status and body of `app`'s answer to a `GET` of `url` from `peer`, when given.
+async fn from_peer(app: &App, url: &str, peer: Option<&str>) -> (StatusCode, String) {
+    let mut request = Request::get(url);
+    if let Some(peer) = peer {
+        request = request.extension(PeerAddress(peer.parse().unwrap()));
+    }
+    let response = app
+        .clone()
+        .call(request.body(Full::new(Bytes::new())).unwrap())
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    let body = String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    (parts.status, body)
+}
+
+#[tokio::test]
+async fn development_answers_only_loopback_private_and_link_local_peers() {
+    let app = app();
+    let client = client_url();
+    for url in ["/counter", client, PUSH_PATH, SOCKET_PATH, "/nowhere"] {
+        for public in ["203.0.113.9:50000", "[2001:db8::7]:50000", "[::ffff:8.8.8.8]:50000"] {
+            let (status, body) = from_peer(&app, url, Some(public)).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{url} from {public}");
+            assert!(
+                body.starts_with("Forbidden: this application runs in development mode"),
+                "{body}"
+            );
+        }
+    }
+    for near in [
+        "127.0.0.1:50000",
+        "[::1]:50000",
+        "192.168.0.152:50000",
+        "10.1.2.3:50000",
+        "[fe80::1]:50000",
+    ] {
+        let (status, body) = from_peer(&app, "/counter", Some(near)).await;
+        assert_eq!(status, StatusCode::OK, "from {near}: {body}");
+        assert_eq!(from_peer(&app, client, Some(near)).await.0, StatusCode::OK, "{near}");
+    }
+    // Without the peer's address the application cannot tell, and answers.
+    assert_eq!(from_peer(&app, "/counter", None).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn development_from_anywhere_and_production_answer_public_peers() {
+    for app in [
+        builder()
+            .mode(Mode::Development)
+            .development_from_anywhere(true)
+            .build(),
+        builder().mode(Mode::Production).build(),
+        builder()
+            .mode(Mode::Production)
+            .development_from_anywhere(false)
+            .build(),
+    ] {
+        let (status, body) = from_peer(&app, "/counter", Some("203.0.113.9:50000")).await;
+        assert_eq!(status, StatusCode::OK, "{:?}: {body}", app.mode());
+        assert_eq!(
+            from_peer(&app, client_url(), Some("203.0.113.9:50000")).await.0,
+            StatusCode::OK
+        );
+    }
 }

@@ -8,6 +8,8 @@
 //! in development, where the page loads its two style sheets on their own; `BAILS_MODE=production` runs it in
 //! production, where it loads them as one bundle (#182).
 
+use std::net::SocketAddr;
+
 use bails::Mode;
 use bails_axum::RouterExt;
 
@@ -22,5 +24,6 @@ async fn main() -> std::io::Result<()> {
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, router).await
+    // With the peer's address, which the development mode checks (#272).
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
 }

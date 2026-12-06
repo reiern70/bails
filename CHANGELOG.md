@@ -196,6 +196,12 @@ They are published in the order of their dependencies: `bails-macros`, `bails`, 
   strict-origin-when-cross-origin` on every answer, framing refused to other sites and `Cross-Origin-Opener-Policy:
   same-origin` on HTML answers, and HSTS over HTTPS when asked; each changed or turned off with
   `AppBuilder::security_headers`, and the application's own header wins.
+- **Development mode only for the machines near it** (#272): an application in `Mode::Development`, whose error pages
+  show details, answers only loopback, private and link-local peers, and every other with `403 Forbidden`, logged
+  once; `AppBuilder::development_from_anywhere(true)` lifts this. The peer is the `bails::app::PeerAddress` a server's
+  adapter puts into each request, which `bails-axum` copies from Axum's `ConnectInfo` when the router is served with
+  `into_make_service_with_connect_info::<SocketAddr>()`, as the examples are; a request without it is answered, with
+  a warning logged once.
 - **Content Security Policy** (#183): a strict `Content-Security-Policy` on HTML answers by default, enforced in
   development too, with a nonce of 128 bits per answer on the client, the head items and the plain `<script>` and
   `<style>` of templates; sources allowed per directive, a policy that only reports, an endpoint that logs the reports
