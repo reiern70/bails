@@ -187,6 +187,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   other requests, and is `403` without a sign-in page and on the sign-in page itself. The components' answers are kept
   for one request alone; outside a request, or for a need of another type than the rule's, a component is hidden (and
   its render panics in a debug build). The pushes' connection is not asked yet (#297).
+- **Request statistics** (#184), as Wicket's request logger: `AppBuilder::request_stats(RequestStats::new())` counts,
+  on this server and in any mode, the sessions it started that have not ended, the requests of each second of the last
+  minute, how long each route's requests of each kind took on average and at most, with those that failed on the
+  server, the ten slowest requests and the ten largest states of the pages (`bails::stats`). `App::request_stats()`, or
+  any clone of the `RequestStats`, reads them as a copy, a `StatsSnapshot`, with no lock held across an `.await`. They
+  name routes as they are mounted and kinds of requests, never a URL, a query, a session's id or a token, and their
+  memory is bounded by the routes. They count with a request and a session listener of Bails' own, so the server's
+  adapter sweeps the sessions that ended on their own.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
