@@ -246,7 +246,11 @@ impl Page for DialogsPage {
                             cx.add("said");
                         })],
                     )),
-                    again: Link::new(|_: &mut Dialogs, cx| cx.add("first")),
+                    again: Link::new(|dialogs: &mut Dialogs, cx| {
+                        dialogs.said = "again".to_owned();
+                        cx.add("first");
+                        cx.add("said");
+                    }),
                     lock: Link::new(|dialogs: &mut Dialogs, cx| {
                         dialogs.locked = true;
                         cx.keep_page();
@@ -492,7 +496,7 @@ async fn a_close_of_a_page_whose_state_expired_loads_it_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_header_moves_the_dialog_inside_the_window_and_folds_it_which_an_update_keeps() {
-    let (server, browser, tab) = dialogs(&Forgetful::default()).await;
+    let (_server, browser, tab) = dialogs(&Forgetful::default()).await;
     open_first(&tab).await;
     let [width, height] = tab.eval::<[f64; 2]>("[window.innerWidth, window.innerHeight]").await;
     let centred = placed(&tab).await;
@@ -532,11 +536,11 @@ async fn the_header_moves_the_dialog_inside_the_window_and_folds_it_which_an_upd
         "false"
     );
 
-    // An update of the dialog keeps it where it is, folded.
+    // An update of the dialog keeps it where it is, folded. Its answer is waited for in the page, not at the server: it
+    // replaces the title the module named, which the old dialog, folded and placed too, still holds until then (#432).
     tab.run("byPath('first:again').click()").await;
-    server.wait_for_answers(2).await;
     tab.wait_for(&format!(
-        "{}.classList.contains('modal-dialog-folded') && {}.style.left !== ''",
+        "byPath('said').textContent === 'again' && {}.classList.contains('modal-dialog-folded') && {}.style.left !== ''",
         dialog("first"),
         dialog("first")
     ))
