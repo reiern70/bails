@@ -1,0 +1,2 @@
+/* Advanced Widgets (https://github.com/reiern70/advanced-widgets), @antilia/rendered, built by scripts/build.mjs. Apache-2.0. */
+[data-antilia-table] tr.ant-data-table-more{visibility:hidden}[data-antilia-table] tr.ant-data-table-more>td{padding:0;border:0}@media(scripting:none){[data-antilia-table] tr.ant-data-table-more{visibility:visible}[data-antilia-table] tr.ant-data-table-more>td{padding:.5em;text-align:center}table[data-antilia-table] button[data-dt-action],table[data-antilia-table] input[type=checkbox][data-dt-action]{display:none}}

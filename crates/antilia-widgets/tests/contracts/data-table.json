@@ -1,0 +1,412 @@
+{
+	"widget": "data-table",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "table[data-antilia-table]",
+			"look": "table",
+			"classes": ["ant-data-table"],
+			"attributes": {
+				"data-antilia-table": { "required": true },
+				"id": { "required": false },
+				"tabindex": { "required": false, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "refocused",
+			"selector": "table[data-antilia-table][tabindex=\"-1\"]",
+			"attributes": {
+				"data-antilia-table": { "required": true },
+				"tabindex": { "required": true, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "navigation-row",
+			"in": "root",
+			"selector": ":scope > thead > tr.navigation",
+			"look": "table-navigation-row",
+			"classes": ["navigation"]
+		},
+		{
+			"name": "navigation",
+			"in": "navigation-row",
+			"selector": ".ant-data-table-navigation",
+			"look": "table-navigation",
+			"classes": ["ant-data-table-navigation"]
+		},
+		{
+			"name": "paging",
+			"in": "navigation",
+			"selector": ".ant-data-table-paging",
+			"look": "table-paging",
+			"classes": ["ant-data-table-paging"]
+		},
+		{
+			"name": "navigator-label",
+			"in": "paging",
+			"selector": ".navigatorLabel",
+			"look": "table-navigator-label",
+			"classes": ["navigatorLabel"]
+		},
+		{
+			"name": "label",
+			"in": "navigator-label",
+			"selector": ":scope > [role=\"status\"]",
+			"attributes": {
+				"role": { "required": true, "values": ["status"] }
+			}
+		},
+		{
+			"name": "navigator",
+			"in": "paging",
+			"selector": ".navigator",
+			"look": "table-navigator",
+			"classes": ["navigator"]
+		},
+		{
+			"name": "first",
+			"in": "navigator",
+			"selector": "a.first[data-dt-action]",
+			"classes": ["first"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"title": { "required": true },
+				"href": { "required": false },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "previous",
+			"in": "navigator",
+			"selector": "a.prev[data-dt-action]",
+			"classes": ["prev"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"title": { "required": true },
+				"href": { "required": false },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "next",
+			"in": "navigator",
+			"selector": "a.next[data-dt-action]",
+			"classes": ["next"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"title": { "required": true },
+				"href": { "required": false },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "last",
+			"in": "navigator",
+			"selector": "a.last[data-dt-action]",
+			"classes": ["last"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"title": { "required": true },
+				"href": { "required": false },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "previous-disabled",
+			"in": "navigator",
+			"selector": "a.prev[aria-disabled=\"true\"]"
+		},
+		{
+			"name": "next-disabled",
+			"in": "navigator",
+			"selector": "a.next[aria-disabled=\"true\"]"
+		},
+		{
+			"name": "headers",
+			"in": "root",
+			"selector": ":scope > thead > tr.ant-data-table-headers",
+			"look": "table-headers",
+			"classes": ["ant-data-table-headers"]
+		},
+		{
+			"name": "selection-header",
+			"in": "headers",
+			"selector": ":scope > th.ant-data-table-selection",
+			"look": "table-selection",
+			"classes": ["ant-data-table-selection"]
+		},
+		{
+			"name": "select-page",
+			"in": "selection-header",
+			"selector": "input.ant-data-table-select-page",
+			"look": "table-select-page",
+			"classes": ["ant-data-table-select-page"],
+			"attributes": {
+				"type": { "required": true, "values": ["checkbox"] },
+				"data-dt-action": { "required": true },
+				"data-dt-action-unchecked": { "required": true },
+				"data-dt-indeterminate": { "required": false, "values": [""] },
+				"checked": { "required": false, "values": [""] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "select-page-some",
+			"in": "selection-header",
+			"selector": "input[data-dt-indeterminate]"
+		},
+		{
+			"name": "select-page-all",
+			"in": "selection-header",
+			"selector": "input[checked]"
+		},
+		{
+			"name": "header",
+			"in": "headers",
+			"selector": ".ant-data-table-header",
+			"look": "table-header",
+			"classes": ["ant-data-table-header"]
+		},
+		{
+			"name": "unsorted",
+			"in": "headers",
+			"selector": "th[aria-sort=\"none\"]",
+			"look": "table-header-unsorted",
+			"classes": ["wicket_orderNone"],
+			"attributes": {
+				"aria-sort": { "required": true, "values": ["none", "ascending", "descending"] }
+			}
+		},
+		{
+			"name": "sort",
+			"in": "headers",
+			"selector": "a.ant-data-table-sort",
+			"look": "table-sort",
+			"classes": ["ant-data-table-sort"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"href": { "required": false }
+			}
+		},
+		{
+			"name": "sort-title",
+			"in": "sort",
+			"selector": ".ant-data-table-sort-title",
+			"look": "table-sort-title",
+			"classes": ["ant-data-table-sort-title"]
+		},
+		{
+			"name": "sort-arrows",
+			"in": "headers",
+			"selector": "a.ant-data-table-sort-arrows",
+			"look": "table-sort-arrows",
+			"classes": ["ant-data-table-sort-arrows"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"aria-hidden": { "required": true, "values": ["true"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"href": { "required": false }
+			}
+		},
+		{
+			"name": "row",
+			"in": "root",
+			"selector": ":scope > tbody > tr[data-key]",
+			"attributes": {
+				"data-key": { "required": true },
+				"data-number": { "required": false }
+			}
+		},
+		{
+			"name": "row-selection",
+			"in": "row",
+			"selector": ":scope > td.ant-data-table-selection",
+			"look": "table-selection",
+			"classes": ["ant-data-table-selection"]
+		},
+		{
+			"name": "row-select",
+			"in": "row-selection",
+			"selector": "input.ant-data-table-select",
+			"look": "table-select",
+			"classes": ["ant-data-table-select"],
+			"attributes": {
+				"type": { "required": true, "values": ["checkbox"] },
+				"data-dt-action": { "required": true },
+				"data-dt-action-unchecked": { "required": true },
+				"checked": { "required": false, "values": [""] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "row-action",
+			"in": "row",
+			"selector": "button[data-dt-action]",
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "row-selected",
+			"in": "root",
+			"selector": ":scope > tbody > tr[data-key].selected",
+			"look": "table-row-selected",
+			"classes": ["selected"]
+		},
+		{
+			"name": "action-disabled",
+			"in": "root",
+			"selector": ":scope > tbody > tr[data-key] [data-dt-action].ant-data-table-action-disabled",
+			"classes": ["ant-data-table-action-disabled"],
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"aria-disabled": { "required": true, "values": ["true"] },
+				"aria-description": { "required": false }
+			}
+		},
+		{
+			"name": "more",
+			"in": "root",
+			"selector": ":scope > tbody > tr.ant-data-table-more",
+			"classes": ["ant-data-table-more"]
+		},
+		{
+			"name": "more-link",
+			"in": "more",
+			"selector": "a[data-dt-action]",
+			"attributes": {
+				"data-dt-action": { "required": true },
+				"href": { "required": false }
+			}
+		},
+		{
+			"name": "footer",
+			"in": "root",
+			"selector": ":scope > tfoot > tr.ant-data-table-footer",
+			"look": "table-footer",
+			"classes": ["ant-data-table-footer"]
+		}
+	],
+	"states": {
+		"paged": {
+			"fixtures": ["paged.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer",
+				"previous-disabled"],
+			"absent": ["refocused", "next-disabled", "select-page-some", "select-page-all", "row-selected",
+				"action-disabled", "more"],
+			"texts": { "label": "Showing 1 to 3 of 900" }
+		},
+		"selected-some": {
+			"fixtures": ["selected-some.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer",
+				"select-page-some", "row-selected"],
+			"absent": ["select-page-all", "more"],
+			"classes": { "row-selected": ["odd"] }
+		},
+		"selected-all": {
+			"fixtures": ["selected-all.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer",
+				"select-page-all", "row-selected"],
+			"absent": ["select-page-some", "more"],
+			"classes": { "row-selected": ["even"] }
+		},
+		"single": {
+			"fixtures": ["single.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "header", "unsorted", "sort",
+				"sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer"],
+			"absent": ["select-page", "row-selected", "more"]
+		},
+		"empty": {
+			"fixtures": ["empty.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "footer", "previous-disabled", "next-disabled"],
+			"absent": ["row", "row-selection", "row-select", "row-action", "more"],
+			"texts": { "label": "No Records Found" }
+		},
+		"disabled": {
+			"fixtures": ["disabled.html", "disabled-plain.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer",
+				"action-disabled"],
+			"absent": ["previous-disabled", "next-disabled", "more"]
+		},
+		"infinite": {
+			"fixtures": ["infinite.html"],
+			"parts": ["root", "headers", "selection-header", "select-page", "header", "unsorted", "sort", "sort-title",
+				"sort-arrows", "row", "row-selection", "row-select", "row-action", "footer", "more", "more-link"],
+			"absent": ["navigation-row", "navigation", "paging", "navigator-label", "label", "navigator", "first",
+				"previous", "next", "last"],
+			"styles": [
+				{
+					"sheet": "server/data-table.css",
+					"selector": "[data-antilia-table] tr.ant-data-table-more",
+					"declarations": { "visibility": "hidden" }
+				},
+				{
+					"sheet": "server/data-table.css",
+					"selector": "[data-antilia-table] tr.ant-data-table-more > td",
+					"declarations": { "padding": "0px", "border": "0px" }
+				}
+			]
+		},
+		"infinite-all": {
+			"fixtures": ["infinite-all.html"],
+			"parts": ["root", "headers", "selection-header", "select-page", "header", "unsorted", "sort", "sort-title",
+				"sort-arrows", "row", "row-selection", "row-select", "row-action", "footer"],
+			"absent": ["navigation-row", "navigation", "paging", "navigator-label", "label", "navigator", "first",
+				"previous", "next", "last", "more"]
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "headers", "selection-header", "select-page", "header", "unsorted", "sort", "sort-title",
+				"sort-arrows", "row", "row-selection", "row-select", "row-action", "footer", "more", "more-link"],
+			"absent": ["navigation-row", "navigation", "paging", "navigator-label", "label", "navigator", "first",
+				"previous", "next", "last"],
+			"styles": [
+				{
+					"sheet": "server/data-table.css",
+					"media": "(scripting: none)",
+					"selector": "[data-antilia-table] tr.ant-data-table-more",
+					"declarations": { "visibility": "visible" }
+				},
+				{
+					"sheet": "server/data-table.css",
+					"media": "(scripting: none)",
+					"selector": "table[data-antilia-table] button[data-dt-action], table[data-antilia-table] input[type=\"checkbox\"][data-dt-action]",
+					"declarations": { "display": "none" }
+				}
+			]
+		},
+		"refocused": {
+			"fixtures": ["refocused.html"],
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "footer",
+				"refocused", "previous-disabled"],
+			"absent": ["row-selected", "more"]
+		}
+	},
+	"events": [
+		{
+			"name": "action",
+			"part": "root",
+			"fields": ["action", "key"]
+		}
+	],
+	"calls": [
+		{
+			"name": "antilia-table-top",
+			"fields": ["id"]
+		}
+	]
+}

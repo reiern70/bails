@@ -17,6 +17,7 @@ assets! {
     style MENU_CSS "menu.css";
     style NOTIFICATIONS_CSS "notifications.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
+    style SERVER_DATA_TABLE_CSS "server/data-table.css";
     style SERVER_DROPDOWN_CSS "server/dropdown.css";
     style SERVER_UPLOADER_CSS "server/uploader.css";
     style TABS_CSS "tabs.css";

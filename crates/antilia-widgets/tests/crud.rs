@@ -18,6 +18,7 @@ use bails::{
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 // The shop: 25 products, the 13th of which the users may not see.
 
@@ -352,7 +353,7 @@ fn reloads(tester: &Tester) -> bool {
     tester
         .calls()
         .iter()
-        .any(|call| call.name == TOP_CALL && call.args[0] == "bails-products:table")
+        .any(|call| call.name == TOP_CALL && call.args[0] == json!({ "id": "bails-products:table" }))
 }
 
 const GONE: &str = "This record is no longer in the list. The list was loaded again.";
