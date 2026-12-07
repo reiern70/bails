@@ -170,6 +170,9 @@
 //! browser, sealed, through the cookie path.
 //!
 //! A [`StateStore`](bails::state::StateStore) is checked with the [`stores`] suite (#15), which every store passes.
+//!
+//! A component that wraps another one and is a form part of its own, as [`InState`](bails::InState) is, is checked with
+//! a [`Probe`] (#384): it forwards every answer the form asks of what it wraps.
 
 use std::any::type_name;
 use std::fmt;
@@ -195,9 +198,11 @@ use serde::de::DeserializeOwned;
 use tower_service::Service;
 
 pub use http::StatusCode;
+pub use probe::Probe;
 
 mod csp;
 mod markup;
+mod probe;
 mod push;
 mod references;
 mod socket;

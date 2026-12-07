@@ -313,6 +313,13 @@ use validate::default_message;
 pub const INVALID_CLASS: &str = "bails-invalid";
 
 /// What a component is to a form; see [`Component::form_part`].
+///
+/// A component that wraps another one and is a form part of its own, with another state, as
+/// [`InState`](crate::InState) is, implements every method of [`FormHandler`], [`Field`] and [`Submitter`] by calling
+/// the wrapped one's. A method it leaves to the trait's default hides what the wrapped one is: a file field is then
+/// read by a check as the user types, or an independent form is processed with the form around it (#384).
+/// `bails_test::Probe` checks a wrapper for this, and a method added to these traits gets an answer there that is not
+/// its default.
 pub enum FormPart<'a, S> {
     /// A form, whose `submit` Bails processes.
     Form(&'a dyn FormHandler<S>),

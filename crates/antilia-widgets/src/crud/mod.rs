@@ -1942,8 +1942,14 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
             FormPart::Button(_) => FormPart::Button(self),
         })
     }
+
+    fn type_name(&self) -> &'static str {
+        self.inner().type_name()
+    }
 }
 
+/// A form inside the record's fields: its checks and handlers see the record, and the forms around it see what it is,
+/// one that is independent or that checks its input as the user types (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static> FormHandler<T> for OnDraft<'_, T, R> {
     fn validate(&self, state: &T) -> Vec<ValidationError> {
         match (self.inner().form_part(), self.draft.get(state)) {
@@ -1963,8 +1969,24 @@ impl<T: Send + Sync, R: Send + Sync + 'static> FormHandler<T> for OnDraft<'_, T,
             form.refuse(record, cx);
         }
     }
+
+    fn independent(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn validates_as_typed(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.validates_as_typed())
+    }
+
+    fn validated(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let (Some(FormPart::Form(form)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
+            form.validated(record, cx);
+        }
+    }
 }
 
+/// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
+/// that takes at most so many characters (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static> Field<T> for OnDraft<'_, T, R> {
     fn update<'b>(
         &'b self,
@@ -1976,6 +1998,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Field<T> for OnDraft<'_, T, R> {
             (Some(FormPart::Field(field)), Some(record)) => field.update(input, record, cx),
             _ => Box::pin(ready(Ok(()))),
         }
+    }
+
+    fn takes_files(&self) -> bool {
+        matches!(self.inner().form_part(), Some(FormPart::Field(field)) if field.takes_files())
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -2150,6 +2176,8 @@ where
 
 #[cfg(test)]
 mod tests {
+    use bails_test::Probe;
+
     use super::*;
 
     #[test]
@@ -2200,6 +2228,38 @@ mod tests {
         assert_eq!(row_key(EDIT_EVENT, "edit-zz"), Some(None), "no digits");
         assert_eq!(row_key(EDIT_EVENT, "edit-+f"), Some(None), "no sign");
         assert_eq!(row_key(EDIT_EVENT, "edit-ff"), Some(None), "no UTF-8");
+    }
+
+    /// The panel's whole state, as the page's.
+    struct Whole;
+
+    impl Lens<CrudState<()>> for Whole {
+        type Target = CrudState<()>;
+
+        fn get<'s>(&self, state: &'s CrudState<()>) -> Option<&'s CrudState<()>> {
+            Some(state)
+        }
+
+        fn get_mut<'s>(&self, state: &'s mut CrudState<()>) -> Option<&'s mut CrudState<()>> {
+            Some(state)
+        }
+    }
+
+    #[test]
+    fn a_component_of_the_record_forwards_every_answer_of_what_it_wraps() {
+        let state: Arc<dyn Lens<CrudState<()>, Target = CrudState<()>>> = Arc::new(Whole);
+        let draft = Within::new(
+            &state,
+            |crud| crud.editing.as_ref().map(|editing| &editing.draft),
+            |crud| crud.editing.as_mut().map(|editing| &mut editing.draft),
+        );
+        for probe in Probe::ALL {
+            let wrapper = OnDraft {
+                draft: &draft,
+                child: Child::owned(Box::new(probe), Markup::empty()),
+            };
+            probe.assert_forwarded_by::<CrudState<()>>(&wrapper);
+        }
     }
 
     #[test]
