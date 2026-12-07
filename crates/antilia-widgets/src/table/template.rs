@@ -585,7 +585,8 @@ mod tests {
 
     #[test]
     fn a_disabled_action_says_why_in_place_of_its_title() {
-        let template = Template::read("<button type=\"button\" class=\"b\" title=\"Pay\" data-dt-action=\"pay\">P</button>");
+        let template =
+            Template::read("<button type=\"button\" class=\"b\" title=\"Pay\" data-dt-action=\"pay\">P</button>");
         let row = Row {
             disabled: &[("pay", "Paid <already> {{x}}")],
             ..PLAIN

@@ -17,8 +17,8 @@ use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result,
-    Texts, lens, template,
+    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode,
+    PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -209,7 +209,10 @@ fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
         });
     Box::new(PeopleView {
         people: table,
-        next: Link::new(|page: &mut View, _| page.people.set_page(page.people.page() + 1)),
+        next: Link::new(|page: &mut View, _| {
+            let next = page.people.page() + 1;
+            page.people.set_page(next);
+        }),
         last: Link::new(|page: &mut View, _| page.people.set_page(999)),
         sort: Link::new(|page: &mut View, _| page.people.sort_by("name")),
         search: Link::new(|page: &mut View, _| page.people.set_filter("7".into())),
@@ -561,12 +564,13 @@ async fn the_table_writes_its_rows_headers_navigation_and_footer_as_advanced_wid
     assert_eq!(rows(&tester)[19].number, 20);
     let head = tester.head();
     assert!(
-        head.iter().any(|item| item.url.contains("modules/data-table.js")),
+        head.iter()
+            .any(|item| item.url.contains("/widgets/modules/data-table-")),
         "the table's module"
     );
-    assert!(head.iter().any(|item| item.url.contains("styles/data-table.css")));
+    assert!(head.iter().any(|item| item.url.contains("/widgets/styles/data-table-")));
     assert!(
-        !head.iter().any(|item| item.url.contains("assets/data-table.js")),
+        !head.iter().any(|item| item.url.contains("/widgets/assets/data-table")),
         "no script of Advanced Widgets"
     );
 }
@@ -593,7 +597,11 @@ async fn the_rows_are_paged_sorted_and_filtered_as_the_state_asks() {
         .assert_contains("title=\"Go to next page\" aria-disabled=\"true\">&gt;</a>");
 
     tester.click("sort").await;
-    assert_eq!(keys(&tester)[..3], [973, 946, 919], "Person 001, 002 and 003, from the first page");
+    assert_eq!(
+        keys(&tester)[..3],
+        [973, 946, 919],
+        "Person 001, 002 and 003, from the first page"
+    );
 
     tester.click("sort").await;
     assert_eq!(keys(&tester)[..2], [27, 54], "Person 999 and 998");
@@ -648,10 +656,11 @@ async fn a_row_action_is_refused_for_a_row_not_shown_or_that_leaves_it_out() {
     }
     tester.start::<PagedPage>(()).await;
     tester.click("last").await;
+    let page = tester.url().to_owned();
     act(&mut tester, "greet", "999").await;
     tester.assert_status(StatusCode::FORBIDDEN);
-    tester.reload().await;
-    tester.assert_text("greeted", "Nobody");
+    tester.get(&page).await;
+    tester.assert_text("greeted", "");
 }
 
 #[tokio::test]
@@ -694,7 +703,11 @@ async fn many_rows_are_selected_by_key_or_those_shown_at_once_and_kept_in_the_st
         act(&mut tester, action, key).await;
         tester.assert_status(StatusCode::OK).assert_updated("people");
     }
-    assert_eq!(checked(&tester), [2, 3], "person 10 is hidden and 23 not shown, so not selected");
+    assert_eq!(
+        checked(&tester),
+        [2, 3],
+        "person 10 is hidden and 23 not shown, so not selected"
+    );
     tester.reload().await;
     tester.assert_text("selected", "2");
     assert_eq!(checked(&tester), [2, 3]);
@@ -787,11 +800,8 @@ async fn the_navigation_shows_another_page_and_scrolls_the_table_back_into_sight
     act(&mut tester, "_bails-next", "").await;
 
     tester.assert_updated("people");
-    let calls: Vec<(String, Vec<serde_json::Value>)> = tester
-        .calls()
-        .into_iter()
-        .map(|call| (call.name, call.args))
-        .collect();
+    let calls: Vec<(String, Vec<serde_json::Value>)> =
+        tester.calls().into_iter().map(|call| (call.name, call.args)).collect();
     assert_eq!(calls, [("antilia-table-top".to_owned(), vec![json!("bails-people")])]);
     assert_eq!(rows(&tester)[0].number, 21);
 
@@ -848,7 +858,9 @@ async fn without_javascript_the_links_turn_sort_grow_and_act() {
 
     tester.start::<TwoPage>(()).await;
     tester.get(&link(&tester, "others", "greet", Some("3"))).await;
-    tester.assert_status(StatusCode::OK).assert_text("greeted", "Person 111 in others");
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("greeted", "Person 111 in others");
     tester.assert_contains(
         "<td><a role=\"button\" data-dt-action=\"greet\" class=\"ant-data-table-action-disabled\" \
          aria-disabled=\"true\" title=\"Busy now\" aria-description=\"Busy now\">Greet</a></td>",
@@ -873,7 +885,10 @@ async fn without_javascript_a_link_the_table_did_not_write_is_refused() {
         // The disabled action's row.
         greet.replace(&link_event("greet", Some("1")), &link_event("greet", Some("2"))),
         // Another action, of the table's own.
-        greet.replace(&link_event("greet", Some("1")), &link_event("_antilia-select", Some("1"))),
+        greet.replace(
+            &link_event("greet", Some("1")),
+            &link_event("_antilia-select", Some("1")),
+        ),
         next.replace(&link_event("_bails-next", None), &link_event("_bails-last", None)),
         // A key added to a link without one.
         next.replace(&link_event("_bails-next", None), &link_event("_bails-next", Some("1"))),
@@ -895,7 +910,9 @@ async fn without_javascript_a_link_the_table_did_not_write_is_refused() {
     tester.start::<TwoPage>(()).await;
     let greet = link(&tester, "people", "greet", Some("1"));
     tester.get(&format!("{greet}&key=3")).await;
-    tester.assert_status(StatusCode::OK).assert_text("greeted", "Person 037 in people");
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("greeted", "Person 037 in people");
 }
 
 /// Sends the table at `path` the action `action` as a browser without the client's script (#131) is made to: a form
@@ -1226,18 +1243,23 @@ impl DataPage for BothPage {
 
     async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<BothData> {
         Ok(BothData {
-            browser: Reading::new().sortable(["number"]).load(&People, &kept.people, cx).await?,
+            browser: Reading::new()
+                .sortable(["number"])
+                .load(&People, &kept.people, cx)
+                .await?,
             server: TableRows::load(&People, &kept.people, 20, cx).await?,
         })
     }
 
     fn build(_page: &Both) -> Box<dyn Component<Both>> {
         Box::new(BothView {
-            browser: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &Both| &page.data().browser)
-                .columns(both_view::Browser {
-                    name: Column::new(fields!(Person: name)),
-                    id: Column::new(fields!(Person: id)).header("number").sortable("number"),
-                }),
+            browser: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &Both| {
+                &page.data().browser
+            })
+            .columns(both_view::Browser {
+                name: Column::new(fields!(Person: name)),
+                id: Column::new(fields!(Person: id)).header("number").sortable("number"),
+            }),
             server: DataTable::new(InState(lens!(WidgetsKept => people.table)), |page: &Both| {
                 &page.data().server
             })
@@ -1258,12 +1280,17 @@ async fn a_key_none_of_the_tables_columns_sorts_by_is_refused_and_reaches_no_pro
 
     for key in UNKNOWN_KEYS {
         tester.start::<BothPage>(()).await;
+        let page = tester.url().to_owned();
 
         act_on(&mut tester, "browser", &format!("_bails-sort:{key}"), "").await;
 
         assert_eq!(tester.status(), StatusCode::NOT_FOUND, "`{key}`: {}", tester.html());
-        tester.reload().await;
-        assert_eq!(keys_of(&tester, "browser")[..3], [1, 2, 3], "`{key}`: the provider's order");
+        tester.get(&page).await;
+        assert_eq!(
+            keys_of(&tester, "browser")[..3],
+            [1, 2, 3],
+            "`{key}`: the provider's order"
+        );
     }
 
     // Without the client: the same actions posted as forms, which a browser without it could be made to send.

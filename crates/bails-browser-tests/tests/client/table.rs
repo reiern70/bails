@@ -1,6 +1,7 @@
-//! The data table of Advanced Widgets (#62) in a browser, on the people example: the table loads the rows of its first
-//! page as JSON and draws them, with its navigation and its footer; the navigation's buttons, its headers and the
-//! search load other rows; a row's button greets its person; and its check boxes select people, kept on the server.
+//! The data table of Advanced Widgets (#62) in a browser, on the people example: the server renders its rows (#229),
+//! with its navigation and its footer; the navigation's links, its headers and the search render other rows by Ajax,
+//! keeping the focus where it was; a row's button greets its person; its check boxes select people, kept on the
+//! server; and without JavaScript its links turn the pages and sort, and its buttons and check boxes are hidden.
 
 use axum::Router;
 use bails::Mode;
@@ -31,13 +32,13 @@ async fn shows(tab: &Tab, count: usize, first: u32, label: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_table_loads_the_rows_of_a_thousand_people_and_pages_sorts_and_searches_them() {
+async fn the_table_shows_a_thousand_people_and_pages_sorts_and_searches_them() {
     let server = bails_browser_tests::Server::start(Router::new().bails(people::app(Mode::Development))).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/")).await;
     tab.wait_for("window.Bails !== undefined").await;
 
-    // The rows of the first page, loaded by the browser: twenty of a thousand, with the footer.
+    // The rows of the first page, written by the server: twenty of a thousand, with the footer.
     shows(&tab, 20, 1, "Showing 1 to 20 of 1000").await;
     assert_eq!(tab.eval::<Vec<String>>(&cells("name")).await[0], people::person(1).name);
     assert_eq!(tab.eval::<Vec<String>>(&cells("city")).await[0], "Cairo");
@@ -52,7 +53,7 @@ async fn the_table_loads_the_rows_of_a_thousand_people_and_pages_sorts_and_searc
     );
     tab.run("window.marker = 'kept'").await;
 
-    // The navigation's buttons load the next page and the last.
+    // The navigation's links render the next page and the last.
     tab.click("#bails-people [data-dt-action=\"_bails-next\"]").await;
     shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
     tab.click("#bails-people [data-dt-action=\"_bails-last\"]").await;
@@ -143,5 +144,68 @@ async fn a_rows_button_greets_its_person_and_its_check_box_selects_it() {
         )
         .await
     );
+    browser.close().await;
+}
+
+/// The JavaScript expression of whether the focused element is the table's element at `selector`, below the table.
+fn focused(selector: &str) -> String {
+    format!("document.activeElement === document.querySelector('#bails-people {selector}')")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_stays_on_the_link_that_turned_the_page_or_goes_to_the_table() {
+    let server = bails_browser_tests::Server::start(Router::new().bails(people::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    shows(&tab, 20, 1, "Showing 1 to 20 of 1000").await;
+
+    // The link the keyboard followed keeps the focus once the table is rendered again.
+    let next = "[data-dt-action=\"_bails-next\"]";
+    tab.run(&format!("document.querySelector('#bails-people {next}').focus()"))
+        .await;
+    tab.press("Enter").await;
+    shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
+    assert!(
+        tab.eval::<bool>(&focused(next)).await,
+        "the link «next» keeps the focus"
+    );
+
+    // A link the new page disables gives the focus to the table.
+    let last = "[data-dt-action=\"_bails-last\"]";
+    tab.run(&format!("document.querySelector('#bails-people {last}').focus()"))
+        .await;
+    tab.press("Enter").await;
+    shows(&tab, 20, 981, "Showing 981 to 1000 of 1000").await;
+    tab.wait_for("document.activeElement === document.getElementById('bails-people')")
+        .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn without_javascript_the_links_turn_the_pages_and_sort_and_the_buttons_are_hidden() {
+    let server = bails_browser_tests::Server::start(Router::new().bails(people::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open_without_scripts(&server.url("/")).await;
+    shows(&tab, 20, 1, "Showing 1 to 20 of 1000").await;
+    let display = |selector: &str| {
+        format!("getComputedStyle(document.querySelector('#bails-people tbody tr[data-key=\"1\"] {selector}')).display")
+    };
+    assert_eq!(tab.eval::<String>(&display("button[data-dt-action]")).await, "none");
+    assert_eq!(tab.eval::<String>(&display("input[data-dt-action]")).await, "none");
+
+    // The navigation's links, followed with the keyboard: the browser loads each new version of the page.
+    tab.run("document.querySelector('#bails-people [data-dt-action=\"_bails-next\"]').focus()")
+        .await;
+    tab.press("Enter").await;
+    shows(&tab, 20, 21, "Showing 21 to 40 of 1000").await;
+
+    // The name's header sorts the people by name, from the first page.
+    tab.run("document.querySelector('#bails-people th.name a.ant-data-table-sort').focus()")
+        .await;
+    tab.press("Enter").await;
+    shows(&tab, 20, 460, "Showing 1 to 20 of 1000").await;
     browser.close().await;
 }

@@ -55,5 +55,7 @@
 }
 
 .antilia-crud td.antilia-crud-actions a.ant-button {
+	/* The text of the buttons, not the color of the links of the table's rows. */
+	color: inherit;
 	text-decoration: none;
 }

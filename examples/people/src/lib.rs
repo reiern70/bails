@@ -1,6 +1,6 @@
-//! A thousand people in the data table of Advanced Widgets (#62): the server writes the table's element, its headers
-//! and the templates of its cells, from the page's HTML and the columns the code gives it, and the browser draws the
-//! rows, which it loads as JSON from the table's resource, a page at a time.
+//! A thousand people in the data table of Advanced Widgets (#62), rendered on the server (#229): the page's `load`
+//! reads the rows the table shows, a page at a time, and the server writes them with the table's headers and
+//! navigation, from the page's HTML and the columns the code gives it.
 //!
 //! The headers of the name and the city sort the rows, up and then down; the buttons of the navigation turn the pages;
 //! the form keeps the people whose name or city holds what the user typed; the rows' check boxes select them, kept in
@@ -19,13 +19,13 @@
 
 use std::sync::LazyLock;
 
-use antilia_widgets::table::{self, AntiliaTable, Column, Footer, Selection, TableState};
+use antilia_widgets::table::{self, AntiliaTable, Column, Footer, Reading, Selection, TableData, TableState};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::TableTextsExt;
 use bails::{
-    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Download, EventContext, Form, Keyed, Label, Link,
-    Mode, Page, PageContext, Result, Text, TextField, Texts, current, lens, template,
+    Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, InState,
+    Keyed, Label, Link, Loaded, Mode, PageContext, Result, Text, TextField, Texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -248,74 +248,91 @@ pub struct Directory {
     pub exported: Option<String>,
 }
 
+/// What the page reads for each request: the people the table shows.
+pub struct Shown {
+    /// The people of the page shown, how many the search keeps, and the footer.
+    pub people: TableData<Person>,
+}
+
+type View = Loaded<Directory, Shown>;
+
 /// The page, at `/`.
 pub struct PeoplePage;
 
-impl Page for PeoplePage {
+impl DataPage for PeoplePage {
     type Params = ();
     type State = Directory;
+    type Data = Shown;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Directory> {
         Ok(Directory::default())
     }
 
-    fn build(_directory: &Directory) -> Box<dyn Component<Directory>> {
+    async fn load(directory: &Directory, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            people: Reading::new()
+                .sortable(["name", "city"])
+                .load_with_footer(&Everyone, &directory.people, &Counted, cx)
+                .await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(PageView {
             site_bar: SiteBar::new(),
             // The search keeps the people it finds, from the first page, whether the button sent it or the Enter
             // key; the table loads its rows again.
             search: Form::new(page_view::Search {
-                text: TextField::new(lens!(Directory => search)),
-                find: Button::new(|_directory: &mut Directory, _cx| {}),
+                text: TextField::new(InState(lens!(Directory => search))),
+                find: Button::new(|_page: &mut View, _cx| {}),
             })
-            .on_submit(|directory: &mut Directory, cx| {
-                directory.people.set_filter(directory.search.trim().to_owned());
+            .on_submit(|page: &mut View, cx| {
+                let search = page.search.trim().to_owned();
+                page.people.set_filter(search);
                 table::reload(cx, "people");
             }),
-            people: AntiliaTable::new(Everyone, lens!(Directory => people))
+            people: AntiliaTable::new(InState(lens!(Directory => people)), |page: &View| &page.data().people)
                 .columns(page_view::People {
                     name: Column::new(fields!(Person: name)).sortable("name"),
                     city: Column::new(fields!(Person: city)).sortable("city"),
                     id: Column::new(fields!(Person: id)).header("number"),
                     greet: Column::new(fields!(Person: name)).header("actions"),
                 })
-                .footer(Counted)
                 .selection(Selection::Many)
-                .action("greet", |directory: &mut Directory, person: &Person, cx| {
-                    directory.greeted = Some(person.name.clone());
+                .action("greet", |page: &mut View, person: &Person, cx| {
+                    page.greeted = Some(person.name.clone());
                     cx.add("greeted");
                 }),
-            greeted: Label::new(|directory: &Directory| greeted(directory.greeted.as_deref())).with_markup_id(),
-            count: Link::new(|_directory: &mut Directory, cx| cx.add("selected")),
-            selected: Label::new(|directory: &Directory| directory.people.selected().len()).with_markup_id(),
+            greeted: Label::new(|page: &View| greeted(page.greeted.as_deref())).with_markup_id(),
+            count: Link::new(|_page: &mut View, cx| cx.add("selected")),
+            selected: Label::new(|page: &View| page.people.selected().len()).with_markup_id(),
             // The people the search keeps, as a spreadsheet the browser saves without leaving the page (#179).
-            export: Link::new(|_directory: &mut Directory, cx| {
+            export: Link::new(|_page: &mut View, cx| {
                 cx.download(Download::resource("export", "csv"))
                     .expect("the export has its resource");
             })
-            .with_resource("csv", |_params, directory: &mut Directory, _cx| {
-                let people = found(directory.people.filter());
+            .with_resource("csv", |_params, page: &mut View, _cx| {
+                let people = found(page.people.filter());
                 Ok(Answer::bytes("text/csv; charset=utf-8", csv(&people)).download("people.csv"))
             })
-            .on_downloaded(|directory: &mut Directory, cx| {
-                let count = found(directory.people.filter()).len();
+            .on_downloaded(|page: &mut View, cx| {
+                let count = found(page.people.filter()).len();
                 let args = Args::new().with("count", count).with("file", "people.csv");
-                directory.exported = Some(told(cx, "exported", &args));
+                page.exported = Some(told(cx, "exported", &args));
                 cx.add("exported");
             })
-            .on_download_failed(|directory: &mut Directory, cx, failure| {
+            .on_download_failed(|page: &mut View, cx, failure| {
                 let args = Args::new().with("reason", failure.text().to_owned());
-                directory.exported = Some(told(cx, "export-failed", &args));
+                page.exported = Some(told(cx, "export-failed", &args));
                 cx.add("exported");
             }),
-            exported: Label::new(|directory: &Directory| directory.exported.clone().unwrap_or_default())
-                .with_markup_id(),
+            exported: Label::new(|page: &View| page.exported.clone().unwrap_or_default()).with_markup_id(),
         })
     }
 }
 
 /// The application, running in `mode`: [`Mode::Development`] for the tester, which finds the components by their
-/// paths in the page. It serves the people at `/`, in the browser's table, and at `/table`, rendered on the server;
+/// paths in the page. It serves the people at `/`, in Advanced Widgets' table, and at `/table`, in Bails' own;
 /// the widgets' scripts and style sheets; and the texts of the widgets and of Bails' table with the pages'.
 pub fn app(mode: Mode) -> App {
     builder(mode).build()

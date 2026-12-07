@@ -4,11 +4,11 @@
 //! button submits into the record.
 
 use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, Column};
+use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{InRequest, MemoryRecords};
 use bails::form::{FeedbackPanel, Length};
-use bails::table::{TableRows, TableTextsExt};
+use bails::table::TableTextsExt;
 use bails::{
     App, Button, Component, Container, DataPage, FileField, Form, InState, Keyed, Label, Loaded, Mode, PageContext,
     Result, TextField, Texts, UploadedFile, lens, template,
@@ -58,7 +58,7 @@ struct Club {
 }
 
 struct Shown {
-    members: TableRows<Member>,
+    members: TableData<Member>,
 }
 
 type View = Loaded<Club, Shown>;

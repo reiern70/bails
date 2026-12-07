@@ -1,15 +1,12 @@
-//! The people, driven with the tester as the table's script drives the table in a browser: the table's element, its
-//! headers and the templates of its cells; its rows as JSON, fetched from the `dataUrl` of its options with the page's
-//! state token; and its actions, sent to its `data-bails-on-action` with the row's key. Drawing the rows is the
-//! browser's: the tests of `widgets/`, and of `crates/bails-browser-tests`.
+//! The people, driven with the tester as the table's module drives the table in a browser: the table, rendered on
+//! the server (#229), with its headers, its rows, its navigation and its footer; and its actions, sent to its
+//! `data-bails-on-action` with the row's key, or followed as links without JavaScript.
 
-use antilia_widgets::Widget;
-use antilia_widgets::table::{ACTION_EVENT, DataTable, DataTableConfig, DataTableData, Navigation, Selection};
-use bails::{HeadItem, Mode};
+use antilia_widgets::table::{ACTION_EVENT, TOP_CALL, link_event};
+use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
-use people::{COUNT, PeoplePage, Person, app, found, person, texts};
-use serde_json::json;
+use people::{COUNT, PeoplePage, app, found, person, texts};
 
 async fn people() -> Tester {
     let mut tester = Tester::new(app(Mode::Development));
@@ -17,34 +14,42 @@ async fn people() -> Tester {
     tester
 }
 
-/// The table's options on the current page.
-fn options(tester: &Tester) -> DataTableConfig {
-    let options = tester
-        .element("people")
-        .and_then(|table| table.attribute("data-antilia-options").map(str::to_owned))
-        .expect("the table has its options");
-    serde_json::from_str(&options).expect("the options are JSON")
-}
-
-/// The token of the page's state, as the page has it now: its `bails-state` meta element.
-fn state(tester: &Tester) -> String {
-    const META: &str = "<meta name=\"bails-state\" content=\"";
+/// The rows the table shows now: the key of each, and whether its check box is checked.
+fn rows(tester: &Tester) -> Vec<(u32, bool)> {
+    const ROW: &str = "<tr id=\"bails-people-row-";
     let html = tester.html();
-    let start = html.find(META).expect("the page has its state") + META.len();
-    let end = start + html[start..].find('"').expect("the meta element ends");
-    html[start..end].to_owned()
+    html.match_indices(ROW)
+        .map(|(at, _)| {
+            let rest = &html[at + ROW.len()..];
+            let key = rest[..rest.find('"').expect("the row's id ends")]
+                .parse()
+                .expect("a key");
+            let row = &rest[..rest.find("</tr>").expect("the row ends")];
+            (key, row.contains("aria-label=\"Select row\" checked>"))
+        })
+        .collect()
 }
 
-/// The rows the table shows now, as its script loads them: from its `dataUrl`, with the page's state token.
-async fn rows(tester: &mut Tester) -> DataTableData<Person> {
-    let url = options(tester).data_url.expect("the options have the URL of the rows");
-    let fetched = tester.fetch_url(format!("{url}&s={}", state(tester))).await;
-    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
-    fetched.json()
+/// The numbers of the people the table shows now.
+fn ids(tester: &Tester) -> Vec<u32> {
+    rows(tester).into_iter().map(|(key, _)| key).collect()
 }
 
-fn ids(data: &DataTableData<Person>) -> Vec<u32> {
-    data.rows.iter().map(|row| row.data.id).collect()
+/// What the navigation says the table shows.
+fn label(tester: &Tester) -> String {
+    const LABEL: &str = "<div data-bails-navigation=\"label\" role=\"status\">";
+    let html = tester.html();
+    let start = html.find(LABEL).expect("the table has its navigation") + LABEL.len();
+    html[start..start + html[start..].find('<').expect("the label ends")].to_owned()
+}
+
+/// What the footer's cell of the names says.
+fn footer(tester: &Tester) -> String {
+    const CELL: &str =
+        "<tr class=\"ant-data-table-footer\"><td class=\"ant-data-table-selection\"></td><td class=\"name\">";
+    let html = tester.html();
+    let start = html.find(CELL).expect("the table has its footer") + CELL.len();
+    html[start..start + html[start..].find('<').expect("the cell ends")].to_owned()
 }
 
 /// Sends the table the action `action` of the row with `key`, as a click on an element of the row does; with no key
@@ -55,6 +60,19 @@ async fn act(tester: &mut Tester, action: &str, key: &str) {
         .await;
 }
 
+/// The link of the table's action `action`, as a browser without JavaScript follows it.
+fn link(tester: &Tester, action: &str) -> String {
+    let target = format!("e=people.{}~", link_event(action, None));
+    let html = tester.html();
+    html.match_indices("href=\"")
+        .map(|(at, start)| {
+            let rest = &html[at + start.len()..];
+            rest[..rest.find('"').expect("the href ends")].replace("&amp;", "&")
+        })
+        .find(|href| href.contains(&target))
+        .unwrap_or_else(|| panic!("no link {action}"))
+}
+
 /// The functions of the client the last Ajax answer calls, by name.
 fn calls(tester: &Tester) -> Vec<String> {
     let answer = tester.ajax_answer().expect("an Ajax answer");
@@ -62,75 +80,59 @@ fn calls(tester: &Tester) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn the_page_writes_the_table_with_its_headers_and_the_templates_of_its_cells() {
+async fn the_page_writes_the_table_with_its_headers_and_its_rows() {
     let tester = people().await;
 
     tester
         .assert_status(StatusCode::OK)
-        .assert_attribute("people", "data-antilia", "data-table")
+        .assert_attribute("people", "data-antilia-table", "")
         .assert_attribute("people", "class", "ant-data-table")
+        .assert_no_attribute("people", "data-antilia-options")
         .assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">")
         .assert_contains("<span class=\"ant-data-table-sort-title\">Name</span>")
         .assert_contains("<span class=\"ant-data-table-sort-title\">City</span>")
         .assert_contains("<span class=\"ant-data-table-sort-title\">Number</span>")
         .assert_contains("<span class=\"ant-data-table-sort-title\">Actions</span>")
+        .assert_contains(
+            "<tr id=\"bails-people-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
+             <td class=\"ant-data-table-selection\"><input type=\"checkbox\" class=\"ant-data-table-select\" \
+             data-dt-action=\"_antilia-select\" data-dt-action-unchecked=\"_antilia-deselect\" \
+             aria-label=\"Select row\"></td><td class=\"name\">Alan Hamilton</td><td class=\"city\">Cairo</td>\
+             <td class=\"number\">1</td><td><button type=\"button\" data-dt-action=\"greet\">Greet</button></td></tr>",
+        )
         .assert_text("greeted", "Nobody greeted yet.");
-    let options = options(&tester);
-    assert_eq!(options.selection, Selection::Many);
-    let templates: Vec<&str> = options.columns.iter().map(|column| column.template.as_str()).collect();
-    assert_eq!(
-        templates.len(),
-        5,
-        "the check boxes of the selection first: {templates:?}"
-    );
-    assert_eq!(templates[1..4], ["{{name}}", "{{city}}", "{{id}}"]);
-    assert!(templates[4].contains("data-dt-action=\"greet\""), "{}", templates[4]);
-    assert!(templates[4].contains(">Greet</button>"), "its text: {}", templates[4]);
+    assert_eq!(person(1).name, "Alan Hamilton");
     assert!(
-        tester.head().contains(&HeadItem::script(DataTable::script().url())),
-        "the page loads the table's script"
+        tester
+            .head()
+            .iter()
+            .any(|item| item.url.contains("/widgets/modules/data-table-")),
+        "the page loads the table's module"
     );
 }
 
 #[tokio::test]
 async fn the_thousand_people_come_twenty_at_a_time_with_the_navigation_and_the_footer() {
-    let mut tester = people().await;
+    let tester = people().await;
 
-    let data = rows(&mut tester).await;
-
-    assert_eq!(data.item_count, Some(u64::from(COUNT)));
-    assert_eq!(ids(&data), (1..=20).collect::<Vec<_>>());
-    assert_eq!(data.rows[0].data, person(1));
-    assert_eq!(data.rows[0].data.name, "Alan Hamilton");
-    assert_eq!(data.rows[0].data.city, "Cairo");
-    assert_eq!(
-        data.navigation,
-        Some(Navigation {
-            label: "Showing 1 to 20 of 1000".into(),
-            page: 0,
-            pages: 50
-        })
-    );
-    assert_eq!(data.footer, Some(json!({ "count": 1000, "said": "1000 people" })));
+    assert_eq!(ids(&tester), (1..=20).collect::<Vec<_>>());
+    assert_eq!(label(&tester), format!("Showing 1 to 20 of {COUNT}"));
+    assert_eq!(footer(&tester), "1000 people");
 }
 
 #[tokio::test]
-async fn the_navigation_turns_the_pages_and_the_browser_loads_their_rows() {
+async fn the_navigation_turns_the_pages() {
     let mut tester = people().await;
 
     act(&mut tester, "_bails-last", "").await;
 
-    assert_eq!(calls(&tester), ["antilia.data-table.reload"]);
-    let data = rows(&mut tester).await;
-    assert_eq!(data.current_page, Some(49));
-    assert_eq!(ids(&data), (981..=1000).collect::<Vec<_>>());
-    assert_eq!(
-        data.navigation.map(|navigation| navigation.label).as_deref(),
-        Some("Showing 981 to 1000 of 1000")
-    );
+    tester.assert_updated("people");
+    assert_eq!(calls(&tester), [TOP_CALL]);
+    assert_eq!(ids(&tester), (981..=1000).collect::<Vec<_>>());
+    assert_eq!(label(&tester), "Showing 981 to 1000 of 1000");
 
     act(&mut tester, "_bails-previous", "").await;
-    assert_eq!(ids(&rows(&mut tester).await)[0], 961);
+    assert_eq!(ids(&tester)[0], 961);
 }
 
 #[tokio::test]
@@ -144,28 +146,25 @@ async fn the_headers_sort_the_people_by_name_and_by_city_up_and_then_down() {
         .assert_updated("people")
         .assert_contains("<th class=\"name wicket_orderUp\" aria-sort=\"ascending\">");
     everyone.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
-    let data = rows(&mut tester).await;
     assert_eq!(
-        ids(&data)[..4],
+        ids(&tester)[..4],
         [460, 920, 240, 700],
         "Ada Allen twice, then Ada Backus"
     );
     assert_eq!(
-        ids(&data),
+        ids(&tester),
         everyone[..20].iter().map(|person| person.id).collect::<Vec<_>>()
     );
 
     act(&mut tester, "_bails-sort:name", "").await;
     tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
-    let data = rows(&mut tester).await;
-    assert_eq!(data.rows[0].data, *everyone.last().unwrap());
+    assert_eq!(ids(&tester)[0], everyone.last().unwrap().id);
 
     act(&mut tester, "_bails-sort:city", "").await;
     tester
         .assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">")
         .assert_contains("<th class=\"city wicket_orderUp\" aria-sort=\"ascending\">");
-    let data = rows(&mut tester).await;
-    assert!(data.rows.iter().all(|row| row.data.city == "Amsterdam"));
+    assert!(ids(&tester).into_iter().all(|id| person(id).city == "Amsterdam"));
 }
 
 #[tokio::test]
@@ -175,18 +174,15 @@ async fn the_search_keeps_the_people_whose_name_or_city_holds_it_from_the_first_
 
     tester.form("search").fill("text", " lima ").submit_with("find").await;
 
-    assert_eq!(calls(&tester), ["antilia.data-table.reload"]);
-    let data = rows(&mut tester).await;
-    assert_eq!(data.current_page, Some(0));
-    assert_eq!(data.item_count, Some(91));
+    assert_eq!(calls(&tester), [TOP_CALL]);
+    assert_eq!(label(&tester), "Showing 1 to 20 of 91");
     assert_eq!(found("lima").len(), 91);
-    assert!(data.rows.iter().all(|row| row.data.city == "Lima"));
-    assert_eq!(data.footer, Some(json!({ "count": 91, "said": "91 people" })));
+    assert!(ids(&tester).into_iter().all(|id| person(id).city == "Lima"));
+    assert_eq!(footer(&tester), "91 people");
 
     tester.form("search").fill("text", "Grace").submit().await;
-    let data = rows(&mut tester).await;
-    assert!(data.rows.iter().all(|row| row.data.name.starts_with("Grace ")));
-    assert_eq!(data.item_count, Some(50), "one person in twenty");
+    assert!(ids(&tester).into_iter().all(|id| person(id).name.starts_with("Grace ")));
+    assert_eq!(label(&tester), "Showing 1 to 20 of 50", "one person in twenty");
 }
 
 #[tokio::test]
@@ -211,14 +207,27 @@ async fn the_people_selected_are_kept_in_the_page() {
     tester.click("count").await;
 
     tester.assert_text("selected", "2");
-    let selected: Vec<u32> = rows(&mut tester)
-        .await
-        .rows
-        .iter()
-        .filter(|row| row.selected)
-        .map(|row| row.data.id)
+    tester.reload().await;
+    let selected: Vec<u32> = rows(&tester)
+        .into_iter()
+        .filter(|(_, checked)| *checked)
+        .map(|(key, _)| key)
         .collect();
     assert_eq!(selected, [7, 12]);
+}
+
+#[tokio::test]
+async fn without_javascript_the_links_turn_the_pages_and_sort() {
+    let mut tester = people().await;
+    tester.set_javascript(false);
+
+    tester.get(&link(&tester, "_bails-next")).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(ids(&tester)[0], 21);
+
+    tester.get(&link(&tester, "_bails-sort:city")).await;
+    assert_eq!(label(&tester), "Showing 1 to 20 of 1000", "a new sort starts over");
+    assert!(ids(&tester).into_iter().all(|id| person(id).city == "Amsterdam"));
 }
 
 #[tokio::test]
@@ -313,16 +322,9 @@ async fn the_people_speak_english_spanish_french_and_german() {
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_contains(&format!("<span class=\"ant-data-table-sort-title\">{header}</span>"))
             .assert_text("greeted", nobody);
-        let templates: Vec<String> = options(&tester)
-            .columns
-            .iter()
-            .map(|column| column.template.clone())
-            .collect();
-        assert!(templates[4].contains(&format!(">{greet}</button>")), "{}", templates[4]);
-
-        let data = rows(&mut tester).await;
-        assert_eq!(data.navigation.expect("the navigation").label, label);
-        assert_eq!(data.footer, Some(json!({ "count": 1000, "said": footer })));
+        tester.assert_contains(&format!(">{greet}</button>"));
+        assert_eq!(self::label(&tester), label);
+        assert_eq!(self::footer(&tester), footer);
 
         act(&mut tester, "greet", "3").await;
         tester.assert_text("greeted", &hello.replace("{}", &person(3).name));

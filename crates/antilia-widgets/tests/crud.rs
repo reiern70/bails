@@ -1,26 +1,23 @@
 //! The CRUD panel (#155), driven with the tester, with the client and without: the products of a shop listed a page
-//! at a time in both tables, searched, sorted and paged; a new one added, one edited and one deleted in the panel's
+//! at a time in its table, rendered on the server (#229), searched, sorted and paged; a new one added, one edited and one deleted in the panel's
 //! dialogs; input the form or the panel's validator refuses, which keeps the dialog open; a record someone else
 //! changed since it was opened, which is not overwritten; and keys the browser sends that are not those of the rows
 //! it was shown, a made-up one, one of a record the user may not see and one of a record deleted since, which all
 //! get the same answer. Once it wrote a record the panel announces it to the page, and a field of its dialog hears
 //! what the page announces (#185).
 
-use antilia_widgets::crud::{
-    Changed, Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, EDIT_EVENT, row_event,
-};
-use antilia_widgets::table::{ACTION_EVENT, Column, DataTable, DataTableConfig, DataTableData};
-use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields, function_name};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::table::{ACTION_EVENT, Column, TOP_CALL, TableData, link_event};
+use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
-use bails::table::{TableRows, TableTextsExt};
+use bails::table::TableTextsExt;
 use bails::{
     App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Keyed, Label, Link, Loaded,
     Mode, PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 // The shop: 25 products, the 13th of which the users may not see.
 
@@ -82,7 +79,7 @@ struct Shop {
 struct Suggest;
 
 struct Shown {
-    products: TableRows<Product>,
+    products: TableData<Product>,
 }
 
 type View = Loaded<Shop, Shown>;
@@ -274,100 +271,63 @@ fn stored(store: &MemoryRecords<Product>, id: u64) -> Option<Versioned<Product>>
     store.all().into_iter().find(|versioned| versioned.record.id == id)
 }
 
-/// The options of the widget at `path`.
-fn options(tester: &Tester, path: &str) -> Value {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
-    serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the widget has options"),
-    )
-    .expect("the options are JSON")
-}
-
 /// Whether the dialog at `path` is open: its element says what the browser does only then.
 fn is_open(tester: &Tester, path: &str) -> bool {
     let element = tester.element(path).unwrap_or_else(|| panic!("no element at {path}"));
     element.attribute("data-close-label").is_some()
 }
 
-/// The token of the page's state, as the page has it now.
-fn state(tester: &Tester) -> String {
-    const META: &str = "<meta name=\"bails-state\" content=\"";
+/// The keys of the rows the table of the panel at `panel` shows, in their order.
+fn keys_of(tester: &Tester, panel: &str) -> Vec<u64> {
     let html = tester.html();
-    let start = html.find(META).expect("the page has its state") + META.len();
-    let end = start + html[start..].find('"').expect("the meta element ends");
-    html[start..end].to_owned()
-}
-
-/// The URL of the rows the data table of Advanced Widgets loads for the page's state.
-fn rows_url(tester: &Tester) -> String {
-    let element = tester.element("products:table").expect("the panel has its data table");
-    let config: DataTableConfig = serde_json::from_str(
-        element
-            .attribute("data-antilia-options")
-            .expect("the table has its options"),
-    )
-    .expect("the options are JSON");
-    let url = config.data_url.expect("the options have the URL of the rows");
-    format!("{url}&s={}", state(tester))
-}
-
-/// The rows at `url`.
-async fn rows_at(tester: &mut Tester, url: String) -> DataTableData<Product> {
-    let fetched = tester.fetch_url(url).await;
-    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
-    fetched.json()
-}
-
-/// The rows the data table of Advanced Widgets loads for the page's state.
-async fn rows(tester: &mut Tester) -> DataTableData<Product> {
-    let url = rows_url(tester);
-    rows_at(tester, url).await
-}
-
-/// The keys of the rows the data table of Advanced Widgets loads.
-async fn keys(tester: &mut Tester) -> Vec<u64> {
-    rows(tester).await.rows.iter().map(|row| row.data.id).collect()
-}
-
-/// The keys of the rows Bails' own table shows, in their order.
-fn plain(tester: &Tester) -> Vec<u64> {
-    let html = tester.html();
-    let marker = "bails:path=\"products:plain:rows:";
-    html.match_indices(marker)
-        .filter_map(|(at, _)| {
-            let rest = &html[at + marker.len()..];
-            rest[..rest.find('"')?].parse().ok()
+    let start = format!("<tr id=\"bails-{panel}:table-row-");
+    html.match_indices(&start)
+        .map(|(at, _)| {
+            let rest = &html[at + start.len()..];
+            rest[..rest.find('"').expect("the row's id ends")]
+                .parse()
+                .expect("a key")
         })
         .collect()
 }
 
-/// Sends the data table the row action `action` of the row with `key`, as a click on its button does.
+/// The keys of the rows the panel's table shows, in their order.
+fn keys(tester: &Tester) -> Vec<u64> {
+    keys_of(tester, "products")
+}
+
+/// What the navigation of the panel's table says it shows.
+fn label(tester: &Tester) -> String {
+    const LABEL: &str = "<div data-bails-navigation=\"label\" role=\"status\">";
+    let html = tester.html();
+    let start = html.find(LABEL).expect("the table has its navigation") + LABEL.len();
+    html[start..start + html[start..].find('<').expect("the label ends")].to_owned()
+}
+
+/// Sends the panel's table the row action `action` of the row with `key`, as a click on its button does.
 async fn act(tester: &mut Tester, action: &str, key: &str) {
     tester
         .fire_with("products:table", ACTION_EVENT, &[("action", action), ("key", key)])
         .await;
 }
 
-/// The link of the action `action` of the row with `key` in Bails' own table of the panel at `panel`, as the browser
-/// follows it.
+/// The link of the action `action` of the row with `key` in the table of the panel at `panel`, as the browser
+/// follows it without JavaScript.
 fn link(tester: &Tester, panel: &str, action: &str, key: &str) -> String {
+    link_of(tester, panel, action, Some(key))
+}
+
+/// The link of the action `action`, of the row with `key` or of the table, in the table of the panel at `panel`.
+fn link_of(tester: &Tester, panel: &str, action: &str, key: Option<&str>) -> String {
     let html = tester.html();
-    let class = format!("class=\"ant-button ant-button--small {action}\" href=\"");
-    let event = match action {
-        EDIT_ACTION => EDIT_EVENT,
-        _ => DELETE_EVENT,
-    };
-    let target = format!("e={panel}.{}~", row_event(event, key));
-    html.match_indices(&class)
-        .map(|(at, _)| {
-            let rest = &html[at + class.len()..];
-            &rest[..rest.find('"').expect("the link's href ends")]
+    let target = format!("e={panel}:table.{}~", link_event(action, key));
+    html.match_indices("href=\"")
+        .map(|(at, start)| {
+            let rest = &html[at + start.len()..];
+            rest[..rest.find('"').expect("the href ends")].replace("&amp;", "&")
         })
         .find(|href| href.contains(&target))
-        .unwrap_or_else(|| panic!("no link {action} of the row {key}"))
-        .replace("&amp;", "&")
+        .unwrap_or_else(|| panic!("no link {action} of the row {key:?}"))
 }
 
 /// The texts of the notifications the last answer, or the page, shows, with their kinds.
@@ -386,12 +346,13 @@ fn notified(tester: &Tester) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the last answer asks the data table to load its rows again.
+/// Whether the last answer renders the panel's table again.
 fn reloads(tester: &Tester) -> bool {
+    tester.assert_updated("products:table");
     tester
         .calls()
         .iter()
-        .any(|call| call.name == function_name::<DataTable>("reload") && call.args[0] == "bails-products:table")
+        .any(|call| call.name == TOP_CALL && call.args[0] == "bails-products:table")
 }
 
 const GONE: &str = "This record is no longer in the list. The list was loaded again.";
@@ -399,62 +360,40 @@ const GONE: &str = "This record is no longer in the list. The list was loaded ag
 // The list.
 
 #[tokio::test]
-async fn the_panel_writes_its_toolbar_both_tables_and_its_closed_dialogs() {
-    let (mut tester, _store) = shop().await;
+async fn the_panel_writes_its_toolbar_its_table_and_its_closed_dialogs() {
+    let (tester, _store) = shop().await;
 
     let panel = tester.element("products").expect("the panel");
     assert!(panel.attribute("class").unwrap().contains("antilia-crud"));
     tester
-        .assert_attribute("products:table", "data-antilia", "data-table")
+        .assert_attribute("products:table", "data-antilia-table", "")
         .assert_attribute("products:table", "class", "ant-data-table antilia-crud-table")
-        .assert_attribute("products:plain", "class", "ant-data-table antilia-crud-plain")
+        .assert_no_attribute("products:table", "data-antilia")
         .assert_visible("products:toolbar:search")
         .assert_visible("products:toolbar:new")
-        .assert_text("products:toolbar:new", "New");
-    tester.assert_contains("<tbody><tr class=\"antilia-crud-waiting\" hidden></tr></tbody>");
+        .assert_text("products:toolbar:new", "New")
+        .assert_not_contains("antilia-crud-plain")
+        .assert_not_contains("antilia-crud-waiting");
     assert!(!is_open(&tester, "products:edit"));
     assert!(!is_open(&tester, "products:delete"));
     assert!(tester.element("products:edit:form").is_none());
 
-    let columns = options(&tester, "products:table")["columns"].clone();
-    let templates: Vec<&str> = columns
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|column| column["template"].as_str().unwrap_or_default())
-        .collect();
-    assert_eq!(templates[..2], ["{{name}}", "{{price}}"]);
-    let actions = &columns[2];
-    assert_eq!(actions["cssClass"], "antilia-crud-actions");
-    let template = actions["template"].as_str().unwrap();
-    assert!(
-        template.contains(&format!("data-dt-action=\"{EDIT_ACTION}\"")),
-        "{template}"
-    );
-    assert!(
-        template.contains(&format!("data-dt-action=\"{DELETE_ACTION}\"")),
-        "{template}"
-    );
-
-    let data = rows(&mut tester).await;
-    assert_eq!(data.item_count, Some(24), "product 13 is not the user's");
-    assert_eq!(
-        data.rows.iter().map(|row| row.data.id).collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
-    );
-    assert_eq!(plain(&tester), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "the same rows");
-    tester
-        .assert_text("products:plain:rows:1:name", "Product 01")
-        .assert_text("products:plain:rows:1:price", "38")
-        .assert_contains("<td class=\"number\"><span bails:id=\"cell\"");
+    assert_eq!(label(&tester), "Showing 1 to 10 of 24", "product 13 is not the user's");
+    assert_eq!(keys(&tester), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     let edit = link(&tester, "products", EDIT_ACTION, "1");
-    assert!(edit.contains("e=products.edit-31~"), "{edit}");
+    tester.assert_contains(&format!(
+        "<tr id=\"bails-products:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\"><td>Product 01</td>\
+         <td class=\"number\">38</td><td class=\"antilia-crud-actions\"><a role=\"button\" \
+         class=\"ant-button ant-button--small {EDIT_ACTION}\" data-dt-action=\"{EDIT_ACTION}\" href=\"{}\">Edit</a> ",
+        edit.replace('&', "&amp;")
+    ));
+    assert!(edit.contains("e=products:table.action-"), "{edit}");
     let delete = link(&tester, "products", DELETE_ACTION, "10");
-    assert!(delete.contains("e=products.delete-3130~"), "{delete}");
+    assert!(delete.contains("-3130~"), "the key 10, in hexadecimal: {delete}");
 }
 
 #[tokio::test]
-async fn the_search_keeps_the_rows_that_hold_its_text_in_both_tables() {
+async fn the_search_keeps_the_rows_that_hold_its_text() {
     let (mut tester, _store) = shop().await;
 
     tester
@@ -464,41 +403,39 @@ async fn the_search_keeps_the_rows_that_hold_its_text_in_both_tables() {
         .await;
 
     assert!(reloads(&tester));
-    tester.assert_updated("products:plain");
-    assert_eq!(keys(&mut tester).await, [2, 12, 20, 21, 22, 23, 24, 25]);
+    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
     tester.reload().await;
-    assert_eq!(plain(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
+    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
     tester.assert_value("products:toolbar:search:text", "2");
 }
 
 #[tokio::test]
-async fn the_data_table_sorts_by_its_sortable_columns_and_pages() {
+async fn the_table_sorts_by_its_sortable_columns_and_pages() {
     let (mut tester, _store) = shop().await;
 
     act(&mut tester, "_bails-sort:price", "").await;
-    let by_price: Vec<u32> = rows(&mut tester).await.rows.iter().map(|row| row.data.price).collect();
+    let by_price: Vec<u32> = keys(&tester).into_iter().map(|id| product(id).price).collect();
     let mut sorted = by_price.clone();
     sorted.sort_unstable();
     assert_eq!(by_price, sorted);
 
     act(&mut tester, "_bails-sort:name", "").await;
     act(&mut tester, "_bails-sort:name", "").await;
-    assert_eq!(keys(&mut tester).await, [25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
+    assert_eq!(keys(&tester), [25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
     act(&mut tester, "_bails-next", "").await;
-    assert_eq!(keys(&mut tester).await, [15, 14, 12, 11, 10, 9, 8, 7, 6, 5]);
+    assert_eq!(keys(&tester), [15, 14, 12, 11, 10, 9, 8, 7, 6, 5]);
     tester.reload().await;
-    assert_eq!(plain(&tester), [15, 14, 12, 11, 10, 9, 8, 7, 6, 5], "the same state");
+    assert_eq!(keys(&tester), [15, 14, 12, 11, 10, 9, 8, 7, 6, 5], "the same state");
 
-    let url = rows_url(&tester);
+    let page = tester.url().to_owned();
     act(&mut tester, "_bails-sort:id", "").await;
     tester.assert_status(StatusCode::NOT_FOUND);
-    let unsorted: Vec<u64> = rows_at(&mut tester, url)
-        .await
-        .rows
-        .iter()
-        .map(|row| row.data.id)
-        .collect();
-    assert_eq!(unsorted, [15, 14, 12, 11, 10, 9, 8, 7, 6, 5], "no column sorts by `id`");
+    tester.get(&page).await;
+    assert_eq!(
+        keys(&tester),
+        [15, 14, 12, 11, 10, 9, 8, 7, 6, 5],
+        "no column sorts by `id`"
+    );
 }
 
 // New, edit and delete, with the client.
@@ -538,7 +475,7 @@ async fn new_opens_an_empty_dialog_and_save_adds_the_record() {
         .fill("text", "hose")
         .submit_with("find")
         .await;
-    assert_eq!(keys(&mut tester).await, [26]);
+    assert_eq!(keys(&tester), [26]);
 }
 
 #[tokio::test]
@@ -621,7 +558,6 @@ async fn edit_saves_the_record_at_the_version_it_read() {
         [("success".to_owned(), "“Renamed” was saved.".to_owned())]
     );
     assert!(reloads(&tester));
-    tester.assert_updated("products:plain");
     let saved = stored(&store, 2).unwrap();
     assert_eq!((saved.record.name.as_str(), saved.version), ("Renamed", 2));
     assert_eq!(saved.record.price, product(2).price);
@@ -657,7 +593,7 @@ async fn delete_asks_first_and_deletes_the_record() {
     );
     assert!(reloads(&tester));
     assert!(stored(&store, 3).is_none());
-    assert_eq!(keys(&mut tester).await[..3], [1, 2, 4]);
+    assert_eq!(keys(&tester)[..3], [1, 2, 4]);
     tester.assert_text("changes", "deleted 3");
 }
 
@@ -752,7 +688,7 @@ async fn a_record_deleted_while_it_is_edited_closes_the_dialog() {
 // Without JavaScript.
 
 #[tokio::test]
-async fn without_javascript_the_server_s_table_searches_sorts_and_pages() {
+async fn without_javascript_the_table_searches_sorts_and_pages() {
     let (mut tester, _store) = shop().await;
     tester.set_javascript(false);
 
@@ -761,18 +697,22 @@ async fn without_javascript_the_server_s_table_searches_sorts_and_pages() {
         .fill("text", "2")
         .submit_with("find")
         .await;
-    assert_eq!(plain(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
+    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
 
     tester
         .form("products:toolbar:search")
         .fill("text", "")
         .submit_with("find")
         .await;
-    tester.click("products:plain:top:headers:name").await;
-    tester.click("products:plain:top:headers:name").await;
-    assert_eq!(plain(&tester), [25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
-    tester.click("products:plain:top:navigation:next").await;
-    assert_eq!(plain(&tester), [15, 14, 12, 11, 10, 9, 8, 7, 6, 5]);
+    for _ in 0..2 {
+        tester
+            .get(&link_of(&tester, "products", "_bails-sort:name", None))
+            .await;
+        tester.assert_status(StatusCode::OK);
+    }
+    assert_eq!(keys(&tester), [25, 24, 23, 22, 21, 20, 19, 18, 17, 16]);
+    tester.get(&link_of(&tester, "products", "_bails-next", None)).await;
+    assert_eq!(keys(&tester), [15, 14, 12, 11, 10, 9, 8, 7, 6, 5]);
 }
 
 #[tokio::test]
@@ -808,7 +748,7 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete() {
     tester.form("products:delete:confirm").submit_with("yes").await;
     tester.assert_feedback("products:messages", &["“Product 03” was deleted."]);
     assert!(stored(&store, 3).is_none());
-    assert_eq!(plain(&tester)[..3], [1, 2, 4]);
+    assert_eq!(keys(&tester)[..3], [1, 2, 4]);
 
     tester.click("products:toolbar:new").await;
     tester
@@ -879,7 +819,7 @@ async fn without_javascript_a_link_to_a_key_the_panel_did_not_write_is_refused()
     let edit = link(&tester, "products", EDIT_ACTION, "1");
 
     for key in ["999", "13", "11"] {
-        let forged = edit.replace(&row_event(EDIT_EVENT, "1"), &row_event(EDIT_EVENT, key));
+        let forged = edit.replace(&link_event(EDIT_ACTION, Some("1")), &link_event(EDIT_ACTION, Some(key)));
         tester.get(&forged).await;
         tester.assert_status(StatusCode::FORBIDDEN);
     }

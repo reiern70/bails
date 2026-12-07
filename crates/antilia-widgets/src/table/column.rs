@@ -80,6 +80,10 @@ macro_rules! fields {
 ///
 /// It renders the column's header cell, which the table asks of it with [`Headers`] for the state: a column of other
 /// rows than the table's does not compile.
+///
+/// `{{{field}}}` in a cell's template writes the field into the page as HTML, unescaped: it is the application's own
+/// trust, as any [`TrustedHtml`](bails::TrustedHtml), and must never hold what a user typed unless the application
+/// escaped it first, as `{{field}}` does, with [`HtmlWriter::text`](bails::HtmlWriter::text).
 pub struct Column<R> {
     fields: Fields<R>,
     sort: Option<Cow<'static, str>>,

@@ -25,8 +25,9 @@
 		text-align: center;
 	}
 
-	[data-antilia-table] button[data-dt-action],
-	[data-antilia-table] input[data-dt-action] {
+	/* Above Advanced Widgets' own rule for the table's checkboxes, which shows them. */
+	table[data-antilia-table] button[data-dt-action],
+	table[data-antilia-table] input[type="checkbox"][data-dt-action] {
 		display: none;
 	}
 }

@@ -476,8 +476,7 @@ where
         let state: Arc<dyn Lens<T, Target = CrudState<P::Row>>> = Arc::new(state);
         let rows: Arc<RowsOf<T, P::Row>> = Arc::new(rows);
         let parts = Arc::new(());
-        let table =
-            AntiliaTable::new(table_state(&state), rows_of(&rows)).columns(PartColumns(Arc::clone(&parts)));
+        let table = AntiliaTable::new(table_state(&state), rows_of(&rows)).columns(PartColumns(Arc::clone(&parts)));
         let draft = Within::new(
             &state,
             |crud| crud.editing.as_ref().map(|editing| &editing.draft),

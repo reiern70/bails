@@ -1,113 +1,34 @@
-//! The data table of Advanced Widgets (#62), rendered on the server (#229): its rows, a page at a time or in one list
-//! that grows, read by the page's [`load`](bails::DataPage::load) from a [`DataProvider`] and written by the server in
-//! the markup and with the classes Advanced Widgets draws its table with, in each of its looks.
+//! The data table of Advanced Widgets (#62), rendered on the server (#229), in the markup and with the classes Advanced
+//! Widgets draws its table with, in each of its looks.
 //!
 //! An [`AntiliaTable`] keeps what it shows in the page's state, in a [`TableState`] it reaches through a lens: the
-//! page shown, the sort and the filter, as the core's [`bails::table::TableState`] keeps them, with its limits, and the
-//! selected rows. Its rows are never stored. A page switches between it and Bails' own
-//! [`DataTable`](bails::table::DataTable) without changing its state (#135): the core's table shows the core's part of
-//! a [`TableState`], and an `AntiliaTable` whose rows are not selected keeps its state in the core's as well
-//! ([`AsTableState`]).
-//!
-//! # Rows
-//!
-//! The page's [`load`](bails::DataPage::load) reads the rows the state asks for with a [`Reading`]: how many a page
-//! shows, whether the table is infinite, the keys its columns sort by and its footer. It keeps them in its data, a
-//! [`TableData`], which the table reads with a function of the tree's state, `|page: &View| &page.data().orders`, as
-//! Bails' own table reads its [`TableRows`](bails::table::TableRows). So only the rows shown are read from the
-//! database, once for each request, and the state stays small.
-//!
-//! The rows come in the state's sort when one of the table's columns sorts by its key, and in the provider's own order
-//! when none does, as when the core's table sorted them by a key of its own, or the column that sorted them is gone
-//! since (#151): the reading knows the columns' keys from [`Reading::sortable`].
-//!
-//! An [infinite](Reading::infinite) table shows its rows in one list, with no navigation, which grows by a page when
-//! the user scrolls to its end: the state's page is the last page the list shows, and each request reads them all, up
-//! to [`Reading::most`] rows, so that no state makes a request read more.
+//! page shown, the sort, the filter and the selected rows. Its rows are never stored: the page's
+//! [`load`](bails::DataPage::load) reads those the state shows with a [`Reading`] into a [`TableData`], which the table
+//! reads with a function of the tree's state. A page switches between it and Bails' own
+//! [`DataTable`](bails::table::DataTable) without changing its state (#135, [`AsTableState`]).
 //!
 //! # Columns
 //!
 //! The table's columns are written in its HTML, each an element with a `bails:id` of its own whose content is the
-//! template of its cells, as Advanced Widgets writes them: `{{name}}` is the row's field `name`, escaped, `{{{html}}}`
-//! the field as it is, `{{@number}}` the row's number, `{{@key}}` its key, and an element with
-//! `data-dt-action="<action>"` sends a row's action. The element's `class` is the cells' CSS class, and its
-//! `data-footer` the template of the column's cell in the footer row, filled with the [`Footer`]'s data. A
-//! `<bails:message>` in a template is the table's text (#11). The server fills the templates for each row, with the row
-//! serialized with `serde`.
+//! template of its cells: `{{name}}` is the row's field `name`, escaped, `{{{html}}}` the field as it is (see
+//! [`Column`]), `{{@number}}` the row's number, `{{@key}}` its key, and an element with `data-dt-action="<action>"`
+//! sends a row's action. The element's `data-footer` is the template of the column's cell in the footer row.
 //!
 //! ```html
 //! <table bails:id="people">
 //!   <td bails:id="name" class="name">{{name}}</td>
 //!   <td bails:id="email">{{email}}</td>
-//!   <td bails:id="greet"><button type="button" data-dt-action="greet"><bails:message key="greet"/></button></td>
+//!   <td bails:id="greet"><a role="button" data-dt-action="greet"><bails:message key="greet"/></a></td>
 //! </table>
 //! ```
 //!
-//! What `{{{html}}}` writes is the application's own trust, as any [`TrustedHtml`]: the field is written into the page
-//! as HTML, with no escaping, so it must never hold what a user typed unless the application escaped it. A field the
-//! row computes for it is one way:
-//!
-//! ```
-//! use bails::HtmlWriter;
-//! use serde::Serialize;
-//!
-//! #[derive(Serialize)]
-//! struct Person {
-//!     name: String,
-//!     /// `<b>name</b>`, for `{{{bold}}}`: the name a user typed, escaped, in markup the application writes.
-//!     bold: String,
-//! }
-//!
-//! fn person(name: &str) -> Person {
-//!     let mut bold = HtmlWriter::new();
-//!     bold.markup("<b>");
-//!     bold.text(name);
-//!     bold.markup("</b>");
-//!     Person { name: name.to_owned(), bold: bold.into_string() }
-//! }
-//!
-//! assert_eq!(person("<script>").bold, "<b>&lt;script&gt;</b>");
-//! ```
-//!
-//! The `#[template]` macro writes a struct for the columns, as for any element with nested ids, which the table
-//! takes ([`AntiliaTable::columns`]), with a [`Column`] of the table's rows at each id: the fields of the row its
-//! cells use, [`fields!`](crate::fields), which fails the build when the row has no such field, and the key its header
-//! sorts the rows by, if it does. A column of other rows than the table's does not compile either. The table renders
-//! the element's content itself: its navigation, the row of headers, which its columns write, its rows and its footer.
-//!
 //! # Actions
 //!
-//! A click on an element of a row with `data-dt-action="<action>"` sends the table's event `action`, with the fields
-//! `action` and `key`, the row's key, to the URL of the table's `data-bails-on-action`. The table finds the row among
-//! those the page loaded for the state the event came with, by its key, never from the key alone, and runs the
-//! [action's handler](AntiliaTable::action) with it. A row the page does not show, or an action that [`RowActions`]
-//! leave out of the row or disable on it, is refused. Actions keep the page (#10): the handler adds what to update, and
-//! [`reload`] renders the table again.
-//!
-//! The actions whose names start with `_` are the table's own. `_antilia-select` and `_antilia-deselect` select a row
-//! and leave it unselected, `_antilia-select-page` and `_antilia-deselect-page` the rows shown: the selection, one row
-//! or many ([`Selection`]), is kept in the [`TableState`]. `_bails-first`, `_bails-previous`, `_bails-next` and
-//! `_bails-last`, the links of the navigation, show another page; `_antilia-more` shows the next page of an infinite
-//! table below the rows; `_bails-sort:<key>`, a sortable column's header, sorts the rows by the column's key, up and
-//! then down. The key comes from the browser: one that none of the table's columns sorts by
-//! ([`Column::sortable`]) is refused, as an action the table does not have, and reaches neither the state nor the
-//! provider (#151). Each renders the table again.
-//!
-//! # Without JavaScript
-//!
-//! The navigation's links, the sortable headers, an infinite table's «Show more» and the `<a>` elements of the rows'
-//! actions are links (#131): each follows a URL of its own, which sends the table's event
-//! `action-<action>-<key>`, the action's name and the row's key in the hexadecimal digits of their bytes, with a key
-//! for that link of this page alone, so a link the table did not write, of another table, page or row, is refused.
-//! A row's action without JavaScript is then an `<a>`, which a look draws as a button with `role="button"`; its
-//! `<button>`s and the checkboxes that select rows need the script, and a browser without it does not show them.
-//!
-//! # Texts
-//!
-//! The table's texts are the widgets' (`antilia-table-…`), which the application adds to its own with
-//! [`WidgetTextsExt::widget_texts`](crate::WidgetTextsExt::widget_texts), and its headers', which it writes: the text
-//! with the id of each column, `name`, found as any text of the table (#11), `people-name` before `name` in a
-//! template's bundle.
+//! A row's action sends the table's event `action`, with the fields `action` and `key`, or, as a link without
+//! JavaScript, the event [`link_event`] names, with a key of that link alone (#131). The table finds the row among those
+//! the page loaded, never from the key alone, and refuses a row it does not show or an action that [`RowActions`] leave
+//! out or disable. The actions whose names start with `_` are the table's own: selection, navigation, «Show more» and
+//! sorting, by the key of one of its columns alone (#151).
 
 mod column;
 mod state;
@@ -520,10 +441,7 @@ pub(crate) fn requested(event: &Event) -> Result<Option<(String, Option<String>)
         let key = fields.get(KEY_FIELD).filter(|key| !key.is_empty());
         return Ok(Some((action.to_owned(), key.map(str::to_owned))));
     }
-    let Some(parts) = name
-        .strip_prefix(ACTION_EVENT)
-        .and_then(|rest| rest.strip_prefix('-'))
-    else {
+    let Some(parts) = name.strip_prefix(ACTION_EVENT).and_then(|rest| rest.strip_prefix('-')) else {
         return Ok(None);
     };
     let malformed = || Error::new(ErrorKind::BadRequest, format!("`{name}` is no event of a table's link"));
@@ -541,7 +459,7 @@ pub(crate) fn requested(event: &Event) -> Result<Option<(String, Option<String>)
 
 /// The text whose bytes `digits` writes in hexadecimal, two digits each; `None` when it does not.
 fn unhex(digits: &str) -> Option<String> {
-    if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !digits.len().is_multiple_of(2) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..digits.len())
@@ -874,13 +792,7 @@ where
     }
 
     /// Handles the action `action` of the row with `key`, or of none: see the [module](self).
-    async fn act(
-        &self,
-        action: &str,
-        key: Option<&str>,
-        state: &mut S,
-        cx: &mut EventContext<'_>,
-    ) -> Result<()> {
+    async fn act(&self, action: &str, key: Option<&str>, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         cx.keep_page();
         let path = cx.path().as_str().to_owned();
         let infinite = (self.rows)(state).is_infinite();
@@ -924,12 +836,10 @@ where
                     ));
                 };
                 let key = key.ok_or_else(|| no_key(action))?;
-                let row = (self.rows)(state).find(key).cloned().ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::NotFound,
-                        format!("the table shows no row `{key}`"),
-                    )
-                })?;
+                let row = (self.rows)(state)
+                    .find(key)
+                    .cloned()
+                    .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
                 if !self.actions_of(&row).allows(action) {
                     return Err(Error::new(
                         ErrorKind::Forbidden,
@@ -1232,10 +1142,34 @@ where
         let last = last_page(data.count(), data.per_page());
         let pages = data.pages() > 0;
         let buttons = [
-            (FIRST_PAGE_ACTION, "first", "&lt;&lt;", "antilia-table-first", pages && data.page() > 0),
-            (PREVIOUS_PAGE_ACTION, "prev", "&lt;", "antilia-table-previous", pages && data.page() > 0),
-            (NEXT_PAGE_ACTION, "next", "&gt;", "antilia-table-next", pages && data.page() < last),
-            (LAST_PAGE_ACTION, "last", "&gt;&gt;", "antilia-table-last", pages && data.page() < last),
+            (
+                FIRST_PAGE_ACTION,
+                "first",
+                "&lt;&lt;",
+                "antilia-table-first",
+                pages && data.page() > 0,
+            ),
+            (
+                PREVIOUS_PAGE_ACTION,
+                "prev",
+                "&lt;",
+                "antilia-table-previous",
+                pages && data.page() > 0,
+            ),
+            (
+                NEXT_PAGE_ACTION,
+                "next",
+                "&gt;",
+                "antilia-table-next",
+                pages && data.page() < last,
+            ),
+            (
+                LAST_PAGE_ACTION,
+                "last",
+                "&gt;&gt;",
+                "antilia-table-last",
+                pages && data.page() < last,
+            ),
         ];
         let enabled = cx.is_enabled();
         let mut links = Vec::with_capacity(buttons.len());
@@ -1303,7 +1237,11 @@ where
             let actions = self.actions_of(row);
             let mut reasons = Vec::with_capacity(actions.disabled.len());
             for (_, reason) in &actions.disabled {
-                reasons.push(if reason.is_empty() { String::new() } else { cx.text(reason)? });
+                reasons.push(if reason.is_empty() {
+                    String::new()
+                } else {
+                    cx.text(reason)?
+                });
             }
             let shown = RowShown {
                 actions,
@@ -1318,7 +1256,11 @@ where
                 )
             })?;
             let meta = json!({ "key": key, "number": number, "selected": is_selected });
-            let parity = if index % 2 == 0 { Part::TABLE_ROW_EVEN } else { Part::TABLE_ROW_ODD };
+            let parity = if index % 2 == 0 {
+                Part::TABLE_ROW_EVEN
+            } else {
+                Part::TABLE_ROW_ODD
+            };
             let mut classes = look.classes(&[parity]);
             if is_selected {
                 let more = look.classes(&[Part::TABLE_ROW_SELECTED]);
@@ -1444,16 +1386,21 @@ where
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::DATA_TABLE_JS.url());
-        for style in [
-            &assets::THEMES_CSS,
-            &assets::LOOK_CSS,
-            &assets::DATA_TABLE_CSS,
-            &modules::DATA_TABLE_CSS,
-        ] {
+        for style in styles() {
             head.style(style.url());
         }
         Ok(())
     }
+}
+
+/// The table's style sheets, which its head asks for: what a page asks for that draws Bails' own table in its classes.
+pub fn styles() -> [&'static bails::asset::Asset; 4] {
+    [
+        &assets::THEMES_CSS,
+        &assets::LOOK_CSS,
+        &assets::DATA_TABLE_CSS,
+        &modules::DATA_TABLE_CSS,
+    ]
 }
 
 /// The actions left out of a row, and those disabled on it with their reasons: what
