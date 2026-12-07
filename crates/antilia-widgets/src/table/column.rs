@@ -121,11 +121,6 @@ impl<R> Column<R> {
     pub fn sort(&self) -> Option<&str> {
         self.sort.as_deref()
     }
-
-    /// The key of the text of its header, which [`header`](Self::header) gave; `None` for the column's id.
-    pub(crate) fn header_key(&self) -> Option<&str> {
-        self.header.as_deref()
-    }
 }
 
 impl<R> fmt::Debug for Column<R> {
@@ -138,35 +133,52 @@ impl<R> fmt::Debug for Column<R> {
     }
 }
 
-/// What the columns of a table of rows `R` render their headers with: the order of the rows. The table renders its
-/// columns with it, in place of the page's state.
+/// What the columns of a table of rows `R` render their headers with: the order of the rows, and the URLs of the
+/// links that sort them without JavaScript. The table renders its columns with it, in place of the page's state.
 pub struct Headers<R> {
     sort: Option<Sort>,
+    links: Vec<(String, String)>,
     row: PhantomData<fn(&R)>,
 }
 
 impl<R> Headers<R> {
-    /// The headers of rows in `sort`.
-    pub(super) fn new(sort: Option<Sort>) -> Self {
-        Self { sort, row: PhantomData }
+    /// The headers of rows in `sort`, whose links that sort them by a key follow the URL `links` gives for it.
+    pub(super) fn new(sort: Option<Sort>, links: Vec<(String, String)>) -> Self {
+        Self {
+            sort,
+            links,
+            row: PhantomData,
+        }
     }
 
     /// The order of the rows; `None` for the provider's own.
     pub fn sort(&self) -> Option<&Sort> {
         self.sort.as_ref()
     }
+
+    /// The URL of the link that sorts the rows by `key` without JavaScript (#131); `None` when the table is disabled.
+    pub fn link(&self, key: &str) -> Option<&str> {
+        self.links
+            .iter()
+            .find(|(own, _)| own == key)
+            .map(|(_, url)| url.as_str())
+    }
 }
 
 impl<R> fmt::Debug for Headers<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Headers").field("sort", &self.sort).finish()
+        f.debug_struct("Headers")
+            .field("sort", &self.sort)
+            .field("links", &self.links)
+            .finish()
     }
 }
 
 impl<R> Component<Headers<R>> for Column<R> {
     /// Writes the column's header cell, `<th>`, with the class of the column's element: its text, and when the column
     /// sorts the rows, the link that does, its arrows, and whether the rows are sorted by it, as Advanced Widgets
-    /// writes them.
+    /// writes them. The links follow the URL of [`Headers::link`] without JavaScript, and have none in a table that is
+    /// disabled.
     fn render(&self, markup: &Markup, headers: &Headers<R>, cx: &mut RenderContext<'_>) -> Result<()> {
         let text = cx.text(self.header.as_deref().unwrap_or(markup.id()))?;
         let order = self.sort.as_deref().map(|key| match headers.sort() {
@@ -200,14 +212,19 @@ impl<R> Component<Headers<R>> for Column<R> {
         match &self.sort {
             Some(key) => {
                 let action = format!("{SORT_ACTION_PREFIX}{key}");
-                out.markup("<a class=\"ant-data-table-sort\" href=\"#\"");
+                let link = headers.link(key);
+                out.markup("<a class=\"ant-data-table-sort\"");
+                if let Some(link) = link {
+                    out.attribute("href", link);
+                }
                 out.attribute("data-dt-action", &action);
                 out.markup("><span class=\"ant-data-table-sort-title\">");
                 out.text(&text);
-                out.markup(
-                    "</span></a><a class=\"ant-data-table-sort-arrows\" href=\"#\" aria-hidden=\"true\" \
-                     tabindex=\"-1\"",
-                );
+                out.markup("</span></a><a class=\"ant-data-table-sort-arrows\"");
+                if let Some(link) = link {
+                    out.attribute("href", link);
+                }
+                out.markup(" aria-hidden=\"true\" tabindex=\"-1\"");
                 out.attribute("data-dt-action", &action);
                 out.markup(
                     "><span class=\"ant-data-table-sort-asc\">&#9650;</span>\

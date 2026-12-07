@@ -21,6 +21,15 @@ pub(crate) static CLIPBOARD_JS: Asset = Asset::new(
     include_bytes!("../modules/clipboard.js"),
 );
 
+/// `modules/data-table.js`: the data tables' actions, sent as their elements are clicked or their checkboxes change,
+/// the indeterminate checkbox of the rows shown, the next rows of an infinite table loaded as its end comes into sight,
+/// the focus given back after an update, and the call that scrolls a table back into sight.
+pub(crate) static DATA_TABLE_JS: Asset = Asset::new(
+    "widgets/modules/data-table.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/data-table.js"),
+);
+
 /// `modules/date-picker.js`: the date pickers' calendars, drawn, opened, placed and closed, their keys, the dates
 /// typed into their boxes, and the date chosen written into their `<input>`s.
 pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
@@ -92,6 +101,15 @@ pub(crate) static CLIPBOARD_CSS: Asset = Asset::new(
     include_bytes!("../styles/clipboard.css"),
 );
 
+/// `styles/data-table.css`: Bails' own style sheet of the data table, written by hand, not built: the last row of an
+/// infinite table, which holds the link to its next rows, keeps its place unseen, and is the link in a browser that runs
+/// no script, where the buttons and the checkboxes of the rows, which need the script, are hidden.
+pub(crate) static DATA_TABLE_CSS: Asset = Asset::new(
+    "widgets/styles/data-table.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/data-table.css"),
+);
+
 /// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
 /// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
 /// `<input>`, the browser's own date picker, and hides the field and the calendar.
@@ -123,6 +141,7 @@ pub(crate) static UPLOADER_CSS: Asset = Asset::new(
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
     &CLIPBOARD_JS,
+    &DATA_TABLE_JS,
     &DATE_PICKER_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
@@ -132,6 +151,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &UPLOADER_JS,
     &AUTOCOMPLETE_CSS,
     &CLIPBOARD_CSS,
+    &DATA_TABLE_CSS,
     &DATE_PICKER_CSS,
     &NO_SCRIPT_CSS,
     &UPLOADER_CSS,

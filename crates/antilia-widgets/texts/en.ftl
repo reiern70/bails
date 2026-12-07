@@ -20,6 +20,8 @@ antilia-table-next = Go to next page
 antilia-table-last = Go to last page
 antilia-table-select-row = Select row
 antilia-table-select-page = Select all rows on this page
+# The link of an infinite table that shows its next rows, in a browser without JavaScript.
+antilia-table-more = Show more
 
 ## The drop-down (#64).
 

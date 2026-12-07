@@ -43,19 +43,18 @@
 //! `rust_decimal`'s `Decimal` does by default, is read back in its `str` form
 //! (`#[serde(with = "rust_decimal::serde::str_option")]`). The panel lives in a [`DataPage`](bails::DataPage), whose
 //! [`load`](bails::DataPage::load) reads the page of rows the state asks for with [`CrudState::rows`], as many a page
-//! as the panel shows ([`Crud::rows_per_page`]), and which the panel reads with a function of the tree's state, as
-//! Bails' own [`DataTable`](bails::table::DataTable) does.
+//! as the panel shows ([`Crud::rows_per_page`]), a [`TableData`], and which the panel reads with a function of the
+//! tree's state, as an [`AntiliaTable`] does.
 //!
 //! The records over a database hold its pool, which the application puts into every request's extensions: the page
 //! and the panel hold an [`InRequest`](bails::data::InRequest), which finds them in each request.
 //!
 //! ```
 //! use bails::data::{InRequest, MemoryRecords};
-//! use bails::table::TableRows;
 //! use bails::{Component, Container, DataPage, InState, Keyed, Loaded, PageContext, Result, TextField, lens};
 //! use antilia_widgets::crud::{Columns, Crud, CrudState};
 //! use antilia_widgets::fields;
-//! use antilia_widgets::table::Column;
+//! use antilia_widgets::table::{Column, TableData};
 //! use serde::{Deserialize, Serialize};
 //!
 //! #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -81,7 +80,7 @@
 //! }
 //!
 //! struct Shown {
-//!     products: TableRows<Product>,
+//!     products: TableData<Product>,
 //! }
 //!
 //! type View = Loaded<Shop, Shown>;
@@ -130,7 +129,8 @@
 //!
 //! # Keys
 //!
-//! The browser names a row by its key, in a row's action and in the link of a row without JavaScript. The panel takes
+//! The browser names a row by its key, in a row's action, sent by the client or by its link without JavaScript. The
+//! panel takes
 //! a key only when it is the key of one of the rows of the page its state shows, as the page's `load` read them for
 //! the event: never as the browser sent it, as the table's sort keys (#151). It then reads the record with
 //! [`get`](Records::get), with the version it is at, and keeps both in its state: the dialog saves that record, at
@@ -138,8 +138,9 @@
 //! a record the records no longer give, get the same answer: a warning that the record is no longer in the list, and
 //! the list loaded again. It tells nothing about whether a record with that key exists.
 //!
-//! The link of a row without JavaScript holds its key in the name of its event ([`row_event`]), and each link has a
-//! key of its own (#131): a link to a key the panel did not write is refused before the panel sees it.
+//! The link of a row's action without JavaScript holds the action and the key in the name of its event
+//! ([`link_event`](crate::table::link_event)), and each link has a key of its own (#131): a link to an action or a key
+//! the panel did not write is refused before the panel sees it.
 //!
 //! # Saving and deleting
 //!
@@ -182,17 +183,10 @@
 //!
 //! # Without JavaScript
 //!
-//! Without the client, Bails' own [`DataTable`](bails::table::DataTable) shows the same rows, written by the server
-//! from the same columns (#131): their templates filled as the built-in template engine of `@antilia/core` fills
-//! them, `{{field}}`, `{{{field}}}` and `{{@number}}`, and the actions as links. The toolbar, the dialogs and their
+//! The server writes the table whole, with or without the client (#229): its navigation, its headers and the actions
+//! «Edit» and «Delete» of its rows are links (#131), which the client sends by Ajax. The toolbar, the dialogs and their
 //! forms work as without the client anywhere: links and posts, after which the browser loads the page. The messages
 //! that would be notifications are written into the panel, above the table.
-//!
-//! Both tables are on the page; a style sheet shows one: the server's until the data table of Advanced Widgets has
-//! drawn its rows, then that one alone. It tells by a hidden row the server writes into the body of the data table,
-//! which `@antilia/core` replaces with the rows it draws: until Advanced Widgets marks a table that started
-//! (reiern70/advanced-widgets#205). A browser without the client, or whose client fails to start the table, shows
-//! the server's table.
 //!
 //! # Texts
 //!
@@ -203,12 +197,10 @@
 //! # Paths
 //!
 //! The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
-//! data table), `<panel>:plain` (the server's), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at
-//! `<panel>:edit:form:fields:<id>`, and `<panel>:delete:confirm`. The links of the rows without JavaScript send the
-//! panel its own events, the row's key in their names ([`row_event`]).
+//! data table), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at `<panel>:edit:form:fields:<id>`,
+//! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
 use std::future::ready;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -216,25 +208,24 @@ use std::sync::Arc;
 use bails::asset::Asset;
 use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
-use bails::table::{self as core, TableRows, TableState};
+use bails::table::TableState;
 use bails::{
     Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
     ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext, Params,
-    RenderContext, ResourceContext, Result, Template, TextField, TrustedHtml, WithChildren,
+    RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::look::{self, Look, Part, WidgetLook};
-use crate::table::{self, AntiliaTable, Column, Extras};
+use crate::table::{self, AntiliaTable, Column, Extras, Reading, TableData};
 use crate::{NotifyExt, assets};
 
 #[bails::template("crud.html")]
 struct CrudView;
 
-/// The panel's style sheet, `crud.css`, this crate's own, not Advanced Widgets' (#119): the toolbar, the actions, and
-/// which of the two tables shows (see [Without JavaScript](self#without-javascript)).
+/// The panel's style sheet, `crud.css`, this crate's own, not Advanced Widgets' (#119): the toolbar, the messages and
+/// the actions.
 pub(crate) static CRUD_CSS: Asset = Asset::new(
     "widgets/crud.css",
     "text/css; charset=utf-8",
@@ -245,46 +236,12 @@ pub(crate) static CRUD_CSS: Asset = Asset::new(
 const TOOLBAR: &str = "toolbar";
 const MESSAGES: &str = "messages";
 const TABLE: &str = "table";
-const PLAIN: &str = "plain";
 const EDIT: &str = "edit";
 const DELETE: &str = "delete";
 
 /// The form of the dialog that edits, the dialog's child, and the place of its fields, the form's.
 const EDIT_FORM: &str = "form";
 const FIELDS: &str = "fields";
-
-/// The panel's event that opens the dialog that edits the record of a row, sent by the row's link without
-/// JavaScript: its name is this, `-` and the row's key, the hexadecimal digits of its bytes, `edit-3132` for the key
-/// `12` ([`row_event`]). Each row's link has its own key (#131), so a key the panel did not write is refused.
-pub const EDIT_EVENT: &str = "edit";
-
-/// The panel's event that asks whether to delete the record of a row, as [`EDIT_EVENT`]: `delete-3132`.
-pub const DELETE_EVENT: &str = "delete";
-
-/// The name of the panel's `event`, [`EDIT_EVENT`] or [`DELETE_EVENT`], for the row whose key is `key`: `edit-3132`
-/// for the key `12`. An event's name holds letters, digits and `-` alone, a key anything.
-pub fn row_event(event: &str, key: &str) -> String {
-    let mut name = String::with_capacity(event.len() + 1 + 2 * key.len());
-    name.push_str(event);
-    name.push('-');
-    for byte in key.bytes() {
-        name.push_str(&format!("{byte:02x}"));
-    }
-    name
-}
-
-/// The key of the row in the name of the panel's `event`, if it is one: the opposite of [`row_event`].
-fn row_key(event: &str, name: &str) -> Option<Option<String>> {
-    let digits = name.strip_prefix(event)?.strip_prefix('-')?;
-    if digits.len() % 2 != 0 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Some(None);
-    }
-    let bytes: Option<Vec<u8>> = (0..digits.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok())
-        .collect();
-    Some(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
-}
 
 /// The row's action of the data table that edits its record, and the text of its button.
 pub const EDIT_ACTION: &str = "antilia-crud-edit";
@@ -298,11 +255,9 @@ const ROW_BUTTON: [Part; 2] = [Part::BUTTON, Part::BUTTON_SMALL];
 /// The column of the rows' actions: its id in the server's table, its CSS class and the text of its header.
 const ACTIONS: &str = "antilia-crud-actions";
 
-/// The CSS class of the panel's element, of its data table and of the hidden row the data table holds until it
-/// started.
+/// The CSS class of the panel's element and of its data table.
 const CLASS: &str = "antilia-crud";
 const TABLE_CLASS: &str = "antilia-crud-table";
-const WAITING: &str = "antilia-crud-waiting";
 
 /// The rows a page shows when the panel is not told otherwise.
 const ROWS_PER_PAGE: u64 = 10;
@@ -318,7 +273,7 @@ const QUESTION: &str = "antilia-crud-delete-question";
 
 /// The markup of the panel's part `id`.
 fn part_markup(id: &str) -> &'static Markup {
-    <CrudView<(), (), (), (), ()> as Template>::markup()
+    <CrudView<(), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
 }
@@ -427,12 +382,12 @@ impl<R> CrudState<R> {
 
     /// Reads the page of rows the state asks for from `records`, `per_page` a page, as many as the panel shows
     /// ([`Crud::rows_per_page`]): what the page's [`load`](bails::DataPage::load) keeps in its data for the panel.
-    pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableRows<R>>
+    pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableData<R>>
     where
         P: Records<Row = R, Filter = String>,
         R: Keyed,
     {
-        TableRows::load(records, &self.table, per_page, cx).await
+        Reading::new().per_page(per_page).load(records, &self.table, cx).await
     }
 }
 
@@ -475,13 +430,13 @@ fn table_state<T, R>(state: &Arc<dyn Lens<T, Target = CrudState<R>>>) -> Within<
 }
 
 /// The function that gives the rows the page loaded.
-type RowsOf<T, R> = dyn for<'s> Fn(&'s T) -> &'s TableRows<R> + Send + Sync;
+type RowsOf<T, R> = dyn for<'s> Fn(&'s T) -> &'s TableData<R> + Send + Sync;
 
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
-/// `rows` as the function Bails' table takes.
-fn rows_of<T, R>(rows: &Arc<RowsOf<T, R>>) -> impl for<'s> Fn(&'s T) -> &'s TableRows<R> + Send + Sync + 'static
+/// `rows` as the function the data table takes.
+fn rows_of<T, R>(rows: &Arc<RowsOf<T, R>>) -> impl for<'s> Fn(&'s T) -> &'s TableData<R> + Send + Sync + 'static
 where
     T: 'static,
     R: 'static,
@@ -496,7 +451,7 @@ pub struct Crud<T, P: Records, K = ()> {
     state: Arc<dyn Lens<T, Target = CrudState<P::Row>>>,
     rows: Arc<RowsOf<T, P::Row>>,
     draft: Within<T, P::Row, P::Row>,
-    table: AntiliaTable<T, P, PartColumns<K>>,
+    table: AntiliaTable<T, P::Row, String, PartColumns<K>>,
     parts: Arc<K>,
     per_page: u64,
     size: DialogSize,
@@ -516,13 +471,13 @@ where
     pub fn new<L, G>(records: P, state: L, rows: G) -> Self
     where
         L: Lens<T, Target = CrudState<P::Row>> + 'static,
-        G: for<'s> Fn(&'s T) -> &'s TableRows<P::Row> + Send + Sync + 'static,
+        G: for<'s> Fn(&'s T) -> &'s TableData<P::Row> + Send + Sync + 'static,
     {
         let state: Arc<dyn Lens<T, Target = CrudState<P::Row>>> = Arc::new(state);
+        let rows: Arc<RowsOf<T, P::Row>> = Arc::new(rows);
         let parts = Arc::new(());
-        let table = AntiliaTable::new(records.clone(), table_state(&state))
-            .rows_per_page(ROWS_PER_PAGE)
-            .columns(PartColumns(Arc::clone(&parts)));
+        let table =
+            AntiliaTable::new(table_state(&state), rows_of(&rows)).columns(PartColumns(Arc::clone(&parts)));
         let draft = Within::new(
             &state,
             |crud| crud.editing.as_ref().map(|editing| &editing.draft),
@@ -531,7 +486,7 @@ where
         Self {
             records,
             state,
-            rows: Arc::new(rows),
+            rows,
             draft,
             table,
             parts,
@@ -568,7 +523,6 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// Shows `rows` rows a page, at least one: as many as the page's `load` reads with [`CrudState::rows`].
     pub fn rows_per_page(mut self, rows: u64) -> Self {
         self.per_page = rows.max(1);
-        self.table = self.table.rows_per_page(rows);
         self
     }
 
@@ -588,7 +542,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     }
 
     /// The same panel, whose parts take the classes of the look `look` gives from the page's state, as those of the
-    /// widgets inside the element of a [`Styled`](crate::Styled) one: its buttons, its table, the plain one too, and
+    /// widgets inside the element of a [`Styled`](crate::Styled) one: its buttons, its table, and
     /// its dialogs' frames, to which it gives it; `btn btn-primary` for «New» in Bootstrap's. They take [the look
     /// around it](Look::around) without it (#301). The headers, bodies and footers of its dialogs keep Antilia's
     /// classes.
@@ -950,74 +904,6 @@ where
         })
     }
 
-    /// Bails' own table of the same rows, for a browser without JavaScript; when `rendering`, with the templates of
-    /// its cells and the links of its actions, which only rendering needs.
-    fn plain(
-        &self,
-        columns: &Markup,
-        state: &T,
-        rendering: Option<&RenderContext<'_>>,
-    ) -> Result<core::DataTable<T, P::Row, String>> {
-        let shown = (self.rows)(state);
-        let numbers: Arc<HashMap<String, u64>> = Arc::new(
-            shown
-                .rows()
-                .iter()
-                .zip(shown.first().saturating_add(1)..)
-                .map(|(row, number)| (row.key().to_string(), number))
-                .collect(),
-        );
-        let mut plain = core::DataTable::new(table_state(&self.state), rows_of(&self.rows));
-        for child in columns.children() {
-            let column = self.table.column(child.id()).ok_or_else(|| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!(
-                        "the CRUD panel has no column `{}`, which its HTML has at {}",
-                        child.id(),
-                        child.location()
-                    ),
-                )
-            })?;
-            let template = match rendering {
-                Some(cx) => table::template(child, cx)?,
-                None => String::new(),
-            };
-            plain = plain.column(Filled {
-                id: child.id().to_owned(),
-                header: column.header_key().unwrap_or(child.id()).to_owned(),
-                sort: column.sort().map(str::to_owned),
-                class: child
-                    .element()
-                    .and_then(|element| element.attribute("class"))
-                    .map(str::to_owned),
-                template,
-                numbers: Arc::clone(&numbers),
-            });
-        }
-        let links = match rendering {
-            Some(cx) => {
-                let urls = (self.rows)(state)
-                    .rows()
-                    .iter()
-                    .map(|row| {
-                        let key = row.key().to_string();
-                        let edit = cx.link_url(&row_event(EDIT_EVENT, &key));
-                        let delete = cx.link_url(&row_event(DELETE_EVENT, &key));
-                        (key, [edit, delete])
-                    })
-                    .collect();
-                Some(Links {
-                    urls,
-                    texts: [cx.text(EDIT_ACTION)?, cx.text(DELETE_ACTION)?],
-                    button: self.look.get(state, cx).classes(&ROW_BUTTON),
-                })
-            }
-            None => None,
-        };
-        Ok(plain.column(RowLinks(links)))
-    }
-
     /// The dialog that creates or edits a record, its fields those of the panel's element `form`.
     fn edit_dialog<'a>(&'a self, parts: &Elements<'a, 'a, P::Row>) -> impl Component<T> + 'a {
         let state = Arc::clone(&self.state);
@@ -1058,17 +944,13 @@ where
     }
 
     /// The panel's part `id`, its element in `markup`, the panel's.
-    fn part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
+    fn part<'a>(&'a self, markup: &'a Markup, id: &str) -> Result<Option<Child<'a, T>>> {
         let parts = self.elements(markup)?;
         let columns = parts.columns;
         Ok(match id {
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => Some(Child::owned(Box::new(Listed(self)), columns)),
-            PLAIN => Some(Child::owned(
-                Box::new(look::dressed(self.plain(columns, state, None)?, &[Part::TABLE])),
-                part_markup(PLAIN),
-            )),
             EDIT => Some(Child::owned(Box::new(self.edit_dialog(&parts)), part_markup(EDIT))),
             DELETE => Some(Child::owned(Box::new(self.delete_dialog()), part_markup(DELETE))),
             _ => None,
@@ -1106,13 +988,11 @@ where
                 ),
             ));
         }
-        let plain = look::dressed(self.plain(columns, state, Some(cx))?, &[Part::TABLE]);
         cx.append_attribute("class", CLASS, " ");
         cx.open_tag(markup);
         cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         cx.render_child(TABLE, &Listed(self), columns, state)?;
-        cx.render_child(PLAIN, &plain, part_markup(PLAIN), state)?;
         cx.render_child(EDIT, &self.edit_dialog(&parts), part_markup(EDIT), state)?;
         cx.render_child(DELETE, &self.delete_dialog(), part_markup(DELETE), state)?;
         cx.close_tag(markup);
@@ -1124,47 +1004,22 @@ where
         true
     }
 
-    fn child<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Option<Child<'a, T>> {
-        self.part(markup, state, id).ok().flatten()
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
+        self.part(markup, id).ok().flatten()
     }
 
     fn for_each_child(
         &self,
         markup: &Markup,
-        state: &T,
+        _state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
-        for id in [TOOLBAR, MESSAGES, TABLE, PLAIN, EDIT, DELETE] {
-            if let Some(child) = self.part(markup, state, id)? {
+        for id in [TOOLBAR, MESSAGES, TABLE, EDIT, DELETE] {
+            if let Some(child) = self.part(markup, id)? {
                 visit(id, child)?;
             }
         }
         Ok(())
-    }
-
-    /// The events of a row's links without JavaScript, [`EDIT_EVENT`] and [`DELETE_EVENT`], with the row's key.
-    fn on_event<'a>(
-        &'a self,
-        event: &'a Event,
-        state: &'a mut T,
-        cx: &'a mut EventContext<'_>,
-    ) -> BoxFuture<'a, Result<()>> {
-        let name = event.name();
-        let (act, key) = match (row_key(EDIT_EVENT, name), row_key(DELETE_EVENT, name)) {
-            (Some(key), _) => (Act::Edit, key),
-            (_, Some(key)) => (Act::Delete, key),
-            _ => {
-                let error = Error::new(ErrorKind::NotFound, format!("a Crud takes no `{name}` events"));
-                return Box::pin(ready(Err(error)));
-            }
-        };
-        Box::pin(async move {
-            let crud = cx.path().clone();
-            match key {
-                Some(key) => self.act(act, &key, state, cx, &crud).await,
-                None => gone(cx, &crud),
-            }
-        })
     }
 
     /// Gives its parts, its table and its dialogs its own look, if it has one (#301).
@@ -1240,11 +1095,10 @@ fn say(cx: &mut EventContext<'_>, crud: &ComponentPath, level: Level, text: Stri
     }
 }
 
-/// Loads the rows of both tables again by Ajax, after they changed; without it, the browser loads the whole page.
+/// Renders the table again by Ajax, after its rows changed; without it, the browser loads the whole page.
 fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath) {
     if cx.is_ajax() {
         table::reload(cx, &below(crud, &[TABLE]));
-        cx.add(below(crud, &[PLAIN]));
     }
 }
 
@@ -1280,17 +1134,17 @@ where
             if index > 0 {
                 buttons.markup(" ");
             }
-            buttons.markup("<button type=\"button\"");
+            // Links, which work without JavaScript too (#131), drawn as buttons.
+            buttons.markup("<a role=\"button\"");
             buttons.attribute("class", &format!("{button} {action}"));
             buttons.attribute("data-dt-action", action);
             buttons.markup(">");
             buttons.text(&cx.text(action)?);
-            buttons.markup("</button>");
+            buttons.markup("</a>");
         }
         let extras = Extras {
             class: TABLE_CLASS,
             column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
-            waiting: WAITING,
         };
         self.0.table.render_with(markup, state, Some(&extras), cx)
     }
@@ -1308,27 +1162,31 @@ where
         self.0.table.for_each_child(markup, state, visit)
     }
 
-    /// A row's action edit or delete is the panel's; the others, as paging and sorting, the table's.
+    /// A row's action edit or delete, sent by the client or by the action's link, is the panel's; the others, as
+    /// paging and sorting, the table's.
     fn on_event<'b>(
         &'b self,
         event: &'b Event,
         state: &'b mut T,
         cx: &'b mut EventContext<'_>,
     ) -> BoxFuture<'b, Result<()>> {
-        let act = (event.name() == table::ACTION_EVENT)
-            .then(|| event.form().get(table::ACTION_FIELD))
-            .flatten()
-            .and_then(|action| match action {
-                EDIT_ACTION => Some(Act::Edit),
-                DELETE_ACTION => Some(Act::Delete),
-                _ => None,
-            });
+        let requested = match table::requested(event) {
+            Ok(requested) => requested,
+            Err(error) => return Box::pin(ready(Err(error))),
+        };
+        let act = requested.as_ref().and_then(|(action, key)| {
+            let act = match action.as_str() {
+                EDIT_ACTION => Act::Edit,
+                DELETE_ACTION => Act::Delete,
+                _ => return None,
+            };
+            Some((act, key.clone().unwrap_or_default()))
+        });
         match act {
-            Some(act) => Box::pin(async move {
+            Some((act, key)) => Box::pin(async move {
                 cx.keep_page();
-                let key = event.form().get(table::KEY_FIELD).unwrap_or_default();
                 let crud = ancestor(cx.path(), 1);
-                self.0.act(act, key, state, cx, &crud).await
+                self.0.act(act, &key, state, cx, &crud).await
             }),
             None => self.0.table.on_event(event, state, cx),
         }
@@ -1338,222 +1196,8 @@ where
         self.0.table.on_announcement(announcement);
     }
 
-    fn on_resource<'b>(
-        &'b self,
-        name: &'b str,
-        params: &'b Params,
-        state: &'b mut T,
-        cx: &'b ResourceContext<'_>,
-    ) -> BoxFuture<'b, Result<Answer>> {
-        self.0.table.on_resource(name, params, state, cx)
-    }
-
-    fn resource_body(&self, name: &str) -> bails::ResourceBody {
-        self.0.table.resource_body(name)
-    }
-
     fn head(&self, state: &T, head: &mut Head<'_>) -> Result<()> {
         self.0.table.head(state, head)
-    }
-}
-
-/// A column of Bails' table, from a column of the data table: its cells filled from its template.
-struct Filled {
-    id: String,
-    header: String,
-    sort: Option<String>,
-    class: Option<String>,
-    template: String,
-    /// The numbers of the rows shown, by key.
-    numbers: Arc<HashMap<String, u64>>,
-}
-
-impl<T, R: Keyed + Serialize> core::Column<T, R> for Filled {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn header(&self) -> &str {
-        &self.header
-    }
-
-    fn sort(&self) -> Option<&str> {
-        self.sort.as_deref()
-    }
-
-    fn css_class(&self) -> Option<&str> {
-        self.class.as_deref()
-    }
-
-    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<T> + 'a> {
-        let key = row.key().to_string();
-        let meta = json!({
-            "key": key,
-            "number": self.numbers.get(&key),
-            "selected": false,
-        });
-        let data = serde_json::to_value(row).unwrap_or(Value::Null);
-        Box::new(Cell(fill(&self.template, &data, &meta)))
-    }
-}
-
-/// The links of the rows' actions: the URLs of each row's, by its key, and their texts, «Edit» and «Delete».
-struct Links {
-    urls: HashMap<String, [String; 2]>,
-    texts: [String; 2],
-    /// The classes of the links, buttons in the panel's look.
-    button: String,
-}
-
-/// The column of the rows' actions in Bails' table: links to the panel's events.
-struct RowLinks(Option<Links>);
-
-impl<T, R: Keyed> core::Column<T, R> for RowLinks {
-    fn id(&self) -> &str {
-        ACTIONS
-    }
-
-    fn css_class(&self) -> Option<&str> {
-        Some(ACTIONS)
-    }
-
-    fn cell<'a>(&'a self, row: &R) -> Box<dyn Component<T> + 'a> {
-        let Some((links, urls)) = self
-            .0
-            .as_ref()
-            .and_then(|links| Some((links, links.urls.get(&row.key().to_string())?)))
-        else {
-            return Box::new(Cell(String::new()));
-        };
-        let mut out = HtmlWriter::new();
-        for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().enumerate() {
-            if index > 0 {
-                out.markup(" ");
-            }
-            out.markup("<a");
-            out.attribute("class", &format!("{} {action}", links.button));
-            out.attribute("href", &urls[index]);
-            out.markup(">");
-            out.text(&links.texts[index]);
-            out.markup("</a>");
-        }
-        Box::new(Cell(out.into_string()))
-    }
-}
-
-/// A cell of Bails' table: markup the panel made, into the cell's `<span>`.
-struct Cell(String);
-
-impl<T> Component<T> for Cell {
-    fn render(&self, markup: &Markup, _state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        cx.open_tag(markup);
-        cx.out().trusted(&TrustedHtml::trust(self.0.clone()));
-        cx.close_tag(markup);
-        Ok(())
-    }
-}
-
-/// Fills `template` as the built-in template engine of `@antilia/core` does in the browser (`templates.js`):
-/// `{{path}}` is the value at the dotted `path` of `data`, escaped, `{{{path}}}` the value as it is, a path that
-/// starts with `@` one of `meta`'s, as `{{@number}}`, and nothing for a value that is not there or null.
-fn fill(template: &str, data: &Value, meta: &Value) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(at) = rest.find("{{") {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        match placeholder(rest) {
-            Some((path, raw, length)) => {
-                let value = match path.strip_prefix('@') {
-                    Some(path) => lookup(meta, path),
-                    None => lookup(data, path),
-                };
-                if let Some(value) = value.filter(|value| !value.is_null()) {
-                    let text = js_string(value);
-                    if raw {
-                        out.push_str(&text);
-                    } else {
-                        escape(&text, &mut out);
-                    }
-                }
-                rest = &rest[length..];
-            }
-            None => {
-                out.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The placeholder `text` starts with: its path, whether it is raw (`{{{ }}}`) and its length.
-fn placeholder(text: &str) -> Option<(&str, bool, usize)> {
-    [("{{{", "}}}", true), ("{{", "}}", false)]
-        .into_iter()
-        .find_map(|(open, close, raw)| {
-            let inner = text.strip_prefix(open)?;
-            let start = inner.len() - inner.trim_start().len();
-            let after = &inner[start..];
-            let at = usize::from(after.starts_with('@'));
-            let length = after[at..]
-                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
-                .unwrap_or(after.len() - at);
-            if length == 0 {
-                return None;
-            }
-            let path = &after[..at + length];
-            let tail = &after[at + length..];
-            let spaces = tail.len() - tail.trim_start().len();
-            tail[spaces..].starts_with(close).then(|| {
-                let used = open.len() + start + path.len() + spaces + close.len();
-                (path, raw, used)
-            })
-        })
-}
-
-/// The value at the dotted `path` of `value`, as JavaScript reads `value.a.b`.
-fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
-    path.split('.').try_fold(value, |value, name| match value {
-        Value::Object(object) => object.get(name),
-        Value::Array(items) => name.parse::<usize>().ok().and_then(|index| items.get(index)),
-        _ => None,
-    })
-}
-
-/// `value` as JavaScript's `String(value)` writes it.
-fn js_string(value: &Value) -> String {
-    match value {
-        Value::Null => String::new(),
-        Value::Bool(value) => value.to_string(),
-        Value::Number(number) => match (number.as_i64(), number.as_u64(), number.as_f64()) {
-            (Some(number), _, _) => number.to_string(),
-            (_, Some(number), _) => number.to_string(),
-            (_, _, Some(number)) if number.fract() == 0.0 && number.abs() < 1e21 => format!("{number:.0}"),
-            _ => number.to_string(),
-        },
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| if item.is_null() { String::new() } else { js_string(item) })
-            .collect::<Vec<_>>()
-            .join(","),
-        Value::Object(_) => "[object Object]".to_owned(),
-    }
-}
-
-/// Writes `text` into `out` escaped as the built-in engine escapes it.
-fn escape(text: &str, out: &mut String) {
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
     }
 }
 
@@ -2180,56 +1824,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_templates_are_filled_as_the_built_in_engine_fills_them() {
-        let data = json!({
-            "name": "Ana <b>",
-            "price": 12.5,
-            "count": 3.0,
-            "tags": ["a", null, "b"],
-            "nested": { "city": "Lima" },
-            "none": null,
-            "html": "<em>x</em>",
-        });
-        let meta = json!({ "number": 7, "key": "42" });
-        assert_eq!(fill("{{name}}", &data, &meta), "Ana &lt;b&gt;");
-        assert_eq!(
-            fill("{{{html}}} {{ html }}", &data, &meta),
-            "<em>x</em> &lt;em&gt;x&lt;/em&gt;"
-        );
-        assert_eq!(fill("{{price}}/{{count}}", &data, &meta), "12.5/3");
-        assert_eq!(fill("{{tags}}", &data, &meta), "a,,b");
-        assert_eq!(fill("{{nested.city}}", &data, &meta), "Lima");
-        assert_eq!(
-            fill("[{{none}}][{{missing}}][{{nested.missing.deeper}}]", &data, &meta),
-            "[][][]"
-        );
-        assert_eq!(fill("#{{@number}} {{@key}}", &data, &meta), "#7 42");
-        assert_eq!(fill("{{{name}}", &data, &meta), "{Ana &lt;b&gt;");
-        assert_eq!(fill("{{ not a path }} {{}} {", &data, &meta), "{{ not a path }} {{}} {");
-        assert_eq!(fill("no placeholders", &data, &meta), "no placeholders");
-    }
-
-    #[test]
-    fn a_row_s_key_goes_into_the_name_of_its_event_and_back() {
-        assert_eq!(row_event(EDIT_EVENT, "12"), "edit-3132");
-        assert_eq!(row_event(DELETE_EVENT, "a b.é"), "delete-6120622ec3a9");
-        assert_eq!(row_event(EDIT_EVENT, ""), "edit-");
-        for key in ["12", "a b.é", "", "~&=-"] {
-            assert_eq!(
-                row_key(EDIT_EVENT, &row_event(EDIT_EVENT, key)),
-                Some(Some(key.to_owned()))
-            );
-        }
-        assert_eq!(row_key(EDIT_EVENT, "delete-3132"), None, "another event");
-        assert_eq!(row_key(EDIT_EVENT, "edit"), None);
-        assert_eq!(row_key(EDIT_EVENT, "editor-31"), None);
-        assert_eq!(row_key(EDIT_EVENT, "edit-313"), Some(None), "an odd number of digits");
-        assert_eq!(row_key(EDIT_EVENT, "edit-zz"), Some(None), "no digits");
-        assert_eq!(row_key(EDIT_EVENT, "edit-+f"), Some(None), "no sign");
-        assert_eq!(row_key(EDIT_EVENT, "edit-ff"), Some(None), "no UTF-8");
-    }
-
     /// The panel's whole state, as the page's.
     struct Whole;
 
@@ -2264,11 +1858,11 @@ mod tests {
 
     #[test]
     fn the_panel_s_template_has_its_parts() {
-        let ids: Vec<&str> = <CrudView<(), (), (), (), ()> as Template>::markup()
+        let ids: Vec<&str> = <CrudView<(), (), (), ()> as Template>::markup()
             .children()
             .map(Markup::id)
             .collect();
-        assert_eq!(ids, [TOOLBAR, MESSAGES, PLAIN, EDIT, DELETE]);
+        assert_eq!(ids, [TOOLBAR, MESSAGES, EDIT, DELETE]);
         let form: Vec<&str> = part_markup(EDIT)
             .find(EDIT_FORM)
             .expect("the dialog has its form")
