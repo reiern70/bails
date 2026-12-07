@@ -1,8 +1,8 @@
 //! The wizard of Advanced Widgets (#65): its form around the step shown, with its title, its messages and its buttons;
 //! Next, which checks the step shown alone and goes on; Previous, which goes back without checking, keeping what the
 //! user typed, shown again when they come back; a step shown only when an earlier step's input says so; Finish, which
-//! checks every step and runs the handler; and the step kept in the page state. Driven with the tester (#8), with and
-//! without the client.
+//! checks every step and runs the handler; the step kept in the page state; and the markup of each step, against the
+//! contract of Advanced Widgets' @antilia/rendered (#400). Driven with the tester (#8), with and without the client.
 
 use antilia_widgets::wizard::WizardState;
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, Wizard};
@@ -13,6 +13,8 @@ use bails::{
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+
+mod markup_contract;
 
 const TEXTS: &str = "
 customer = Who you are
@@ -537,4 +539,130 @@ async fn a_wizard_in_a_form_is_processed_with_the_outer_form_by_its_button() {
             .assert_feedback("page:wizard:form:feedback", &[]);
         assert!(shows(&tester, "customer"));
     }
+}
+
+// The contract of Advanced Widgets.
+
+#[template("templates/wizard_contract.html")]
+struct SignupView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Signup {
+    wizard: WizardState,
+}
+
+struct SignupPage;
+
+impl Page for SignupPage {
+    type Params = ();
+    type State = Signup;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Signup> {
+        Ok(Signup::default())
+    }
+
+    fn build(_state: &Signup) -> Box<dyn Component<Signup>> {
+        Box::new(SignupView {
+            wizard: Wizard::new(lens!(Signup => wizard)).with_children(signup_view::Wizard {
+                account: Container::new(signup_view::wizard::Account {
+                    text: Label::new(|_: &Signup| "Who you are."),
+                }),
+                plan: Container::new(signup_view::wizard::Plan {
+                    text: Label::new(|_: &Signup| "What you take."),
+                }),
+                review: Container::new(signup_view::wizard::Review {
+                    text: Label::new(|_: &Signup| "All is ready."),
+                }),
+            }),
+        })
+    }
+}
+
+/// The wizard of the contract's fixtures, on its first step: Account, Plan and Review, each with a line of text.
+async fn signup() -> Tester {
+    let texts = Texts::builder()
+        .add("en", "account = Account\nplan = Plan\nreview = Review\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<SignupPage>("/signup")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<SignupPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The wizard's form against the contract's `state`, whose one fixture it should be.
+fn contract_check(form: &str, state: &str) -> Vec<String> {
+    let contract = markup_contract::contract("wizard");
+    markup_contract::check(
+        &contract,
+        state,
+        &format!("{state}.html"),
+        form,
+        "[id=\"bails-wizard:form\"]",
+    )
+}
+
+/// The markup of the wizard's form.
+fn form(tester: &Tester) -> String {
+    tester
+        .element("wizard:form")
+        .expect("the wizard's form")
+        .html()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_step_keeps_the_contract_of_advanced_widgets() {
+    let mut tester = signup().await;
+    let states = ["first", "middle", "last"];
+    for (step, state) in states.iter().enumerate() {
+        if step > 0 {
+            tester.form("wizard:form").submit_with("next").await;
+        }
+        assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
+    }
+    let mut all = states;
+    all.sort_unstable();
+    assert!(
+        markup_contract::contract("wizard").states.keys().eq(all),
+        "the contract has a state no step checks"
+    );
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_wizards_contract_fails_its_check() {
+    let tester = signup().await;
+    let html = form(&tester);
+    assert_eq!(contract_check(&html, "first"), Vec::<String>::new());
+    // A title no heading, a default button that finishes on the first step, and a body labelled by no title.
+    for (from, to) in [
+        ("role=\"heading\"", "role=\"banner\""),
+        (
+            "aria-hidden=\"true\" name=\"next\"",
+            "aria-hidden=\"true\" name=\"finish\"",
+        ),
+        (
+            "aria-labelledby=\"bails-wizard:form:title\"",
+            "aria-labelledby=\"bails-wizard:form:feedback\"",
+        ),
+    ] {
+        assert!(html.contains(from), "{from}");
+        assert!(
+            !contract_check(&html.replacen(from, to, 1), "first").is_empty(),
+            "{from} -> {to}"
+        );
+    }
+    // The first step is no other state.
+    assert!(!contract_check(&html, "middle").is_empty());
+    assert_eq!(
+        contract_check(&html.replace("id=\"bails-wizard:form\"", ""), "first"),
+        ["the page has no [id=\"bails-wizard:form\"]"]
+    );
 }

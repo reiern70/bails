@@ -1,0 +1,158 @@
+{
+	"widget": "wizard",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "form.antilia-wizard",
+			"look": "wizard",
+			"classes": ["antilia-wizard"],
+			"attributes": {
+				"method": { "required": false, "values": ["post"] },
+				"id": { "required": false }
+			}
+		},
+		{
+			"name": "header",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-header",
+			"look": "wizard-header",
+			"classes": ["antilia-wizard-header"]
+		},
+		{
+			"name": "title",
+			"in": "header",
+			"selector": ".antilia-wizard-title",
+			"look": "wizard-title",
+			"classes": ["antilia-wizard-title"],
+			"attributes": {
+				"role": { "required": true, "values": ["heading"] },
+				"aria-level": { "required": true },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "feedback",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-feedback",
+			"classes": ["antilia-wizard-feedback"]
+		},
+		{
+			"name": "body",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-body",
+			"look": "wizard-body",
+			"classes": ["antilia-wizard-body"],
+			"attributes": {
+				"role": { "required": true, "values": ["group"] },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "default",
+			"in": "body",
+			"selector": ":scope > button.antilia-wizard-title-hidden",
+			"look": "wizard-title-hidden",
+			"classes": ["antilia-wizard-title-hidden"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"aria-hidden": { "required": true, "values": ["true"] },
+				"name": { "required": true, "values": ["next", "finish"] }
+			}
+		},
+		{
+			"name": "default-next",
+			"in": "body",
+			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"next\"]"
+		},
+		{
+			"name": "default-finish",
+			"in": "body",
+			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"finish\"]"
+		},
+		{
+			"name": "step",
+			"in": "body",
+			"selector": ":scope > :not(button)"
+		},
+		{
+			"name": "buttons",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-buttons",
+			"look": "wizard-buttons",
+			"classes": ["antilia-wizard-buttons"]
+		},
+		{
+			"name": "buttons-bottom",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-buttons-bottom",
+			"look": "wizard-buttons-bottom",
+			"classes": ["antilia-wizard-buttons-bottom"]
+		},
+		{
+			"name": "previous",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-previous",
+			"look": "button",
+			"classes": ["ant-button", "antilia-wizard-previous"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "values": ["previous"] }
+			}
+		},
+		{
+			"name": "next",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-next",
+			"look": "button-primary",
+			"classes": ["ant-button", "ant-button--primary", "antilia-wizard-next"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "values": ["next"] }
+			}
+		},
+		{
+			"name": "finish",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-finish",
+			"look": "button-primary",
+			"classes": ["ant-button", "ant-button--primary", "antilia-wizard-finish"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "values": ["finish"] }
+			}
+		}
+	],
+	"states": {
+		"first": {
+			"fixtures": ["first.html"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
+				"default-next", "next"],
+			"absent": ["default-finish", "previous", "finish"],
+			"texts": { "title": "Account", "next": "Next" },
+			"styles": [
+				{
+					"sheet": "wizard.css",
+					"selector": ".antilia-wizard-title-hidden",
+					"declarations": { "position": "absolute", "clip-path": "inset(50%)" }
+				}
+			]
+		},
+		"middle": {
+			"fixtures": ["middle.html"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
+				"default-next", "previous", "next"],
+			"absent": ["default-finish", "finish"],
+			"texts": { "title": "Plan", "previous": "Previous" }
+		},
+		"last": {
+			"fixtures": ["last.html"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
+				"default-finish", "previous", "finish"],
+			"absent": ["default-next", "next"],
+			"texts": { "title": "Review", "finish": "Finish" }
+		}
+	},
+	"events": []
+}
