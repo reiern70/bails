@@ -1,7 +1,7 @@
 //! The dialog (#63, #229): a panel of the page shown over it, which a handler opens and closes, as Wicket's
 //! `ModalDialog`. The server writes it in the markup of Advanced Widgets' dialog, whose style sheets, themes and looks
-//! draw it as they are; the widgets' own module `dialog.js`, Bails' own, keeps the focus in it, closes it by Escape,
-//! its cross and its backdrop, and moves and folds it by its header.
+//! draw it as they are; the module `dialog.js`, Advanced Widgets' `@antilia/rendered` with Bails' adapter (#400), keeps
+//! the focus in it, closes it by Escape, its cross and its backdrop, and moves and folds it by its header.
 //!
 //! A [`Dialog`] is a component whose element holds the dialog's content, the components of its template's body: a
 //! panel of the page, rendered and updated as any other. Whether it is open is kept in the page state, in a

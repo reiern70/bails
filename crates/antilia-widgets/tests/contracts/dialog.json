@@ -1,0 +1,232 @@
+{
+	"widget": "dialog",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-dialog]",
+			"look": "dialog-theme",
+			"classes": ["dialog-theme-default"],
+			"attributes": {
+				"data-antilia-dialog": { "required": true },
+				"data-close-on-escape": { "required": false, "values": [""] },
+				"data-close-on-click": { "required": false, "values": [""] },
+				"data-trap-focus": { "required": false, "values": [""] },
+				"data-width": { "required": false },
+				"data-close-label": { "required": false }
+			}
+		},
+		{
+			"name": "overlay",
+			"in": "root",
+			"selector": ":scope > .modal-dialog-overlay",
+			"look": "dialog-overlay",
+			"classes": ["modal-dialog-overlay"]
+		},
+		{
+			"name": "overlay-shown",
+			"in": "root",
+			"selector": ":scope > .modal-dialog-overlay:not([hidden])"
+		},
+		{
+			"name": "overlay-hidden",
+			"in": "root",
+			"selector": ":scope > .modal-dialog-overlay[hidden]"
+		},
+		{
+			"name": "dialog",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog",
+			"look": "dialog",
+			"classes": ["modal-dialog"],
+			"attributes": {
+				"role": { "required": true, "values": ["dialog"] },
+				"aria-modal": { "required": true, "values": ["true"] },
+				"tabindex": { "required": false, "values": ["0", "-1"] },
+				"aria-labelledby": { "required": false },
+				"aria-label": { "required": false }
+			}
+		},
+		{
+			"name": "dialog-medium",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-medium",
+			"look": "dialog-medium",
+			"classes": ["modal-dialog-medium"]
+		},
+		{
+			"name": "dialog-sized",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-sized",
+			"classes": ["modal-dialog-sized"]
+		},
+		{
+			"name": "dialog-draggable",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-draggable",
+			"classes": ["modal-dialog-draggable"]
+		},
+		{
+			"name": "dialog-foldable",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-foldable",
+			"classes": ["modal-dialog-foldable"]
+		},
+		{
+			"name": "dialog-labelled",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog[aria-labelledby]",
+			"attributes": {
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "content",
+			"in": "dialog",
+			"selector": ":scope > .modal-dialog-content",
+			"look": "dialog-content",
+			"classes": ["modal-dialog-content"]
+		},
+		{
+			"name": "header",
+			"in": "content",
+			"selector": ":scope > .modal-dialog-header",
+			"look": "dialog-header",
+			"classes": ["modal-dialog-header"],
+			"attributes": {
+				"aria-expanded": { "required": false, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "header-folded",
+			"in": "content",
+			"selector": ":scope > .modal-dialog-header[aria-expanded=\"false\"]",
+			"attributes": {
+				"aria-expanded": { "required": true, "values": ["false"] }
+			}
+		},
+		{
+			"name": "title",
+			"in": "content",
+			"selector": ".modal-dialog-title",
+			"look": "dialog-title",
+			"classes": ["modal-dialog-title"],
+			"attributes": {
+				"id": { "required": false }
+			}
+		},
+		{
+			"name": "close",
+			"in": "content",
+			"selector": ".modal-dialog-close",
+			"look": "dialog-close",
+			"classes": ["modal-dialog-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": false },
+				"aria-label": { "required": false }
+			}
+		},
+		{
+			"name": "close-titled",
+			"in": "content",
+			"selector": ".modal-dialog-close[title][aria-label]",
+			"attributes": {
+				"title": { "required": true },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "body",
+			"in": "content",
+			"selector": ":scope > .modal-dialog-body",
+			"look": "dialog-body",
+			"classes": ["modal-dialog-body"]
+		},
+		{
+			"name": "footer",
+			"in": "content",
+			"selector": ":scope > .modal-dialog-footer",
+			"look": "dialog-footer",
+			"classes": ["modal-dialog-footer"]
+		},
+		{
+			"name": "closer",
+			"in": "content",
+			"selector": "[data-modal-close]"
+		}
+	],
+	"states": {
+		"closed": { "fixtures": ["closed.html"], "parts": ["root"], "absent": ["overlay"] },
+		"open": {
+			"fixtures": ["open.html", "open-options.html"],
+			"parts": ["root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "overlay-shown"],
+			"absent": ["overlay-hidden", "close-titled", "header-folded"],
+			"lacks": { "dialog": ["modal-dialog-trap", "modal-dialog-folded", "modal-dialog-dragging"] },
+			"styles": [
+				{
+					"sheet": "modal.css",
+					"selector": ".dialog-theme-default .modal-dialog-overlay",
+					"declarations": { "position": "fixed", "z-index": "1000" }
+				}
+			]
+		},
+		"shown": {
+			"fixtures": ["shown.html", "shown-options.html"],
+			"parts": [
+				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "overlay-shown",
+				"dialog-labelled", "close-titled"
+			],
+			"absent": ["overlay-hidden", "header-folded"],
+			"lacks": { "dialog": ["modal-dialog-folded", "modal-dialog-dragging"] }
+		},
+		"folded": {
+			"fixtures": ["folded.html"],
+			"parts": [
+				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "dialog-medium",
+				"dialog-draggable", "dialog-foldable", "header", "body", "footer", "closer", "overlay-shown",
+				"dialog-labelled", "close-titled", "header-folded"
+			],
+			"absent": ["overlay-hidden"],
+			"classes": { "dialog": ["modal-dialog-trap", "modal-dialog-folded"] },
+			"lacks": { "dialog": ["modal-dialog-dragging"] },
+			"styles": [
+				{
+					"sheet": "modal.css",
+					"selector": ".dialog-theme-default .modal-dialog-folded > .modal-dialog-content",
+					"declarations": { "min-height": "0px" }
+				}
+			]
+		},
+		"dragging": {
+			"fixtures": ["dragging.html"],
+			"parts": [
+				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "dialog-medium",
+				"dialog-draggable", "dialog-foldable", "header", "body", "footer", "closer", "overlay-shown",
+				"dialog-labelled", "close-titled"
+			],
+			"absent": ["overlay-hidden", "header-folded"],
+			"classes": { "dialog": ["modal-dialog-trap", "modal-dialog-dragging"] },
+			"lacks": { "dialog": ["modal-dialog-folded"] },
+			"styles": [
+				{
+					"sheet": "modal.css",
+					"selector": ".dialog-theme-default .modal-dialog-dragging",
+					"declarations": { "opacity": "0.92" }
+				}
+			]
+		},
+		"closing": {
+			"fixtures": ["closing.html"],
+			"parts": [
+				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "dialog-medium",
+				"dialog-draggable", "dialog-foldable", "header", "body", "footer", "closer", "overlay-hidden",
+				"dialog-labelled", "close-titled"
+			],
+			"absent": ["overlay-shown", "header-folded"],
+			"lacks": { "dialog": ["modal-dialog-trap", "modal-dialog-folded", "modal-dialog-dragging"] }
+		}
+	},
+	"events": [
+		{ "name": "close", "part": "root", "fields": [] }
+	]
+}

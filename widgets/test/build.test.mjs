@@ -164,6 +164,7 @@ for (const [name, start] of [
 	['autocomplete', 'startAutocompletes'],
 	['clipboard', 'startClipboard'],
 	['data-table', 'startDataTable'],
+	['dialog', 'startDialogs'],
 	['dropdown', 'startDropdowns'],
 	['menu', 'startMenu'],
 	['notifications', 'startNotifications'],
