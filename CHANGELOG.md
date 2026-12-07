@@ -451,6 +451,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   the render. The errors of Bails' converters carry an `$example` of what they take, in the field's locale. A
   `Range`'s bounds are the message's arguments as they are any text's, so a decimal or a date shows in the locale:
   its type converts into an `Arg` (it was `Display`). The crud example's price is localized.
+- **The size of a form's input** (#379): a field says how many characters each of its values takes at most,
+  `Field::max_length`; a `TextField` takes 4 096 (`TEXT_FIELD_MAX_LENGTH`) and a `TextArea` 16 384
+  (`TEXT_AREA_MAX_LENGTH`) unless `.max_length(n)` says another number, and writes it as the element's `maxlength`,
+  where the element takes one, unless the template's is smaller. Longer input is refused with `too-long` and `$max`
+  before it is converted, and is not kept: the field shows empty with its message. A line break sent as CRLF counts as
+  one character. A refused form keeps its fields' input, with its messages, within the room the page's state leaves
+  under `AppBuilder::state_limit`, less 2 KiB for what its error handlers add; when it takes more, the fields with an
+  error drop their input first, then the others, which get the message `input-not-kept`, the field sent the most bytes
+  first and, of those sent as many, the last in the form first; should the error handlers' messages still not leave
+  room, the input is dropped whole. So a form refused with more input than the state takes, a choice sent a value of
+  100 000 characters as well, answers with its messages, by Ajax and without JavaScript, no longer with the error page
+  `500`. A message's `$input` shows at most the first 256 characters of what the field was sent, then `…`.
 - **The language a user chose, kept in a cookie** (#224): `AppBuilder::language_cookie(LanguageCookie::new(name))`
   keeps what `set_language` chose in a cookie as well as the session, for 180 days, and with `.domain(…)` across the
   hosts under it. A request's language is the cookie's, when it names one of the application's languages exactly,
@@ -846,6 +858,12 @@ Changes to interfaces that were on `main` before this release, for applications 
   `data-antilia-host-class` in place of `data-antilia="clipboard"`, `data-antilia-options` and `data-bails-widget`, and
   a `<template>` after its body: a style sheet or a script of the application's own that found the buttons by
   `[data-antilia="clipboard"]` finds them by `[data-antilia-copy]`. Without JavaScript the button is hidden.
+
+- A `TextField` takes at most 4 096 characters and a `TextArea` 16 384 by default, and both write a `maxlength`
+  (#379): a field that takes more, as a hidden field of a long token or a text area of a long article, says so with
+  `.max_length(n)`, and its page a larger `AppBuilder::state_limit` when the text goes into the state. A field of the
+  application's own that wraps another forwards `Field::max_length` to it, as it forwards `update`. A message's
+  `$input` shows at most the first 256 characters of the input, then `…`.
 
 ### Known limitations
 

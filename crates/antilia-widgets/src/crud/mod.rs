@@ -1977,6 +1977,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Field<T> for OnDraft<'_, T, R> {
             _ => Box::pin(ready(Ok(()))),
         }
     }
+
+    fn max_length(&self) -> Option<usize> {
+        match self.inner().form_part() {
+            Some(FormPart::Field(field)) => field.max_length(),
+            _ => None,
+        }
+    }
 }
 
 impl<T: Send + Sync, R: Send + Sync + 'static> Submitter<T> for OnDraft<'_, T, R> {

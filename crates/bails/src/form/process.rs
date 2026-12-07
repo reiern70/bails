@@ -1,12 +1,26 @@
 //! What Bails does with a form's submit, in the order the [module](super) describes.
 
+use std::cmp::Reverse;
 use std::future::ready;
 
-use super::{Field, FormHandler, FormPart, Level, ValidationError, default_message};
+use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
 use crate::component::shown;
 use crate::given::{Gifts, Given};
+use crate::state::encoded_len;
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
+
+/// The most characters of a refused field's input its message's `$input` shows; `…` follows when there are more
+/// (#379).
+pub(crate) const SHOWN_INPUT: usize = 256;
+
+/// The bytes a refused form leaves, of the room its page's state leaves its feedback, for the messages its
+/// [`on_error`](super::Form::on_error) handlers add (#379).
+const ROOM_FOR_HANDLERS: usize = 2 * 1024;
+
+/// The key of the message of a field whose input the form did not keep, as it held more than the page's state takes
+/// (#379).
+const INPUT_NOT_KEPT: &str = "input-not-kept";
 
 /// A field or a button of the form, as the page rendered it.
 struct Part {
@@ -27,9 +41,11 @@ struct Part {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// A field, and whether it takes files, which only a submit sends (#186).
+    /// A field, whether it takes files, which only a submit sends (#186), and the most characters of each of its
+    /// values (#379).
     Field {
         files: bool,
+        max_length: Option<usize>,
     },
     Button {
         validates: bool,
@@ -119,12 +135,21 @@ impl<S> Forms<'_, S> {
     }
 }
 
-/// An input refused: the component the message is about, its templates, why, and what the field was sent.
+/// An input refused: the component the message is about, its templates, why, and what the field was sent, as its
+/// message's `$input` shows it.
 struct Refusal {
     path: ComponentPath,
     scope: Scope,
     error: ValidationError,
     input: Option<String>,
+}
+
+/// What a field was sent, which its form keeps when it refuses the submit, so the field shows it again: the field's
+/// path, its templates, for its messages, and the values; none when the field shows empty.
+struct Kept {
+    path: ComponentPath,
+    scope: Scope,
+    values: Vec<String>,
 }
 
 /// Processes `event`, a submit, for `form`, whose element is `markup` and whose handler is `handler`, with the forms
@@ -226,18 +251,24 @@ async fn process<S: Send + Sync>(
     let page = cx.page_context();
     // A check as the user types leaves out the fields that take files, which only a submit sends.
     let read = |part: &&Part| match part.kind {
-        Kind::Field { files } => !files || purpose == Purpose::Submit,
+        Kind::Field { files, .. } => !files || purpose == Purpose::Submit,
         Kind::Button { .. } => false,
     };
     for part in parts.iter().filter(read) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
         let path = path_of(&base, &part.segments)?;
-        let result = match event.refused_file(&part.name) {
+        let max_length = match part.kind {
+            Kind::Field { max_length, .. } => max_length,
+            Kind::Button { .. } => None,
+        };
+        let (result, keep) = match (event.refused_file(&part.name), too_long(&values, max_length)) {
             // A file the application refused as it came (#66).
-            Some(error) => Some(Err(error.clone())),
-            None => {
+            (Some(error), _) => (Some(Err(error.clone())), true),
+            // Input longer than the field takes, which it neither converts nor keeps (#379).
+            (None, Some(error)) => (Some(Err(error)), false),
+            (None, None) => {
                 let cx = page.for_field(&path, event.files());
-                update(form, markup, state, &part.segments, &values, &cx).await
+                (update(form, markup, state, &part.segments, &values, &cx).await, true)
             }
         };
         if let Some(Err(error)) = result {
@@ -245,12 +276,16 @@ async fn process<S: Send + Sync>(
                 path: path.clone(),
                 scope: part.scope.clone(),
                 error,
-                input: Some(values.join(", ")),
+                input: Some(shown_input(&values)),
             });
             forms.mark(&mut fields_refused, part.form);
             forms.mark(&mut refused, part.form);
         }
-        input.push((path, values));
+        input.push(Kept {
+            path,
+            scope: part.scope.clone(),
+            values: if keep { values } else { Vec::new() },
+        });
     }
     // Each form's own checks, once its fields passed, those of the forms inside it too.
     for &index in &forms.innermost_first {
@@ -295,21 +330,23 @@ async fn process<S: Send + Sync>(
     }
 
     if purpose == Purpose::Validate {
-        for refusal in refusals {
-            let text = message(cx, &refusal)?;
-            cx.message_for(refusal.path, Level::Error, text);
+        for refusal in &refusals {
+            let text = message(cx, refusal)?;
+            cx.message_for(refusal.path.clone(), Level::Error, text);
         }
         // Nothing is taken: the state goes back, and the fields show what they were sent.
+        let input = keep(cx, input, &refusals)?;
         cx.reject(input);
         cx.keep_page();
         handler.validated(state, cx);
         return Ok(());
     }
     if !refusals.is_empty() {
-        for refusal in refusals {
-            let text = message(cx, &refusal)?;
-            cx.message_for(refusal.path, Level::Error, text);
+        for refusal in &refusals {
+            let text = message(cx, refusal)?;
+            cx.message_for(refusal.path.clone(), Level::Error, text);
         }
+        let input = keep(cx, input, &refusals)?;
         cx.reject(input);
         // As Wicket's: the forms that hold a refusal, in them or in a form inside them, the innermost first.
         for &index in forms.innermost_first.iter().filter(|&&index| refused[index]) {
@@ -338,14 +375,16 @@ pub(crate) async fn update_field<S: Send>(
 ) -> Result<bool> {
     let name = cx.field_name();
     let values: Vec<String> = event.form().get_all(&name).map(str::to_owned).collect();
-    let result = match event.refused_file(&name) {
-        Some(error) => Err(error.clone()),
-        None => {
+    let (result, keep_input) = match (event.refused_file(&name), too_long(&values, field.max_length())) {
+        (Some(error), _) => (Err(error.clone()), true),
+        (None, Some(error)) => (Err(error), false),
+        (None, None) => {
             let path = cx.path().clone();
             let page = cx.page_context();
-            field
+            let result = field
                 .update(&values, state, &page.for_field(&path, event.files()))
-                .await
+                .await;
+            (result, true)
         }
     };
     let Err(error) = result else {
@@ -356,11 +395,17 @@ pub(crate) async fn update_field<S: Send>(
         path: path.clone(),
         scope: cx.scope().clone(),
         error,
-        input: Some(values.join(", ")),
+        input: Some(shown_input(&values)),
     };
     let text = message(cx, &refusal)?;
     cx.message_for(path.clone(), Level::Error, text);
-    cx.reject(vec![(path, values)]);
+    let kept = Kept {
+        path,
+        scope: refusal.scope.clone(),
+        values: if keep_input { values } else { Vec::new() },
+    };
+    let input = keep(cx, vec![kept], &[refusal])?;
+    cx.reject(input);
     Ok(false)
 }
 
@@ -397,6 +442,7 @@ fn collect<S>(
             Some(FormPart::Field(field)) => (
                 Some(Kind::Field {
                     files: field.takes_files(),
+                    max_length: field.max_length(),
                 }),
                 false,
             ),
@@ -450,6 +496,84 @@ fn collect<S>(
         way.at.pop();
         result
     })
+}
+
+/// The error `too-long`, with `$max`, when one of `values` has more than `max` characters, a CRLF counting as one, as
+/// a browser's `maxlength` counts a line break (#379); none without a `max`.
+pub(crate) fn too_long(values: &[String], max: Option<usize>) -> Option<ValidationError> {
+    let max = max?;
+    // A text of no more bytes than `max` has no more characters; only a longer one is counted.
+    values
+        .iter()
+        .any(|value| value.len() > max && value.chars().count() - value.matches("\r\n").count() > max)
+        .then(|| ValidationError::new("too-long").with("max", max))
+}
+
+/// What a refused field was sent, as its message's `$input` shows it: its values, separated by commas, at most
+/// [`SHOWN_INPUT`] characters of them, and `…` when there are more (#379).
+fn shown_input(values: &[String]) -> String {
+    let mut shown = String::new();
+    let mut left = SHOWN_INPUT;
+    for (index, value) in values.iter().enumerate() {
+        let separator = if index == 0 { "" } else { ", " };
+        for c in separator.chars().chain(value.chars()) {
+            if left == 0 {
+                shown.push('…');
+                return shown;
+            }
+            shown.push(c);
+            left -= 1;
+        }
+    }
+    shown
+}
+
+/// The input a refused form keeps, by the fields' paths, within the room the page's state leaves its feedback, less
+/// [`ROOM_FOR_HANDLERS`] (#379). When the input with the messages takes more, fields drop their input, so they show
+/// empty, until it fits: first the fields with an error among `refusals`, then the others, each of which gets the
+/// message `input-not-kept`; in each, the one sent the most bytes first, and of those sent as many, the last in the
+/// form first, so the form keeps its first fields, and the same submit always keeps the same.
+fn keep(
+    cx: &mut EventContext<'_>,
+    mut kept: Vec<Kept>,
+    refusals: &[Refusal],
+) -> Result<Vec<(ComponentPath, Vec<String>)>> {
+    if let Some(room) = cx.room() {
+        let room = room.saturating_sub(ROOM_FOR_HANDLERS);
+        let sizes: Vec<usize> = kept
+            .iter()
+            .map(|field| encoded_len(&(&field.path, &field.values)))
+            .collect();
+        // The messages, the input's entries and their count, as the feedback encodes them.
+        let mut size = encoded_len(cx.messages()) + encoded_len(&kept.len()) + sizes.iter().sum::<usize>();
+        if size > room {
+            let refused = |field: &Kept| refusals.iter().any(|refusal| refusal.path == field.path);
+            let sent = |field: &Kept| field.values.iter().map(String::len).sum::<usize>();
+            let mut order: Vec<usize> = (0..kept.len()).filter(|&at| !kept[at].values.is_empty()).collect();
+            order.sort_by_key(|&at| (!refused(&kept[at]), Reverse(sent(&kept[at])), Reverse(at)));
+            for at in order {
+                if size <= room {
+                    break;
+                }
+                let field = &mut kept[at];
+                field.values.clear();
+                size = size - sizes[at] + encoded_len(&(&field.path, &field.values));
+                if !refused(field) {
+                    let refusal = Refusal {
+                        path: field.path.clone(),
+                        scope: field.scope.clone(),
+                        error: ValidationError::new(INPUT_NOT_KEPT),
+                        input: None,
+                    };
+                    let text = message(cx, &refusal)?;
+                    // A message more may take a byte more for the count of the messages.
+                    size += encoded_len(&Message::new(refusal.path.clone(), Level::Error, text.as_str())) + 1;
+                    cx.message_for(refusal.path, Level::Error, text);
+                }
+            }
+        }
+    }
+    Ok(kept.into_iter().map(|field| (field.path, field.values)).collect())
 }
 
 /// Finds the component at `segments` from `component`, whose element is `markup`, and calls `f` with it and the
@@ -562,4 +686,43 @@ fn text_of(cx: &EventContext<'_>, refusal: &Refusal) -> Result<String> {
             ),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn input_is_too_long_with_a_value_of_more_characters_than_the_most_a_crlf_counting_as_one() {
+        let error = too_long(&texts(&["abc", "abcdef"]), Some(5)).unwrap();
+        assert_eq!(error.key(), Some("too-long"));
+        let max = crate::text::Arg::from(5_usize);
+        assert!(error.args().iter().any(|(name, arg)| name == "max" && *arg == max));
+        assert!(too_long(&texts(&["abcde", ""]), Some(5)).is_none());
+        // Characters, not bytes: five of two bytes each.
+        assert!(too_long(&texts(&["ñññññ"]), Some(5)).is_none());
+        assert!(too_long(&texts(&["a\r\nb\r\nc"]), Some(5)).is_none());
+        assert!(too_long(&texts(&["a\r\nb\r\ncd"]), Some(5)).is_some());
+        assert!(too_long(&texts(&["a\nb\nc\rd"]), Some(6)).is_some());
+        assert!(too_long(&texts(&[&"x".repeat(100_000)]), None).is_none());
+        assert!(too_long(&texts(&["x"]), Some(0)).is_some());
+    }
+
+    #[test]
+    fn a_messages_input_shows_the_values_separated_by_commas_and_at_most_so_many_characters() {
+        assert_eq!(shown_input(&texts(&[])), "");
+        assert_eq!(shown_input(&texts(&["a", "b"])), "a, b");
+        let at_most = "é".repeat(SHOWN_INPUT);
+        assert_eq!(shown_input(&texts(&[&at_most])), at_most);
+        assert_eq!(
+            shown_input(&texts(&[&"é".repeat(SHOWN_INPUT + 1)])),
+            format!("{at_most}…")
+        );
+        let first = "x".repeat(SHOWN_INPUT - 1);
+        assert_eq!(shown_input(&texts(&[&first, "y"])), format!("{first},…"));
+    }
 }

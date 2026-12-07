@@ -125,6 +125,16 @@ impl Feedback {
     pub fn set_input(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
         self.input = input;
     }
+
+    /// Drops the values of the input kept, so its fields show empty (#379); whether there were any.
+    pub(crate) fn drop_input(&mut self) -> bool {
+        let mut dropped = false;
+        for (_, values) in &mut self.input {
+            dropped |= !values.is_empty();
+            values.clear();
+        }
+        dropped
+    }
 }
 
 /// Shows feedback messages: all of the page's, or those of one component, or of a component and the components in

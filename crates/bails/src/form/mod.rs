@@ -59,7 +59,8 @@
 //! 2. A button that [skips validation](Button::skip_validation), such as Cancel, runs its handler, and that is all:
 //!    the fields' input is not read.
 //! 3. Otherwise each field reads its input from the request's form body ([`Event::form`](crate::Event::form)),
-//!    checks that it is there when it is required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
+//!    checks that it is no longer than the field takes ([Input size](#input-size)), that it is there when it is
+//!    required, converts it ([`Convert`]), runs its validators ([`Validator`]), and
 //!    writes the value into the state through its lens. A field of its own may read the request as it converts
 //!    ([`Field::update`]), as an auto-complete finds the value its key names in the database (#64). What the fields
 //!    write goes into the page's state alone, which is why putting the state back (step 5) undoes it all.
@@ -68,7 +69,7 @@
 //!    passed.
 //! 5. When something failed, the state goes back to what it was before the event, each failure becomes an error
 //!    message of its field, or of its form, and the fields keep the input they were sent, which they show again in
-//!    place of their values. Only the [`on_error`](Form::on_error) handlers run: those of the forms that hold a
+//!    place of their values, as much of it as the page's state takes ([Input size](#input-size)). Only the [`on_error`](Form::on_error) handlers run: those of the forms that hold a
 //!    failure, in them or in a form inside them, the innermost first, the submitted form's last.
 //! 6. Otherwise the button's handler runs, then the [`on_submit`](Form::on_submit) handlers of the forms inside, the
 //!    innermost first, then the form's own, then the form's Ajax behavior for `submit`, when it has one
@@ -210,7 +211,8 @@
 //! The messages of conversion and validation are texts (#11): looked up for the field, as `form-name-required` then
 //! `required` in its templates' bundles, then `required` in the application's, in the page's language; else Bails'
 //! default message, in English. Each gets the argument `$label`, the field's text `label` (`form-name-label`), or its
-//! id when it has none, and `$input`, what it was sent. The keys, with their own arguments:
+//! id when it has none, and `$input`, what it was sent: its first 256 characters, and `…` when it was sent more. The
+//! keys, with their own arguments:
 //!
 //! | Key | Arguments | Default message |
 //! |---|---|---|
@@ -222,6 +224,7 @@
 //! | `not-a-date-time` | `$example` | Name must be a date and a time, such as 2026-12-31T14:30. |
 //! | `not-a-choice` | | Name must be one of the choices. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
+//! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
@@ -243,6 +246,27 @@
 //! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]). The file
 //! fields' messages are written in German, Spanish and French too, which an application adds to its texts with
 //! [`FileTextsExt::file_texts`].
+//!
+//! # Input size
+//!
+//! A field may say how many characters each of its values takes at most ([`Field::max_length`]): a [`TextField`]
+//! takes [`TEXT_FIELD_MAX_LENGTH`], 4 096, and a [`TextArea`] [`TEXT_AREA_MAX_LENGTH`], 16 384, unless their
+//! `max_length` says another number (#379). Longer input is refused with `too-long` and `$max` before it is converted,
+//! whatever the field's type, and is not kept: the field shows empty, with its message. Both write the number as the
+//! element's `maxlength`, where the element takes one, so the browser stops the user first; a line break, which a
+//! browser sends as CRLF, counts as one character, as the browser counts it. That is a guard of what the server takes;
+//! a rule of the application on a text's length is a [`Length`] validator.
+//!
+//! A refused form keeps the input of all its fields, so they show what the user typed. What it keeps goes with the
+//! version of the page's state, whose size has a limit ([`AppBuilder::state_limit`](crate::AppBuilder::state_limit),
+//! 64 KiB by default), so a form keeps its fields' input, with its messages, only within the room the state leaves,
+//! less 2 KiB for the messages its [`on_error`](Form::on_error) handlers add. When the input takes more, fields drop
+//! theirs, and show empty, until the rest fits: first those with an error, which have their message, then the others,
+//! which get the message `input-not-kept`; in each, the field sent the most bytes first, and of those sent as many,
+//! the last in the form first, so the form keeps its first fields, and the same submit always keeps the same. Should
+//! the handlers' messages still not leave room for the input, it is dropped whole. So a form answers with its
+//! messages, by Ajax and without JavaScript, whatever it was sent: only a page whose state, without the input, takes
+//! more than the limit is an error.
 
 mod choices;
 mod convert;
@@ -266,7 +290,10 @@ use crate::{
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, RadioChoice};
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
-pub use fields::{CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TextArea, TextField};
+pub use fields::{
+    CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TEXT_AREA_MAX_LENGTH, TEXT_FIELD_MAX_LENGTH, TextArea,
+    TextField,
+};
 pub use file_fields::{FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
@@ -354,6 +381,13 @@ pub trait Field<S>: Send + Sync {
     /// user types leaves it out (#186). `false` by default.
     fn takes_files(&self) -> bool {
         false
+    }
+
+    /// The most characters each of the field's values may have, a line break sent as CRLF counting as one; `None`,
+    /// by default, for no limit (#379). Longer input is refused with `too-long` before [`update`](Self::update) sees
+    /// it, and is not kept: the field shows empty. See [Input size](self#input-size).
+    fn max_length(&self) -> Option<usize> {
+        None
     }
 }
 

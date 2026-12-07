@@ -104,8 +104,6 @@ async fn started(languages: &str) -> Tester {
         .mount::<NumberPage>("/number")
         .mode(Mode::Development)
         .texts(texts())
-        // Room for a refused input of a hundred thousand digits, which the page keeps to show again (#379).
-        .state_limit(1024 * 1024)
         .build();
     let mut tester = Tester::new(app);
     tester.set_header(ACCEPT_LANGUAGE, languages);
@@ -156,7 +154,8 @@ async fn it_refuses_the_other_convention_what_is_ambiguous_and_what_is_too_long(
     for (price, day, pickup) in [
         ("1234.75", "12/31/2026", "2:30 p. m."),
         ("1.234", "2026/12/31", "25:00"),
-        (&*"9".repeat(100_000), &*"1".repeat(100_000), "14:30"),
+        // More than a reader reads, 256 bytes, but less than the field takes, 4 096 characters.
+        (&*"9".repeat(1_000), &*"1".repeat(1_000), "14:30"),
     ] {
         tester
             .form("order")
@@ -179,6 +178,27 @@ async fn it_refuses_the_other_convention_what_is_ambiguous_and_what_is_too_long(
         // The field keeps what it was sent, to be corrected.
         tester.assert_value("order:price", price);
     }
+
+    // More than the field takes is refused before it is read, and not kept (#379).
+    tester
+        .form("order")
+        .fill("price", &"9".repeat(100_000))
+        .fill("day", &"1".repeat(100_000))
+        .fill("pickup", "14:30")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("saved", "0")
+        .assert_feedback(
+            "order:feedback",
+            &[
+                "price must be at most 4096 characters long.",
+                "day must be at most 4096 characters long.",
+            ],
+        )
+        .assert_value("order:price", "")
+        .assert_value("order:pickup", "14:30");
 }
 
 #[tokio::test]
