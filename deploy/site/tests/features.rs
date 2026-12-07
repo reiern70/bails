@@ -1,5 +1,4 @@
-//! The tags of each example on the index (#397), the widgets and features it shows, stay true to its code: each tag's
-//! [evidence](Feature::evidence) is in the example's Rust sources, its comments left out.
+//! The tags of each example on the index (#397) stay true to its code.
 
 use std::fs;
 use std::path::Path;

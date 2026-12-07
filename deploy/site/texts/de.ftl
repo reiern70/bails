@@ -48,8 +48,7 @@ example-themes = Ein Farbschema aus einem eingebauten, seine Farben auf dem Serv
 example-counter = Eine Zahl und die Links, die sie ändern, per einfachem POST und per Ajax.
 example-tasks = Eine Aufgabenliste für jeden Besucher, die der Server an jeden darauf geöffneten Tab sendet, mit einer Benachrichtigung über das Geänderte.
 
-# The widgets and features each example shows, as tags under what it shows (#397); `shows` is read by screen readers
-# alone, before the tags.
+# The tags of the widgets each example shows (#397); `shows` is for screen readers.
 shows = Zeigt:
 feature-tabs = Tabs
 feature-wizard = Assistent

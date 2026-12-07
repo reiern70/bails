@@ -282,7 +282,6 @@ pub fn written(site: &SiteIndex, chosen: &SiteLook, language: &str) -> String {
                 None => "light dark".into(),
             },
             "themes-css" => Theme::styles()[0].url().into(),
-            // The colors of the browser's theme, every visitor's until they choose one (#397).
             "browser-css" => Theme::styles()[1].url().into(),
             "site-css" => SITE_CSS.url().into(),
             "site-js" => SITE_JS.url().into(),
@@ -350,9 +349,8 @@ fn options_of_languages(language: &str) -> String {
     written
 }
 
-/// The examples by category, each a link to its host under the site's domain, with what it shows, the tags of its
-/// widgets and features (#397), and its preview's shots for the script. Its name reads as a link, with an arrow that
-/// screen readers skip.
+/// The examples by category, each a link to its host under the site's domain, with what it shows, its tags and its
+/// preview's shots for the script.
 fn categories(site: &SiteIndex, texts: &Texts) -> String {
     let mut written = String::new();
     for category in Category::ALL {

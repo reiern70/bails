@@ -23,8 +23,7 @@ a {
 	color: var(--antilia-theme-accent);
 }
 
-/* Bootstrap's two themes take their colors from Bootstrap's own variables, which the index, without Bootstrap's style
-   sheet, gives itself (#397): those of Bootstrap 5.3, light and dark. */
+/* Bootstrap 5.3's colors, which Bootstrap's two themes read and the index, without Bootstrap's style sheet, lacks. */
 html.antilia-theme-bootstrap,
 html.antilia-theme-bootstrap-dark {
 	--bs-primary: #0d6efd;
@@ -324,8 +323,7 @@ html.antilia-theme-bootstrap-dark {
 	list-style: none;
 }
 
-/* Each example is a link (#397): its name in the theme's link color, underlined on hover and focus, with an arrow
-   that moves, and a focus ring the keyboard sees; then what it shows, and the tags of its widgets. */
+/* Each example is a link (#397). */
 .index-link {
 	display: block;
 	padding: 0.45rem 0.5rem 0.55rem;

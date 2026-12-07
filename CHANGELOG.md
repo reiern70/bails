@@ -857,10 +857,6 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   chosen anywhere on the site holds on every example; the index and the bar speak the four languages, and the bar's
   texts are added to an application's with `site_bar_texts`. The index's `POST /choose` refuses a request from another
   site, by its `Sec-Fetch-Site` or its `Origin`, with `403`.
-  Each example on the index reads as a link (#397): its name in the theme's link color with an arrow, underlined on
-  hover and focus, with a focus ring for the keyboard; under what it shows, tags name its widgets and features, the
-  tabs, the date picker or the uploader, in the four languages, from the site's list of the examples, whose tests
-  check each tag against the example's code.
 
 ### Breaking changes
 

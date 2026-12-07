@@ -48,8 +48,7 @@ example-themes = Un tema hecho a partir de uno incorporado, sus colores comproba
 example-counter = Un número y los enlaces que lo cambian, por POST simple y por Ajax.
 example-tasks = Una lista de tareas propia de cada visitante, que el servidor envía a cada pestaña abierta en ella, con un aviso de lo que cambió.
 
-# The widgets and features each example shows, as tags under what it shows (#397); `shows` is read by screen readers
-# alone, before the tags.
+# The tags of the widgets each example shows (#397); `shows` is for screen readers.
 shows = Muestra:
 feature-tabs = pestañas
 feature-wizard = asistente

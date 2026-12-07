@@ -49,8 +49,7 @@ use limits::{Allowance, Limits};
 use site_bar::SiteIndex;
 use visitors::{Visitors, visit};
 
-/// Each example the site serves: the first label of its host, its category on the index, which says what it shows in
-/// its texts (`texts/en.ftl`, `example-crud`), and the widgets and features it shows, as tags under that text (#397).
+/// Each example the site serves: its host's first label, its category on the index, and the widgets it shows (#397).
 pub const EXAMPLES: [(&str, Category, &[Feature]); 13] = [
     (
         "crud",
@@ -165,9 +164,7 @@ impl Feature {
         }
     }
 
-    /// What an example's code, its comments left out, says when it shows the feature, one of them at least: the
-    /// widget it builds, `Tabs::new(`. The CRUD panel is made of the data table and the dialog, so it shows them too.
-    /// The site's tests check each example's tags with them, so the tags stay true.
+    /// What an example's code holds when it shows the feature, one of them at least: `Tabs::new(`.
     pub fn evidence(self) -> &'static [&'static str] {
         match self {
             Feature::Tabs => &["Tabs::new("],
