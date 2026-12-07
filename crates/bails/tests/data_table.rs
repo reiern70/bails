@@ -561,6 +561,11 @@ async fn an_event_for_a_row_page_or_header_the_page_does_not_show_finds_nothing(
         "rows:500:greet:link",
         "rows:1001:greet:link",
         "rows:x:greet:link",
+        // The key 20 as Rust's `parse` also reads it, and as it wraps around in a `u32`: no row shows as them.
+        "rows:020:greet:link",
+        "rows:-20:greet:link",
+        "rows:-0:greet:link",
+        "rows:4294967316:greet:link",
         "rows:1:nothing",
         "top:navigation:pages:11:page",
         "top:navigation:pages:0:page",
