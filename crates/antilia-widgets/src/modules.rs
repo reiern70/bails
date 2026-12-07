@@ -54,7 +54,8 @@ pub(crate) static DROPDOWN_JS: Asset = Asset::new(
     include_bytes!("../modules/dropdown.js"),
 );
 
-/// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys.
+/// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys: the module of
+/// `@antilia/rendered` with Bails' adapter.
 pub(crate) static MENU_JS: Asset = Asset::new(
     "widgets/modules/menu.js",
     "text/javascript; charset=utf-8",

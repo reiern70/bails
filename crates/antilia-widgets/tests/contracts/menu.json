@@ -1,0 +1,281 @@
+{
+	"widget": "menu",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-menu]",
+			"look": "menu",
+			"classes": ["antilia-menu"],
+			"attributes": {
+				"data-antilia-menu": { "required": true, "values": [""] },
+				"data-open-on-hover": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "root-popup",
+			"selector": "[data-antilia-menu]:not(.antilia-menu-inline)",
+			"attributes": {
+				"data-antilia-menu": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "root-inline",
+			"selector": "[data-antilia-menu].antilia-menu-inline",
+			"look": "menu-inline",
+			"classes": ["antilia-menu-inline"],
+			"attributes": {
+				"data-antilia-menu": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "bar",
+			"in": "root",
+			"selector": ":scope > .antilia-menu-list",
+			"look": "menu-list",
+			"classes": ["antilia-menu-list"],
+			"attributes": {
+				"role": { "required": true, "values": ["menubar"] },
+				"aria-orientation": { "required": true, "values": ["horizontal", "vertical"] },
+				"aria-label": { "required": false }
+			}
+		},
+		{
+			"name": "item",
+			"in": "bar",
+			"selector": ":scope > .antilia-menu-item",
+			"look": "menu-item",
+			"classes": ["antilia-menu-item"],
+			"attributes": {
+				"role": { "required": true, "values": ["none"] }
+			}
+		},
+		{
+			"name": "link",
+			"in": "item",
+			"selector": ":scope > [role=\"menuitem\"]",
+			"look": "menu-link",
+			"classes": ["antilia-menu-link"],
+			"attributes": {
+				"role": { "required": true, "values": ["menuitem"] },
+				"id": { "required": false },
+				"data-menu-item": { "required": false },
+				"href": { "required": false },
+				"aria-current": { "required": false, "values": ["page"] },
+				"aria-disabled": { "required": false, "values": ["true"] },
+				"aria-haspopup": { "required": false, "values": ["menu"] },
+				"aria-controls": { "required": false },
+				"aria-expanded": { "required": false, "values": ["true", "false"] },
+				"tabindex": { "required": true, "values": ["0", "-1"] }
+			}
+		},
+		{
+			"name": "link-roving",
+			"in": "bar",
+			"selector": ":scope > .antilia-menu-item > [role=\"menuitem\"][tabindex=\"0\"]",
+			"look": "menu-link",
+			"classes": ["antilia-menu-link"]
+		},
+		{
+			"name": "label",
+			"in": "link",
+			"selector": ":scope > .antilia-menu-label",
+			"look": "menu-label",
+			"classes": ["antilia-menu-label"]
+		},
+		{
+			"name": "icon",
+			"in": "bar",
+			"selector": ".antilia-menu-icon",
+			"look": "menu-icon",
+			"classes": ["antilia-menu-icon"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "trigger-closed",
+			"in": "bar",
+			"selector": "[aria-haspopup=\"menu\"][aria-expanded=\"false\"]",
+			"attributes": {
+				"id": { "required": true },
+				"aria-haspopup": { "required": true, "values": ["menu"] },
+				"aria-controls": { "required": true },
+				"aria-expanded": { "required": true, "values": ["false"] }
+			}
+		},
+		{
+			"name": "trigger-open",
+			"in": "bar",
+			"selector": "[aria-haspopup=\"menu\"][aria-expanded=\"true\"]",
+			"attributes": {
+				"id": { "required": true },
+				"aria-haspopup": { "required": true, "values": ["menu"] },
+				"aria-controls": { "required": true },
+				"aria-expanded": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "submenu-hidden",
+			"in": "bar",
+			"selector": ".antilia-menu-submenu[hidden]",
+			"look": "menu-submenu",
+			"classes": ["antilia-menu-submenu"],
+			"attributes": {
+				"role": { "required": true, "values": ["menu"] },
+				"id": { "required": true },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "submenu-shown",
+			"in": "bar",
+			"selector": ".antilia-menu-submenu:not([hidden])",
+			"look": "menu-submenu",
+			"classes": ["antilia-menu-submenu"],
+			"attributes": {
+				"role": { "required": true, "values": ["menu"] },
+				"id": { "required": true },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "submenu-item",
+			"in": "bar",
+			"selector": ".antilia-menu-submenu > .antilia-menu-submenu-item",
+			"look": "menu-submenu-item",
+			"classes": ["antilia-menu-submenu-item"],
+			"attributes": {
+				"role": { "required": true, "values": ["none"] }
+			}
+		},
+		{
+			"name": "submenu-link",
+			"in": "bar",
+			"selector": ".antilia-menu-submenu-item > [role=\"menuitem\"]",
+			"look": "menu-submenu-link",
+			"classes": ["antilia-menu-submenu-link"],
+			"attributes": {
+				"role": { "required": true, "values": ["menuitem"] },
+				"id": { "required": false },
+				"data-menu-item": { "required": false },
+				"href": { "required": false },
+				"aria-current": { "required": false, "values": ["page"] },
+				"aria-disabled": { "required": false, "values": ["true"] },
+				"aria-haspopup": { "required": false, "values": ["menu"] },
+				"aria-controls": { "required": false },
+				"aria-expanded": { "required": false, "values": ["true", "false"] },
+				"tabindex": { "required": true, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "separator",
+			"in": "bar",
+			"selector": ".antilia-menu-separator",
+			"look": "menu-separator",
+			"classes": ["antilia-menu-separator"],
+			"attributes": {
+				"role": { "required": true, "values": ["separator"] }
+			}
+		},
+		{
+			"name": "current",
+			"in": "bar",
+			"selector": "[role=\"menuitem\"].antilia-menu-current",
+			"look": "menu-current",
+			"classes": ["antilia-menu-current"],
+			"attributes": {
+				"aria-current": { "required": true, "values": ["page"] }
+			}
+		},
+		{
+			"name": "current-parent",
+			"in": "bar",
+			"selector": "[role=\"menuitem\"].antilia-menu-current-parent",
+			"look": "menu-current-parent",
+			"classes": ["antilia-menu-current-parent"]
+		},
+		{
+			"name": "link-disabled",
+			"in": "bar",
+			"selector": "[role=\"menuitem\"][aria-disabled=\"true\"]"
+		}
+	],
+	"states": {
+		"closed": {
+			"fixtures": ["bar.html", "bar-hover.html"],
+			"parts": [
+				"root", "bar", "item", "link", "link-roving", "label", "submenu-item", "submenu-link", "current",
+				"root-popup", "icon", "separator", "trigger-closed", "submenu-hidden"
+			],
+			"absent": ["root-inline", "trigger-open", "submenu-shown", "link-disabled"],
+			"texts": { "link-roving": "Home" },
+			"styles": [
+				{
+					"sheet": "menu.css",
+					"selector": ".antilia-menu-submenu[hidden]",
+					"declarations": { "display": "none" }
+				}
+			]
+		},
+		"open": {
+			"fixtures": ["open.html", "nested.html"],
+			"parts": [
+				"root", "bar", "item", "link", "link-roving", "label", "submenu-item", "submenu-link", "current",
+				"root-popup", "separator", "trigger-open", "submenu-shown"
+			],
+			"absent": ["root-inline", "link-disabled"],
+			"texts": { "link-roving": "File" },
+			"styles": [
+				{
+					"sheet": "menu.css",
+					"selector": ".antilia-menu-submenu",
+					"declarations": {
+						"position": "fixed",
+						"top": "var(--antilia-menu-y, 0)",
+						"left": "var(--antilia-menu-x, 0)",
+						"max-height": "var(--antilia-menu-max-height, none)"
+					}
+				}
+			]
+		},
+		"inline": {
+			"fixtures": ["inline.html"],
+			"parts": [
+				"root", "bar", "item", "link", "link-roving", "label", "submenu-item", "submenu-link", "current",
+				"root-inline", "separator", "trigger-open", "submenu-shown", "current-parent"
+			],
+			"absent": ["root-popup", "trigger-closed", "submenu-hidden", "link-disabled"],
+			"styles": [
+				{
+					"sheet": "menu.css",
+					"selector": ".antilia-menu-inline .antilia-menu-submenu",
+					"declarations": { "position": "static" }
+				}
+			]
+		},
+		"inline-closed": {
+			"fixtures": ["inline-closed.html"],
+			"parts": [
+				"root", "bar", "item", "link", "link-roving", "label", "submenu-item", "submenu-link", "current",
+				"root-inline", "trigger-open", "trigger-closed", "submenu-shown", "submenu-hidden", "current-parent"
+			],
+			"absent": ["root-popup", "link-disabled"],
+			"styles": [
+				{
+					"sheet": "menu.css",
+					"selector": ".antilia-menu-submenu[hidden]",
+					"declarations": { "display": "none" }
+				}
+			]
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": [
+				"root", "bar", "item", "link", "link-roving", "label", "submenu-item", "submenu-link", "current",
+				"root-inline", "trigger-closed", "submenu-hidden", "current-parent", "link-disabled"
+			],
+			"absent": ["root-popup", "trigger-open", "submenu-shown"]
+		}
+	},
+	"events": []
+}

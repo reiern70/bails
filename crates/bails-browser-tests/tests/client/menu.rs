@@ -1,14 +1,15 @@
-//! The menu of Advanced Widgets (#113), rendered on the server with Bails' own module (#229), in a browser. On the
-//! notes example: the menu bar and the menu down the side come with the page, the notebook shown open in place; a click
-//! opens a drop-down and its submenu, and an item's click sends its event by Ajax without loading the page, which
-//! closes the drop-downs; the keys open a drop-down and choose an item; the menu the answer brings with other items
-//! enabled or shown works on; a disabled item does nothing; and the look chosen in the menu paints the page. On a page
-//! of its own: the keys of the menu bar and of a menu walked as a tree, the pointer, the drop-downs placed inside the
-//! window as it scrolls, an update of the menu that keeps what the user opened, an item the server refuses, which
-//! leaves the menu as the server rendered it, and one of a page whose state expired, which loads it again.
+//! The menu of Advanced Widgets (#113), rendered on the server (#229) with the module of `@antilia/rendered` (#400), in
+//! a browser. On the notes example: the menu bar and the menu down the side come with the page, the notebook shown open
+//! in place; a click opens a drop-down and its submenu, and an item's click sends its event by Ajax without loading the
+//! page, which closes the drop-downs; the keys open a drop-down and choose an item; the menu the answer brings with
+//! other items enabled or shown works on; a disabled item does nothing; and the look chosen in the menu paints the
+//! page. On a page of its own: the keys of the menu bar and of a menu walked as a tree, the pointer, the drop-downs
+//! placed inside the window as it scrolls, an update of the menu that keeps what the user opened, an item the server
+//! refuses, which leaves the menu as the server rendered it, and one of a page whose state expired, which loads it
+//! again. The page the module leaves keeps the states of the contract of `@antilia/rendered`.
 
 use antilia_widgets::menu::{Design, Orientation};
-use antilia_widgets::{Menu, MenuItem, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
@@ -17,6 +18,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
+use crate::markup_contract;
 
 /// Waits until the menu whose element has the `id` is in the page: its bar is a menu bar.
 async fn started(tab: &Tab, id: &str) {
@@ -657,5 +659,151 @@ async fn right_to_left_the_arrows_and_the_drop_downs_turn_round() {
     assert!((export[2] - item[0]).abs() < 1.0, "{export:?} on the left of {item:?}");
     press_to(&tab, "ArrowRight", "bar-item-export").await;
     tab.wait_for(&format!("!{}", open("bar", "export"))).await;
+    browser.close().await;
+}
+
+// The contract of `@antilia/rendered`: the menus of the crate's own test, whose markup is that of its fixtures.
+
+#[template("menu_contract.html")]
+struct ContractView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Contract;
+
+struct ContractPage;
+
+/// An item whose event does nothing.
+fn idle(key: &'static str) -> MenuItem<Contract> {
+    MenuItem::event(key, |_: &mut Contract, _| {})
+}
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Contract;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Contract> {
+        Ok(Contract)
+    }
+
+    fn build(_contract: &Contract) -> Box<dyn Component<Contract>> {
+        Box::new(ContractView {
+            menu: Menu::new()
+                .item(MenuItem::link("home", "/notes").icon(MenuIcon::class("icon-home")))
+                .item(MenuItem::submenu(
+                    "file",
+                    [
+                        idle("new"),
+                        idle("save"),
+                        MenuItem::separator(),
+                        MenuItem::submenu("export", [idle("pdf"), idle("html")]),
+                        MenuItem::separator(),
+                    ],
+                ))
+                .item(idle("promote"))
+                .item(
+                    MenuItem::link("help", "https://example.com/help").icon(MenuIcon::svg_trusted(
+                        r#"<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg>"#,
+                    )),
+                ),
+            sections: Menu::new()
+                .orientation(Orientation::Vertical)
+                .design(Design::Pills)
+                .inline()
+                .open_on_hover()
+                .item(MenuItem::submenu(
+                    "guide",
+                    [
+                        MenuItem::submenu(
+                            "basics",
+                            [
+                                MenuItem::link("intro", "/guide/intro").current_when(|_: &Contract| true),
+                                MenuItem::link("setup", "/guide/setup"),
+                            ],
+                        ),
+                        MenuItem::separator(),
+                        MenuItem::link("faq", "/guide/faq"),
+                    ],
+                ))
+                .item(MenuItem::link("about", "/about")),
+        })
+    }
+}
+
+/// The application of the notes' menus.
+fn contract_app() -> Router {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "home = Home\nfile = File\nnew = New\nsave = Save\nexport = Export\npdf = PDF\nhtml = HTML\n\
+             promote = Administer\nhelp = Help\nguide = Guide\nbasics = Basics\nintro = Introduction\n\
+             setup = Setup\nfaq = Questions\nabout = About\n",
+        )
+        .add_template("menu_contract", "en", "menu-antilia-menu-label = Notes\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    Router::new().bails(
+        App::builder()
+            .mount::<ContractPage>("/notes")
+            .widgets()
+            .texts(texts)
+            .mode(Mode::Development)
+            .build(),
+    )
+}
+
+/// The JavaScript expression of the page as the contract checks it: its markup, without the style attributes the module
+/// sets through the CSSOM, which a strict Content Security Policy lets it set.
+const MARKUP: &str = "(() => { const copy = document.documentElement.cloneNode(true); \
+                      copy.querySelectorAll('[style]').forEach((element) => element.removeAttribute('style')); \
+                      return copy.outerHTML; })()";
+
+/// What in the page `html` breaks the contract's `state`, whose fixture `fixture` the menu `selector` finds should be.
+fn broken(html: &str, state: &str, fixture: &str, selector: &str) -> Vec<String> {
+    markup_contract::check(&markup_contract::contract("menu"), state, fixture, html, selector)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    let server = Server::start(contract_app()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/notes")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    started(&tab, "bails-menu").await;
+
+    // Open: a click opens a drop-down of the bar, whose item takes the bar's Tab.
+    tab.click(&by_id("bails-menu-item-file")).await;
+    tab.wait_for(&open("bails-menu", "file")).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "open", "open.html", "#bails-menu"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Nested: the pointer opens the submenu of an item of the drop-down.
+    tab.hover(&by_id("bails-menu-item-export")).await;
+    tab.wait_for(&open("bails-menu", "export")).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "open", "nested.html", "#bails-menu"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Inline, closed: a click closes a submenu that opens in place, which held the current item.
+    tab.press("Escape").await;
+    tab.press("Escape").await;
+    tab.click(&by_id("bails-sections-item-basics")).await;
+    tab.wait_for("document.getElementById('bails-sections-submenu-basics').hidden")
+        .await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "inline-closed", "inline-closed.html", "#bails-sections"),
+        Vec::<String>::new(),
+        "{html}"
+    );
     browser.close().await;
 }

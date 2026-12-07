@@ -5,6 +5,10 @@
 //! items, one opening its submenus in place with those holding the current item open. Driven with the tester (#8), as
 //! the client drives the menu's links; the module's part, in a browser, is the tests of `crates/bails-browser-tests`.
 
+mod markup_contract;
+
+use std::collections::BTreeSet;
+
 use antilia_widgets::menu::{Design, Orientation};
 use antilia_widgets::{Look, LookExt, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
 use bails::{
@@ -77,103 +81,124 @@ impl Page for NotesPage {
     }
 
     fn build(_notes: &Notes) -> Box<dyn Component<Notes>> {
-        let export = |format: &'static str| {
-            MenuItem::event(format, move |notes: &mut Notes, cx| {
-                notes.exported.push(format.to_owned());
-                cx.add("note");
-            })
-        };
-        Box::new(NotesView {
-            menu: Menu::new()
-                .item(MenuItem::link("home", "/notes").icon(MenuIcon::class("icon-home")))
-                .item(MenuItem::submenu(
-                    "file",
+        notes_view(Menu::new())
+    }
+}
+
+/// The notes with their bar opening its drop-downs as the pointer rests on their items, in an application of its own
+/// at the notes' address.
+struct HoverPage;
+
+impl Page for HoverPage {
+    type Params = ();
+    type State = Notes;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> Result<Notes> {
+        NotesPage::init(params, cx).await
+    }
+
+    fn build(_notes: &Notes) -> Box<dyn Component<Notes>> {
+        notes_view(Menu::new().open_on_hover())
+    }
+}
+
+/// The notes, with their bar built from `menu`.
+fn notes_view(menu: Menu<Notes>) -> Box<dyn Component<Notes>> {
+    let export = |format: &'static str| {
+        MenuItem::event(format, move |notes: &mut Notes, cx| {
+            notes.exported.push(format.to_owned());
+            cx.add("note");
+        })
+    };
+    Box::new(NotesView {
+        menu: menu
+            .item(MenuItem::link("home", "/notes").icon(MenuIcon::class("icon-home")))
+            .item(MenuItem::submenu(
+                "file",
+                [
+                    MenuItem::event("new", |notes: &mut Notes, cx| {
+                        notes.note = "New note".into();
+                        notes.saved = false;
+                        cx.add("note");
+                        cx.add("saved");
+                        cx.add("menu");
+                    }),
+                    // Saving does not update the menu: it shows «Save» enabled until the page renders it again.
+                    MenuItem::event("save", |notes: &mut Notes, cx| {
+                        notes.saved = true;
+                        cx.add("saved");
+                    })
+                    .enabled_when(|notes: &Notes| !notes.saved),
+                    MenuItem::separator(),
+                    MenuItem::submenu("export", [export("pdf"), export("html")]),
+                    MenuItem::separator(),
+                ],
+            ))
+            .item(
+                MenuItem::submenu(
+                    "admin",
                     [
-                        MenuItem::event("new", |notes: &mut Notes, cx| {
-                            notes.note = "New note".into();
-                            notes.saved = false;
-                            cx.add("note");
-                            cx.add("saved");
+                        MenuItem::link("users", "/users"),
+                        MenuItem::event("purge", |_: &mut Notes, cx| cx.add("note")),
+                        MenuItem::event("demote", |notes: &mut Notes, cx| {
+                            notes.admin = false;
                             cx.add("menu");
                         }),
-                        // Saving does not update the menu: it shows «Save» enabled until the page renders it again.
-                        MenuItem::event("save", |notes: &mut Notes, cx| {
-                            notes.saved = true;
-                            cx.add("saved");
-                        })
-                        .enabled_when(|notes: &Notes| !notes.saved),
-                        MenuItem::separator(),
-                        MenuItem::submenu("export", [export("pdf"), export("html")]),
-                        MenuItem::separator(),
                     ],
-                ))
-                .item(
-                    MenuItem::submenu(
-                        "admin",
-                        [
-                            MenuItem::link("users", "/users"),
-                            MenuItem::event("purge", |_: &mut Notes, cx| cx.add("note")),
-                            MenuItem::event("demote", |notes: &mut Notes, cx| {
-                                notes.admin = false;
-                                cx.add("menu");
-                            }),
-                        ],
-                    )
-                    .visible_when(|notes: &Notes| notes.admin),
                 )
-                .item(
-                    MenuItem::event("promote", |notes: &mut Notes, cx| {
-                        notes.admin = true;
-                        cx.add("menu");
-                    })
-                    .visible_when(|notes: &Notes| !notes.admin),
-                )
-                .item(MenuItem::link("help", "https://example.com/help").icon(MenuIcon::svg_trusted(HELP_ICON))),
-            note: Label::new(|notes: &Notes| {
-                if notes.exported.is_empty() {
-                    notes.note.clone()
-                } else {
-                    format!("{} ({})", notes.note, notes.exported.join(", "))
-                }
-            })
-            .with_markup_id(),
-            saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }).with_markup_id(),
-            sections: Menu::new()
-                .orientation(Orientation::Vertical)
-                .design(Design::Pills)
-                .inline()
-                .open_on_hover()
-                .item(MenuItem::submenu(
-                    "guide",
-                    [
-                        MenuItem::submenu(
-                            "basics",
-                            [
-                                MenuItem::link("intro", "/guide/intro").current_when(|_: &Notes| true),
-                                MenuItem::link("setup", "/guide/setup"),
-                            ],
-                        ),
-                        MenuItem::separator(),
-                        MenuItem::link("faq", "/guide/faq"),
-                    ],
-                ))
-                .item(MenuItem::link("about", "/about")),
-            side: Menu::new()
-                .orientation(Orientation::Vertical)
-                .design(Design::Sidebar)
-                .inline()
-                .item(MenuItem::submenu(
-                    "tags",
-                    [
-                        MenuItem::link("work", "/notes?tag=work").current_when(|notes: &Notes| notes.tag == "work"),
-                        MenuItem::link("family", "/notes?tag=family")
-                            .current_when(|notes: &Notes| notes.tag == "family"),
-                    ],
-                ))
-                .item(MenuItem::event("archive", |_: &mut Notes, cx| cx.add("note")))
-                .enabled_when(|notes: &Notes| !notes.locked),
+                .visible_when(|notes: &Notes| notes.admin),
+            )
+            .item(
+                MenuItem::event("promote", |notes: &mut Notes, cx| {
+                    notes.admin = true;
+                    cx.add("menu");
+                })
+                .visible_when(|notes: &Notes| !notes.admin),
+            )
+            .item(MenuItem::link("help", "https://example.com/help").icon(MenuIcon::svg_trusted(HELP_ICON))),
+        note: Label::new(|notes: &Notes| {
+            if notes.exported.is_empty() {
+                notes.note.clone()
+            } else {
+                format!("{} ({})", notes.note, notes.exported.join(", "))
+            }
         })
-    }
+        .with_markup_id(),
+        saved: Label::new(|notes: &Notes| if notes.saved { "yes" } else { "no" }).with_markup_id(),
+        sections: Menu::new()
+            .orientation(Orientation::Vertical)
+            .design(Design::Pills)
+            .inline()
+            .open_on_hover()
+            .item(MenuItem::submenu(
+                "guide",
+                [
+                    MenuItem::submenu(
+                        "basics",
+                        [
+                            MenuItem::link("intro", "/guide/intro").current_when(|_: &Notes| true),
+                            MenuItem::link("setup", "/guide/setup"),
+                        ],
+                    ),
+                    MenuItem::separator(),
+                    MenuItem::link("faq", "/guide/faq"),
+                ],
+            ))
+            .item(MenuItem::link("about", "/about")),
+        side: Menu::new()
+            .orientation(Orientation::Vertical)
+            .design(Design::Sidebar)
+            .inline()
+            .item(MenuItem::submenu(
+                "tags",
+                [
+                    MenuItem::link("work", "/notes?tag=work").current_when(|notes: &Notes| notes.tag == "work"),
+                    MenuItem::link("family", "/notes?tag=family").current_when(|notes: &Notes| notes.tag == "family"),
+                ],
+            ))
+            .item(MenuItem::event("archive", |_: &mut Notes, cx| cx.add("note")))
+            .enabled_when(|notes: &Notes| !notes.locked),
+    })
 }
 
 // The looks: a menu inside a component in Bootstrap's look, and one in daisyUI's of its own.
@@ -217,18 +242,18 @@ impl Page for LooksPage {
 }
 
 fn app() -> AppBuilder {
+    widgets(App::builder().mount::<NotesPage>("/notes").mount::<LooksPage>("/looks"))
+}
+
+/// The application of `pages`, with the widgets and the menus' texts.
+fn widgets(pages: AppBuilder) -> AppBuilder {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .add_template("notes", "en", PAGE_TEXTS)
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
-    App::builder()
-        .mount::<NotesPage>("/notes")
-        .mount::<LooksPage>("/looks")
-        .widgets()
-        .texts(texts)
-        .mode(Mode::Development)
+    pages.widgets().texts(texts).mode(Mode::Development)
 }
 
 fn tester() -> Tester {
@@ -638,4 +663,117 @@ async fn a_menu_down_the_side_disabled_disables_its_items() {
         "<ul class=\"antilia-menu-submenu\" id=\"{side}-submenu-tags\" role=\"menu\" \
          aria-labelledby=\"{side}-item-tags\" hidden>"
     ));
+}
+
+// The contract of `@antilia/rendered`.
+
+/// The states the server writes, each with a fixture of the contract and its menu on the notes, whose bar opens its
+/// drop-downs on hover where `true`; the others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str, bool); 4] = [
+    ("closed", "bar.html", "menu", false),
+    ("closed", "bar-hover.html", "menu", true),
+    ("inline", "inline.html", "sections", false),
+    ("disabled", "disabled.html", "side", false),
+];
+
+/// The states of the contract the module makes in the browser.
+const MODULE_STATES: [&str; 2] = ["open", "inline-closed"];
+
+/// The element of the menu.
+const HOST: &str = "[data-antilia-menu]";
+
+/// The markup of the menu at `path` on the notes, whose bar opens its drop-downs on hover where `hover`.
+async fn contract_markup(path: &str, hover: bool) -> String {
+    let tester = if hover {
+        let mut tester = Tester::new(widgets(App::builder().mount::<HoverPage>("/notes")).build());
+        tester.start::<HoverPage>(()).await;
+        tester.assert_status(StatusCode::OK);
+        tester
+    } else {
+        notes().await
+    };
+    tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("menu");
+
+    for (state, fixture, path, hover) in WRITTEN {
+        let html = contract_markup(path, hover).await;
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, HOST),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, ..)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("menu");
+    let html = contract_markup("menu", false).await;
+    let check = |page: &str| markup_contract::check(&contract, "closed", "bar.html", page, HOST);
+
+    assert_eq!(
+        check(&html.replacen(
+            r#"data-antilia-menu="""#,
+            r#"data-antilia-menu="" data-open-on-hover="yes""#,
+            1
+        ))[0],
+        r#"root has data-open-on-hover="yes", which the contract does not take"#
+    );
+    assert_eq!(
+        check(&html.replacen(r#" role="menubar""#, "", 1)),
+        [
+            r#"<nav> 1:<ul> has the attributes {"aria-label": "Notes", "aria-orientation": "horizontal", "class": "antilia-menu-list"}, not {"aria-label": "Notes", "aria-orientation": "horizontal", "class": "antilia-menu-list", "role": "menubar"}"#
+        ]
+    );
+    // An id stands for one of the fixture's, the same everywhere: the submenu of the export is not labelled by the file.
+    assert_eq!(
+        check(&html.replacen(
+            r#"aria-labelledby="bails-menu-item-export""#,
+            r#"aria-labelledby="bails-menu-item-file""#,
+            1
+        )),
+        [
+            r#"<nav> 1:<ul> 2:<li> 2:<ul> 4:<li> 2:<ul> has the attributes {"aria-labelledby": "menu-item-file", "class": "antilia-menu-submenu", "hidden": "", "id": "menu-submenu-export", "role": "menu"}, not {"aria-labelledby": "menu-item-export", "class": "antilia-menu-submenu", "hidden": "", "id": "menu-submenu-export", "role": "menu"}"#
+        ]
+    );
+    // A drop-down the server writes is hidden until the module opens it.
+    assert_eq!(
+        check(&html.replacen(r#" hidden="""#, "", 1)),
+        [
+            r#"<nav> 1:<ul> 2:<li> 2:<ul> has the attributes {"aria-labelledby": "menu-item-file", "class": "antilia-menu-submenu", "id": "menu-submenu-file", "role": "menu"}, not {"aria-labelledby": "menu-item-file", "class": "antilia-menu-submenu", "hidden": "", "id": "menu-submenu-file", "role": "menu"}"#
+        ]
+    );
+    // The URL of an item's event is Bails' own, unless the click is not the item's event.
+    let new = between(&html, r#"bails:path="menu:new" href=""#, "\"");
+    assert_eq!(check(&html.replacen(new, "/elsewhere", 1)), Vec::<String>::new());
+    assert_eq!(
+        check(&html.replacen(r#" data-bails-on-click="""#, "", 1)),
+        [format!(
+            r#"<nav> 1:<ul> 2:<li> 2:<ul> 1:<li> 1:<a> has the attributes {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "href": "{}", "id": "menu-item-new", "role": "menuitem", "tabindex": "-1"}}, not {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "id": "menu-item-new", "role": "menuitem", "tabindex": "-1"}}"#,
+            new.replace("&amp;", "&")
+        )]
+    );
+}
+
+/// The text of `text` between `start` and the next `end`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("{start} in {text}")) + start.len();
+    &text[from..from + text[from..].find(end).unwrap_or_else(|| panic!("{end} after {start}"))]
 }
