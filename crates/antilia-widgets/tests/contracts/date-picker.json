@@ -1,0 +1,609 @@
+{
+	"widget": "date-picker",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-datepicker]",
+			"look": "datepicker",
+			"classes": ["antilia-datepicker"],
+			"attributes": {
+				"data-antilia-datepicker": { "required": true, "values": [""] },
+				"data-outside-class": { "required": true },
+				"data-pattern": { "required": true },
+				"data-am": { "required": false },
+				"data-pm": { "required": false },
+				"data-step": { "required": false },
+				"data-first-day": { "required": true, "values": ["0", "1", "2", "3", "4", "5", "6"] },
+				"data-min": { "required": false },
+				"data-max": { "required": false },
+				"data-day-label": { "required": true },
+				"data-month-title": { "required": true },
+				"data-years-title": { "required": true },
+				"data-previous-month": { "required": true },
+				"data-next-month": { "required": true },
+				"data-previous-year": { "required": true },
+				"data-next-year": { "required": true },
+				"data-previous-years": { "required": true },
+				"data-next-years": { "required": true },
+				"data-choose-month": { "required": true },
+				"data-choose-year": { "required": true }
+			}
+		},
+		{
+			"name": "native",
+			"in": "root",
+			"selector": ":scope > input.antilia-datepicker-native",
+			"classes": ["antilia-datepicker-native"],
+			"attributes": {
+				"type": { "required": true, "values": ["date", "datetime-local"] },
+				"id": { "required": true },
+				"name": { "required": true },
+				"value": { "required": false },
+				"min": { "required": false },
+				"max": { "required": false }
+			}
+		},
+		{
+			"name": "disabled-native",
+			"in": "root",
+			"selector": ":scope > input.antilia-datepicker-native[disabled]"
+		},
+		{
+			"name": "invalid-native",
+			"in": "root",
+			"selector": ":scope > input.antilia-datepicker-native[aria-invalid=\"true\"]"
+		},
+		{
+			"name": "field",
+			"in": "root",
+			"selector": ":scope > .antilia-datepicker-field",
+			"look": "datepicker-field",
+			"classes": ["antilia-datepicker-field"]
+		},
+		{
+			"name": "text",
+			"in": "field",
+			"selector": ":scope > input.antilia-datepicker-text",
+			"look": "datepicker-text",
+			"classes": ["antilia-datepicker-text"],
+			"attributes": {
+				"type": { "required": true, "values": ["text"] },
+				"autocomplete": { "required": true, "values": ["off"] }
+			}
+		},
+		{
+			"name": "invalid-text",
+			"in": "field",
+			"selector": ":scope > input.antilia-datepicker-text[aria-invalid=\"true\"]"
+		},
+		{
+			"name": "disabled-text",
+			"in": "field",
+			"selector": ":scope > input.antilia-datepicker-text[disabled]"
+		},
+		{
+			"name": "toggle",
+			"in": "field",
+			"selector": ":scope > button.antilia-datepicker-toggle",
+			"look": "datepicker-toggle",
+			"classes": ["antilia-datepicker-toggle"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-haspopup": { "required": true, "values": ["dialog"] },
+				"aria-expanded": { "required": true, "values": ["false", "true"] },
+				"aria-controls": { "required": true },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "expanded-toggle",
+			"in": "field",
+			"selector": ":scope > button.antilia-datepicker-toggle[aria-expanded=\"true\"]"
+		},
+		{
+			"name": "disabled-toggle",
+			"in": "field",
+			"selector": ":scope > button.antilia-datepicker-toggle[disabled]"
+		},
+		{
+			"name": "icon",
+			"in": "toggle",
+			"selector": ":scope > .antilia-datepicker-icon",
+			"look": "datepicker-icon",
+			"classes": ["antilia-datepicker-icon"]
+		},
+		{
+			"name": "popup",
+			"in": "root",
+			"selector": ":scope > .antilia-datepicker-popup",
+			"look": "datepicker-popup",
+			"classes": ["antilia-datepicker-popup"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["dialog"] },
+				"aria-modal": { "required": true, "values": ["true"] },
+				"popover": { "required": true, "values": ["manual"] }
+			}
+		},
+		{
+			"name": "shown-popup",
+			"in": "root",
+			"selector": ":scope > .antilia-datepicker-popup:not([hidden])"
+		},
+		{
+			"name": "header",
+			"in": "popup",
+			"selector": ":scope > .antilia-datepicker-header",
+			"look": "datepicker-header",
+			"classes": ["antilia-datepicker-header"]
+		},
+		{
+			"name": "previous",
+			"in": "header",
+			"selector": ":scope > button.antilia-datepicker-previous",
+			"look": "datepicker-previous",
+			"classes": ["antilia-datepicker-previous"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "title",
+			"in": "header",
+			"selector": ":scope > button.antilia-datepicker-title",
+			"look": "datepicker-title",
+			"classes": ["antilia-datepicker-title"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"id": { "required": true },
+				"aria-live": { "required": true, "values": ["polite"] }
+			}
+		},
+		{
+			"name": "disabled-title",
+			"in": "header",
+			"selector": ":scope > button.antilia-datepicker-title[disabled]"
+		},
+		{
+			"name": "next",
+			"in": "header",
+			"selector": ":scope > button.antilia-datepicker-next",
+			"look": "datepicker-next",
+			"classes": ["antilia-datepicker-next"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "body",
+			"in": "popup",
+			"selector": ":scope > .antilia-datepicker-body",
+			"look": "datepicker-body",
+			"classes": ["antilia-datepicker-body"],
+			"attributes": {
+				"data-view": { "required": true, "values": ["days", "months", "years"] }
+			}
+		},
+		{
+			"name": "days",
+			"in": "body",
+			"selector": ":scope > table.antilia-datepicker-days",
+			"look": "datepicker-days",
+			"classes": ["antilia-datepicker-days"],
+			"attributes": {
+				"role": { "required": true, "values": ["grid"] },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "weekday",
+			"in": "days",
+			"selector": "thead th",
+			"attributes": {
+				"scope": { "required": true, "values": ["col"] },
+				"abbr": { "required": true }
+			}
+		},
+		{
+			"name": "day",
+			"in": "days",
+			"selector": "tbody td > button.antilia-datepicker-day",
+			"look": "datepicker-day",
+			"classes": ["antilia-datepicker-day"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"data-value": { "required": true },
+				"aria-label": { "required": true },
+				"aria-pressed": { "required": true, "values": ["false", "true"] },
+				"tabindex": { "required": true, "values": ["-1", "0"] }
+			}
+		},
+		{
+			"name": "focused-day",
+			"in": "days",
+			"selector": "button.antilia-datepicker-day[tabindex=\"0\"]"
+		},
+		{
+			"name": "chosen-day",
+			"in": "days",
+			"selector": "td[aria-selected=\"true\"] > button.antilia-datepicker-day[aria-pressed=\"true\"]"
+		},
+		{
+			"name": "today-day",
+			"in": "days",
+			"selector": "button.antilia-datepicker-day[aria-current=\"date\"]"
+		},
+		{
+			"name": "outside-day",
+			"in": "days",
+			"selector": "button.antilia-datepicker-day.antilia-datepicker-outside",
+			"look": "datepicker-day-outside",
+			"classes": ["antilia-datepicker-outside"]
+		},
+		{
+			"name": "disabled-day",
+			"in": "days",
+			"selector": "button.antilia-datepicker-day[aria-disabled=\"true\"]"
+		},
+		{
+			"name": "months",
+			"in": "body",
+			"selector": ":scope > .antilia-datepicker-months",
+			"look": "datepicker-months",
+			"classes": ["antilia-datepicker-months"]
+		},
+		{
+			"name": "month",
+			"in": "months",
+			"selector": ":scope > button.antilia-datepicker-month",
+			"look": "datepicker-month",
+			"classes": ["antilia-datepicker-month"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"data-value": { "required": true },
+				"aria-label": { "required": true },
+				"aria-pressed": { "required": true, "values": ["false", "true"] },
+				"tabindex": { "required": true, "values": ["-1", "0"] }
+			}
+		},
+		{
+			"name": "focused-month",
+			"in": "months",
+			"selector": ":scope > button.antilia-datepicker-month[tabindex=\"0\"]"
+		},
+		{
+			"name": "years",
+			"in": "body",
+			"selector": ":scope > .antilia-datepicker-years",
+			"look": "datepicker-years",
+			"classes": ["antilia-datepicker-years"]
+		},
+		{
+			"name": "year",
+			"in": "years",
+			"selector": ":scope > button.antilia-datepicker-year",
+			"look": "datepicker-year",
+			"classes": ["antilia-datepicker-year"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"data-value": { "required": true },
+				"aria-pressed": { "required": true, "values": ["false", "true"] },
+				"tabindex": { "required": true, "values": ["-1", "0"] }
+			}
+		},
+		{
+			"name": "focused-year",
+			"in": "years",
+			"selector": ":scope > button.antilia-datepicker-year[tabindex=\"0\"]"
+		},
+		{
+			"name": "disabled-year",
+			"in": "years",
+			"selector": ":scope > button.antilia-datepicker-year[aria-disabled=\"true\"]"
+		},
+		{
+			"name": "clock",
+			"in": "popup",
+			"selector": ":scope > .antilia-datepicker-clock",
+			"look": "datepicker-clock",
+			"classes": ["antilia-datepicker-clock"]
+		},
+		{
+			"name": "hour",
+			"in": "clock",
+			"selector": ":scope > input.antilia-datepicker-hour",
+			"look": "datepicker-hour",
+			"classes": ["antilia-datepicker-hour"],
+			"attributes": {
+				"aria-label": { "required": true },
+				"min": { "required": true, "values": ["0", "1"] },
+				"max": { "required": true, "values": ["12", "23"] }
+			}
+		},
+		{
+			"name": "colon",
+			"in": "clock",
+			"selector": ":scope > .antilia-datepicker-colon",
+			"look": "datepicker-colon",
+			"classes": ["antilia-datepicker-colon"]
+		},
+		{
+			"name": "minute",
+			"in": "clock",
+			"selector": ":scope > input.antilia-datepicker-minute",
+			"look": "datepicker-minute",
+			"classes": ["antilia-datepicker-minute"],
+			"attributes": {
+				"aria-label": { "required": true },
+				"step": { "required": true }
+			}
+		},
+		{
+			"name": "period",
+			"in": "clock",
+			"selector": ":scope > button.antilia-datepicker-period",
+			"look": "datepicker-period",
+			"classes": ["antilia-datepicker-period"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"data-pm": { "required": false, "values": ["false", "true"] }
+			}
+		},
+		{
+			"name": "footer",
+			"in": "popup",
+			"selector": ":scope > .antilia-datepicker-footer",
+			"look": "datepicker-footer",
+			"classes": ["antilia-datepicker-footer"]
+		},
+		{
+			"name": "today",
+			"in": "footer",
+			"selector": ":scope > button.antilia-datepicker-today",
+			"look": "datepicker-today",
+			"classes": ["antilia-datepicker-today"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "clear",
+			"in": "footer",
+			"selector": ":scope > button.antilia-datepicker-clear",
+			"look": "datepicker-clear",
+			"classes": ["antilia-datepicker-clear"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "close",
+			"in": "footer",
+			"selector": ":scope > button.antilia-datepicker-close",
+			"look": "datepicker-close",
+			"classes": ["antilia-datepicker-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "template",
+			"in": "root",
+			"selector": ":scope > template"
+		},
+		{
+			"name": "template-days",
+			"in": "template",
+			"selector": "table.antilia-datepicker-days",
+			"look": "datepicker-days",
+			"classes": ["antilia-datepicker-days"],
+			"attributes": {
+				"role": { "required": true, "values": ["grid"] }
+			}
+		},
+		{
+			"name": "template-weekday",
+			"in": "template-days",
+			"selector": "thead > tr > th"
+		},
+		{
+			"name": "template-day",
+			"in": "template-days",
+			"selector": "tbody > tr > td > button.antilia-datepicker-day",
+			"look": "datepicker-day",
+			"classes": ["antilia-datepicker-day"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "template-months",
+			"in": "template",
+			"selector": ".antilia-datepicker-months",
+			"look": "datepicker-months",
+			"classes": ["antilia-datepicker-months"]
+		},
+		{
+			"name": "template-month",
+			"in": "template",
+			"selector": "button.antilia-datepicker-month",
+			"look": "datepicker-month",
+			"classes": ["antilia-datepicker-month"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "template-years",
+			"in": "template",
+			"selector": ".antilia-datepicker-years",
+			"look": "datepicker-years",
+			"classes": ["antilia-datepicker-years"]
+		},
+		{
+			"name": "template-year",
+			"in": "template",
+			"selector": "button.antilia-datepicker-year",
+			"look": "datepicker-year",
+			"classes": ["antilia-datepicker-year"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "month-names",
+			"in": "template",
+			"selector": "ol[data-months]"
+		},
+		{
+			"name": "month-short-names",
+			"in": "template",
+			"selector": "ol[data-months-short]"
+		},
+		{
+			"name": "weekday-names",
+			"in": "template",
+			"selector": "ol[data-weekdays]"
+		},
+		{
+			"name": "weekday-short-names",
+			"in": "template",
+			"selector": "ol[data-weekdays-short]"
+		}
+	],
+	"states": {
+		"empty": {
+			"fixtures": ["empty.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "icon", "popup", "header", "previous", "title", "next",
+				"body", "footer", "today", "clear", "template", "template-days", "template-weekday", "template-day",
+				"template-months", "template-month", "template-years", "template-year", "month-names",
+				"month-short-names", "weekday-names", "weekday-short-names"],
+			"absent": ["disabled-native", "invalid-native", "invalid-text", "disabled-text", "expanded-toggle",
+				"disabled-toggle", "shown-popup", "days", "months", "years", "clock", "close"],
+			"lacks": { "root": ["antilia-datepicker-open", "antilia-datepicker-time", "antilia-datepicker-invalid",
+				"antilia-datepicker-up", "antilia-datepicker-disabled"] },
+			"texts": { "title": "", "today": "Today" }
+		},
+		"chosen": {
+			"fixtures": ["chosen.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "icon", "popup", "header", "previous", "title", "next",
+				"body", "footer", "today", "clear", "template", "template-days", "template-weekday", "template-day",
+				"template-months", "template-month", "template-years", "template-year", "month-names",
+				"month-short-names", "weekday-names", "weekday-short-names"],
+			"absent": ["disabled-native", "invalid-native", "invalid-text", "disabled-text", "expanded-toggle",
+				"shown-popup", "days", "months", "years", "clock", "close"],
+			"lacks": { "root": ["antilia-datepicker-open", "antilia-datepicker-time", "antilia-datepicker-invalid",
+				"antilia-datepicker-up"] }
+		},
+		"time": {
+			"fixtures": ["time.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "icon", "popup", "header", "previous", "title", "next",
+				"body", "clock", "hour", "colon", "minute", "period", "footer", "today", "clear", "close", "template",
+				"template-days", "template-day", "month-names", "weekday-names"],
+			"absent": ["expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-time"] },
+			"lacks": { "root": ["antilia-datepicker-open"] },
+			"texts": { "today": "Now", "period": "" }
+		},
+		"time-24": {
+			"fixtures": ["time-24.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "icon", "popup", "header", "previous", "title", "next",
+				"body", "clock", "hour", "colon", "minute", "footer", "today", "clear", "close", "template"],
+			"absent": ["period", "expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-time"] },
+			"lacks": { "root": ["antilia-datepicker-open"] }
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "native", "disabled-native", "field", "text", "disabled-text", "toggle", "disabled-toggle",
+				"popup", "template"],
+			"absent": ["expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-disabled"] },
+			"lacks": { "root": ["antilia-datepicker-open"] }
+		},
+		"refused": {
+			"fixtures": ["refused.html"],
+			"parts": ["root", "native", "invalid-native", "field", "text", "invalid-text", "toggle", "popup", "template"],
+			"absent": ["expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-invalid"] },
+			"lacks": { "root": ["antilia-datepicker-open"] }
+		},
+		"open": {
+			"fixtures": ["open.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "expanded-toggle", "popup", "shown-popup", "header",
+				"previous", "title", "next", "body", "days", "weekday", "day", "focused-day", "chosen-day", "today-day",
+				"outside-day", "disabled-day", "footer", "today", "clear", "template"],
+			"absent": ["months", "years", "disabled-title", "invalid-text"],
+			"classes": { "root": ["antilia-datepicker-open"], "popup": ["antilia-datepicker-raised"] },
+			"lacks": { "root": ["antilia-datepicker-up"] },
+			"texts": { "title": "January 2027", "weekday": "Sun", "focused-day": "5", "chosen-day": "5",
+				"today-day": "12", "outside-day": "27" }
+		},
+		"open-up": {
+			"fixtures": ["open-up.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "expanded-toggle", "popup", "shown-popup", "header",
+				"body", "days", "day", "focused-day", "template"],
+			"absent": ["months", "years"],
+			"classes": { "root": ["antilia-datepicker-open", "antilia-datepicker-up"], "popup": ["antilia-datepicker-raised"] }
+		},
+		"months": {
+			"fixtures": ["months.html"],
+			"parts": ["root", "native", "field", "toggle", "expanded-toggle", "popup", "shown-popup", "header", "previous",
+				"title", "next", "body", "months", "month", "focused-month", "template"],
+			"absent": ["days", "years", "disabled-title"],
+			"classes": { "root": ["antilia-datepicker-open"] },
+			"texts": { "title": "2027", "month": "Jan", "focused-month": "Jan" }
+		},
+		"years": {
+			"fixtures": ["years.html"],
+			"parts": ["root", "native", "field", "toggle", "expanded-toggle", "popup", "shown-popup", "header", "previous",
+				"title", "disabled-title", "next", "body", "years", "year", "focused-year", "disabled-year", "template"],
+			"absent": ["days", "months"],
+			"classes": { "root": ["antilia-datepicker-open"] },
+			"texts": { "title": "2017 – 2028", "year": "2017", "focused-year": "2027" }
+		},
+		"time-open": {
+			"fixtures": ["time-open.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "expanded-toggle", "popup", "shown-popup", "header",
+				"body", "days", "day", "focused-day", "chosen-day", "clock", "hour", "colon", "minute", "period", "footer",
+				"today", "clear", "close", "template"],
+			"absent": ["months", "years"],
+			"classes": { "root": ["antilia-datepicker-time", "antilia-datepicker-open"] },
+			"texts": { "title": "January 2027", "focused-day": "5", "period": "PM", "today": "Now" }
+		},
+		"outside": {
+			"fixtures": ["outside.html"],
+			"parts": ["root", "native", "field", "text", "invalid-text", "toggle", "popup", "template"],
+			"absent": ["expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-invalid"] },
+			"lacks": { "root": ["antilia-datepicker-open"] }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "native", "field", "text", "toggle", "popup", "template"],
+			"absent": ["expanded-toggle", "shown-popup"],
+			"styles": [
+				{
+					"sheet": "server/date-picker.css",
+					"selector": ".antilia-datepicker > input.antilia-datepicker-native",
+					"declarations": { "position": "absolute", "opacity": "0", "clip-path": "inset(50%)", "pointer-events": "none" }
+				},
+				{
+					"sheet": "server/date-picker.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-datepicker > input.antilia-datepicker-native",
+					"declarations": { "position": "static", "opacity": "1", "clip-path": "none", "pointer-events": "auto" }
+				},
+				{
+					"sheet": "server/date-picker.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-datepicker > .antilia-datepicker-field, .antilia-datepicker > .antilia-datepicker-popup",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": []
+}

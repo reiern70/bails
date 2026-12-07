@@ -4,7 +4,7 @@
 //! out of the range, which are not chosen; what is typed, read as the page's language writes a date, in English,
 //! Spanish and German; the week from Monday in Spanish; the clock of a time, its minutes' step and its AM and PM; a
 //! change the server refuses; an update while the calendar is open; and the page without scripts, where the `<input>`
-//! is the field.
+//! is the field. The states the module leaves a date picker in are those of the contract of `@antilia/rendered` (#400).
 
 use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt};
 use axum::Router;
@@ -17,6 +17,8 @@ use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
 use chrono::{NaiveDate, NaiveDateTime};
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
+
+use crate::markup_contract;
 
 #[template("date_picker_page.html")]
 struct DatesView;
@@ -797,5 +799,167 @@ async fn without_scripts_the_input_is_the_field() {
     ))
     .await;
     assert!(server.ajax().is_empty(), "no Ajax without scripts");
+    browser.close().await;
+}
+
+#[template("date_picker_contract.html")]
+struct ContractView;
+
+/// The dates of the date pickers of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Fixed {
+    birthday: Option<NaiveDate>,
+    arrival: Option<NaiveDate>,
+    departure: Option<NaiveDateTime>,
+    meeting: Option<NaiveDateTime>,
+    locked: Option<NaiveDate>,
+}
+
+/// A page whose date pickers have the dates and the options of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Fixed;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Fixed> {
+        let fifth = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        Ok(Fixed {
+            arrival: Some(fifth),
+            departure: fifth.and_hms_opt(14, 30, 0),
+            meeting: fifth.and_hms_opt(9, 15, 0),
+            locked: NaiveDate::from_ymd_opt(2027, 3, 10),
+            ..Fixed::default()
+        })
+    }
+
+    fn build(_fixed: &Fixed) -> Box<dyn Component<Fixed>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                birthday: DatePicker::new(lens!(Fixed => birthday)),
+                arrival: DatePicker::new(lens!(Fixed => arrival))
+                    .required()
+                    .min(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())
+                    .max("2027-12-31"),
+                departure: DatePicker::new(lens!(Fixed => departure))
+                    .min("2027-01-01T09:00")
+                    .max("2027-12-31")
+                    .configure(|options| options.minute_step = Some(15)),
+                meeting: DatePicker::new(lens!(Fixed => meeting))
+                    .configure(|options| options.locale = Some("en-GB".into())),
+                locked: DatePicker::new(lens!(Fixed => locked)).enabled_when(|_: &Fixed| false),
+                save: Button::new(|_: &mut Fixed, _cx| {}),
+            }),
+        })
+    }
+}
+
+/// The contract's day of today, in the page's clock: its fixtures were drawn on 12 January 2027.
+const TODAY_OF_THE_FIXTURES: &str = "(() => { const Real = Date; const today = new Real(2027, 0, 12, 10, 0).getTime(); \
+     window.Date = class extends Real { constructor(...args) { if (args.length === 0) { super(today); } \
+     else { super(...args); } } static now() { return today; } }; return true; })()";
+
+/// Opens the page of the contract's date pickers, in English, once they started, its today that of the fixtures.
+async fn contract_tab(browser: &Browser, server: &Server) -> Tab {
+    let tab = browser.open(&server.url("/date-pickers")).await;
+    started(&tab).await;
+    assert!(tab.eval::<bool>(TODAY_OF_THE_FIXTURES).await);
+    tab
+}
+
+/// The page's markup without the places the module gives the calendars through the CSSOM.
+async fn unplaced(tab: &Tab) -> String {
+    tab.eval(
+        "(() => { const page = document.documentElement.cloneNode(true); \
+         for (const each of page.querySelectorAll('.antilia-datepicker-popup')) { each.removeAttribute('style'); } \
+         return page.outerHTML; })()",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
+    let texts = Texts::builder()
+        .add("en", "")
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ContractPage>("/date-pickers")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let contract = markup_contract::contract("date-picker");
+    let check = |state: &str, fixture: &str, html: &str| {
+        let element = if state == "time-open" { "#departure" } else { "#arrival" };
+        markup_contract::check(&contract, state, fixture, html, element)
+    };
+    let view =
+        |view: &str| format!("document.querySelector('#arrival .antilia-datepicker-body').dataset.view === '{view}'");
+
+    let tab = contract_tab(&browser, &server).await;
+    tab.click("#arrival .antilia-datepicker-toggle").await;
+    tab.wait_for(&format!(
+        "document.getElementById('arrival').classList.contains('antilia-datepicker-open') && \
+         document.activeElement?.getAttribute('data-value') === '2027-01-05' && {}",
+        view("days")
+    ))
+    .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(check("open", "open.html", &html), Vec::<String>::new(), "{html}");
+
+    tab.click("#arrival-control-title").await;
+    tab.wait_for(&view("months")).await;
+    let html = unplaced(&tab).await;
+    assert_eq!(check("months", "months.html", &html), Vec::<String>::new(), "{html}");
+
+    tab.click("#arrival-control-title").await;
+    tab.wait_for(&view("years")).await;
+    let html = unplaced(&tab).await;
+    assert_eq!(check("years", "years.html", &html), Vec::<String>::new(), "{html}");
+
+    tab.press("Escape").await;
+    tab.wait_for("!document.getElementById('arrival').classList.contains('antilia-datepicker-open')")
+        .await;
+    tab.click("#departure .antilia-datepicker-toggle").await;
+    tab.wait_for("document.getElementById('departure').classList.contains('antilia-datepicker-open')")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("time-open", "time-open.html", &html),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // A field near the bottom of the window, whose calendar has no room below it.
+    let tab = contract_tab(&browser, &server).await;
+    tab.run(
+        "(() => { const field = document.querySelector('#arrival .antilia-datepicker-field'); \
+         const room = document.createElement('div'); \
+         room.style.height = `${innerHeight - field.getBoundingClientRect().bottom - 8}px`; \
+         document.body.prepend(room); })()",
+    )
+    .await;
+    tab.click("#arrival .antilia-datepicker-toggle").await;
+    tab.wait_for("document.getElementById('arrival').classList.contains('antilia-datepicker-up')")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(check("open-up", "open-up.html", &html), Vec::<String>::new(), "{html}");
+
+    // A date before the first, typed: the module shows it invalid, which the server would refuse.
+    let tab = contract_tab(&browser, &server).await;
+    tab.run("(() => { const box = document.getElementById('arrival-control-text'); box.focus(); box.value = ''; })()")
+        .await;
+    tab.type_text("12/31/2026").await;
+    tab.press("Enter").await;
+    tab.wait_for("document.getElementById('arrival').classList.contains('antilia-datepicker-invalid')")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(check("outside", "outside.html", &html), Vec::<String>::new(), "{html}");
     browser.close().await;
 }
