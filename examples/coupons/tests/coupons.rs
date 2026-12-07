@@ -1,8 +1,8 @@
-//! The coupons, driven with the tester: the buttons' markup, their options and their versions, the scripts and style
-//! sheets the page loads for them, the buttons an Ajax answer adds and takes out, and the page's theme. The buttons'
-//! start and stop in the browser are the tests of `widgets/`, and of `crates/bails-browser-tests`.
+//! The coupons, driven with the tester: the buttons' markup, with the text they copy, the module and style sheets the
+//! page loads for them, the buttons an Ajax answer adds and takes out, and the page's theme. The buttons' copying in
+//! the browser is the tests' of `crates/bails-browser-tests`.
 
-use antilia_widgets::{Clipboard, Theme, Widget};
+use antilia_widgets::Theme;
 use bails::{HeadItem, Mode};
 use bails_test::{StatusCode, Tester};
 use coupons::{CouponsPage, ORDER, STYLE, app, code, texts};
@@ -14,24 +14,28 @@ async fn coupons() -> Tester {
     tester
 }
 
-/// The version of the widget at `path`.
+/// The URL of the widgets' asset `name`.
 #[track_caller]
-fn version(tester: &Tester, path: &str) -> String {
-    let element = tester.element(path).unwrap_or_else(|| panic!("no {path}"));
-    element
-        .attribute("data-bails-widget")
-        .expect("a widget's version")
+fn url(name: &str) -> String {
+    antilia_widgets::assets()
+        .iter()
+        .find(|asset| asset.name() == name)
+        .unwrap_or_else(|| panic!("no asset {name}"))
+        .url()
         .to_owned()
 }
 
-/// The clipboard's script and style sheets, the themes' first.
+/// The copy buttons' module and style sheets, the themes' first, then Advanced Widgets' and Bails' own.
 fn clipboard() -> Vec<HeadItem> {
-    let mut items = vec![HeadItem::script(Clipboard::script().url())];
-    items.extend(
-        Clipboard::styles()
-            .into_iter()
-            .map(|style| HeadItem::style(style.url())),
-    );
+    let mut items = vec![HeadItem::script(url("widgets/modules/clipboard.js"))];
+    for name in [
+        "widgets/themes.css",
+        "widgets/look.css",
+        "widgets/clipboard.css",
+        "widgets/styles/clipboard.css",
+    ] {
+        items.push(HeadItem::style(url(name)));
+    }
     items
 }
 
@@ -50,30 +54,23 @@ fn head() -> Vec<HeadItem> {
 }
 
 #[tokio::test]
-async fn the_buttons_name_their_widget_and_the_text_they_copy() {
+async fn the_buttons_carry_the_text_they_copy() {
     let tester = coupons().await;
 
     tester
         .assert_status(StatusCode::OK)
         .assert_text("page:order", ORDER)
-        .assert_attribute("page:copy", "data-antilia", "clipboard")
-        .assert_attribute(
-            "page:copy",
-            "data-antilia-options",
-            r#"{"text":"A-1001","on":"click","copied":"Copied"}"#,
-        )
+        .assert_attribute("page:copy", "data-antilia-copy", ORDER)
+        .assert_attribute("page:copy", "data-antilia-copied", "Copied")
         .assert_attribute("page:copy", "type", "button")
         .assert_text("page:codes:rows:1:code", "SAVE-1")
-        .assert_attribute("page:codes:rows:1:copy", "data-antilia", "clipboard")
-        .assert_attribute(
-            "page:codes:rows:1:copy",
-            "data-antilia-options",
-            r#"{"text":"SAVE-1","on":"click","copied":"Copied"}"#,
-        );
-    assert_ne!(
-        version(&tester, "page:copy"),
-        version(&tester, "page:codes:rows:1:copy")
-    );
+        .assert_attribute("page:codes:rows:1:copy", "data-antilia-copy", "SAVE-1");
+    for path in ["page:copy", "page:codes:rows:1:copy"] {
+        let button = tester.element(path).unwrap();
+        for gone in ["data-antilia", "data-antilia-options", "data-bails-widget"] {
+            assert_eq!(button.attribute(gone), None, "{path} has no {gone}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -105,7 +102,6 @@ async fn the_application_serves_them() {
 #[tokio::test]
 async fn a_new_code_comes_by_ajax_with_its_button() {
     let mut tester = coupons().await;
-    let first = version(&tester, "page:codes:rows:1:copy");
 
     tester.click("page:add").await;
 
@@ -113,16 +109,8 @@ async fn a_new_code_comes_by_ajax_with_its_button() {
         .assert_updated("page:codes")
         .assert_not_updated("page:copy")
         .assert_text("page:codes:rows:2:code", "SAVE-2")
-        .assert_attribute(
-            "page:codes:rows:2:copy",
-            "data-antilia-options",
-            r#"{"text":"SAVE-2","on":"click","copied":"Copied"}"#,
-        );
-    assert_eq!(
-        version(&tester, "page:codes:rows:1:copy"),
-        first,
-        "the button of the first code keeps its version: the client leaves it alone"
-    );
+        .assert_attribute("page:codes:rows:1:copy", "data-antilia-copy", "SAVE-1")
+        .assert_attribute("page:codes:rows:2:copy", "data-antilia-copy", "SAVE-2");
     assert_eq!(
         tester.ajax_answer().unwrap().head,
         clipboard(),
@@ -152,15 +140,15 @@ async fn a_code_removed_by_ajax_takes_its_button_with_it() {
 async fn the_page_takes_the_look_chosen_and_its_buttons_stay_as_they_were() {
     let mut tester = coupons().await;
     tester.assert_attribute("page", "class", &Theme::BROWSER.classes());
-    let button = version(&tester, "page:copy");
 
     tester.click("page:dark").await;
 
     tester
         .assert_updated("page")
         .assert_attribute("page", "class", "antilia-theme antilia-theme-dark")
-        .assert_attribute("page:dark", "aria-disabled", "true");
-    assert_eq!(version(&tester, "page:copy"), button);
+        .assert_attribute("page:dark", "aria-disabled", "true")
+        .assert_attribute("page:copy", "data-antilia-copy", ORDER)
+        .assert_attribute("page:copy", "data-antilia-copied", "Copied");
 
     tester.click("page:light").await;
     tester.assert_attribute("page", "class", &Theme::DEFAULT.classes());
@@ -184,11 +172,8 @@ async fn the_coupons_speak_english_spanish_french_and_german() {
             .assert_contains(&format!("<title>{title}</title>"))
             .assert_text("page:copy", copy)
             .assert_text("page:codes:rows:1:copy", copy)
-            .assert_attribute(
-                "page:copy",
-                "data-antilia-options",
-                &format!(r#"{{"text":"A-1001","on":"click","copied":"{copied}"}}"#),
-            )
+            .assert_attribute("page:copy", "data-antilia-copy", ORDER)
+            .assert_attribute("page:copy", "data-antilia-copied", copied)
             .assert_text("page:add", add);
     }
 }

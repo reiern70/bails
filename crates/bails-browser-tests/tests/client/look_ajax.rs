@@ -140,14 +140,15 @@ fn app() -> App {
 /// the document: its background, its text's and its border's, and the color the scroll bars it holds paint below
 /// them.
 const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll(\
-     '[data-antilia], [data-antilia] *, [data-antilia-dropdown], [data-antilia-dropdown] *'), \
+     '[data-antilia], [data-antilia] *, [data-antilia-dropdown], [data-antilia-dropdown] *, \
+     [data-antilia-copy], [data-antilia-copy] *'), \
      (element) => { const style = getComputedStyle(element); \
      return [element.tagName, element.className?.baseVal ?? element.className, style.backgroundColor, style.color, \
      style.borderTopColor, element.style.getPropertyValue('--antilia-scrollbar-background')].join(' '); })";
 
 /// The selector of the widgets an answer that changes the theme keeps: all but the theme choice, whose value changes.
 const KEPT: &str = "'[data-antilia]:not([bails\\\\:path=\"page:theme\"]), \
-     [data-antilia-dropdown]:not([bails\\\\:path=\"page:theme\"])'";
+     [data-antilia-dropdown]:not([bails\\\\:path=\"page:theme\"]), [data-antilia-copy]'";
 
 /// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs' module hides their
 /// `<select>`s (#229), and the copy button copies.
