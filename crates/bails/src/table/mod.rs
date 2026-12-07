@@ -145,7 +145,7 @@ mod state;
 use std::collections::HashSet;
 
 use crate::form::Button;
-use crate::path::shows_as;
+use crate::path::key_search;
 use crate::{
     Args, Child, Children, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind, EventContext,
     Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
@@ -1037,7 +1037,8 @@ where
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
         let rows = (self.table.rows)(state).rows();
-        let index = rows.iter().position(|row| shows_as(&row.key(), id))?;
+        let finds = key_search::<R::Key>(id);
+        let index = rows.iter().position(|row| finds(&row.key()))?;
         Some(Child::owned(Box::new(self.row(&rows[index], index)), markup))
     }
 

@@ -48,7 +48,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   a hidden enclosure are refused. A child that is not inside it does not compile.
 - **Components** (#3, #31): labels, containers, links, `ListView`, `RepeatingView`, panels; visibility, enabling,
   placeholders and attributes on any component; the scripts and style sheets a component needs in the page's head
-  (#60), and assets served at hashed URLs (#61).
+  (#60), and assets served at hashed URLs (#61). A list or a data table finds an event's row by the text its key shows
+  as, without formatting the keys (#237, #294): integer keys are compared as numbers with the segment, read once and
+  only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never
@@ -845,6 +847,8 @@ Changes to interfaces that were on `main` before this release, for applications 
   `.max_length(n)`, and its page a larger `AppBuilder::state_limit` when the text goes into the state. A field of the
   application's own that wraps another forwards `Field::max_length` to it, as it forwards `update`. A message's
   `$input` shows at most the first 256 characters of the input, then `…`.
+- A `ListView` is a component only when its keys are `'static` (#294), as a list in a page's tree always was: one whose
+  keys borrow, used through a component of the application's own that is not `'static`, owns its keys instead.
 
 ### Known limitations
 
