@@ -1,9 +1,9 @@
 //! The menu (#113, #229): a menu bar along the top of a page or down its side, its drop-downs and their submenus,
 //! nested as deep as one likes. The server writes it whole, in the markup of Advanced Widgets' menu, whose style
-//! sheets, themes and looks draw it as they are; the widgets' own module `menu.js`, Bails' own, opens and places its
-//! submenus in the browser: the keys move along the bar and up and down the drop-downs, open and close them, Home and
-//! End go to the first and the last item and a letter to the next item starting with it; the pointer opens them on a
-//! click, and, if the menu says so, as it rests on an item.
+//! sheets, themes and looks draw it as they are; the module `menu.js`, Advanced Widgets' `@antilia/rendered` with
+//! Bails' adapter (#400), opens and places its submenus in the browser: the keys move along the bar and up and down
+//! the drop-downs, open and close them, Home and End go to the first and the last item and a letter to the next item
+//! starting with it; the pointer opens them on a click, and, if the menu says so, as it rests on an item.
 //!
 //! # Items
 //!
