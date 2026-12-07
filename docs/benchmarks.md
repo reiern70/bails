@@ -454,6 +454,41 @@ A search still formats every key before the row. After #237, the three searches 
 taken with `SERVERS=bails-memory WARMUP=8 SECS=15 bench/run.sh build latency alloc`; the profiles' runs are in their
 `profile/`.
 
+## Integer and string keys compared without formatting (#294)
+
+After #237, a search formatted the key of every row before the one it looked for, through `core::fmt::write`, and the
+three searches of a click took a fifth of its time. Since [#294](https://github.com/reiern70/bails/issues/294), a list
+or a table that looks for a row reads the path's segment once: as a number, when its keys are integers and the segment
+is written as an integer writes its numbers (no `+`, no leading zero, no `-0`, within the type's range), and then
+compares each key with it as a number; as text, when its keys are `String` or `&str`. Other keys go through their
+`Display` as before, and a row is found exactly when its key's text is the segment.
+
+Before is `main` at `38d6343`, after is #294 on it (`e47d261`): Bails with the memory store, the click on a row of the
+big page alone, three runs of 30 seconds with one user and three with four, one after the other on the same machine,
+which the rest of it left idle during the runs (0.1 CPUs busy, a 1-minute load of 1.4 to 7.3).
+
+| A click on a row | CPU, before | CPU, after | Server p50, before | Server p50, after | Server p99, before | Server p99, after | Req/s, before | Req/s, after |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| One user | 0.26 ms | 0.21 ms | 0.21 ms | 0.16 ms | 0.27 ms | 0.21 ms | 3,111 | 3,762 |
+| Four users | 0.27 ms | 0.21 ms | 0.23 ms | 0.16 ms | 0.31 ms | 0.21 ms | 10,569 | 14,207 |
+
+The CPU per request was 0.206 to 0.208 ms in each of the six runs after, against 0.261 to 0.272 ms before: a fifth
+less. In a profile of 30 seconds with four users, `ListView::child` went from 19.8% of the click's samples to 1.8%:
+7.6% to 0.8% under the check of the target before the render is spent, 6.3% to 0.5% under the handler's dispatch, and
+5.9% to 0.5% in the Ajax update. `shows_as`, 18.4% before, is no longer called; what is left of the searches is
+reading the keys from the model and comparing them, 0.9%. The allocations are those of #237, 514 a click: the keys'
+text was no longer made since #237.
+
+On the same machine, per key of 2,000: 15 to 20 ns formatting an integer key with `shows_as`, 0.3 to 0.5 ns comparing
+it as a number; about 10 ns for a `String` key, 1.7 ns comparing it as text; a `char`, which goes through its
+`Display`, as before.
+
+Finding the target once, instead of three times, would now save at most 0.6% of a click, and would pull the spend of
+#176 and its stale answers into the walk to the target: it is left out. Every number is in the results,
+[before](../bench/results/2026-12-06-294/before/summary.md) and [after](../bench/results/2026-12-06-294/after/summary.md),
+taken with `SERVERS=bails-memory SCENARIOS=row USERS="1 4" WARMUP=8 SECS=30 bench/run.sh build latency alloc profile`
+with Wicket's steps left out; the profiles' runs are in their `profile/`.
+
 ## A link's URL once (#140)
 
 Each link of the big page wrote its URL twice: its `href`, the link URL of
