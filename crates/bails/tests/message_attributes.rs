@@ -4,6 +4,8 @@
 //! Ajax update writes it again in the request's language, the code that writes the attribute wins, and `Texts::check`
 //! finds the texts these attributes use.
 
+mod capture;
+
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -295,7 +297,7 @@ async fn the_code_that_writes_the_attribute_wins() {
 #[tokio::test]
 async fn development_warns_once_when_a_component_writes_over_its_template_s_text() {
     let warnings = Warnings::default();
-    let _guard = tracing::subscriber::set_default(warnings.clone());
+    let _guard = capture::set_default(warnings.clone());
 
     for _ in 0..2 {
         let mut tester = Tester::new(app(Mode::Development, texts()));

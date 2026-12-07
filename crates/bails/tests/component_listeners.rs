@@ -2,6 +2,8 @@
 //! Ajax answer, and how they change the start tags of the components' elements, but what Bails keeps: the attributes
 //! it wrote on the tag, its own names, code, and URLs that could be code.
 
+mod capture;
+
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -192,7 +194,7 @@ struct Logs(Arc<Mutex<Vec<Logged>>>);
 impl Logs {
     fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         let logs = Self::default();
-        let guard = tracing::subscriber::set_default(logs.clone());
+        let guard = capture::set_default(logs.clone());
         (logs, guard)
     }
 

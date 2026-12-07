@@ -8,6 +8,8 @@
 //! The tests of this binary set a panic hook of their own, which notes what it sees, before any application is
 //! built, so the hook of Bails comes before it.
 
+mod capture;
+
 use std::fmt;
 use std::panic::{AssertUnwindSafe, PanicHookInfo};
 use std::sync::{Arc, Mutex, Once, PoisonError};
@@ -279,7 +281,7 @@ impl Logs {
     /// Keeps what this thread logs until the guard goes.
     fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         let logs = Self::default();
-        let guard = tracing::subscriber::set_default(logs.clone());
+        let guard = capture::set_default(logs.clone());
         (logs, guard)
     }
 
