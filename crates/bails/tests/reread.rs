@@ -24,9 +24,9 @@ fn agree(templates: &[(&str, &'static TemplateInfo, usize)]) {
 }
 
 macro_rules! templates {
-    ($($file:literal => $ident:ident, $statics:ident, $roots:literal;)*) => {
+    ($($file:literal $(, $setting:ident = $value:literal)* => $ident:ident, $statics:ident, $roots:literal;)*) => {
         $(
-            #[template($file)]
+            #[template($file $(, $setting = $value)*)]
             #[allow(dead_code)]
             struct $ident;
         )*
@@ -61,6 +61,11 @@ templates! {
     "templates/inheritance/note_card.html" => NoteCard, __bails_template_note_card, 1;
     "templates/inheritance/notes.html" => Notes, __bails_template_notes, 1;
     "templates/head_assets/page.html" => HeadAssets, __bails_template_head_assets, 1;
+    // Its comments stripped (#322), with its white space compressed and kept.
+    "templates/comments/page.html" => Commented, __bails_template_commented, 1;
+    "templates/comments/page.html", comments = "strip" => Stripped, __bails_template_stripped, 1;
+    "templates/comments/page.html", comments = "strip", whitespace = "keep" => StrippedKept,
+        __bails_template_stripped_kept, 1;
 }
 
 #[test]

@@ -209,6 +209,61 @@ async fn a_development_application_serves_the_file_as_it_is_now() {
 }
 
 #[tokio::test]
+async fn the_url_of_a_minified_form_answers_with_it_and_never_with_the_file() {
+    for minifying in [false, true] {
+        let dir = Crate::new();
+        dir.write("cart.css", ".cart { color: red }");
+        let (asset, _) = sourced(&dir, "cart.css");
+        let asset: &'static Asset = Box::leak(Box::new(
+            Asset::__in_module(
+                "shop::cart",
+                "cart.css",
+                "text/css; charset=utf-8",
+                asset.bytes,
+                asset.source,
+            )
+            .minified(b".cart{color:red}"),
+        ));
+        let app = App::builder()
+            .mode(Mode::Development)
+            .poll_interval(Duration::ZERO)
+            .minifying(minifying)
+            .asset(asset)
+            .build();
+        let written = asset.made().0.clone();
+        let minified = made(asset.name(), b".cart{color:red}", false).0;
+        assert_ne!(written, minified);
+
+        let (status, cache, body) = get(&app, &minified).await;
+        assert_eq!(
+            (status, body.as_str()),
+            (200, ".cart{color:red}"),
+            "minifying: {minifying}"
+        );
+        assert!(cache.contains("immutable"), "{cache}");
+        assert_eq!(
+            get(&app, &written).await.2,
+            ".cart { color: red }",
+            "minifying: {minifying}"
+        );
+
+        dir.write("cart.css", ".cart { color: blue }");
+        let (status, cache, body) = get(&app, &minified).await;
+        assert_eq!(
+            (status, body.as_str()),
+            (200, ".cart{color:red}"),
+            "the minified form, never the file; minifying: {minifying}"
+        );
+        assert!(cache.contains("immutable"), "{cache}");
+        assert_eq!(
+            get(&app, &written).await,
+            (200, "no-cache".into(), ".cart { color: blue }".into()),
+            "the file as it is now, never the minified form; minifying: {minifying}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_production_application_never_looks_at_the_files() {
     let dir = Crate::new();
     dir.write("cart.css", ".cart { color: red }");

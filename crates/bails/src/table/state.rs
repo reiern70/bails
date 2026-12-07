@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::data::{DataProvider, Query, Sort};
-use crate::path::shows_as;
+use crate::path::key_search;
 use crate::{Keyed, PageContext, Result};
 
 /// What a [`DataTable`](super::DataTable) keeps in its page's state between requests: the page it shows, the order of
@@ -200,7 +200,8 @@ impl<R: Keyed> TableRows<R> {
     /// The row of the page whose key shows as `key`: how an event finds the row it was sent for, among those the
     /// page loaded for the state, never from the key alone.
     pub fn find(&self, key: &str) -> Option<&R> {
-        self.rows.iter().find(|row| shows_as(&row.key(), key))
+        let finds = key_search::<R::Key>(key);
+        self.rows.iter().find(|row| finds(&row.key()))
     }
 }
 
@@ -286,6 +287,19 @@ mod tests {
         assert_eq!((rows.pages(), rows.first(), rows.page()), (3, 20, 2));
         assert_eq!(rows.find("22"), Some(&Row(22)));
         assert_eq!(rows.find("7"), None, "a row of another page is not found");
+        for forged in [
+            "+22",
+            "022",
+            "-22",
+            " 22",
+            "22 ",
+            "2",
+            "220",
+            "4294967318",
+            "\u{662}\u{662}",
+        ] {
+            assert_eq!(rows.find(forged), None, "{forged:?} is not the text of a key");
+        }
         assert_eq!(TableRows::<Row>::default().pages(), 0);
     }
 }

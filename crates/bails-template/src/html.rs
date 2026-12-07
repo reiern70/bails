@@ -4,7 +4,8 @@
 //! `<textarea>` and `<title>`, keeping the byte offsets of everything so the template's static chunks can be copied as
 //! they were written. In the text of `<title>` and `<textarea>` it reads `<bails:message>`s too, so a template can
 //! write its title in the page's language. It is stricter than a browser: every element but the void ones must be closed explicitly and
-//! in order, since the template macro must know where each element ends.
+//! in order, since the template macro must know where each element ends, and a comment must end where a browser ends
+//! it (#322).
 
 /// A parse error at a byte offset of the source.
 #[derive(Debug, PartialEq, Eq)]
@@ -106,6 +107,30 @@ pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// Where the comment that starts at `at`, with `<!--`, ends: just after its `-->`. A comment a browser ends elsewhere
+/// is refused (#322): `<!-->` and `<!--->`, which it ends at their `>`, and one holding `--!>`, which it ends there,
+/// since the template would hold, as text a browser shows, what Bails reads as the comment's. One that is never closed
+/// is refused too.
+pub fn comment_end(source: &str, at: usize) -> Result<usize, Error> {
+    let from = at + "<!--".len();
+    let rest = &source[from..];
+    if rest.starts_with('>') || rest.starts_with("->") {
+        return Err(Error::at(
+            at,
+            "a browser ends a comment written `<!-->` or `<!--->` at its `>`: write an empty one `<!---->`",
+        ));
+    }
+    let end = rest.find("-->");
+    if let Some(bang) = rest.find("--!>").filter(|bang| end.is_none_or(|end| *bang < end)) {
+        return Err(Error::at(
+            from + bang,
+            "a browser ends a comment at `--!>`, and shows what follows: end it with `-->`",
+        ));
+    }
+    end.map(|end| from + end + "-->".len())
+        .ok_or_else(|| Error::at(at, "the comment is never closed: no `-->`"))
+}
+
 /// Parses a template into its top-level nodes.
 pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
     Parser {
@@ -134,7 +159,7 @@ impl Parser<'_> {
             self.pos = at;
             let rest = &self.source[at..];
             if rest.starts_with("<!--") {
-                self.pos = self.skip_past(at + 4, "-->", at, "the comment is never closed: no `-->`")?;
+                self.pos = comment_end(self.source, at)?;
             } else if rest.starts_with("<![CDATA[") {
                 self.pos = self.skip_past(at + 9, "]]>", at, "the CDATA section is never closed: no `]]>`")?;
             } else if rest.starts_with("<!") || rest.starts_with("<?") {
@@ -613,6 +638,38 @@ mod tests {
         assert_eq!(error("<!-- open").2, "the comment is never closed: no `-->`");
         assert_eq!(error("<script>x").2, "<script> is never closed");
         assert_eq!(error("</>").2, "an end tag without a name");
+    }
+
+    #[test]
+    fn a_comment_a_browser_ends_elsewhere_is_refused() {
+        let empty = "a browser ends a comment written `<!-->` or `<!--->` at its `>`: write an empty one `<!---->`";
+        assert_eq!(error("<p>a</p>\n  <!-->b<p>c</p>-->"), (2, 3, empty.to_owned()));
+        assert_eq!(error("<!--->b-->").2, empty);
+        let bang = "a browser ends a comment at `--!>`, and shows what follows: end it with `-->`";
+        assert_eq!(error("<!-- a --!> <b>x</b> -->"), (1, 8, bang.to_owned()));
+        assert_eq!(error("<!-- a --!>").2, bang);
+        assert_eq!(error("<!--> -->").2, empty);
+
+        // An empty comment, dashes, a `--!>` after the comment's end, and one inside raw text, are read as a browser
+        // reads them.
+        for source in [
+            "<!---->",
+            "<!------>",
+            "<!-- a --->",
+            "<!-- a -- b <!-- c -->",
+            "<!-- a --> --!>",
+            "<script>'<!-->'; '--!>'</script>",
+            "<p title=\"<!-->\">x</p>",
+        ] {
+            assert!(parse(source).is_ok(), "{source}");
+        }
+        let source = "<!-- a --->b";
+        let nodes = parse(source).unwrap();
+        let Node::Text { start, end } = nodes[0] else {
+            panic!("a comment is text");
+        };
+        assert_eq!(comment_end(source, start), Ok(source.len() - 1));
+        assert_eq!(&source[start..end], source);
     }
 
     #[test]

@@ -282,6 +282,62 @@ fn a_component_is_found_by_its_path_and_renders_alone() {
 }
 
 #[test]
+fn a_row_is_found_only_by_the_text_its_key_shows_as() {
+    let page = ListPage {
+        title: Label::new(Constant("Numbers")),
+        people: ListView::new(Constant(vec![0_i64, -1, 42, i64::MAX, i64::MIN]), |key: i64| {
+            list_page::People {
+                name: Label::new(Constant(key)),
+                address: ItemPanel {
+                    street: Label::new(Constant("Calle 50")),
+                    city: Label::new(Constant("Panamá")),
+                },
+            }
+        }),
+        footer: Container::empty(),
+    };
+    let found = |segment: &str| render_at(&page, &format!("people:{segment}:name"), &Shop::default());
+
+    for (segment, shown) in [
+        ("0", "0"),
+        ("-1", "-1"),
+        ("42", "42"),
+        ("9223372036854775807", "9223372036854775807"),
+        ("-9223372036854775808", "-9223372036854775808"),
+    ] {
+        assert_eq!(
+            found(segment).as_deref(),
+            Some(format!(r#"<span id="bails-people:{segment}:name">{shown}</span>"#).as_str())
+        );
+    }
+    // Segments a forged path may hold, which Rust's `parse` would read as a key, or as one after wrapping around: no
+    // key shows as them.
+    for forged in [
+        "00",
+        "-0",
+        "042",
+        "-01",
+        "4",
+        "420",
+        "9223372036854775808",
+        "-9223372036854775809",
+        "18446744073709551658",
+        "1",
+    ] {
+        assert_eq!(found(forged), None, "{forged}");
+    }
+
+    let shop = shop();
+    for forged in ["pea", "pears", "Pear", "pear-", "_pear"] {
+        assert_eq!(
+            render_at(&list_page(), &format!("people:{forged}"), &shop),
+            None,
+            "{forged}"
+        );
+    }
+}
+
+#[test]
 fn children_are_visited_in_the_order_of_the_markup() {
     let page = list_page();
     let shop = shop();

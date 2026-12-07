@@ -158,6 +158,24 @@ use proc_macro::TokenStream;
 /// #[template("poem.html", whitespace = "keep")]
 /// pub struct Poem;
 /// ```
+///
+/// # Comments
+///
+/// A template's comments are written as it has them, unless it says `comments = "strip"` (#322), which leaves them out
+/// of the page, its layouts' too, in every build and mode, development's reading again included. The `strip-comments`
+/// feature of `bails` makes `strip` the default of every template in the build; features add up across a build's
+/// crates, so any crate that turns it on strips the comments of all, and a template keeps its own with
+/// `comments = "keep"`. A conditional comment stays, `<!--[if IE]>…<![endif]-->`, as do those inside `<script>`,
+/// `<style>`, `<textarea>`, `<title>`, `<pre>`, `<listing>`, `<xmp>`, `<plaintext>`, `<iframe>`, `<noembed>`,
+/// `<noframes>`, `<noscript>` and an element with `bails:keep-comments`, which takes no value and is never written, and
+/// one whose leaving out would join a `<` or a character reference to what follows it. Attributes and CDATA sections are
+/// never touched, and the text on both sides of a comment keeps its white space. A comment a browser ends elsewhere than
+/// at its `-->`, `<!-->`, `<!--->` or one holding `--!>`, does not compile:
+///
+/// ```ignore
+/// #[template("page.html", comments = "strip", whitespace = "keep")]
+/// pub struct Page;
+/// ```
 #[proc_macro_attribute]
 pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
     let source_file = proc_macro::Span::call_site().local_file();
@@ -182,6 +200,10 @@ pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// With debug assertions, the asset knows its file, which an application in development reads again when it changes;
 /// a release build records no path.
+///
+/// A file next to it named as minified, `cart.min.css` for `cart.css`, is compiled in as its minified form (#323),
+/// which an application in production serves in its place; one that is not a file, or is outside the crate's
+/// directory, as through a symbolic link, does not compile. See `bails::asset`'s "Minified".
 #[proc_macro]
 pub fn asset(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as asset::AssetInput);

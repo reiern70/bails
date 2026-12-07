@@ -246,6 +246,8 @@ const ENCLOSURE: &str = "bails:enclosure";
 const ASSET: &str = "bails:asset";
 /// The attribute of an element whose text keeps its white space as written (#184).
 pub const KEEP_WHITESPACE: &str = "bails:keep-whitespace";
+/// The attribute of an element whose comments are written when the template strips its own (#322).
+pub const KEEP_COMMENTS: &str = "bails:keep-comments";
 /// What an attribute whose value is a text starts with (#242): `bails:message-placeholder="search-hint"`.
 pub const MESSAGE_ATTRIBUTE: &str = "bails:message-";
 
@@ -302,6 +304,119 @@ const URL_ATTRIBUTES: &[&str] = &[
 /// The elements whose text keeps its white space whatever the template says (#184): where it shows as written, or is
 /// code.
 const KEEPS_WHITESPACE: &[&str] = &["pre", "textarea", "script", "style", "listing", "xmp"];
+
+/// The elements whose comments stay when the template strips its own (#322): those whose text a browser reads as text,
+/// not markup, where a comment is no comment, as `<script>`, `<textarea>` and `<xmp>`, and those whose text shows as
+/// written.
+const KEEPS_COMMENTS: &[&str] = &[
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "pre",
+    "listing",
+    "xmp",
+    "plaintext",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+];
+
+/// How a template is read (#184, #322): what it does with its white space and with its comments. The settings of a
+/// template are those of the layouts it extends, as read for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Settings {
+    /// What it does with the white space of its text.
+    pub whitespace: Whitespace,
+    /// What it does with its comments.
+    pub comments: Comments,
+}
+
+/// What a template does with its comments (#322): `#[template("page.html", comments = "strip")]`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Comments {
+    /// They are written as the template has them. The default.
+    #[default]
+    Keep,
+    /// They are left out of the page, as [`strip_comments`] does, but inside `<script>`, `<style>`, `<textarea>`,
+    /// `<title>`, `<pre>`, `<listing>`, `<xmp>`, `<plaintext>`, `<iframe>`, `<noembed>`, `<noframes>`, `<noscript>` and
+    /// an element with `bails:keep-comments`.
+    Strip,
+}
+
+impl Comments {
+    /// The setting named `name`: `keep` or `strip`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "keep" => Some(Self::Keep),
+            "strip" => Some(Self::Strip),
+            _ => None,
+        }
+    }
+}
+
+/// `text`, the text of a template between its tags, without its comments (#322). The text on both sides of one keeps
+/// its white space, so no words run together. A comment stays when it is a conditional one, `<!--[if IE]>…<![endif]-->`
+/// or `<!--<![endif]-->`, or when leaving it out would join what comes before it to what follows: after a `<`, or after
+/// a character reference not yet ended, as `&am<!-- -->p;`, which would become `&amp;`. A comment a browser ends
+/// elsewhere than at its `-->` stays, with all that follows it (the reader of templates refuses them). The CDATA
+/// sections, the doctype and the other declarations stay as they are.
+pub fn strip_comments(text: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    // Where the text not yet added to `out` starts: after the last comment left out.
+    let mut kept = 0;
+    let mut at = 0;
+    while let Some(found) = text[at..].find('<').map(|found| at + found) {
+        let rest = &text[found..];
+        at = if rest.starts_with("<!--") {
+            match html::comment_end(text, found) {
+                Ok(end) => {
+                    let data = &text[found + "<!--".len()..end - "-->".len()];
+                    if !is_conditional(data) && !joins(&text[kept..found]) {
+                        out.push_str(&text[kept..found]);
+                        kept = end;
+                    }
+                    end
+                }
+                Err(_) => text.len(),
+            }
+        } else if let Some(after) = rest.strip_prefix("<![CDATA[") {
+            let from = found + "<![CDATA[".len();
+            after.find("]]>").map_or(text.len(), |end| from + end + "]]>".len())
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            rest[2..].find('>').map_or(text.len(), |end| found + 2 + end + 1)
+        } else {
+            found + 1
+        };
+    }
+    if kept == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[kept..]);
+    Cow::Owned(out)
+}
+
+/// Whether a comment holding `data` is a conditional one (#322), which old browsers read: `[if IE]>…<![endif]`, or
+/// `<![endif]`, the end of one whose content other browsers show.
+fn is_conditional(data: &str) -> bool {
+    let starts = |prefix: &str| {
+        data.get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    (starts("[if") && data.as_bytes().get(3).is_some_and(|b| b.is_ascii_whitespace())) || starts("<![endif]")
+}
+
+/// Whether `before`, the text before a comment, would join what follows the comment were it left out (#322): it ends
+/// with a `<`, which could start a tag, or with a character reference not yet ended, which could go on.
+fn joins(before: &str) -> bool {
+    before.ends_with('<')
+        || before.rfind('&').is_some_and(|amp| {
+            before[amp + 1..]
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'#')
+        })
+}
 
 /// What a template does with the white space of its text (#184): `#[template("page.html", whitespace = "keep")]`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -392,11 +507,26 @@ fn is_space(byte: u8) -> bool {
 /// Whether the text inside `element` keeps its white space: an element where it shows as written or is code, or one
 /// with `bails:keep-whitespace`.
 fn keeps_whitespace(element: &Element) -> bool {
-    KEEPS_WHITESPACE.iter().any(|name| element.is(name))
-        || element
-            .attributes
-            .iter()
-            .any(|attribute| attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE))
+    KEEPS_WHITESPACE.iter().any(|name| element.is(name)) || has_attribute(element, KEEP_WHITESPACE)
+}
+
+/// Whether the comments inside `element` stay when the template strips its own (#322): an element whose text is no
+/// markup or shows as written, or one with `bails:keep-comments`.
+fn keeps_comments(element: &Element) -> bool {
+    KEEPS_COMMENTS.iter().any(|name| element.is(name)) || has_attribute(element, KEEP_COMMENTS)
+}
+
+fn has_attribute(element: &Element, name: &str) -> bool {
+    element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name.eq_ignore_ascii_case(name))
+}
+
+/// Whether the attribute `name` only says how the template reads its element, `bails:keep-whitespace` (#184) or
+/// `bails:keep-comments` (#322), and is never written.
+fn reads_element(name: &str) -> bool {
+    name.eq_ignore_ascii_case(KEEP_WHITESPACE) || name.eq_ignore_ascii_case(KEEP_COMMENTS)
 }
 
 /// The elements of a file that say what its template is.
@@ -408,15 +538,15 @@ struct Found<'n> {
     fragments: Vec<&'n Element>,
 }
 
-/// Reads a template, its white space compressed; `label` names it in locations. When it holds a `<bails:panel>` or a
-/// `<bails:extend>`, only what is inside it counts: the rest lets the file be previewed in a browser. Its
-/// `<bails:head>`s count wherever they are.
+/// Reads a template, its white space compressed and its comments kept; `label` names it in locations. When it holds a
+/// `<bails:panel>` or a `<bails:extend>`, only what is inside it counts: the rest lets the file be previewed in a
+/// browser. Its `<bails:head>`s count wherever they are.
 pub fn read(source: &str, label: &str) -> Result<Template, Error> {
-    read_with(source, label, Whitespace::Compress)
+    read_with(source, label, Settings::default())
 }
 
-/// Reads a template as [`read`] does, with its white space as `whitespace` says (#184).
-pub fn read_with(source: &str, label: &str, whitespace: Whitespace) -> Result<Template, Error> {
+/// Reads a template as [`read`] does, with its white space and its comments as `settings` say (#184, #322).
+pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Template, Error> {
     let nodes = html::parse(source)?;
     let mut found = Found::default();
     find(&nodes, None, &mut found)?;
@@ -457,8 +587,9 @@ pub fn read_with(source: &str, label: &str, whitespace: Whitespace) -> Result<Te
         child: None,
         in_fragment: false,
         enclosures: 0,
-        whitespace,
+        settings,
         kept: 0,
+        comments_kept: 0,
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
@@ -600,10 +731,12 @@ struct Reader<'s> {
     in_fragment: bool,
     /// How many enclosures are around the nodes being read (#158).
     enclosures: usize,
-    /// What the template does with the white space of its text (#184).
-    whitespace: Whitespace,
+    /// What the template does with the white space of its text and with its comments (#184, #322).
+    settings: Settings,
     /// How many elements around the nodes being read keep the white space of their text (#184).
     kept: usize,
+    /// How many elements around the nodes being read keep their comments (#322).
+    comments_kept: usize,
 }
 
 impl Reader<'_> {
@@ -618,24 +751,47 @@ impl Reader<'_> {
             match node {
                 Node::Text { start, end } => self.text(*start, *end, out),
                 Node::Element(element) => {
-                    let keeps = keeps_whitespace(element);
-                    self.kept += usize::from(keeps);
-                    self.element(element, out, siblings)?;
-                    self.kept -= usize::from(keeps);
+                    let read = self.around(element, |reader| reader.element(element, out, siblings));
+                    read?;
                 }
             }
         }
         Ok(())
     }
 
-    /// Adds the text of the template from `start` to `end` to `out`, its white space compressed unless the template or
-    /// an element around it keeps it (#184).
+    /// Runs `read` on the nodes of `element`, counted among the elements around them that keep their white space or
+    /// their comments (#184, #322).
+    fn around<T>(&mut self, element: &Element, read: impl FnOnce(&mut Self) -> T) -> T {
+        let (whitespace, comments) = (keeps_whitespace(element), keeps_comments(element));
+        self.kept += usize::from(whitespace);
+        self.comments_kept += usize::from(comments);
+        let read = read(self);
+        self.kept -= usize::from(whitespace);
+        self.comments_kept -= usize::from(comments);
+        read
+    }
+
+    /// Adds the text of the template from `start` to `end` to `out`, as [`Self::written`].
     fn text(&self, start: usize, end: usize, out: &mut Vec<Piece>) {
-        let text = &self.source[start..end];
-        if self.whitespace == Whitespace::Keep || self.kept > 0 {
-            push_text(out, text);
+        push_text(out, &self.written(&self.source[start..end]));
+    }
+
+    /// `text`, a text of the template, as the page gets it: without its comments when the template strips them and no
+    /// element around it keeps them (#322), then with its white space compressed unless the template or an element
+    /// around it keeps it (#184). The comments go first, so the white space on both sides of one is compressed as one
+    /// run.
+    fn written<'t>(&self, text: &'t str) -> Cow<'t, str> {
+        let text = if self.settings.comments == Comments::Strip && self.comments_kept == 0 {
+            strip_comments(text)
         } else {
-            push_text(out, &compress(text));
+            Cow::Borrowed(text)
+        };
+        if self.settings.whitespace == Whitespace::Keep || self.kept > 0 {
+            return text;
+        }
+        match text {
+            Cow::Borrowed(text) => compress(text),
+            Cow::Owned(text) => Cow::Owned(compress(&text).into_owned()),
         }
     }
 
@@ -668,11 +824,11 @@ impl Reader<'_> {
                 enclosure = Some(attribute);
                 continue;
             }
-            if attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE) {
+            if reads_element(&attribute.name) {
                 if attribute.value.is_some() {
                     return Err(Error {
                         offset: attribute.offset,
-                        message: "bails:keep-whitespace takes no value".into(),
+                        message: format!("{} takes no value", attribute.name.to_ascii_lowercase()),
                     });
                 }
                 continue;
@@ -686,7 +842,7 @@ impl Reader<'_> {
                     offset: attribute.offset,
                     message: format!(
                         "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:enclosure, \
-                         bails:keep-whitespace and bails:message-…",
+                         bails:keep-whitespace, bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
                 });
@@ -1194,10 +1350,7 @@ impl Reader<'_> {
             match node {
                 Node::Text { start: from, end } => {
                     let source = &self.source[*from..*end];
-                    let text = match self.whitespace {
-                        Whitespace::Compress => compress(source),
-                        Whitespace::Keep => Cow::Borrowed(source),
-                    };
+                    let text = self.written(source);
                     let text = text.as_ref();
                     if markup.is_empty() {
                         let trimmed = text.trim_start();
@@ -1265,15 +1418,15 @@ impl Reader<'_> {
         }
         refuse_nonce(element)?;
         self.start_tag(element, Vec::new(), out);
-        let keeps = keeps_whitespace(element);
-        self.kept += usize::from(keeps);
-        for node in &element.children {
-            match node {
-                Node::Text { start, end } => self.text(*start, *end, out),
-                Node::Element(child) => self.head_markup(child, out)?,
+        self.around(element, |reader| {
+            for node in &element.children {
+                match node {
+                    Node::Text { start, end } => reader.text(*start, *end, out),
+                    Node::Element(child) => reader.head_markup(child, out)?,
+                }
             }
-        }
-        self.kept -= usize::from(keeps);
+            Ok::<_, Error>(())
+        })?;
         if let Some((start, end)) = element.end_tag {
             push_text(out, &self.source[start..end]);
         }
@@ -1288,14 +1441,12 @@ impl Reader<'_> {
     /// so the nonce vouches for nothing read at runtime.
     fn start_tag(&self, element: &Element, messages: Vec<MessageAttribute>, out: &mut Vec<Piece>) {
         let tag = &self.source[element.start..element.start_tag_end];
-        // `bails:keep-whitespace` tells the template how to read the element, and a `bails:message-…` is written as the
-        // attribute it names: the page sees neither (#184, #242).
+        // `bails:keep-whitespace` and `bails:keep-comments` tell the template how to read the element, and a
+        // `bails:message-…` is written as the attribute it names: the page sees none of them (#184, #242, #322).
         let mut left_out = element
             .attributes
             .iter()
-            .filter(|attribute| {
-                attribute.name.eq_ignore_ascii_case(KEEP_WHITESPACE) || is_message_attribute(&attribute.name)
-            })
+            .filter(|attribute| reads_element(&attribute.name) || is_message_attribute(&attribute.name))
             .peekable();
         let tag: Cow<'_, str> = if left_out.peek().is_none() {
             Cow::Borrowed(tag)
@@ -1442,7 +1593,7 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
     element
         .attributes
         .iter()
-        .filter(|a| !a.name.eq_ignore_ascii_case(KEEP_WHITESPACE) && !is_message_attribute(&a.name))
+        .filter(|a| !reads_element(&a.name) && !is_message_attribute(&a.name))
         .map(|a| {
             let value = a.value.as_ref().map(|v| {
                 if a.single_quoted {
@@ -1626,6 +1777,20 @@ mod tests {
 
     fn template(source: &str) -> Result<Template, Error> {
         super::read(source, "t.html")
+    }
+
+    const KEEP_WHITESPACE_SETTINGS: Settings = Settings {
+        whitespace: Whitespace::Keep,
+        comments: Comments::Keep,
+    };
+
+    /// The body of a template that strips its comments (#322), its white space as `whitespace` says: its texts and ids.
+    fn stripped(source: &str, whitespace: Whitespace) -> Vec<String> {
+        let settings = Settings {
+            whitespace,
+            comments: Comments::Strip,
+        };
+        texts_and_ids(&read_with(source, "t.html", settings).unwrap().root)
     }
 
     fn refused(source: &str) -> String {
@@ -2505,7 +2670,7 @@ mod tests {
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
             "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:enclosure, \
-             bails:keep-whitespace and bails:message-…"
+             bails:keep-whitespace, bails:keep-comments and bails:message-…"
         );
     }
 
@@ -2549,7 +2714,7 @@ mod tests {
         );
         let compressed = read(source).unwrap();
         assert_eq!(texts_and_ids(compressed.children().next().unwrap()), [" 1 "]);
-        let kept = read_with(source, "t.html", Whitespace::Keep).unwrap().root;
+        let kept = read_with(source, "t.html", KEEP_WHITESPACE_SETTINGS).unwrap().root;
         assert_eq!(
             texts_and_ids(&kept),
             [
@@ -2617,6 +2782,209 @@ mod tests {
                 "<bails:head>\n\n    <meta   name=\"a\">\n\n    <title>  A  </title>\n    <style>p  {}</style>\n</bails:head>"
             ),
             ["3:5 <meta   name=\"a\">\n<title> A </title>\n<style|{nonce}|>p  {}</style>"]
+        );
+    }
+    #[test]
+    fn a_comment_is_stripped_and_the_text_around_it_kept() {
+        assert_eq!(strip_comments("a <!-- x --> b"), "a  b");
+        assert_eq!(strip_comments("word<!-- x -->word"), "wordword");
+        assert_eq!(
+            strip_comments("<!-- a --><!-- b -->\n<!---->c<!-- <p> -- d --->"),
+            "\nc"
+        );
+        assert_eq!(strip_comments("a <!-- x\n\n y --> b <!-- z -->"), "a  b ");
+        assert!(
+            matches!(strip_comments("a < b <![CDATA[ x ]]>"), Cow::Borrowed(_)),
+            "nothing to do, nothing copied"
+        );
+        // CDATA sections, the doctype and the other declarations stay, with what looks like a comment in them.
+        assert_eq!(
+            strip_comments("<!DOCTYPE html><![CDATA[ <!-- a --> ]]><!x <!-- b --><? <!-- c --> ?><!-- d -->"),
+            "<!DOCTYPE html><![CDATA[ <!-- a --> ]]><!x <!-- b --><? <!-- c --> ?>"
+        );
+        // A conditional comment stays, both its forms.
+        for conditional in [
+            "<!--[if IE]><p>Old</p><![endif]-->",
+            "<!--[if lt IE 9]><script src=\"a.js\"></script><![endif]-->",
+            "<!--[IF !IE]><!-->new<!--<![endif]-->",
+            "<!--<![ENDIF]-->",
+        ] {
+            assert_eq!(strip_comments(conditional), conditional);
+        }
+        assert_eq!(strip_comments("<!--[iffy] note-->"), "");
+        // A comment whose leaving out would join what is on both sides stays.
+        for joined in [
+            "a <<!-- x -->p>",
+            "&am<!-- x -->p;",
+            "&#6<!-- x -->5;",
+            "&<!-- x -->amp;",
+            "&#x<!---->41;",
+        ] {
+            assert_eq!(strip_comments(joined), joined);
+        }
+        assert_eq!(strip_comments("&amp;<!-- x -->p; a<!-- y -->b"), "&amp;p; ab");
+        assert_eq!(strip_comments("&am<!-- x --><!-- y -->p;"), "&am<!-- x -->p;");
+        // A comment a browser ends elsewhere stays, with what follows it.
+        assert_eq!(strip_comments("<!-- a --><!-->b<!-- c -->"), "<!-->b<!-- c -->");
+        assert_eq!(strip_comments("<!-- a --!> b -->"), "<!-- a --!> b -->");
+        assert_eq!(strip_comments("<!-- open"), "<!-- open");
+
+        assert_eq!(Comments::parse("strip"), Some(Comments::Strip));
+        assert_eq!(Comments::parse("keep"), Some(Comments::Keep));
+        assert_eq!(Comments::parse("Strip"), None);
+        assert_eq!(Comments::default(), Comments::Keep);
+    }
+
+    #[test]
+    fn a_template_strips_its_comments_when_it_says_so() {
+        let source = "<div>\n  <!-- A note for the team. -->\n  <p>One <!-- two --> three</p>\n\
+                      <span bails:id=\"n\"><!-- x -->1</span>\n</div>";
+        assert_eq!(
+            texts_and_ids(&read(source).unwrap()),
+            [
+                "<div>\n<!-- A note for the team. -->\n<p>One <!-- two --> three</p>\n",
+                "[n]",
+                "\n</div>"
+            ]
+        );
+        assert_eq!(
+            stripped(source, Whitespace::Compress),
+            ["<div>\n<p>One three</p>\n", "[n]", "\n</div>"]
+        );
+        assert_eq!(
+            stripped(source, Whitespace::Keep),
+            ["<div>\n  \n  <p>One  three</p>\n", "[n]", "\n</div>"]
+        );
+        let settings = Settings {
+            whitespace: Whitespace::Compress,
+            comments: Comments::Strip,
+        };
+        let root = read_with(source, "t.html", settings).unwrap().root;
+        assert_eq!(texts_and_ids(root.children().next().unwrap()), ["1"]);
+        assert_eq!(
+            Settings::default(),
+            Settings {
+                whitespace: Whitespace::Compress,
+                comments: Comments::Keep,
+            }
+        );
+    }
+
+    #[test]
+    fn what_looks_like_a_comment_in_code_or_in_an_attribute_is_written_as_it_is() {
+        // Inside the elements whose text is no markup, or shows as written, a comment stays, with what is in them.
+        for kept in [
+            "<script>if (a <!-- b) { c(\"<!-- d -->\"); } // -->\n</script>",
+            "<script type=\"module\">/* <!-- a --> */</script>",
+            "<style><!-- p { color: red } --></style>",
+            "<textarea><!-- a --></textarea>",
+            "<title><!-- a --></title>",
+            "<pre> <!-- a --> </pre>",
+            "<listing><!-- a --></listing>",
+            "<xmp><!-- a --></xmp>",
+            "<plaintext><!-- a --></plaintext>",
+            "<iframe><!-- a --></iframe>",
+            "<noembed><!-- a --></noembed>",
+            "<noframes><!-- a --></noframes>",
+            "<noscript><!-- a --><p>No scripts</p></noscript>",
+            "<PRE><b><!-- a --></b></PRE>",
+            "<p title=\"<!-- a -->\" data-x='<!-- b -->'>x</p>",
+            "<![CDATA[<!-- a -->]]>",
+            "<!--[if IE]><p>Old</p><![endif]-->",
+        ] {
+            let written: String = stripped(kept, Whitespace::Keep)
+                .into_iter()
+                .filter(|piece| piece != "{nonce}")
+                .collect();
+            assert_eq!(written, kept);
+        }
+        // Next to them, and after them, comments go.
+        assert_eq!(
+            stripped(
+                "<!-- a --><pre><!-- b --></pre><!-- c --><i><!-- d -->e</i>",
+                Whitespace::Compress
+            ),
+            ["<pre><!-- b --></pre><i>e</i>"]
+        );
+        let slot = stripped(
+            "<p><script bails:id=\"code\">a <!-- b --></script></p>",
+            Whitespace::Compress,
+        );
+        assert_eq!(slot, ["<p>", "[code]", "</p>"]);
+    }
+
+    #[test]
+    fn bails_keep_comments_keeps_an_elements_comments_and_is_not_written() {
+        assert_eq!(
+            stripped(
+                "<div class=\"x\" bails:keep-comments><!-- a --><p><!-- b --></p></div><!-- c -->",
+                Whitespace::Compress
+            ),
+            ["<div class=\"x\"><!-- a --><p><!-- b --></p></div>"]
+        );
+        assert_eq!(
+            stripped(
+                "<p\n   BAILS:KEEP-COMMENTS\n   class=\"x\"><!-- a --></p>",
+                Whitespace::Compress
+            ),
+            ["<p\n   class=\"x\"><!-- a --></p>"]
+        );
+        assert_eq!(
+            texts_and_ids(&read("<p bails:keep-comments><!-- a --></p>").unwrap()),
+            ["<p><!-- a --></p>"],
+            "kept, and not written, when the template keeps its comments"
+        );
+        let settings = Settings {
+            whitespace: Whitespace::Compress,
+            comments: Comments::Strip,
+        };
+        let slot = read_with(
+            "<span bails:keep-comments bails:keep-whitespace bails:id=\"s\"> <!-- a --> </span>",
+            "t.html",
+            settings,
+        )
+        .unwrap()
+        .root;
+        let span = slot.children().next().unwrap();
+        assert_eq!(
+            span.element.as_ref().unwrap().attributes,
+            [("bails:id".into(), Some("s".into()))]
+        );
+        assert_eq!(texts_and_ids(span), [" <!-- a --> "]);
+        assert_eq!(
+            refused("<p bails:keep-comments=\"yes\">a</p>"),
+            "bails:keep-comments takes no value"
+        );
+        assert!(
+            refused("<bails:head><meta bails:keep-comments></bails:head>")
+                .starts_with("a <bails:head> holds plain HTML and <bails:message>s, not `bails:keep-comments`")
+        );
+    }
+
+    #[test]
+    fn a_heads_comments_are_stripped_when_the_template_says_so() {
+        let source = "<bails:head>\n  <!-- The team's note. -->\n  <meta name=\"a\"><!-- b -->\n  <noscript><!-- c --></noscript>\n\
+                      <!-- d -->\n</bails:head><bails:head><!-- e --></bails:head>";
+        let settings = Settings {
+            whitespace: Whitespace::Compress,
+            comments: Comments::Strip,
+        };
+        let stripped: Vec<String> = read_with(source, "t.html", settings)
+            .unwrap()
+            .head
+            .iter()
+            .map(|piece| match piece {
+                HeadPiece::Markup { body, line, column, .. } => format!("{line}:{column} {}", pieces(body).join("|")),
+                _ => panic!("markup"),
+            })
+            .collect();
+        assert_eq!(stripped, ["3:3 <meta name=\"a\">\n<noscript><!-- c --></noscript>"]);
+        assert_eq!(
+            head(source),
+            [
+                "2:3 <!-- The team's note. -->\n<meta name=\"a\"><!-- b -->\n<noscript><!-- c --></noscript>\n<!-- d -->",
+                "6:26 <!-- e -->"
+            ]
         );
     }
 }

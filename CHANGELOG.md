@@ -48,7 +48,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   a hidden enclosure are refused. A child that is not inside it does not compile.
 - **Components** (#3, #31): labels, containers, links, `ListView`, `RepeatingView`, panels; visibility, enabling,
   placeholders and attributes on any component; the scripts and style sheets a component needs in the page's head
-  (#60), and assets served at hashed URLs (#61).
+  (#60), and assets served at hashed URLs (#61). A list or a data table finds an event's row by the text its key shows
+  as, without formatting the keys (#237, #294): integer keys are compared as numbers with the segment, read once and
+  only as an integer writes it (no `+`, no leading zero, no `-0`), and `String` or `&str` keys as text.
 - **Values given to the components inside** (#287): `Component::provide` gives values, each of a type of its own, to
   the component and to every component inside it, and `RenderContext::given::<T>()` reads the nearest one while a
   component renders: a value given nearer hides one given farther out, and a sibling's or a cousin's values are never
@@ -354,6 +356,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   takes no value and is never written. `#[template("page.html", whitespace = "keep")]` keeps a template's white space,
   and that of the layouts it extends, as written; `whitespace = "compress"` is the default. A rendered page's text can
   differ from before in its white space only.
+- **Templates' comments stripped** (#322), as Wicket's `stripComments`: `#[template("page.html", comments = "strip")]`
+  leaves a template's comments, and those of the layouts it extends, out of the page, when the crate compiles and when
+  development reads the template again; `comments = "keep"` is the default. The `strip-comments` feature of `bails`
+  makes `strip` the default of every template in the build: features add up across a build's crates, so any crate that
+  turns it on strips the comments of all, and a template keeps its own with `comments = "keep"`. The comments inside
+  `<script>`, `<style>`, `<textarea>`, `<title>`, `<pre>`, `<listing>`, `<xmp>`, `<plaintext>`, `<iframe>`,
+  `<noembed>`, `<noframes>`, `<noscript>` and an element with `bails:keep-comments` stay, as do conditional comments,
+  CDATA sections, attributes, and a comment whose leaving out would join a `<` or a character reference to what follows
+  it; `bails:keep-comments` takes no value and is never written. The text on both sides of a comment keeps its white
+  space, compressed as one run when the template compresses it.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
@@ -602,6 +614,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   made, trusted to hold its parts. A part asked for otherwise than its bundle is written keeps its part, with a warning
   in development. A bundle's items carry its `integrity`, and `AppBuilder::asset_integrity` gives every asset's items
   theirs (`Asset::integrity`). The workshop example bundles its two style sheets.
+- **Minified assets** (#323), as Wicket's minified resources and its JavaScript and CSS compressors: `asset!` and a
+  template's `bails:asset` compile in the file next to theirs named as minified, `cart.min.js` for `cart.js`
+  (`Asset::minified` for an asset made otherwise), and `AppBuilder::minifier` takes a `Minifier` of the application's,
+  run once for each asset without one when the application is built; Bails brings none and depends on none. In
+  `Mode::Production` the head items of an asset take its minified form, and in development the asset as written;
+  `AppBuilder::minifying` says otherwise. Each form is served at the URL of its own content, with its own `integrity`,
+  in both modes, so the URL of a minified form never answers with the file; a bundle of style sheets is joined of its
+  parts' minified forms, made once the application is built, whatever the order of `bundle` and `minifier`. A
+  minified file outside the crate's directory, as through a symbolic link, does not compile, and an error of the
+  minifier stops the build, naming the asset.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
@@ -900,6 +922,20 @@ Changes to interfaces that were on `main` before this release, for applications 
   `.max_length(n)`, and its page a larger `AppBuilder::state_limit` when the text goes into the state. A field of the
   application's own that wraps another forwards `Field::max_length` to it, as it forwards `update`. A message's
   `$input` shows at most the first 256 characters of the input, then `…`.
+- A `ListView` is a component only when its keys are `'static` (#294), as a list in a page's tree always was: one whose
+  keys borrow, used through a component of the application's own that is not `'static`, owns its keys instead.
+
+- A template's comment written `<!-->` or `<!--->`, or holding `--!>`, does not compile (#322), whatever the template
+  does with its comments: a browser ends the comment there and shows what follows, where Bails read on to the next
+  `-->`, so a `bails:id` in what the browser shows was hidden from the template. An empty comment is `<!---->`, and a
+  comment ends with `-->`. `bails_template::template::read_with` and `layouts::Read::new` take `Settings`, the white
+  space and the comments, and `Read::settings` holds what `Read::whitespace` held.
+
+- A file named as minified next to an asset's, `cart.min.js` beside `cart.js` or `look.min.css` beside `look.css`,
+  is compiled in as the asset's minified form (#323), and served in its place in `Mode::Production`: an application
+  whose tree holds such files serves them from now on. They are the application's to keep in step with their sources,
+  as its bundler's build does; delete one that is stale, or set `AppBuilder::minifying(false)`. One outside the
+  crate's directory, as through a symbolic link, no longer compiles.
 
 ### Known limitations
 

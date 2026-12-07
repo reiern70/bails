@@ -23,7 +23,7 @@ use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::form::FormPart;
 use crate::format::{Date, DateTime, Number};
 use crate::html::escape_owned;
-use crate::path::shows_as;
+use crate::path::key_search;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
@@ -350,7 +350,7 @@ where
 
 impl<S, K, R, C> Component<S> for ListView<S, K, R>
 where
-    K: Display + Send + Sync,
+    K: Display + Send + Sync + 'static,
     R: Fn(K) -> C + Send + Sync,
     C: Children<S> + 'static,
 {
@@ -365,7 +365,8 @@ where
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        let key = self.keys.get(state).into_iter().find(|key| shows_as(key, id))?;
+        let finds = key_search::<K>(id);
+        let key = self.keys.get(state).into_iter().find(|key| finds(key))?;
         Some(Child::owned(Box::new(Container::new((self.row)(key))), markup))
     }
 

@@ -1,0 +1,5 @@
+error: the minified form of the asset, $DIR/tests/ui/minified_not_a_file.min.css, is not a file
+ --> tests/ui/asset_minified_not_a_file.rs:1:51
+  |
+1 | static STYLE: bails::asset::Asset = bails::asset!("minified_not_a_file.css");
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^
