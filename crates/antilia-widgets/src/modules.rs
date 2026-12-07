@@ -14,7 +14,7 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
 );
 
 /// `modules/clipboard.js`: the copy buttons' copying, on a click or a double click, their check mark and their word
-/// to screen readers.
+/// to screen readers: the module of `@antilia/rendered` with Bails' adapter.
 pub(crate) static CLIPBOARD_JS: Asset = Asset::new(
     "widgets/modules/clipboard.js",
     "text/javascript; charset=utf-8",
@@ -92,15 +92,6 @@ pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
     include_bytes!("../styles/autocomplete.css"),
 );
 
-/// `styles/clipboard.css`: Bails' own style sheet of the copy button, written by hand, not built: while the button
-/// shows its check mark, its label is hidden, keeping its width, and the mark takes its place; in a browser that runs no
-/// script, which cannot copy, the button is hidden.
-pub(crate) static CLIPBOARD_CSS: Asset = Asset::new(
-    "widgets/styles/clipboard.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/clipboard.css"),
-);
-
 /// `styles/data-table.css`: Bails' own style sheet of the data table, written by hand, not built: the last row of an
 /// infinite table, which holds the link to its next rows, keeps its place unseen, and is the link in a browser that runs
 /// no script, where the buttons and the checkboxes of the rows, which need the script, are hidden.
@@ -150,7 +141,6 @@ pub(crate) static ALL: &[&Asset] = &[
     &TABS_JS,
     &UPLOADER_JS,
     &AUTOCOMPLETE_CSS,
-    &CLIPBOARD_CSS,
     &DATA_TABLE_CSS,
     &DATE_PICKER_CSS,
     &NO_SCRIPT_CSS,

@@ -25,14 +25,14 @@ fn url(name: &str) -> String {
         .to_owned()
 }
 
-/// The copy buttons' module and style sheets, the themes' first, then Advanced Widgets' and Bails' own.
+/// The copy buttons' module and style sheets, the themes' first, then Advanced Widgets' and the server's (#400).
 fn clipboard() -> Vec<HeadItem> {
     let mut items = vec![HeadItem::script(url("widgets/modules/clipboard.js"))];
     for name in [
         "widgets/themes.css",
         "widgets/look.css",
         "widgets/clipboard.css",
-        "widgets/styles/clipboard.css",
+        "widgets/server/clipboard.css",
     ] {
         items.push(HeadItem::style(url(name)));
     }

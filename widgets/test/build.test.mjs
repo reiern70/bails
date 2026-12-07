@@ -146,3 +146,68 @@ test('a built module has no eval, no inline handler and no markup set from text'
 		assert.doesNotMatch(code, /\beval\(|new Function\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML|\bon[a-z]+\s*=/, file);
 	}
 });
+
+/** Modules of @antilia/rendered as a test gives them, in place of the vendored tarball's. */
+function rendered(modules) {
+	return () => ({ tarball: 'antilia-rendered-v0.0.0-RC1.tgz', modules: new Map(Object.entries(modules)) });
+}
+
+/** Builds the sources with the clipboard importing `names` of the module `path` of @antilia/rendered. */
+function buildImporting(names, path, modules) {
+	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
+	try {
+		cpSync(SOURCES, sources, { recursive: true });
+		writeFileSync(join(sources, 'clipboard.ts'), `import { ${names} } from '@antilia/rendered/${path}';\nstart(1);\n`);
+		return build(sources, rendered(modules)).get('clipboard.js');
+	} finally {
+		rmSync(sources, { recursive: true, force: true });
+	}
+}
+
+test('the clipboard is the module of the vendored @antilia/rendered with Bails\' adapter, standing alone', () => {
+	const built = build().get('clipboard.js');
+	assert.match(built, /^\/\* The browser side of the widgets of antilia-widgets, built from widgets\/src\/clipboard\.ts and the modules of @antilia\/rendered in widgets\/vendor\/antilia-rendered-v[^ ]+\.tgz by widgets\/scripts\/build\.mjs\. Apache-2\.0\. \*\/\n/);
+	assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
+	assert.match(built, /const\{startClipboard\}=\(\(\)=>\{/);
+	assert.match(built, /startClipboard\(bailsAdapter\(\)\);\n$/);
+	assert.doesNotMatch(built, /window\.Bails\?\.onNodeAdded/);
+});
+
+test('a module of @antilia/rendered goes in a function that gives back the names imported, renamed as exported', () => {
+	const built = buildImporting('start', 'sample', {
+		sample: '/* banner */\nvar HIDDEN = 1;\nfunction inner(n) {\n  return n + HIDDEN;\n}\nexport {\n  inner as start\n};\n'
+	});
+	assert.match(built, /^\/\* The browser side of the widgets of antilia-widgets, built from widgets\/src\/clipboard\.ts and the modules of @antilia\/rendered in widgets\/vendor\/antilia-rendered-v0\.0\.0-RC1\.tgz/);
+	assert.match(built, /const\{start\}=\(\(\)=>\{var HIDDEN=1;/);
+	assert.match(built, /return\{start:inner\};?\}\)\(\);start\(1\);/);
+	assert.doesNotMatch(built, /^\s*(?:import|export)\b/m);
+});
+
+test('the build fails on a module of @antilia/rendered that imports, that has not one export at its end, or that lacks the name', () => {
+	const end = 'export {\n  start\n};\n';
+	assert.throws(() => buildImporting('start', 'sample', { other: end }), /has no dist\/modules\/sample\.js/);
+	assert.throws(
+		() => buildImporting('start', 'sample', { sample: `import { x } from './x.js';\nvar start = x;\n${end}` }),
+		/dist\/modules\/sample\.js imports, so it does not stand alone: import/
+	);
+	assert.throws(
+		() => buildImporting('start', 'sample', { sample: `var start = () => import('./x.js');\n${end}` }),
+		/imports, so it does not stand alone/
+	);
+	assert.throws(
+		() => buildImporting('start', 'sample', { sample: 'var start = 1;\n' }),
+		/has 0 exports, not one export \{ … \} at its end/
+	);
+	assert.throws(
+		() => buildImporting('start', 'sample', { sample: `export var other = 1;\nvar start = 1;\n${end}` }),
+		/has 2 exports, not one export \{ … \} at its end/
+	);
+	assert.throws(
+		() => buildImporting('start', 'sample', { sample: `var start = 1;\n${end}console.log(start);\n` }),
+		/has 1 exports, not one export \{ … \} at its end/
+	);
+	assert.throws(
+		() => buildImporting('begin', 'sample', { sample: `var start = 1;\n${end}` }),
+		/exports no `begin`; a module imports a name as it is exported/
+	);
+});

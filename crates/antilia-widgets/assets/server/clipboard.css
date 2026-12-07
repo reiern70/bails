@@ -1,0 +1,2 @@
+/* Advanced Widgets (https://github.com/reiern70/advanced-widgets), @antilia/rendered, built by scripts/build.mjs. Apache-2.0. */
+[data-antilia-copy].antilia-clipboard-host{color:transparent}[data-antilia-copy].antilia-clipboard-host>:not(.antilia-clipboard-copied){visibility:hidden}[data-antilia-copy]>.antilia-clipboard-copied{inset:0;display:flex;align-items:center;justify-content:center;padding:0;transform:none;background:none;box-shadow:none}@media(scripting:none){[data-antilia-copy]{display:none}}

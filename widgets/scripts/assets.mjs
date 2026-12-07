@@ -1,7 +1,8 @@
 /*
  * Copies the widgets' browser side out of the vendored @antilia/core, vendor/antilia-core-<version>.tgz, packed from
- * Advanced Widgets (frontend/core), which builds it into dist/bails (#119): its scripts, the chunks they share and its
- * style sheets go into crates/antilia-widgets/assets/ as they are, their table into
+ * Advanced Widgets (frontend/core), which builds it into dist/bails (#119), and out of the vendored @antilia/rendered,
+ * vendor/antilia-rendered-<version>.tgz (frontend/rendered, #400), packed from the same tag: their scripts, the chunks
+ * they share and their style sheets go into crates/antilia-widgets/assets/ as they are, their table into
  * crates/antilia-widgets/src/assets.rs, from the build's manifest.json, and the fixtures of the widgets' options into
  * crates/antilia-widgets/tests/fixtures/, which the crate's test `contract` compares its options structs with. All are
  * committed, so building Bails needs no Node. It needs nothing but Node 24 itself: no dependencies, no build.
@@ -10,12 +11,17 @@
  * their fixtures are not copied, nor the chunks only they import; their style sheets are, which draw what the server
  * writes. Their browser side is Bails' own, in widgets/src/, which widgets/scripts/build.mjs builds.
  *
+ * The widgets of @antilia/rendered (#400), in FROM_RENDERED, take their style sheets from its dist/css, the server's
+ * among them, in place of @antilia/core's, and their contracts from its contract/ into crates/antilia-widgets/tests/
+ * contracts/; their modules come from its dist/modules, which widgets/scripts/build.mjs puts into Bails' own.
+ *
  *     node scripts/assets.mjs            writes the files
  *     node scripts/assets.mjs --check    fails unless they are those of the tarball, and the tarball a tag's
  */
 
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
@@ -34,11 +40,27 @@ export const TABLES = join(import.meta.dirname, '../../crates/antilia-widgets/sr
 /** Where the fixtures of the options go. */
 export const FIXTURES = join(import.meta.dirname, '../../crates/antilia-widgets/tests/fixtures');
 
-/** The name of a tarball packed from a tag of Advanced Widgets, and the tag. */
-const TAGGED = /^antilia-core-(v\d+\.\d+\.\d+(?:-RC\d+)?)\.tgz$/;
+/** Where the markup contracts of the widgets of @antilia/rendered go. */
+export const CONTRACTS = join(import.meta.dirname, '../../crates/antilia-widgets/tests/contracts');
+
+/** The package.json of the widgets, whose @antilia/rendered is the vendored tarball, and its lock. */
+export const PACKAGE = join(import.meta.dirname, '../package.json');
+const LOCK = join(import.meta.dirname, '../package-lock.json');
+
+/** The name of a tarball packed from a tag of Advanced Widgets: the package, and the tag. */
+const TAGGED = /^antilia-(core|rendered)-(v\d+\.\d+\.\d+(?:-RC\d+)?)\.tgz$/;
 
 /** The folder of the build in the packed @antilia/core. */
 const BUILD = 'package/dist/bails/';
+
+/** The folder of the style sheets in the packed @antilia/rendered. */
+const CSS = 'package/dist/css/';
+
+/** The folder of the contracts in the packed @antilia/rendered. */
+const CONTRACT = 'package/contract/';
+
+/** The widgets whose style sheets and contracts come from @antilia/rendered, and whose modules are built from it. */
+export const FROM_RENDERED = new Set(['clipboard']);
 
 /**
  * The widgets the server renders as Bails components, one by one (#229), whose scripts, fixtures and the chunks only
@@ -47,12 +69,13 @@ const BUILD = 'package/dist/bails/';
 export const RENDERED = new Set(['autocomplete', 'chips', 'clipboard', 'data-table', 'date-picker', 'dialog', 'dropdown', 'menu', 'notifications', 'tabs', 'uploader']);
 
 /**
- * @returns {string} the name of the one tarball in vendor/
+ * @param {'core' | 'rendered'} name the package
+ * @returns {string} the name of the one tarball of the package in vendor/
  */
-export function tarball() {
-	const found = readdirSync(VENDOR).filter((file) => file.endsWith('.tgz'));
+export function tarball(name = 'core') {
+	const found = readdirSync(VENDOR).filter((file) => file.startsWith(`antilia-${name}-`) && file.endsWith('.tgz'));
 	if (found.length !== 1) {
-		throw new Error(`widgets/vendor/ holds ${found.length} tarballs of @antilia/core, not one: ${found.join(', ')}`);
+		throw new Error(`widgets/vendor/ holds ${found.length} tarballs of @antilia/${name}, not one: ${found.join(', ')}`);
 	}
 	return found[0];
 }
@@ -93,12 +116,13 @@ export function untar(gzipped) {
 }
 
 /**
- * The files the tarball's build makes: the assets, the table and the fixtures, by their paths.
+ * The files the tarballs' builds make: the assets, the table, the fixtures and the contracts, by their paths.
  *
- * @param {string} name the tarball's name in vendor/
+ * @param {string} name the tarball of @antilia/core in vendor/
+ * @param {string} rendered the tarball of @antilia/rendered in vendor/
  * @returns {Map<string, Buffer>} the files, by their paths
  */
-export function files(name) {
+export function files(name, rendered = tarball('rendered')) {
 	const packed = untar(readFileSync(join(VENDOR, name)));
 	const built = (path) => {
 		const file = packed.get(BUILD + path);
@@ -125,13 +149,25 @@ export function files(name) {
 	for (const file of Object.keys(kept)) {
 		out.set(join(ASSETS, file), built(file));
 	}
+	for (const [file, content] of renderedFiles(rendered)) {
+		if (file.startsWith(CONTRACT)) {
+			out.set(join(CONTRACTS, file.slice(CONTRACT.length)), content);
+		} else {
+			const path = file.slice(CSS.length);
+			if (path in kept) {
+				throw new Error(`${path} is both @antilia/core's and @antilia/rendered's`);
+			}
+			kept[path] = 'style';
+			out.set(join(ASSETS, path), content);
+		}
+	}
 	for (const fixture of manifest.fixtures) {
 		const widget = fixture.replace(/^fixtures\//, '').replace(/\.json$/, '');
 		if (![...RENDERED].some((rendered) => widget === rendered || widget.startsWith(`${rendered}-`))) {
 			out.set(join(FIXTURES, fixture.replace(/^fixtures\//, '')), built(fixture));
 		}
 	}
-	out.set(TABLE, Buffer.from(table(kept, name)));
+	out.set(TABLE, Buffer.from(table(kept, name, rendered)));
 	if (!manifest.table) {
 		throw new Error(`the manifest of ${name} has no table of the themes and looks (Advanced Widgets #210)`);
 	}
@@ -140,8 +176,47 @@ export function files(name) {
 }
 
 /**
+ * The files of @antilia/rendered the crate takes, by their paths in the tarball: the style sheets of the widgets of
+ * FROM_RENDERED, the server's among them, and their contracts with their fixtures.
+ *
+ * @param {string} name the tarball's name in vendor/
+ * @returns {Map<string, Buffer>} the files
+ */
+export function renderedFiles(name) {
+	const packed = untar(readFileSync(join(VENDOR, name)));
+	const file = (path) => {
+		const found = packed.get(path);
+		if (!found) {
+			throw new Error(`${name} has no ${path}`);
+		}
+		return found;
+	};
+	const manifest = JSON.parse(file(`${CSS}manifest.json`).toString('utf8'));
+	const out = new Map();
+	for (const widget of FROM_RENDERED) {
+		const known = manifest.widgets.find((each) => each.name === widget);
+		if (!known) {
+			throw new Error(`the manifest of ${name} has no widget ${widget}, which FROM_RENDERED names`);
+		}
+		for (const sheet of [...known.styles, ...known.server]) {
+			if (manifest.files[sheet] !== 'style') {
+				throw new Error(`the manifest of ${name} lists ${sheet} for ${widget}, not among its style sheets`);
+			}
+			out.set(CSS + sheet, file(CSS + sheet));
+		}
+		out.set(`${CONTRACT}${widget}.json`, file(`${CONTRACT}${widget}.json`));
+		for (const [path, content] of packed) {
+			if (path.startsWith(`${CONTRACT}${widget}/`) && path.endsWith('.html')) {
+				out.set(path, content);
+			}
+		}
+	}
+	return out;
+}
+
+/**
  * The files of the build the crate takes, with their kinds: all but the scripts of the widgets the server renders
- * (RENDERED) and the chunks that only those import.
+ * (RENDERED), the chunks that only those import, and the style sheets of the widgets of FROM_RENDERED.
  *
  * @param {{ files: Record<string, string>, widgets: Array<{ name: string, script: string | null, chunks: string[] }> }}
  *   manifest the build's manifest.json
@@ -158,6 +233,11 @@ export function keptFiles(manifest) {
 			widget.chunks.forEach((chunk) => left.add(chunk));
 		} else {
 			widget.chunks.forEach((chunk) => needed.add(chunk));
+		}
+		if (FROM_RENDERED.has(widget.name)) {
+			widget.styles.forEach((style) => left.add(style));
+		} else {
+			widget.styles.forEach((style) => needed.add(style));
 		}
 	}
 	return Object.fromEntries(
@@ -253,19 +333,21 @@ function tables(looks, name) {
  * The table of the assets, which the crate reads with its macro `assets!`: each file with its kind, the scripts of the
  * widgets, the chunks they share, and the style sheets.
  *
- * @param {Record<string, string>} kinds the files and their kinds, as the manifest lists them
+ * @param {Record<string, string>} kinds the files and their kinds, as the manifests list them
  * @param {string} name the tarball's name
+ * @param {string} rendered the name of the tarball of @antilia/rendered
  */
-function table(kinds, name) {
+function table(kinds, name, rendered) {
 	const lines = Object.keys(kinds)
 		.sort()
 		.map((file) => {
-			const static_ = file.replace(/\.(js|css)$/, (extension) => `_${extension.slice(1)}`).replace(/-/g, '_');
+			const static_ = file.replace(/\.(js|css)$/, (extension) => `_${extension.slice(1)}`).replace(/[-/]/g, '_');
 			return `    ${kinds[file]} ${static_.toUpperCase()} "${file}";`;
 		});
 	return [
 		'// The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from',
-		`// \`dist/bails\` of \`widgets/vendor/${name}\`.`,
+		`// \`dist/bails\` of \`widgets/vendor/${name}\``,
+		`// and \`dist/css\` of \`widgets/vendor/${rendered}\`.`,
 		'// Do not edit: run `node widgets/scripts/assets.mjs`.',
 		'',
 		'assets! {',
@@ -276,13 +358,15 @@ function table(kinds, name) {
 }
 
 /**
- * The files in a folder, by their paths.
+ * The files in a folder and in the folders in it, by their paths.
  *
  * @param {string} folder the folder
  */
 function present(folder) {
 	try {
-		return readdirSync(folder).map((file) => join(folder, file));
+		return readdirSync(folder, { recursive: true, withFileTypes: true })
+			.filter((entry) => entry.isFile())
+			.map((entry) => join(entry.parentPath, entry.name));
 	} catch {
 		return [];
 	}
@@ -294,7 +378,7 @@ function present(folder) {
  * @param {Map<string, Buffer>} out the files
  */
 export function write(out) {
-	for (const folder of [ASSETS, FIXTURES]) {
+	for (const folder of [ASSETS, FIXTURES, CONTRACTS]) {
 		mkdirSync(folder, { recursive: true });
 		for (const file of present(folder)) {
 			if (!out.has(file)) {
@@ -303,6 +387,7 @@ export function write(out) {
 		}
 	}
 	for (const [file, content] of out) {
+		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, content);
 	}
 }
@@ -313,7 +398,7 @@ export function write(out) {
  */
 export function differences(out) {
 	const found = [];
-	for (const file of [...present(ASSETS), ...present(FIXTURES)]) {
+	for (const file of [...present(ASSETS), ...present(FIXTURES), ...present(CONTRACTS)]) {
 		if (!out.has(file)) {
 			found.push(`${file} is not in the tarball, or its widget is rendered by the server (RENDERED)`);
 		}
@@ -333,28 +418,60 @@ export function differences(out) {
 	return found;
 }
 
+/**
+ * @param {string} core the tarball of @antilia/core
+ * @param {string} rendered the tarball of @antilia/rendered
+ * @returns {string[]} why the tarballs cannot merge: not packed from one tag of Advanced Widgets, or not the
+ *          @antilia/rendered that package.json and its lock install, with the tarball's integrity
+ */
+export function untagged(core, rendered) {
+	const found = [];
+	const tags = [core, rendered].map((name) => TAGGED.exec(name)?.[2]);
+	for (const [index, name] of [core, rendered].entries()) {
+		if (!tags[index]) {
+			found.push(
+				`widgets/vendor/${name} is not packed from a tag of Advanced Widgets: a pull request merges only with the ` +
+					'tarballs of a release candidate, antilia-core-v<version>.tgz and antilia-rendered-v<version>.tgz, which ' +
+					'`node widgets/scripts/vendor.mjs <checkout at the tag>` writes.'
+			);
+		}
+	}
+	if (tags[0] && tags[1] && tags[0] !== tags[1]) {
+		found.push(`widgets/vendor/${core} and ${rendered} are packed from different tags of Advanced Widgets`);
+	}
+	const spec = `file:vendor/${rendered}`;
+	const wanted = JSON.parse(readFileSync(PACKAGE, 'utf8')).devDependencies?.['@antilia/rendered'];
+	if (wanted !== spec) {
+		found.push(`widgets/package.json installs @antilia/rendered from ${wanted}, not ${spec}`);
+	}
+	const locked = JSON.parse(readFileSync(LOCK, 'utf8')).packages?.['node_modules/@antilia/rendered'];
+	const integrity = `sha512-${createHash('sha512').update(readFileSync(join(VENDOR, rendered))).digest('base64')}`;
+	if (locked?.resolved !== spec || locked?.integrity !== integrity) {
+		found.push(`widgets/package-lock.json does not lock @antilia/rendered to ${spec} with its integrity`);
+	}
+	return found;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	const name = tarball();
-	const out = files(name);
+	const rendered = tarball('rendered');
+	const out = files(name, rendered);
 	if (process.argv.includes('--check')) {
 		const found = differences(out);
 		if (found.length > 0) {
 			console.error(found.join('\n'));
 			console.error('Run `node widgets/scripts/assets.mjs` and commit what it writes.');
 		}
-		if (!TAGGED.test(name)) {
-			console.error(
-				`widgets/vendor/${name} is not packed from a tag of Advanced Widgets: a pull request merges only with ` +
-					'the tarball of a release candidate, antilia-core-v<version>.tgz, which ' +
-					'`node widgets/scripts/vendor.mjs <checkout at the tag>` writes.'
-			);
+		const refused = untagged(name, rendered);
+		if (refused.length > 0) {
+			console.error(refused.join('\n'));
 		}
-		if (found.length > 0 || !TAGGED.test(name)) {
+		if (found.length > 0 || refused.length > 0) {
 			process.exit(1);
 		}
-		console.log(`The widgets' assets are those of widgets/vendor/${name}`);
+		console.log(`The widgets' assets are those of widgets/vendor/${name} and ${rendered}`);
 	} else {
 		write(out);
-		console.log(`Copied ${out.size} files of widgets/vendor/${name}`);
+		console.log(`Copied ${out.size} files of widgets/vendor/${name} and ${rendered}`);
 	}
 }

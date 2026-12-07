@@ -1,6 +1,10 @@
 //! The copy buttons rendered on the server (#229) in a browser: a click copies a button's text and a double click a
 //! cell's, read as they are clicked; where `navigator.clipboard` cannot write, a hidden `<textarea>` copies it and the
-//! focus comes back; the page's status is there before the first copy; without scripts the buttons are hidden.
+//! focus comes back; the page's status is there before the first copy; without scripts the buttons are hidden. The
+//! page a copy leaves is the `copied` state of the contract of `@antilia/rendered` (#400).
+
+#[path = "../../../antilia-widgets/tests/markup_contract/mod.rs"]
+mod markup_contract;
 
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, WidgetTextsExt, WidgetsExt};
 use axum::Router;
@@ -111,6 +115,18 @@ async fn a_click_copies_a_button_and_a_double_click_a_cell_and_the_status_tells_
         tab.eval::<String>("document.getElementById('antilia-clipboard-status').textContent")
             .await,
         "Copied"
+    );
+    let html: String = tab.eval("document.documentElement.outerHTML").await;
+    assert_eq!(
+        markup_contract::check(
+            &markup_contract::contract("clipboard"),
+            "copied",
+            "copied.html",
+            &html,
+            "#bails-copy"
+        ),
+        Vec::<String>::new(),
+        "{html}"
     );
 
     // A click on the cell copies nothing; a double click copies it, and leaves nothing selected.
