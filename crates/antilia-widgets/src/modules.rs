@@ -86,15 +86,6 @@ pub(crate) static UPLOADER_JS: Asset = Asset::new(
     include_bytes!("../modules/uploader.js"),
 );
 
-/// `styles/autocomplete.css`: Bails' own style sheet of the auto-complete, written by hand, not built: it keeps its
-/// `<input>` out of sight, as Advanced Widgets' style sheet of the drop-down keeps its `<select>`, and in a browser that
-/// runs no script shows the `<input>` and hides the field and the list.
-pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
-    "widgets/styles/autocomplete.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/autocomplete.css"),
-);
-
 /// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
 /// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
 /// `<input>`, the browser's own date picker, and hides the field and the calendar.
@@ -116,6 +107,5 @@ pub(crate) static ALL: &[&Asset] = &[
     &NOTIFICATIONS_JS,
     &TABS_JS,
     &UPLOADER_JS,
-    &AUTOCOMPLETE_CSS,
     &DATE_PICKER_CSS,
 ];

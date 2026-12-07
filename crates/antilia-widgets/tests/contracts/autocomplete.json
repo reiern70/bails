@@ -1,0 +1,318 @@
+{
+	"widget": "autocomplete",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-autocomplete]",
+			"look": "autocomplete",
+			"classes": ["antilia-autocomplete"],
+			"attributes": {
+				"data-antilia-autocomplete": { "required": true, "values": [""] },
+				"data-active-class": { "required": true },
+				"data-url": { "required": false },
+				"data-written": { "required": false, "values": [""] },
+				"data-free": { "required": false, "values": [""] },
+				"data-min-length": { "required": false },
+				"data-max": { "required": false },
+				"data-max-values": { "required": false },
+				"data-placeholder": { "required": false },
+				"data-searching": { "required": false },
+				"data-no-match": { "required": false },
+				"data-remove": { "required": false },
+				"data-multiple": { "required": false, "values": [""] },
+				"data-highlight": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "native",
+			"in": "root",
+			"selector": ":scope > input.antilia-autocomplete-native",
+			"classes": ["antilia-autocomplete-native"],
+			"attributes": {
+				"type": { "required": true, "values": ["text"] },
+				"id": { "required": true },
+				"name": { "required": true }
+			}
+		},
+		{
+			"name": "disabled-native",
+			"in": "root",
+			"selector": ":scope > input.antilia-autocomplete-native[disabled]"
+		},
+		{
+			"name": "field",
+			"in": "root",
+			"selector": ":scope > .antilia-autocomplete-field",
+			"look": "autocomplete-field",
+			"classes": ["antilia-autocomplete-field"]
+		},
+		{
+			"name": "chips",
+			"in": "field",
+			"selector": ":scope > .antilia-autocomplete-chips",
+			"look": "autocomplete-chips",
+			"classes": ["antilia-autocomplete-chips"]
+		},
+		{
+			"name": "chip",
+			"in": "chips",
+			"selector": ":scope > .antilia-chip",
+			"look": "chip",
+			"classes": ["antilia-chip"],
+			"attributes": {
+				"data-id": { "required": true }
+			}
+		},
+		{
+			"name": "chip-text",
+			"in": "chip",
+			"selector": ":scope > .antilia-chip-text",
+			"look": "chip-text",
+			"classes": ["antilia-chip-text"]
+		},
+		{
+			"name": "chip-remove",
+			"in": "chip",
+			"selector": ":scope > .antilia-chip-remove",
+			"look": "chip-remove",
+			"classes": ["antilia-chip-remove"],
+			"attributes": {
+				"role": { "required": true, "values": ["button"] },
+				"tabindex": { "required": true, "values": ["-1", "0"] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "text",
+			"in": "field",
+			"selector": ":scope > input.antilia-autocomplete-text",
+			"look": "autocomplete-text",
+			"classes": ["antilia-autocomplete-text"],
+			"attributes": {
+				"id": { "required": true },
+				"type": { "required": true, "values": ["text"] },
+				"autocomplete": { "required": true, "values": ["off"] },
+				"role": { "required": true, "values": ["combobox"] },
+				"aria-autocomplete": { "required": true, "values": ["list"] },
+				"aria-expanded": { "required": true, "values": ["false", "true"] },
+				"aria-controls": { "required": true }
+			}
+		},
+		{
+			"name": "shown-text",
+			"in": "field",
+			"selector": ":scope > input.antilia-autocomplete-text:not([hidden])"
+		},
+		{
+			"name": "expanded-text",
+			"in": "field",
+			"selector": ":scope > input.antilia-autocomplete-text[aria-expanded=\"true\"]"
+		},
+		{
+			"name": "disabled-text",
+			"in": "field",
+			"selector": ":scope > input.antilia-autocomplete-text[disabled]"
+		},
+		{
+			"name": "menu",
+			"in": "root",
+			"selector": ":scope > .antilia-autocomplete-menu",
+			"look": "autocomplete-menu",
+			"classes": ["antilia-autocomplete-menu"],
+			"attributes": {
+				"popover": { "required": true, "values": ["manual"] }
+			}
+		},
+		{
+			"name": "shown-menu",
+			"in": "root",
+			"selector": ":scope > .antilia-autocomplete-menu:not([hidden])"
+		},
+		{
+			"name": "list",
+			"in": "menu",
+			"selector": "ul.antilia-autocomplete-list",
+			"look": "autocomplete-list",
+			"classes": ["antilia-autocomplete-list"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["listbox"] }
+			}
+		},
+		{
+			"name": "option",
+			"in": "list",
+			"selector": "[role=\"option\"][data-index]",
+			"look": "autocomplete-option",
+			"classes": ["antilia-autocomplete-option"],
+			"attributes": {
+				"id": { "required": true },
+				"data-id": { "required": true },
+				"aria-selected": { "required": true, "values": ["false", "true"] }
+			}
+		},
+		{
+			"name": "active-option",
+			"in": "list",
+			"selector": "[role=\"option\"].antilia-autocomplete-active",
+			"look": "autocomplete-option-active",
+			"classes": ["antilia-autocomplete-option", "antilia-autocomplete-active"]
+		},
+		{
+			"name": "match",
+			"in": "option",
+			"selector": ":scope > mark.antilia-autocomplete-match",
+			"classes": ["antilia-autocomplete-match"]
+		},
+		{
+			"name": "status",
+			"in": "menu",
+			"selector": ":scope > .antilia-autocomplete-status",
+			"look": "autocomplete-status",
+			"classes": ["antilia-autocomplete-status"],
+			"attributes": {
+				"role": { "required": true, "values": ["status"] }
+			}
+		},
+		{
+			"name": "shown-status",
+			"in": "menu",
+			"selector": ":scope > .antilia-autocomplete-status:not([hidden])"
+		},
+		{
+			"name": "template",
+			"in": "root",
+			"selector": ":scope > template"
+		},
+		{
+			"name": "template-option",
+			"in": "template",
+			"selector": ".antilia-autocomplete-option",
+			"look": "autocomplete-option",
+			"classes": ["antilia-autocomplete-option"],
+			"attributes": {
+				"role": { "required": true, "values": ["option"] }
+			}
+		},
+		{
+			"name": "template-match",
+			"in": "template",
+			"selector": "mark.antilia-autocomplete-match",
+			"classes": ["antilia-autocomplete-match"]
+		},
+		{
+			"name": "template-chip",
+			"in": "template",
+			"selector": ".antilia-chip",
+			"look": "chip",
+			"classes": ["antilia-chip"],
+			"attributes": {
+				"data-id": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "suggestions",
+			"in": "template",
+			"selector": "ul[data-suggestions]"
+		}
+	],
+	"states": {
+		"empty": {
+			"fixtures": ["empty.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text"],
+			"absent": ["disabled-native", "chip", "expanded-text", "disabled-text", "shown-menu", "option",
+				"shown-status", "suggestions"],
+			"lacks": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] }
+		},
+		"one-chosen": {
+			"fixtures": ["one-chosen.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "chip", "chip-text", "chip-remove"],
+			"absent": ["shown-text", "expanded-text", "shown-menu", "option", "shown-status"],
+			"lacks": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] }
+		},
+		"several": {
+			"fixtures": ["several.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "chip", "chip-text", "chip-remove"],
+			"absent": ["expanded-text", "shown-menu", "option", "shown-status", "suggestions"],
+			"classes": { "root": ["antilia-autocomplete-multiple"] },
+			"lacks": { "root": ["antilia-autocomplete-open"] }
+		},
+		"written": {
+			"fixtures": ["written.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "chip", "chip-text", "chip-remove",
+				"suggestions"],
+			"absent": ["expanded-text", "shown-menu", "option", "shown-status"],
+			"classes": { "root": ["antilia-autocomplete-multiple"] },
+			"lacks": { "root": ["antilia-autocomplete-open"] }
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "disabled-native", "disabled-text", "chip",
+				"chip-text"],
+			"absent": ["chip-remove", "shown-text", "expanded-text", "shown-menu", "option"],
+			"classes": { "root": ["antilia-autocomplete-disabled"] },
+			"lacks": { "root": ["antilia-autocomplete-open"] }
+		},
+		"searching": {
+			"fixtures": ["searching.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "expanded-text", "shown-menu",
+				"shown-status"],
+			"absent": ["option"],
+			"classes": { "root": ["antilia-autocomplete-open"] },
+			"texts": { "shown-status": "Searching…" }
+		},
+		"open": {
+			"fixtures": ["open.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "expanded-text", "shown-menu",
+				"option", "active-option", "match"],
+			"absent": ["shown-status"],
+			"classes": { "root": ["antilia-autocomplete-open"] },
+			"texts": { "active-option": "Ana Pérez" }
+		},
+		"no-match": {
+			"fixtures": ["no-match.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "expanded-text", "shown-menu",
+				"shown-status"],
+			"absent": ["option"],
+			"classes": { "root": ["antilia-autocomplete-open"] },
+			"texts": { "shown-status": "No matches" }
+		},
+		"written-open": {
+			"fixtures": ["written-open.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "expanded-text", "chip",
+				"shown-menu", "option", "active-option", "match", "suggestions"],
+			"absent": ["shown-status"],
+			"classes": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] },
+			"texts": { "active-option": "a" }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "native", "field", "menu", "template"],
+			"absent": ["expanded-text", "shown-menu"],
+			"styles": [
+				{
+					"sheet": "server/autocomplete.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-autocomplete > input.antilia-autocomplete-native",
+					"declarations": { "position": "static", "opacity": "1", "clip-path": "none", "pointer-events": "auto" }
+				},
+				{
+					"sheet": "server/autocomplete.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-autocomplete > .antilia-autocomplete-field, .antilia-autocomplete > .antilia-autocomplete-menu",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": []
+}

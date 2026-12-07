@@ -26,21 +26,23 @@
 //!
 //! # In the browser
 //!
-//! Bails' own module, `modules/autocomplete.js`, asks for the choices at the component's resource `choices` (#27), the
-//! page's URL with `?r=<path>.choices&term=<text>` and the token of the page's state, once the user stops typing for
-//! 200 ms; the answer is JSON, `[{"id":"7","label":"Ana"}]`, and an answer to what the user has typed past is dropped.
-//! The module shows the choices in the list, the parts of their labels that match the words typed marked, regardless of
-//! case and accents, and moves the active one by the keys and the pointer. A choice becomes a chip, and the `<input>`
-//! holds the choices as a JSON array with their labels, `[{"id":"7","label":"Ana"}]`, so a page that refuses the form
-//! shows the chips it keeps with them; it sends its `input` and `change` events, so a form and
-//! [`on_update`](bails::ComponentExt::on_update) take it. The box's own `input` and `change` events go no further than
-//! the module. The `<input>` is out of sight and out of the keyboard's way, and a `<label>` that names it gives the box
-//! its name and the focus. A change the server refuses leaves the auto-complete as it was before.
+//! The module of Advanced Widgets' `@antilia/rendered`, `modules/autocomplete.js` with Bails' adapter, asks for the
+//! choices at the component's resource `choices` (#27), the page's URL with `?r=<path>.choices&term=<text>` and the
+//! token of the page's state, which the adapter adds, once the user stops typing for 200 ms; the answer is JSON,
+//! `[{"id":"7","label":"Ana"}]`, and an answer to what the user has typed past is dropped. The module shows the choices
+//! in the list, the parts of their labels that match the words typed marked, regardless of case and accents, and moves
+//! the active one by the keys and the pointer. A choice becomes a chip, and the `<input>` holds the choices as a JSON
+//! array with their labels, `[{"id":"7","label":"Ana"}]`, so a page that refuses the form shows the chips it keeps with
+//! them; it sends its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update) take it.
+//! The box's own `input` and `change` events go no further than the module. The `<input>` is out of sight and out of
+//! the keyboard's way, and a `<label>` that names it gives the box its name and the focus. A change the server refuses
+//! leaves the auto-complete as it was before.
 //!
 //! # Without the client
 //!
 //! A browser that runs no script shows the `<input>` itself, with the keys chosen, apart by commas, and hides the field
-//! and the list: Bails' own style sheet `styles/autocomplete.css` does so where `@media (scripting: none)` holds.
+//! and the list: `@antilia/rendered`'s style sheet `server/autocomplete.css` does so where `@media (scripting: none)`
+//! holds.
 //!
 //! # What the resource answers
 //!
@@ -98,15 +100,15 @@ const DISABLED_CLASS: &str = "antilia-autocomplete-disabled";
 /// The class of the mark around a part of a label that matches what was typed, as Advanced Widgets' has it.
 const MATCH_CLASS: &str = "antilia-autocomplete-match";
 
-/// Asks for the auto-complete's module and style sheets: Advanced Widgets', then Bails' own, which keeps the `<input>`
-/// out of sight, and shows it in a browser without script.
+/// Asks for the auto-complete's module and style sheets: Advanced Widgets', the server's among them, which keeps the
+/// `<input>` out of sight, and shows it in a browser without script.
 pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::AUTOCOMPLETE_JS.url());
     for style in [
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,
         &assets::AUTOCOMPLETE_CSS,
-        &modules::AUTOCOMPLETE_CSS,
+        &assets::SERVER_AUTOCOMPLETE_CSS,
     ] {
         head.style(style.url());
     }

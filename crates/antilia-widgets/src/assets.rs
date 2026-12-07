@@ -1,11 +1,10 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC20.tgz`
-// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC20.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC21.tgz`
+// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC21.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
-    style CHIPS_CSS "chips.css";
     style CLIPBOARD_CSS "clipboard.css";
     style DATA_TABLE_CSS "data-table.css";
     style DATE_PICKER_CSS "date-picker.css";
@@ -16,6 +15,7 @@ assets! {
     style LOOK_CSS "look.css";
     style MENU_CSS "menu.css";
     style NOTIFICATIONS_CSS "notifications.css";
+    style SERVER_AUTOCOMPLETE_CSS "server/autocomplete.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DATA_TABLE_CSS "server/data-table.css";
     style SERVER_DROPDOWN_CSS "server/dropdown.css";

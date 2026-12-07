@@ -60,7 +60,10 @@ const CSS = 'package/dist/css/';
 const CONTRACT = 'package/contract/';
 
 /** The widgets whose style sheets and contracts come from @antilia/rendered, and whose modules are built from it. */
-export const FROM_RENDERED = new Set(['clipboard', 'data-table', 'dropdown', 'menu', 'notifications', 'tabs', 'uploader']);
+export const FROM_RENDERED = new Set(['autocomplete', 'clipboard', 'data-table', 'dropdown', 'menu', 'notifications', 'tabs', 'uploader']);
+
+/** The widgets whose style sheets the crate leaves out: its chips are auto-completes, drawn by the auto-complete's. */
+export const LEFT_OUT = new Set(['chips']);
 
 /**
  * The widgets the server renders as Bails components, one by one (#229), whose scripts, fixtures and the chunks only
@@ -216,7 +219,7 @@ export function renderedFiles(name) {
 
 /**
  * The files of the build the crate takes, with their kinds: all but the scripts of the widgets the server renders
- * (RENDERED), the chunks that only those import, and the style sheets of the widgets of FROM_RENDERED.
+ * (RENDERED), the chunks that only those import, and the style sheets of the widgets of FROM_RENDERED and LEFT_OUT.
  *
  * @param {{ files: Record<string, string>, widgets: Array<{ name: string, script: string | null, chunks: string[] }> }}
  *   manifest the build's manifest.json
@@ -234,7 +237,7 @@ export function keptFiles(manifest) {
 		} else {
 			widget.chunks.forEach((chunk) => needed.add(chunk));
 		}
-		if (FROM_RENDERED.has(widget.name)) {
+		if (FROM_RENDERED.has(widget.name) || LEFT_OUT.has(widget.name)) {
 			widget.styles.forEach((style) => left.add(style));
 		} else {
 			widget.styles.forEach((style) => needed.add(style));

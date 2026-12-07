@@ -155,7 +155,7 @@ async fn the_page_loads_the_auto_completes_module_and_style_sheets_and_no_widget
     let has = |kind: HeadKind, path: &str| head.iter().any(|item| item.kind == kind && item.url.contains(path));
     assert!(has(HeadKind::Script, "/widgets/modules/autocomplete-"), "{head:?}");
     assert!(has(HeadKind::Style, "/widgets/autocomplete-"), "{head:?}");
-    assert!(has(HeadKind::Style, "/widgets/styles/autocomplete-"), "{head:?}");
+    assert!(has(HeadKind::Style, "/widgets/server/autocomplete-"), "{head:?}");
     assert!(!has(HeadKind::Script, "/widgets/chips-"), "{head:?}");
     tester.assert_not_contains("data-antilia-options");
 }
