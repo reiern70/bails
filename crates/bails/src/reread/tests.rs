@@ -49,16 +49,16 @@ impl Crate {
         files: &[&str],
         fragments: &[&'static str],
     ) -> (&'static Source, Vec<&'static Markup>) {
-        self.template_with(label, files, fragments, false)
+        self.template_with(label, files, fragments, Settings::default())
     }
 
-    /// [`Self::template`], its white space kept when `keep_whitespace` says so (#184).
+    /// [`Self::template`], its white space and its comments as `settings` say (#184, #322).
     fn template_with(
         &self,
         label: &str,
         files: &[&str],
         fragments: &[&'static str],
-        keep_whitespace: bool,
+        settings: Settings,
     ) -> (&'static Source, Vec<&'static Markup>) {
         let paths: Vec<&'static str> = files
             .iter()
@@ -79,7 +79,8 @@ impl Crate {
             crate_dir: leak_str(self.dir.to_str().unwrap()),
             roots: &[],
             fragments: leak_slice(fragments.to_vec()),
-            keep_whitespace,
+            keep_whitespace: settings.whitespace == Whitespace::Keep,
+            strip_comments: settings.comments == Comments::Strip,
             later: Some(later),
         }));
         let roots = build(source, label, &contents).unwrap();
@@ -197,7 +198,11 @@ fn the_white_space_is_read_again_as_the_macro_reads_it() {
     dir.write("home.html", "<p>One <b bails:id=\"name\">x</b></p>");
     dir.write("kept.html", "<p>One <b bails:id=\"name\">x</b></p>");
     let (compressed, _) = dir.template("home.html", &["home.html"], &[]);
-    let (kept, _) = dir.template_with("kept.html", &["kept.html"], &[], true);
+    let settings = Settings {
+        whitespace: Whitespace::Keep,
+        comments: Comments::Keep,
+    };
+    let (kept, _) = dir.template_with("kept.html", &["kept.html"], &[], settings);
     let changed = "<div>\n    <p>Two,   <b bails:id=\"name\">  x  </b></p>\n\n    <pre>  a\n\n  b</pre>\n\
                    <p bails:keep-whitespace>  c  </p>\n</div>";
     dir.write("home.html", changed);
@@ -211,6 +216,42 @@ fn the_white_space_is_read_again_as_the_macro_reads_it() {
     assert_eq!(
         checked(kept, 0, Duration::ZERO).unwrap(),
         "<div>\n    <p>Two,   [name  x  ]</p>\n\n    <pre>  a\n\n  b</pre>\n<p>  c  </p>\n</div>"
+    );
+}
+
+#[test]
+fn the_comments_are_read_again_as_the_macro_reads_them() {
+    let dir = Crate::new();
+    dir.write("kept.html", "<p>One <b bails:id=\"name\">x</b></p>");
+    dir.write("stripped.html", "<p>One <b bails:id=\"name\">x</b></p>");
+    let (kept, _) = dir.template("kept.html", &["kept.html"], &[]);
+    let settings = Settings {
+        whitespace: Whitespace::Compress,
+        comments: Comments::Strip,
+    };
+    let (stripped, _) = dir.template_with("stripped.html", &["stripped.html"], &[], settings);
+    let changed = "<div>\n  <!-- A note. -->\n  <p title=\"<!-- a -->\">Two <!-- b --> <b bails:id=\"name\"><!-- c -->x</b></p>\n\
+                   <script>'<!-- d -->'</script><p bails:keep-comments><!-- e --></p>\n</div>";
+    dir.write("kept.html", changed);
+    dir.write("stripped.html", changed);
+
+    // Stripped, as the macro strips them (#322).
+    assert_eq!(
+        checked(stripped, 0, Duration::ZERO).unwrap(),
+        "<div>\n<p title=\"<!-- a -->\">Two [namex]</p>\n<script>'<!-- d -->'</script><p><!-- e --></p>\n</div>"
+    );
+    assert_eq!(
+        checked(kept, 0, Duration::ZERO).unwrap(),
+        "<div>\n<!-- A note. -->\n<p title=\"<!-- a -->\">Two <!-- b --> [name<!-- c -->x]</p>\n\
+         <script>'<!-- d -->'</script><p><!-- e --></p>\n</div>"
+    );
+
+    // A comment a browser ends elsewhere is refused, as the macro refuses it.
+    dir.write("stripped.html", "<p>One <!--> <b bails:id=\"name\">x</b> --></p>");
+    let error = checked(stripped, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("stripped.html:1:8: a browser ends a comment written `<!-->`"),
+        "{error}"
     );
 }
 

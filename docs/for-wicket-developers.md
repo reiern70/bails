@@ -62,6 +62,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `Fragment` and `<wicket:fragment>` | `<bails:fragment>`, whose struct `#[template]` writes |
 | `<wicket:enclosure>` | `<bails:enclosure child="…">`, or `bails:enclosure="…"` on an element |
 | `MarkupSettings.setCompressWhitespace`, `setStripWicketTags` | Both in every build: one space or newline for each run of white space, `whitespace = "keep"` and `bails:keep-whitespace` to keep it; the `bails:` markup never written in production (#184) |
+| `MarkupSettings.setStripComments` | `#[template("…", comments = "strip")]`, or the `strip-comments` feature for every template; `bails:keep-comments` keeps an element's (#322) |
 | `findParent(Class)`, `visitParents` to read a setting of a component around, as it renders or in its `onClick`; a model of it passed down through every constructor between | `Component::provide` gives it, pure, from the state alone and changing nothing; `RenderContext::given::<T>()` reads the nearest while rendering (#287), `EventContext::given::<T>()` and `ResourceContext::given::<T>()` in a handler, as the event came (#230) |
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
@@ -463,6 +464,20 @@ one space. A run is never removed, since the space between two inline elements s
 style makes white space show, as `white-space: pre` on a `<div>`, the element takes `bails:keep-whitespace`, which is
 never written; `#[template("poem.html", whitespace = "keep")]` keeps all of a template's. The `bails:` markup is never
 written in production; development keeps the `bails:id`s and adds each component's `bails:path`.
+
+Wicket strips a template's comments when `MarkupSettings.setStripComments(true)` asks, off by default, and keeps the
+conditional ones. Bails strips them, in every build and mode, when the template asks with `#[template("page.html",
+comments = "strip")]`, which covers the layouts it extends too, or when the application turns on the `strip-comments`
+feature of `bails`, which makes `strip` the default of every template in the build (#322). Features add up across the
+crates of a build, so any crate that turns it on strips the comments of all, a library's templates too; a template keeps
+its own with `comments = "keep"`. Comments are often notes for the developers, which a page need not carry. Some stay:
+the conditional ones, those inside `<script>`, `<style>`, `<textarea>`, `<title>`, `<pre>`, `<listing>`, `<xmp>`,
+`<plaintext>`, `<iframe>`, `<noembed>`, `<noframes>` and `<noscript>`, where a comment is no comment or shows, those
+inside an element with `bails:keep-comments`, which is never written, and one whose leaving out would join a `<` or a
+character reference to what follows it, as `&am<!-- -->p;`. Attributes and CDATA sections are never touched, and the
+text on both sides of a comment keeps its white space, so no words run together. A comment a browser ends elsewhere
+than at its `-->`, written `<!-->`, `<!--->` or holding `--!>`, does not compile, whatever the template does with its
+comments: Bails reads it as a browser does or not at all.
 
 ## Models: `IModel`, `PropertyModel`, `CompoundPropertyModel`
 
@@ -2079,7 +2094,7 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | **Markup settings** | |
 | `setCompressWhitespace` | On in every build: `#[template("…", whitespace = "keep")]` or `bails:keep-whitespace` to keep it (#184) |
 | `setStripWicketTags` | Always in production; development keeps `bails:id` and adds `bails:path` |
-| `setStripComments` | Not yet: comments are written as the template has them, [#322](https://github.com/reiern70/bails/issues/322) |
+| `setStripComments` | Off by default, as Wicket's: `#[template("…", comments = "strip")]`, or the `strip-comments` feature of `bails` for every template of the build, which a template's `comments = "keep"` overrides; conditional comments, those in `<script>`, `<style>`, `<pre>` and the like, and those inside an element with `bails:keep-comments` stay (#322) |
 | `setAutomaticLinking` | Not yet, [#159](https://github.com/reiern70/bails/issues/159) |
 | `setDefaultMarkupEncoding` | None: templates are UTF-8, as Rust's sources are |
 | `setMarkupFactory`, the markup cache | None: templates are compiled into the program; development reads a changed one again (#255) |

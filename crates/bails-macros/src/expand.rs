@@ -10,52 +10,84 @@ use syn::parse::{Parse, ParseStream};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr, Token};
 
 use bails_template::layouts::{self, Read};
-use bails_template::template::{self, AssetKind, Fragment, HeadPiece, Kind, Piece, Slot, Whitespace};
+use bails_template::template::{
+    self, AssetKind, Comments, Fragment, HeadPiece, Kind, Piece, Settings, Slot, Whitespace,
+};
 
-/// What `#[template(…)]` is given: the file, then, optionally, `whitespace = "keep"` or `whitespace = "compress"`
-/// (#184).
+/// What `#[template(…)]` is given: the file, then, optionally and in either order, `whitespace = "keep"` or
+/// `whitespace = "compress"` (#184), and `comments = "keep"` or `comments = "strip"` (#322).
 struct Arguments {
     path: LitStr,
     whitespace: Whitespace,
+    /// `None` when the template does not say: the application's default then, [`comments`].
+    comments: Option<Comments>,
 }
+
+/// What `#[template]` takes, for its errors.
+const SETTINGS: &str = "#[template] takes the file, then `whitespace = \"keep\"` or `whitespace = \"compress\"`, and \
+                        `comments = \"keep\"` or `comments = \"strip\"`";
 
 impl Parse for Arguments {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let path: LitStr = input.parse()?;
-        let mut whitespace = Whitespace::default();
-        if input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
+        let mut whitespace = None;
+        let mut comments = None;
+        while input.parse::<Option<Token![,]>>()?.is_some() && !input.is_empty() {
             let key: Ident = input.parse()?;
-            if key != "whitespace" {
-                return Err(syn::Error::new(
-                    key.span(),
-                    format!(
-                        "unknown setting `{key}`: #[template] takes the file, then `whitespace = \"keep\"` or `whitespace = \"compress\"`"
-                    ),
-                ));
+            let twice = key == "whitespace" && whitespace.is_some() || key == "comments" && comments.is_some();
+            if key != "whitespace" && key != "comments" || twice {
+                let message = if twice {
+                    format!("`{key}` is given twice")
+                } else {
+                    format!("unknown setting `{key}`: {SETTINGS}")
+                };
+                return Err(syn::Error::new(key.span(), message));
             }
             input.parse::<Token![=]>()?;
             let value: LitStr = input.parse()?;
-            whitespace = Whitespace::parse(&value.value()).ok_or_else(|| {
-                syn::Error::new(
-                    value.span(),
-                    format!("unknown whitespace `{}`: it is \"keep\" or \"compress\"", value.value()),
-                )
-            })?;
-            input.parse::<Option<Token![,]>>()?;
+            let unknown =
+                |what: &str| syn::Error::new(value.span(), format!("unknown {key} `{}`: {what}", value.value()));
+            if key == "whitespace" {
+                whitespace =
+                    Some(Whitespace::parse(&value.value()).ok_or_else(|| unknown("it is \"keep\" or \"compress\""))?);
+            } else {
+                comments =
+                    Some(Comments::parse(&value.value()).ok_or_else(|| unknown("they are \"keep\" or \"strip\""))?);
+            }
         }
         if !input.is_empty() {
-            return Err(
-                input.error("#[template] takes the file, then `whitespace = \"keep\"` or `whitespace = \"compress\"`")
-            );
+            return Err(input.error(SETTINGS));
         }
-        Ok(Self { path, whitespace })
+        Ok(Self {
+            path,
+            whitespace: whitespace.unwrap_or_default(),
+            comments,
+        })
     }
 }
 
-/// Expands `#[template("file.html")] struct Name;`, or `#[template("file.html", whitespace = "keep")]`. `source_file`
-/// is the file the attribute is in, when the compiler tells it.
+/// What a template does with its comments (#322): what it says, else strip them when the application turns on the
+/// `strip-comments` feature of `bails`, `strip_by_default`, else keep them.
+fn comments(said: Option<Comments>, strip_by_default: bool) -> Comments {
+    said.unwrap_or(if strip_by_default {
+        Comments::Strip
+    } else {
+        Comments::Keep
+    })
+}
+
+/// Expands `#[template("file.html")] struct Name;`, or `#[template("file.html", whitespace = "keep", comments =
+/// "strip")]`. `source_file` is the file the attribute is in, when the compiler tells it.
 pub fn template(attribute: TokenStream, item: TokenStream, source_file: Option<PathBuf>) -> syn::Result<TokenStream> {
-    let Arguments { path, whitespace } = syn::parse2(attribute)?;
+    let Arguments {
+        path,
+        whitespace,
+        comments: said,
+    } = syn::parse2(attribute)?;
+    let settings = Settings {
+        whitespace,
+        comments: comments(said, cfg!(feature = "strip-comments")),
+    };
     let input: DeriveInput = syn::parse2(item)?;
     match &input.data {
         Data::Struct(data) if matches!(data.fields, Fields::Unit) => {}
@@ -74,7 +106,7 @@ pub fn template(attribute: TokenStream, item: TokenStream, source_file: Option<P
     }
 
     let file = find(&path, source_file)?;
-    let chain = chain(&path, file, whitespace)?;
+    let chain = chain(&path, file, settings)?;
     generate(&input, chain, &path)
 }
 
@@ -108,12 +140,12 @@ fn find(path: &LitStr, source_file: Option<PathBuf>) -> syn::Result<PathBuf> {
         })
 }
 
-/// The template `file` and the layouts it extends, read from their files with their white space as `whitespace` says;
-/// an error is at `path`, the attribute.
-fn chain(path: &LitStr, file: PathBuf, whitespace: Whitespace) -> syn::Result<Vec<Read>> {
+/// The template `file` and the layouts it extends, read from their files with their white space and their comments as
+/// `settings` say; an error is at `path`, the attribute.
+fn chain(path: &LitStr, file: PathBuf, settings: Settings) -> syn::Result<Vec<Read>> {
     let at = |message: String| syn::Error::new(path.span(), message);
     let source = read_file(&file).map_err(at)?;
-    let first = Read::new(file, path.value(), source, whitespace).map_err(at)?;
+    let first = Read::new(file, path.value(), source, settings).map_err(at)?;
     layouts::chain(
         first,
         |file, layout| {
@@ -202,7 +234,8 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
     let own_key = layout_key(&chain[0].file);
     let layout = (chain.len() > 1).then(|| layout_key(&chain[1].file));
     let label = chain[0].label.clone();
-    let keep_whitespace = chain[0].whitespace == Whitespace::Keep;
+    let keep_whitespace = chain[0].settings.whitespace == Whitespace::Keep;
+    let strip_comments = chain[0].settings.comments == Comments::Strip;
     // What each file held, which development mode compares with what it holds when it renders the template (#255).
     let hashes: Vec<u64> = chain
         .iter()
@@ -294,6 +327,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
             &[&#root_markup #(, &#fragment_roots)*],
             &[#(#fragment_names),*],
             #keep_whitespace,
+            #strip_comments,
         );
     };
     let markup_body = markup_body(&statics_module, &root_markup);
@@ -999,5 +1033,54 @@ mod tests {
         assert_eq!(camel("save"), "Save");
         assert_eq!(field_ident("type").unwrap().to_string(), "r#type");
         assert!(field_ident("self").is_err());
+    }
+
+    fn arguments(tokens: TokenStream) -> syn::Result<(Whitespace, Option<Comments>)> {
+        syn::parse2::<Arguments>(tokens).map(|arguments| (arguments.whitespace, arguments.comments))
+    }
+
+    #[test]
+    fn a_template_says_what_it_does_with_its_white_space_and_its_comments() {
+        assert_eq!(arguments(quote!("a.html")).unwrap(), (Whitespace::Compress, None));
+        assert_eq!(arguments(quote!("a.html",)).unwrap(), (Whitespace::Compress, None));
+        assert_eq!(
+            arguments(quote!("a.html", comments = "strip")).unwrap(),
+            (Whitespace::Compress, Some(Comments::Strip))
+        );
+        assert_eq!(
+            arguments(quote!("a.html", comments = "keep", whitespace = "keep",)).unwrap(),
+            (Whitespace::Keep, Some(Comments::Keep))
+        );
+        assert_eq!(
+            arguments(quote!("a.html", whitespace = "keep", comments = "strip")).unwrap(),
+            (Whitespace::Keep, Some(Comments::Strip))
+        );
+        let error = |tokens| arguments(tokens).unwrap_err().to_string();
+        assert_eq!(
+            error(quote!("a.html", comments = "drop")),
+            "unknown comments `drop`: they are \"keep\" or \"strip\""
+        );
+        assert_eq!(
+            error(quote!("a.html", comments = "strip", comments = "keep")),
+            "`comments` is given twice"
+        );
+        assert_eq!(
+            error(quote!("a.html", whitespace = "keep", whitespace = "keep")),
+            "`whitespace` is given twice"
+        );
+        assert_eq!(
+            error(quote!("a.html", notes = "strip")),
+            format!("unknown setting `notes`: {SETTINGS}")
+        );
+        assert_eq!(error(quote!("a.html" comments)), SETTINGS);
+    }
+
+    #[test]
+    fn the_applications_feature_strips_the_comments_of_a_template_that_does_not_say() {
+        assert_eq!(comments(None, false), Comments::Keep);
+        assert_eq!(comments(None, true), Comments::Strip);
+        // A template that keeps its comments keeps them, whatever the application's feature says.
+        assert_eq!(comments(Some(Comments::Keep), true), Comments::Keep);
+        assert_eq!(comments(Some(Comments::Strip), false), Comments::Strip);
     }
 }

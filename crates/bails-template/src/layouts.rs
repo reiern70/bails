@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::html;
-use crate::template::{self, Fragment, HeadPiece, Piece, Slot, Template, Whitespace};
+use crate::template::{self, Fragment, HeadPiece, Piece, Settings, Slot, Template};
 
 /// A template file, read.
 #[derive(Debug)]
@@ -20,15 +20,16 @@ pub struct Read {
     pub source: String,
     /// The template it holds.
     pub template: Template,
-    /// What it does with the white space of its text, and of the layouts it extends (#184).
-    pub whitespace: Whitespace,
+    /// What it does with the white space of its text and with its comments, and the layouts it extends do with theirs
+    /// (#184, #322).
+    pub settings: Settings,
 }
 
 impl Read {
-    /// Reads the template `source` of `file`, named `label`, with its white space as `whitespace` says (#184); an error
-    /// names the line and column, as `home.html:3:5: message`.
-    pub fn new(file: PathBuf, label: String, source: String, whitespace: Whitespace) -> Result<Self, String> {
-        let template = template::read_with(&source, &label, whitespace).map_err(|error| {
+    /// Reads the template `source` of `file`, named `label`, with its white space and its comments as `settings` say
+    /// (#184, #322); an error names the line and column, as `home.html:3:5: message`.
+    pub fn new(file: PathBuf, label: String, source: String, settings: Settings) -> Result<Self, String> {
+        let template = template::read_with(&source, &label, settings).map_err(|error| {
             let (line, column) = html::line_column(&source, error.offset);
             format!("{label}:{line}:{column}: {}", error.message)
         })?;
@@ -37,7 +38,7 @@ impl Read {
             label,
             source,
             template,
-            whitespace,
+            settings,
         })
     }
 
@@ -49,7 +50,7 @@ impl Read {
 }
 
 /// The template `first` and the layouts it extends: the one it names, then the one that one extends, and so on, each
-/// with its white space as `first`'s says (#184).
+/// with its white space and its comments as `first`'s settings say (#184, #322).
 ///
 /// `locate` gives the file of the layout a template names, from the template's file and the path it wrote, or why
 /// there is none; `read` gives what the file of a layout holds, from its file and its label, or why it cannot.
@@ -58,7 +59,7 @@ pub fn chain(
     mut locate: impl FnMut(&Path, &str) -> Result<PathBuf, String>,
     mut read: impl FnMut(&Path, &str) -> Result<String, String>,
 ) -> Result<Vec<Read>, String> {
-    let first_whitespace = first.whitespace;
+    let first_settings = first.settings;
     let mut chain = vec![first];
     loop {
         let current = chain.last().expect("the chain starts with the template");
@@ -81,7 +82,7 @@ pub fn chain(
             return Err(current.error(*offset, message));
         }
         let source = read(&file, &label)?;
-        let read = Read::new(file, label, source, first_whitespace)?;
+        let read = Read::new(file, label, source, first_settings)?;
         if read.template.child.is_none() {
             return Err(current.error(
                 *offset,
@@ -240,6 +241,7 @@ fn join_texts(pieces: Vec<Piece>) -> Vec<Piece> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::template::{Comments, Whitespace};
 
     #[test]
     fn a_layouts_label_is_next_to_its_template() {
@@ -254,7 +256,10 @@ mod tests {
             PathBuf::from(file),
             file.to_owned(),
             source.to_owned(),
-            Whitespace::Keep,
+            Settings {
+                whitespace: Whitespace::Keep,
+                comments: Comments::Keep,
+            },
         )
         .unwrap()
     }
@@ -292,6 +297,39 @@ mod tests {
         assert_eq!(ids, ["user", "heading"]);
         assert_eq!(merged.head.len(), 1);
         assert_eq!(&*merged.root.label, "page.html");
+    }
+
+    #[test]
+    fn a_layout_strips_its_comments_as_the_template_that_extends_it_says() {
+        let layout = "<div><!-- The layout's note. --><bails:child/></div>";
+        let page = "<bails:extend layout=\"layout.html\"><!-- The page's note. --><p>x</p></bails:extend>";
+        let merged = |comments| {
+            let settings = Settings {
+                whitespace: Whitespace::Compress,
+                comments,
+            };
+            let first = Read::new(PathBuf::from("page.html"), "page.html".into(), page.into(), settings).unwrap();
+            let chain = chain(
+                first,
+                |_, layout| Ok(PathBuf::from(layout)),
+                |_, _| Ok(layout.to_owned()),
+            )
+            .unwrap();
+            assert!(chain.iter().all(|read| read.settings == settings));
+            let root = merge(chain).unwrap().root;
+            root.body
+                .iter()
+                .map(|piece| match piece {
+                    Piece::Text(text) => text.as_str(),
+                    _ => panic!("text alone"),
+                })
+                .collect::<String>()
+        };
+        assert_eq!(merged(Comments::Strip), "<div><p>x</p></div>");
+        assert_eq!(
+            merged(Comments::Keep),
+            "<div><!-- The layout's note. --><!-- The page's note. --><p>x</p></div>"
+        );
     }
 
     #[test]

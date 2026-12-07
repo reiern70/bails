@@ -1,0 +1,5 @@
+error: comment_ended_elsewhere.html:1:8: a browser ends a comment written `<!-->` or `<!--->` at its `>`: write an empty one `<!---->`
+ --> tests/ui/comment_ended_elsewhere.rs:1:19
+  |
+1 | #[bails::template("comment_ended_elsewhere.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
