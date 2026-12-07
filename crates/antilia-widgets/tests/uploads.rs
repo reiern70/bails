@@ -2,8 +2,12 @@
 //! field's grant does not allow, a file too large, of another type or one too many, and every request of another
 //! session; the upload field, which writes the uploader with its grant, and whose value on a submit is the uploads
 //! finished, which the handler takes, and nothing else; and the files a form sends whole when the uploader did not
-//! start, which go into the store within the same limits.
+//! start, which go into the store within the same limits; and the markup of each state the server writes is that of
+//! the contract of `@antilia/rendered` (#400).
 
+mod markup_contract;
+
+use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -404,7 +408,7 @@ async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
     }
     let html = page;
     assert!(html.contains(r#"<script type="module" src="/_bails/widgets/modules/uploader-"#));
-    assert!(html.contains(r#"<link rel="stylesheet" href="/_bails/widgets/styles/uploader-"#));
+    assert!(html.contains(r#"<link rel="stylesheet" href="/_bails/widgets/server/uploader-"#));
     assert!(!html.contains("data-antilia=\"uploader\""));
 
     // The grant comes before the file input, so a form that sends its files whole sends it first. It is signed with
@@ -1075,4 +1079,136 @@ async fn a_body_broken_off_keeps_none_of_its_files() {
     assert_eq!(post(&mut tester, body).await, StatusCode::BAD_REQUEST);
     assert_eq!(setup.uploads.store().records().unwrap(), []);
     assert_eq!(kept(&setup), Vec::<Vec<u8>>::new());
+}
+
+// The contract of `@antilia/rendered` (#400).
+
+/// The states of the contract the module makes in the browser.
+const MODULE_STATES: [&str; 9] = [
+    "taken",
+    "uploading",
+    "paused",
+    "done",
+    "failed",
+    "recalled",
+    "reconnected",
+    "over",
+    "rejected",
+];
+
+/// The upload of the fixture of the state `holding`, which stands for the one the field holds.
+const HELD: &str = "2c95d482b64c6f5505db2b29d2790feb";
+
+/// The markup of the page's own in the notes' element, which the field writes after its own.
+const OWN: &str = "<p>Notes as text.</p>";
+
+/// What in the upload field at `path` of the page breaks the contract's `state`, whose fixture `name` it should be, with
+/// the values only a render knows, `(rendered, fixture's)`, put as the fixture has them.
+fn contract_check(tester: &Tester, path: &str, state: &str, name: &str, fixed: &[(&str, &str)]) -> Vec<String> {
+    let contract = markup_contract::contract("uploader");
+    let html = fixed
+        .iter()
+        .fold(tester.html().to_owned(), |html, (rendered, fixture)| {
+            html.replace(rendered, fixture)
+        });
+    let field = format!("[data-antilia-upload][data-place=\"{path}\"]");
+    markup_contract::check(&contract, state, name, &html, &field)
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let setup = setup("contract", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let photos = grant_of(&tester, "form:photos");
+    let notes = grant_of(&tester, "form:notes");
+    // The markup the page's template holds in the notes' element is the page's, not the uploader's.
+    let grants = [
+        (photos.as_str(), "grant-of-photos"),
+        (notes.as_str(), "grant-of-notes"),
+        (OWN, ""),
+    ];
+    let mut checked = BTreeSet::new();
+    for (path, state, fixture) in [
+        ("form:photos", "written", "written.html"),
+        ("form:notes", "written", "written-one.html"),
+        ("form:photos", "no-script", "no-script.html"),
+    ] {
+        assert_eq!(
+            contract_check(&tester, path, state, fixture, &grants),
+            Vec::<String>::new(),
+            "{state}: {fixture}"
+        );
+        checked.insert((state, fixture));
+    }
+
+    // A form refused keeps the upload finished, which the field writes with the hidden input that sends it.
+    let first = Uploader::of(&tester, "form:photos").upload("beach.png", PNG).await;
+    tester
+        .fire_with("form", "submit", &[("title", ""), ("photos", &first), ("save", "")])
+        .await;
+    let photos = grant_of(&tester, "form:photos");
+    assert_eq!(
+        contract_check(
+            &tester,
+            "form:photos",
+            "holding",
+            "holding.html",
+            &[(photos.as_str(), "grant-of-photos"), (first.as_str(), HELD)]
+        ),
+        Vec::<String>::new()
+    );
+    checked.insert(("holding", "holding.html"));
+
+    let mut locked = Tester::new(setup.app.clone());
+    locked.start::<LockedPage>(()).await;
+    let notes = grant_of(&locked, "form:notes");
+    assert_eq!(
+        contract_check(
+            &locked,
+            "form:notes",
+            "disabled",
+            "disabled.html",
+            &[(notes.as_str(), "grant-of-notes"), (OWN, "")]
+        ),
+        Vec::<String>::new()
+    );
+    checked.insert(("disabled", "disabled.html"));
+
+    let contract = markup_contract::contract("uploader");
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || checked.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_uploaders_contract_fails_its_check() {
+    let setup = setup("contract-broken", Uploads::new);
+    let tester = visit(&setup).await;
+    let photos = grant_of(&tester, "form:photos");
+    let notes = grant_of(&tester, "form:notes");
+    let check = |fixed: &[(&str, &str)]| contract_check(&tester, "form:photos", "written", "written.html", fixed);
+
+    assert_eq!(check(&[(photos.as_str(), "grant-of-photos")]), Vec::<String>::new());
+    // A grant is the field's own: another's, or one left as rendered, is not the fixture's.
+    assert!(!check(&[(notes.as_str(), "grant-of-photos")]).is_empty());
+    assert!(!check(&[]).is_empty());
+    assert!(
+        !check(&[
+            (photos.as_str(), "grant-of-photos"),
+            (r#"data-max-files="2""#, r#"data-max-files="3""#)
+        ])
+        .is_empty()
+    );
+    assert_eq!(
+        check(&[
+            (photos.as_str(), "grant-of-photos"),
+            ("data-antilia-upload=", "data-antilia-uploads=")
+        ]),
+        [r#"the page has no [data-antilia-upload][data-place="form:photos"]"#]
+    );
 }

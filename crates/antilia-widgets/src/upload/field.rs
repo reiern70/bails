@@ -765,7 +765,7 @@ where
             &assets::THEMES_CSS,
             &assets::LOOK_CSS,
             &assets::UPLOADER_CSS,
-            &modules::UPLOADER_CSS,
+            &assets::SERVER_UPLOADER_CSS,
         ] {
             head.style(style.url());
         }

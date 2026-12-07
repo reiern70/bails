@@ -1,0 +1,483 @@
+{
+	"widget": "uploader",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-upload]",
+			"attributes": {
+				"data-antilia-upload": { "required": true },
+				"data-max-files": { "required": false },
+				"data-max-size": { "required": false },
+				"data-chunk-size": { "required": false },
+				"data-place": { "required": false },
+				"data-locale": { "required": false },
+				"data-item-done": { "required": false },
+				"data-item-failed": { "required": false },
+				"data-item-paused": { "required": false },
+				"data-status-done": { "required": false },
+				"data-status-failed": { "required": false },
+				"data-zone-over": { "required": false },
+				"data-zone-invalid": { "required": false },
+				"aria-required": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "grant",
+			"in": "root",
+			"selector": ":scope > input[type=\"hidden\"][name$=\".grant\"]",
+			"attributes": {
+				"name": { "required": true },
+				"value": { "required": true }
+			}
+		},
+		{
+			"name": "widget",
+			"in": "root",
+			"selector": ":scope > .antilia-resumable-upload",
+			"look": "resumable-upload",
+			"classes": ["antilia-resumable-upload"]
+		},
+		{
+			"name": "native",
+			"in": "widget",
+			"selector": ":scope > input[type=\"file\"].antilia-file-picker-native",
+			"attributes": {
+				"name": { "required": true }
+			}
+		},
+		{
+			"name": "native-taken",
+			"in": "widget",
+			"selector": ":scope > input.antilia-file-picker-native[tabindex=\"-1\"][aria-hidden=\"true\"]"
+		},
+		{
+			"name": "native-disabled",
+			"in": "widget",
+			"selector": ":scope > input.antilia-file-picker-native[disabled]"
+		},
+		{
+			"name": "picker",
+			"in": "widget",
+			"selector": ":scope > .antilia-file-picker",
+			"look": "file-picker",
+			"classes": ["antilia-file-picker", "antilia-file-picker-drop-zone"]
+		},
+		{
+			"name": "zone",
+			"in": "picker",
+			"selector": ":scope > .antilia-file-picker-zone",
+			"look": "file-picker-zone",
+			"classes": ["antilia-file-picker-zone"],
+			"attributes": {
+				"aria-disabled": { "required": true, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "choose",
+			"in": "zone",
+			"selector": "button.antilia-file-picker-choose",
+			"look": "file-picker-choose",
+			"classes": ["antilia-file-picker-choose"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "summary",
+			"in": "zone",
+			"selector": ".antilia-file-picker-summary",
+			"look": "file-picker-summary",
+			"classes": ["antilia-file-picker-summary"]
+		},
+		{
+			"name": "error",
+			"in": "picker",
+			"selector": ":scope > .antilia-file-picker-error",
+			"look": "file-picker-error",
+			"classes": ["antilia-file-picker-error"],
+			"attributes": {
+				"role": { "required": true, "values": ["alert"] }
+			}
+		},
+		{
+			"name": "error-shown",
+			"in": "picker",
+			"selector": ":scope > .antilia-file-picker-error:not([hidden])"
+		},
+		{
+			"name": "question",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-question",
+			"look": "resumable-upload-question",
+			"classes": ["antilia-resumable-upload-question"]
+		},
+		{
+			"name": "question-shown",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-question:not([hidden])",
+			"attributes": {
+				"data-reason": { "required": true, "values": ["recalled", "reconnected"] }
+			}
+		},
+		{
+			"name": "asked",
+			"in": "question-shown",
+			"selector": ":scope > .antilia-resumable-upload-question-text",
+			"look": "resumable-upload-question-text",
+			"classes": ["antilia-resumable-upload-question-text"]
+		},
+		{
+			"name": "asked-resume",
+			"in": "question-shown",
+			"selector": ":scope > .antilia-resumable-upload-question-actions > .antilia-resumable-upload-question-resume .ant-button__label"
+		},
+		{
+			"name": "asked-cancel",
+			"in": "question-shown",
+			"selector": ":scope > .antilia-resumable-upload-question-actions > .antilia-resumable-upload-question-cancel .ant-button__label"
+		},
+		{
+			"name": "toolbar",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-toolbar",
+			"look": "resumable-upload-toolbar",
+			"classes": ["antilia-resumable-upload-toolbar"]
+		},
+		{
+			"name": "toolbar-shown",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-toolbar:not([hidden])"
+		},
+		{
+			"name": "pause-all",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-pause-all",
+			"look": "resumable-upload-pause-all",
+			"classes": ["antilia-resumable-upload-pause-all"]
+		},
+		{
+			"name": "pause-all-shown",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-pause-all:not([hidden])"
+		},
+		{
+			"name": "resume-all",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-resume-all",
+			"look": "resumable-upload-resume-all",
+			"classes": ["antilia-resumable-upload-resume-all"]
+		},
+		{
+			"name": "resume-all-shown",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-resume-all:not([hidden])"
+		},
+		{
+			"name": "clear",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-clear",
+			"look": "resumable-upload-clear",
+			"classes": ["antilia-resumable-upload-clear"]
+		},
+		{
+			"name": "clear-shown",
+			"in": "toolbar",
+			"selector": "button.antilia-resumable-upload-clear:not([hidden])"
+		},
+		{
+			"name": "list",
+			"in": "widget",
+			"selector": ":scope > ul.antilia-resumable-upload-list",
+			"look": "resumable-upload-list",
+			"classes": ["antilia-resumable-upload-list"]
+		},
+		{
+			"name": "list-shown",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-list:not([hidden])"
+		},
+		{
+			"name": "list-busy",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-list[aria-busy=\"true\"]"
+		},
+		{
+			"name": "announcer",
+			"in": "widget",
+			"selector": ":scope > .antilia-resumable-upload-announcer",
+			"look": "resumable-upload-announcer",
+			"classes": ["antilia-resumable-upload-announcer"],
+			"attributes": {
+				"role": { "required": true, "values": ["status"] }
+			}
+		},
+		{
+			"name": "template",
+			"in": "widget",
+			"selector": ":scope > template"
+		},
+		{
+			"name": "template-item",
+			"in": "template",
+			"selector": "li.antilia-resumable-upload-item",
+			"look": "resumable-upload-item",
+			"classes": ["antilia-resumable-upload-item"]
+		},
+		{
+			"name": "template-question-text",
+			"in": "template",
+			"selector": ".antilia-resumable-upload-question-text",
+			"look": "resumable-upload-question-text",
+			"classes": ["antilia-resumable-upload-question-text"]
+		},
+		{
+			"name": "template-question-actions",
+			"in": "template",
+			"selector": ".antilia-resumable-upload-question-actions",
+			"look": "resumable-upload-question-actions",
+			"classes": ["antilia-resumable-upload-question-actions"]
+		},
+		{
+			"name": "template-question-resume",
+			"in": "template-question-actions",
+			"selector": ":scope > button.antilia-resumable-upload-question-resume",
+			"look": "resumable-upload-question-resume",
+			"classes": ["antilia-resumable-upload-question-resume"]
+		},
+		{
+			"name": "template-question-cancel",
+			"in": "template-question-actions",
+			"selector": ":scope > button.antilia-resumable-upload-question-cancel",
+			"look": "resumable-upload-question-cancel",
+			"classes": ["antilia-resumable-upload-question-cancel"]
+		},
+		{
+			"name": "template-text",
+			"in": "template",
+			"selector": "li[data-text]",
+			"attributes": {
+				"data-text": { "required": true }
+			}
+		},
+		{
+			"name": "template-refusal",
+			"in": "template",
+			"selector": "li[data-error]",
+			"attributes": {
+				"data-error": { "required": true }
+			}
+		},
+		{
+			"name": "item",
+			"in": "list",
+			"selector": ":scope > li.antilia-resumable-upload-item",
+			"look": "resumable-upload-item",
+			"classes": ["antilia-resumable-upload-item"],
+			"attributes": {
+				"data-state": { "required": true, "values": ["queued", "starting", "uploading", "paused", "retrying",
+					"offline", "interrupted", "done", "failed", "canceled"] }
+			}
+		},
+		{
+			"name": "item-name",
+			"in": "item",
+			"selector": ".antilia-resumable-upload-name",
+			"look": "resumable-upload-name",
+			"classes": ["antilia-resumable-upload-name"]
+		},
+		{
+			"name": "item-size",
+			"in": "item",
+			"selector": ".antilia-resumable-upload-size",
+			"look": "resumable-upload-size",
+			"classes": ["antilia-resumable-upload-size"]
+		},
+		{
+			"name": "item-play-shown",
+			"in": "item",
+			"selector": "button.antilia-resumable-upload-play:not([hidden])"
+		},
+		{
+			"name": "item-pause-shown",
+			"in": "item",
+			"selector": "button.antilia-resumable-upload-pause:not([hidden])"
+		},
+		{
+			"name": "item-stop",
+			"in": "item",
+			"selector": "button.antilia-resumable-upload-stop",
+			"look": "resumable-upload-stop",
+			"classes": ["antilia-resumable-upload-stop"],
+			"attributes": {
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "item-progress",
+			"in": "item",
+			"selector": "progress",
+			"attributes": {
+				"max": { "required": true, "values": ["100"] }
+			}
+		},
+		{
+			"name": "item-status",
+			"in": "item",
+			"selector": ".antilia-upload-status",
+			"look": "upload-status",
+			"classes": ["antilia-upload-status"]
+		},
+		{
+			"name": "item-sent",
+			"in": "item",
+			"selector": ":scope > input[type=\"hidden\"]",
+			"attributes": {
+				"name": { "required": true },
+				"value": { "required": true }
+			}
+		}
+	],
+	"states": {
+		"written": {
+			"fixtures": ["written.html", "written-one.html"],
+			"parts": ["root", "grant", "widget", "native", "picker", "zone", "choose", "summary", "error", "question",
+				"toolbar", "pause-all", "resume-all", "clear", "list", "announcer", "template", "template-item",
+				"template-question-text", "template-question-actions", "template-question-resume",
+				"template-question-cancel", "template-text", "template-refusal"],
+			"absent": ["native-taken", "native-disabled", "error-shown", "question-shown", "toolbar-shown", "list-shown",
+				"item"],
+			"lacks": { "picker": ["antilia-file-picker-disabled", "antilia-file-picker-over"] }
+		},
+		"holding": {
+			"fixtures": ["holding.html"],
+			"parts": ["root", "grant", "widget", "native", "picker", "zone", "question", "toolbar", "toolbar-shown",
+				"clear-shown", "list", "list-shown", "announcer", "template", "template-item", "item", "item-name",
+				"item-size", "item-stop", "item-progress", "item-status", "item-sent"],
+			"absent": ["native-taken", "question-shown", "pause-all-shown", "resume-all-shown", "list-busy",
+				"item-play-shown", "item-pause-shown"],
+			"classes": {
+				"item": ["antilia-resumable-upload-item-done"],
+				"item-status": ["antilia-upload-status-done"]
+			},
+			"texts": { "item-name": "beach.png", "item-size": "33 B", "item-status": "Uploaded 33 B" }
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "grant", "widget", "native", "native-disabled", "picker", "zone", "choose", "list",
+				"template", "template-item"],
+			"absent": ["native-taken", "toolbar-shown", "list-shown"],
+			"classes": { "picker": ["antilia-file-picker-disabled"] }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "native", "picker", "toolbar", "question", "announcer", "list"],
+			"absent": ["native-taken", "item"],
+			"styles": [
+				{
+					"sheet": "server/uploader.css",
+					"media": "(scripting: none)",
+					"selector": "[data-antilia-upload] .antilia-file-picker-native",
+					"declarations": { "position": "static", "clip-path": "none" }
+				},
+				{
+					"sheet": "server/uploader.css",
+					"media": "(scripting: none)",
+					"selector": "[data-antilia-upload] .antilia-file-picker, [data-antilia-upload] .antilia-resumable-upload-toolbar, [data-antilia-upload] .antilia-resumable-upload-question, [data-antilia-upload] .antilia-resumable-upload-announcer, [data-antilia-upload] .antilia-resumable-upload-actions",
+					"declarations": { "display": "none" }
+				}
+			]
+		},
+		"taken": {
+			"fixtures": ["taken.html"],
+			"parts": ["root", "grant", "widget", "native", "native-taken", "picker", "zone", "choose", "error", "question",
+				"toolbar", "list", "announcer", "template", "template-item"],
+			"absent": ["error-shown", "question-shown", "toolbar-shown", "list-shown", "item"],
+			"lacks": { "picker": ["antilia-file-picker-over"] }
+		},
+		"uploading": {
+			"fixtures": ["uploading.html"],
+			"parts": ["root", "widget", "native-taken", "toolbar-shown", "pause-all-shown", "list-shown", "list-busy",
+				"item", "item-name", "item-size", "item-pause-shown", "item-stop", "item-progress", "item-status"],
+			"absent": ["resume-all-shown", "clear-shown", "item-play-shown", "item-sent", "question-shown"],
+			"lacks": {
+				"item": ["antilia-resumable-upload-item-done", "antilia-resumable-upload-item-failed",
+					"antilia-resumable-upload-item-paused"]
+			},
+			"texts": { "item-name": "beach.png", "item-size": "33 byte", "item-status": "16 byte of 33 byte" }
+		},
+		"paused": {
+			"fixtures": ["paused.html"],
+			"parts": ["root", "widget", "toolbar-shown", "resume-all-shown", "list-shown", "item", "item-play-shown",
+				"item-stop", "item-status"],
+			"absent": ["pause-all-shown", "list-busy", "item-pause-shown", "item-sent"],
+			"classes": { "item": ["antilia-resumable-upload-item-paused"] },
+			"texts": { "item-status": "Paused at 16 byte of 33 byte" }
+		},
+		"done": {
+			"fixtures": ["done.html"],
+			"parts": ["root", "widget", "toolbar-shown", "clear-shown", "list-shown", "item", "item-stop", "item-status",
+				"item-sent"],
+			"absent": ["pause-all-shown", "resume-all-shown", "list-busy", "item-play-shown", "item-pause-shown"],
+			"classes": {
+				"item": ["antilia-resumable-upload-item-done"],
+				"item-status": ["antilia-upload-status-done"]
+			},
+			"texts": { "item-status": "Uploaded 33 byte" }
+		},
+		"failed": {
+			"fixtures": ["failed.html"],
+			"parts": ["root", "widget", "toolbar-shown", "clear-shown", "list-shown", "item", "item-stop", "item-status"],
+			"absent": ["pause-all-shown", "list-busy", "item-pause-shown", "item-sent"],
+			"classes": {
+				"item": ["antilia-resumable-upload-item-failed"],
+				"item-status": ["antilia-upload-status-failed"]
+			},
+			"texts": { "item-status": "Larger than 1,000 byte, the most for a file" }
+		},
+		"recalled": {
+			"fixtures": ["recalled.html"],
+			"parts": ["root", "widget", "question-shown", "asked", "asked-resume", "asked-cancel", "list-shown", "item",
+				"item-play-shown", "item-status"],
+			"absent": ["item-pause-shown", "item-sent", "list-busy"],
+			"classes": { "item": ["antilia-resumable-upload-item-paused"] },
+			"texts": {
+				"asked": "Uploads you started earlier did not end. Continue them? Choose their files again.",
+				"asked-resume": "Continue",
+				"asked-cancel": "Discard",
+				"item-status": "Stopped at 16 byte of 33 byte: choose the file again to go on"
+			}
+		},
+		"reconnected": {
+			"fixtures": ["reconnected.html"],
+			"parts": ["root", "widget", "question-shown", "asked", "asked-resume", "asked-cancel", "toolbar-shown",
+				"resume-all-shown", "list-shown", "item", "item-play-shown", "item-status"],
+			"absent": ["item-pause-shown", "item-sent", "list-busy"],
+			"classes": { "item": ["antilia-resumable-upload-item-paused"] },
+			"texts": {
+				"asked": "The connection is back. Resume the uploads?",
+				"asked-resume": "Resume",
+				"asked-cancel": "Cancel",
+				"item-status": "Connection lost at 0 byte of 33 byte: waiting for it"
+			}
+		},
+		"over": {
+			"fixtures": ["over.html"],
+			"parts": ["root", "widget", "native-taken", "picker", "zone"],
+			"absent": ["error-shown", "list-shown"],
+			"classes": {
+				"picker": ["antilia-file-picker-over"],
+				"zone": ["antilia-file-picker-zone-over"]
+			}
+		},
+		"rejected": {
+			"fixtures": ["rejected.html"],
+			"parts": ["root", "widget", "native-taken", "picker", "zone", "error", "error-shown"],
+			"absent": ["list-shown", "item"],
+			"classes": { "zone": ["antilia-file-picker-zone-invalid"] },
+			"lacks": { "picker": ["antilia-file-picker-over"] },
+			"texts": { "error": "Not accepted: notes.txt" }
+		}
+	},
+	"events": []
+}

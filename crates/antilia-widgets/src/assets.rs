@@ -1,6 +1,6 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC19.tgz`
-// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC19.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC20.tgz`
+// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC20.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
@@ -18,6 +18,7 @@ assets! {
     style NOTIFICATIONS_CSS "notifications.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DROPDOWN_CSS "server/dropdown.css";
+    style SERVER_UPLOADER_CSS "server/uploader.css";
     style TABS_CSS "tabs.css";
     style THEMES_CSS "themes.css";
     style UPLOADER_CSS "uploader.css";
