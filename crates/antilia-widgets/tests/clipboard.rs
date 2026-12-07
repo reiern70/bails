@@ -1,6 +1,11 @@
 //! The copy button, rendered on the server (#229): its element as the template wrote it, with the text to copy, the
 //! event that copies it, the words screen readers read once it is copied (#224) in the page's language, and the template
-//! of its check mark and its status; the module and the style sheets in the head, and no widget's script.
+//! of its check mark and its status; the module and the style sheets in the head, and no widget's script; and the
+//! markup of each state the server writes is that of the contract of `@antilia/rendered` (#400).
+
+mod markup_contract;
+
+use std::collections::BTreeSet;
 
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, WidgetTextsExt, WidgetsExt};
 use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, Texts, template};
@@ -66,10 +71,39 @@ impl Page for VoidPage {
     }
 }
 
+#[template("templates/clipboard_contract.html")]
+struct ContractView;
+
+/// A page whose copy buttons have the values of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order {
+            number: r#"A-1 "<&>'"#.to_owned(),
+        })
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(ContractView {
+            copy: Clipboard::copying(|order: &Order| order.number.clone()),
+            cell: Clipboard::new(|_: &Order| ClipboardOptions::new("A-1").on(CopyOn::DoubleClick)).with_children(
+                contract_view::Cell {
+                    label: Label::new(|_: &Order| "The order"),
+                },
+            ),
+        })
+    }
+}
+
 fn app(texts: Option<Texts>) -> App {
     let mut builder = App::builder()
         .mount::<CopyPage>("/")
         .mount::<VoidPage>("/void")
+        .mount::<ContractPage>("/contract")
         .widgets()
         .mode(Mode::Development);
     if let Some(texts) = texts {
@@ -144,7 +178,7 @@ async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
         "/widgets/themes-",
         "/widgets/look-",
         "/widgets/clipboard-",
-        "/widgets/styles/clipboard-",
+        "/widgets/server/clipboard-",
     ] {
         assert!(html.contains(asset), "{asset} in {html}");
     }
@@ -212,5 +246,125 @@ async fn an_element_that_cannot_hold_the_check_mark_fails_the_page() {
         tester.html().contains("element holds its check mark"),
         "{}",
         tester.html()
+    );
+}
+
+/// The states the server writes, each with a fixture of the contract and the element of the page that is it; the
+/// other, `copied`, is the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str); 3] = [
+    ("idle", "idle.html", "button[data-antilia-copy]"),
+    ("idle", "idle-dblclick.html", "span[data-antilia-copy]"),
+    ("no-script", "no-script.html", "button[data-antilia-copy]"),
+];
+
+async fn contract_page() -> String {
+    let mut tester = Tester::new(app(Some(widget_texts("en"))));
+    tester.start::<ContractPage>(()).await;
+    tester.html().to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("clipboard");
+    let html = contract_page().await;
+
+    for (state, fixture, element) in WRITTEN {
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, element),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, _)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                state == "copied" || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("clipboard");
+    let html = contract_page().await;
+    let button = "button[data-antilia-copy]";
+    let check = |state: &str, fixture: &str, page: &str, element: &str| {
+        markup_contract::check(&contract, state, fixture, page, element)
+    };
+
+    assert_eq!(
+        check(
+            "idle",
+            "idle.html",
+            &html.replacen(
+                r#" data-antilia-copied="Copied""#,
+                " data-antilia-options=\"{}\" style=\"color: red\"",
+                1
+            ),
+            button
+        ),
+        [
+            "a style attribute on <button>",
+            "root has no data-antilia-copied",
+            "root has data-antilia-options, which the contract does not name",
+            r#"<button> has the attributes {"data-antilia-copy": "A-1 \"<&>'", "data-antilia-host-class": "antilia-clipboard-host", "data-antilia-options": "{}", "style": "color: red", "type": "button"}, not {"data-antilia-copied": "Copied", "data-antilia-copy": "A-1 \"<&>'", "data-antilia-host-class": "antilia-clipboard-host", "type": "button"}"#,
+        ]
+    );
+    assert_eq!(
+        check(
+            "idle",
+            "idle.html",
+            &html.replacen(
+                "data-antilia-copied=\"Copied\"",
+                "data-antilia-copy-on=\"click\" data-antilia-copied=\"Copied\"",
+                1
+            ),
+            button
+        )[0],
+        r#"root has data-antilia-copy-on="click", which the contract does not take"#
+    );
+    assert_eq!(
+        check(
+            "idle",
+            "idle.html",
+            &html.replacen(r#" aria-hidden="true""#, "", 1),
+            button
+        ),
+        [
+            r#"<button> 2:<template> content 1:<span> has the attributes {"class": "antilia-clipboard-copied"}, not {"aria-hidden": "true", "class": "antilia-clipboard-copied"}"#
+        ]
+    );
+    assert_eq!(
+        check(
+            "idle",
+            "idle.html",
+            &html.replacen(">Copy<template>", ">Copy it<template>", 1),
+            button
+        ),
+        [r#"<button> 1: Text("Copy it") is not Text("Copy")"#]
+    );
+    assert_eq!(
+        check("idle", "idle-dblclick.html", &html, button),
+        ["<span> of the fixture is a <button>"]
+    );
+    assert_eq!(
+        check("copied", "idle.html", &html, button),
+        ["idle.html is no fixture of copied"]
+    );
+    assert_eq!(
+        check("clicked", "idle.html", &html, button),
+        ["clipboard has no state clicked"]
+    );
+    assert_eq!(check("idle", "idle.html", &html, "p"), ["the page has no p"]);
+    assert_eq!(
+        check("copied", "copied.html", &html, button),
+        [
+            r#"<button> has the attributes {"data-antilia-copied": "Copied", "data-antilia-copy": "A-1 \"<&>'", "data-antilia-host-class": "antilia-clipboard-host", "type": "button"}, not {"class": "antilia-clipboard-host", "data-antilia-copied": "Copied", "data-antilia-copy": "A-1", "data-antilia-host-class": "antilia-clipboard-host", "type": "button"}"#,
+            "<button> holds 2 nodes, not 3",
+            "the page has no <span> of copied.html, by its id",
+        ]
     );
 }

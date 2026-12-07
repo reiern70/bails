@@ -40,6 +40,8 @@ coupons = { path = "../../examples/coupons" }
 guestbook = { path = "../../examples/guestbook" }
 http.workspace = true
 notes = { path = "../../examples/notes" }
+# The markup contracts of @antilia/rendered (#400), which the copy buttons' test reads as antilia-widgets' tests do.
+scraper.workspace = true
 people = { path = "../../examples/people" }
 tasks = { path = "../../examples/tasks" }
 

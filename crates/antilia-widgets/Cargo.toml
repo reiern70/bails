@@ -29,6 +29,8 @@ bails-test.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true
 postcard.workspace = true
+# The markup contracts of @antilia/rendered (#400): the fixtures read as a browser reads them.
+scraper.workspace = true
 tokio.workspace = true
 tower-service.workspace = true
 

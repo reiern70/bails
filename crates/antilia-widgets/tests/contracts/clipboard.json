@@ -1,0 +1,87 @@
+{
+	"widget": "clipboard",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-copy]",
+			"attributes": {
+				"data-antilia-copy": { "required": true },
+				"data-antilia-copy-on": { "required": false, "values": ["dblclick"] },
+				"data-antilia-copied": { "required": true },
+				"data-antilia-host-class": { "required": true }
+			}
+		},
+		{
+			"name": "template",
+			"in": "root",
+			"selector": ":scope > template"
+		},
+		{
+			"name": "mark",
+			"in": "template",
+			"selector": ".antilia-clipboard-copied",
+			"look": "clipboard-copied",
+			"classes": ["antilia-clipboard-copied"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "status",
+			"in": "template",
+			"selector": "[role=\"status\"]",
+			"look": "clipboard-status",
+			"classes": ["antilia-clipboard-status"],
+			"attributes": {
+				"role": { "required": true, "values": ["status"] }
+			}
+		},
+		{
+			"name": "shown-mark",
+			"in": "root",
+			"selector": ":scope > .antilia-clipboard-copied",
+			"look": "clipboard-copied",
+			"classes": ["antilia-clipboard-copied"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "page-status",
+			"selector": ":scope > #antilia-clipboard-status",
+			"look": "clipboard-status",
+			"classes": ["antilia-clipboard-status"],
+			"attributes": {
+				"role": { "required": true, "values": ["status"] }
+			}
+		}
+	],
+	"states": {
+		"idle": {
+			"fixtures": ["idle.html", "idle-dblclick.html"],
+			"parts": ["root", "template", "mark", "status"],
+			"absent": ["shown-mark"],
+			"lacks": { "root": ["antilia-clipboard-host"] }
+		},
+		"copied": {
+			"fixtures": ["copied.html"],
+			"parts": ["root", "template", "mark", "status", "shown-mark", "page-status"],
+			"classes": { "root": ["antilia-clipboard-host"] },
+			"texts": { "page-status": "Copied" }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "template", "mark", "status"],
+			"absent": ["shown-mark", "page-status"],
+			"styles": [
+				{
+					"sheet": "server/clipboard.css",
+					"media": "(scripting: none)",
+					"selector": "[data-antilia-copy]",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": []
+}

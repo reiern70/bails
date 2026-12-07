@@ -16,17 +16,17 @@
 //!
 //! # In the browser
 //!
-//! Bails' own module, `modules/clipboard.js`, listens to the document's clicks and double clicks: the element's event
-//! copies its `data-antilia-copy` with `navigator.clipboard`, or, where the page is not served securely, through a
-//! hidden `<textarea>`; then shows the check mark in place of its label, keeping its width, for a second and a half,
-//! and puts the text of `data-antilia-copied` in the one status of the page, which it adds to the `<body>` as it
-//! starts. A double click leaves nothing selected. Nothing is started for an element an Ajax answer brings: the
+//! The module of Advanced Widgets' `@antilia/rendered`, `modules/clipboard.js` with Bails' adapter, listens to the
+//! document's clicks and double clicks: the element's event copies its `data-antilia-copy` with `navigator.clipboard`,
+//! or, where the page is not served securely, through a hidden `<textarea>`; then shows the check mark in place of its
+//! label, keeping its width, for a second and a half, and puts the text of `data-antilia-copied` in the one status of
+//! the page, which it adds to the `<body>` as it starts. A double click leaves nothing selected. Nothing is started for an element an Ajax answer brings: the
 //! document's listeners find it.
 //!
 //! # Without the client
 //!
-//! A browser that runs no script cannot copy: Bails' own style sheet `styles/clipboard.css` hides the element where
-//! `@media (scripting: none)` holds.
+//! A browser that runs no script cannot copy: `@antilia/rendered`'s style sheet `server/clipboard.css` hides the
+//! element where `@media (scripting: none)` holds.
 
 use bails::component::{child_of, for_each_child_of};
 use bails::markup::ElementKind;
@@ -157,7 +157,7 @@ where
             &assets::THEMES_CSS,
             &assets::LOOK_CSS,
             &assets::CLIPBOARD_CSS,
-            &modules::CLIPBOARD_CSS,
+            &assets::SERVER_CLIPBOARD_CSS,
         ] {
             head.style(style.url());
         }
