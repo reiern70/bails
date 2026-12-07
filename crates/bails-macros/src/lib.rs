@@ -200,6 +200,10 @@ pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
 ///
 /// With debug assertions, the asset knows its file, which an application in development reads again when it changes;
 /// a release build records no path.
+///
+/// A file next to it named as minified, `cart.min.css` for `cart.css`, is compiled in as its minified form (#323),
+/// which an application in production serves in its place; one that is not a file, or is outside the crate's
+/// directory, as through a symbolic link, does not compile. See `bails::asset`'s "Minified".
 #[proc_macro]
 pub fn asset(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as asset::AssetInput);

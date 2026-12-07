@@ -11,7 +11,8 @@ pub(crate) static CLIENT: Asset = Asset::new(
     "client.js",
     "text/javascript; charset=utf-8",
     include_bytes!("../../assets/client.js"),
-);
+)
+.minified_already();
 
 /// The client's URL, `/_bails/client-<hash>.js`.
 pub(crate) fn url() -> &'static str {

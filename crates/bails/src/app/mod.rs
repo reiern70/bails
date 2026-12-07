@@ -205,7 +205,7 @@ use tabs::Tabs;
 use crate::access::{self, AccessRule, Requested, SignInPage};
 use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
-use crate::asset::{Asset, Assets, Bundle};
+use crate::asset::{Asset, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
 use crate::current::{self, Answering, Scope};
 use crate::form::room::{Room, UploadRoom};
@@ -474,6 +474,10 @@ pub struct AppBuilder {
     security_headers: SecurityHeaders,
     head: PageHead,
     bundling: Option<bool>,
+    /// Whether head items take their assets' minified forms (#323); by default in production.
+    minifying: Option<bool>,
+    /// What makes the minified forms of the assets that have none (#323).
+    minifier: Option<Box<dyn Minifier>>,
     asset_integrity: bool,
     access_rule: Option<Box<dyn access::Rule>>,
     sign_in_page: Option<SignInUrl>,
@@ -577,6 +581,8 @@ impl Default for AppBuilder {
             security_headers: SecurityHeaders::default(),
             head: PageHead::default(),
             bundling: None,
+            minifying: None,
+            minifier: None,
             asset_integrity: false,
             access_rule: None,
             sign_in_page: None,
@@ -1522,6 +1528,32 @@ impl AppBuilder {
         self
     }
 
+    /// Writes the head items of the application's [assets](mod@crate::asset) with their minified forms when
+    /// `minifying` (#323), and with the assets as written when not: by default in [`Mode::Production`] and not in
+    /// [`Mode::Development`], where each asset is read again from its file. An asset's minified form is its own, as
+    /// `cart.min.js` next to `cart.js` gives it ([`Asset::minified`]), or what the [`minifier`](Self::minifier) makes
+    /// of it; each is served at the URL of its own content, with its own `integrity`. The [bundles](Self::bundle) of
+    /// style sheets are joined from their parts' minified forms. See [Minified](mod@crate::asset#minified).
+    pub fn minifying(mut self, minifying: bool) -> Self {
+        self.minifying = Some(minifying);
+        self
+    }
+
+    /// Makes the minified form of each of the application's [assets](mod@crate::asset) that has none of its own (#323),
+    /// as a JavaScript or CSS compressor: run once for each, when the application is built, and kept for its life. Its
+    /// forms are served in both modes, so their URLs answer with them in both, and its head items take them when it
+    /// [minifies](Self::minifying). None by default; Bails brings none, and the application one of a crate of its
+    /// choice, or gives it only in production. See [`Minifier`].
+    ///
+    /// # Panics
+    ///
+    /// [`build`](Self::build) panics when the minifier fails on an asset, naming the asset and the error: the
+    /// application is not built with an asset whose head items would ask for what it does not serve.
+    pub fn minifier(mut self, minifier: impl Minifier + 'static) -> Self {
+        self.minifier = Some(Box::new(minifier));
+        self
+    }
+
     /// Gives every head item of one of the application's [assets](mod@crate::asset) or bundles that has no `integrity` the
     /// hash of the file it asks for (#182, [`Asset::integrity`]): its scripts, style sheets and preload links, which the
     /// browser then refuses if what it fetched differs, as a proxy that changed it. Off by default; the assets are of
@@ -1632,8 +1664,15 @@ impl AppBuilder {
             self.assets.add(asset);
         }
         let bundling = self.bundling.unwrap_or(self.mode == Mode::Production);
+        // The minified forms (#323), made once the application has all its assets, whatever the order it was given
+        // them, its bundles and its minifier in; then the bundles, of the forms their parts' items take.
+        let minifying = self.minifying.unwrap_or(self.mode == Mode::Production);
+        self.assets.minify(minifying, self.minifier.take().as_deref());
+        self.head.bundles.minify(&mut self.assets);
         let integrity = self.asset_integrity.then(|| self.assets.integrities());
-        self.head.bundles.finish(bundling, integrity);
+        self.head
+            .bundles
+            .finish(bundling, self.assets.minified_forms(), integrity);
         if self.mode == Mode::Development && self.assets.unsourced() {
             tracing::warn!(
                 "the application runs in development mode, but assets of `asset!` were built without debug assertions, \

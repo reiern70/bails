@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{Asset, Assets, css, integrity_of};
+use super::{Asset, Assets, Minified, css, integrity_of};
 use crate::head::{HeadItem, HeadKind, LinkRel};
 
 /// Several [assets](Asset) served as one file: a head item that asks for any of them, its parts, gets the bundle,
@@ -143,10 +143,13 @@ struct Built {
     /// What its parts' items must agree on to be written as the bundle: a script's or a style sheet's; none for
     /// other files.
     shape: Option<HeadItem>,
+    /// What it is made of, to make it again of its parts' minified forms when the application minifies (#323).
+    made: Made,
+    parts: Vec<&'static Asset>,
 }
 
-/// The application's bundles, and the `integrity` of its assets when it gives them (#182): what the head items that
-/// ask for the assets become.
+/// The application's bundles, the minified forms of its assets when it minifies (#323), and the `integrity` of its
+/// assets when it gives them (#182): what the head items that ask for the assets become.
 #[derive(Default)]
 pub(crate) struct Bundles {
     built: Vec<Built>,
@@ -154,6 +157,9 @@ pub(crate) struct Bundles {
     by_part: HashMap<String, usize>,
     /// Whether parts are written as their bundles.
     bundling: bool,
+    /// The minified form of each asset that has one, by the URL of the asset as written, when the application
+    /// minifies.
+    minified: HashMap<String, Minified>,
     /// The `integrity` of each asset and bundle by URL, when the application gives them.
     integrity: HashMap<String, String>,
 }
@@ -251,19 +257,71 @@ impl Bundles {
                 _ => {}
             }
         }
-        self.built.push(Built { url, integrity, shape });
+        self.built.push(Built {
+            url,
+            integrity,
+            shape,
+            made: bundle.made,
+            parts: bundle.parts,
+        });
     }
 
-    /// Sets whether parts are written as their bundles, and the `integrity` to give the head items of each asset that
-    /// have none, if any: once the application is built.
-    pub(crate) fn finish(&mut self, bundling: bool, integrity: Option<HashMap<String, String>>) {
+    /// Makes each bundle of style sheets again of its parts' minified forms, when a part has one (#323), and serves it,
+    /// in both modes, as the parts' forms are; when the application minifies, the head items of its parts take it, and
+    /// those of the parts of a bundle the bundler made take the bundle's own minified form. Run once the application is
+    /// built, whatever the order it was given its bundles and its minifier in. The bundles as first made are still
+    /// served.
+    ///
+    /// # Panics
+    ///
+    /// When the minified style sheets cannot be joined, as [`add`](Self::add).
+    pub(crate) fn minify(&mut self, assets: &mut Assets) {
+        let minifying = assets.minifying();
+        for built in &mut self.built {
+            let (url, integrity) = match &built.made {
+                Made::Styles(name) => {
+                    if built.parts.iter().all(|part| assets.minified_form(part).is_none()) {
+                        continue;
+                    }
+                    let sheets: Vec<(&str, bytes::Bytes)> = built
+                        .parts
+                        .iter()
+                        .map(|part| (part.name(), assets.minified_bytes(part)))
+                        .collect();
+                    let sheets: Vec<(&str, &[u8])> = sheets.iter().map(|(name, bytes)| (*name, &bytes[..])).collect();
+                    let bytes = css::join(name, &sheets).unwrap_or_else(|problem| fail(name, problem));
+                    let integrity = integrity_of(&bytes);
+                    (assets.add_built(name, "text/css; charset=utf-8", bytes), integrity)
+                }
+                Made::Covering(asset) => match assets.minified_form(asset) {
+                    Some(minified) => (minified.url.clone(), minified.integrity.clone()),
+                    None => continue,
+                },
+            };
+            if minifying {
+                built.url = url;
+                built.integrity = integrity;
+            }
+        }
+    }
+
+    /// Sets whether parts are written as their bundles, the minified forms the head items of the assets take when the
+    /// application minifies (#323), and the `integrity` to give the head items of each asset that have none, if any:
+    /// once the application is built.
+    pub(crate) fn finish(
+        &mut self,
+        bundling: bool,
+        minified: HashMap<String, Minified>,
+        integrity: Option<HashMap<String, String>>,
+    ) {
         self.bundling = bundling;
+        self.minified = minified;
         self.integrity = integrity.unwrap_or_default();
     }
 
     /// Whether no head item changes.
     pub(crate) fn is_empty(&self) -> bool {
-        self.built.is_empty() && self.integrity.is_empty()
+        self.built.is_empty() && self.minified.is_empty() && self.integrity.is_empty()
     }
 
     /// Makes `item` its bundle's when it is a part's, agrees with it, and parts are written as their bundles; and
@@ -292,6 +350,18 @@ impl Bundles {
                     ));
                 }
                 _ => {}
+            }
+        }
+        // The asset's minified form (#323), in its place, when the item carries no `integrity` or the asset's own: one
+        // with another keeps the asset as written, which the browser checks it against.
+        if let Some(minified) = self.minified.get(&item.url) {
+            match item.integrity_hashes() {
+                None => item.url.clone_from(&minified.url),
+                Some(given) if given == minified.written_integrity => {
+                    item.url.clone_from(&minified.url);
+                    item.set_integrity(minified.integrity.clone());
+                }
+                Some(_) => {}
             }
         }
         let integral = match item.kind {
@@ -334,7 +404,7 @@ mod tests {
         bundles.add(Bundle::styles("site/all.css", [&LOOK, &PRINT]), &mut assets);
         bundles.add(Bundle::covering(&ALL_JS, [&A_JS, &B_JS]), &mut assets);
         more(&mut bundles, &mut assets);
-        bundles.finish(bundling, None);
+        bundles.finish(bundling, HashMap::new(), None);
         (bundles, assets)
     }
 
@@ -441,7 +511,7 @@ mod tests {
         let mut bundles = Bundles::default();
         assets.add(&LOOK);
         assets.add(&A_JS);
-        bundles.finish(false, Some(assets.integrities()));
+        bundles.finish(false, HashMap::new(), Some(assets.integrities()));
         let mut style = HeadItem::style(LOOK.url());
         let mut preload = HeadItem::link(LinkRel::ModulePreload, A_JS.url());
         let mut kept = HeadItem::script(A_JS.url()).integrity("sha256-AAAA");
@@ -455,6 +525,126 @@ mod tests {
         assert_eq!(preload.integrity_hashes(), Some(A_JS.integrity()));
         assert_eq!(kept.integrity_hashes(), Some("sha256-AAAA"));
         assert_eq!(other.integrity_hashes(), None);
+    }
+
+    static MIN_LOOK: Asset = Asset::new(
+        "shop/minified/look.css",
+        "text/css; charset=utf-8",
+        b"a {\n  background: url(img/a.svg);\n}\n",
+    )
+    .minified(b"a{background:url(img/a.svg)}");
+    static MIN_MORE: Asset = Asset::new("shop/minified/more.css", "text/css; charset=utf-8", b"b {\n}\n");
+    static MIN_A_JS: Asset = Asset::new(
+        "shop/minified/a.js",
+        "text/javascript; charset=utf-8",
+        b"export const a = 1;",
+    );
+    static MIN_ALL_JS: Asset = Asset::new(
+        "shop/minified/all.js",
+        "text/javascript; charset=utf-8",
+        b"const a = 1;\n",
+    )
+    .minified(b"const a=1;");
+
+    /// The bundles of the minified assets, of an application that minifies or not, its minified forms and its
+    /// integrity.
+    fn minified_bundles(minifying: bool, bundling: bool) -> (Bundles, Assets) {
+        let mut assets = Assets::new();
+        let mut bundles = Bundles::default();
+        bundles.add(Bundle::styles("site/minified.css", [&MIN_LOOK, &MIN_MORE]), &mut assets);
+        bundles.add(Bundle::covering(&MIN_ALL_JS, [&MIN_A_JS]), &mut assets);
+        assets.minify(minifying, None);
+        bundles.minify(&mut assets);
+        let integrity = assets.integrities();
+        bundles.finish(bundling, assets.minified_forms(), Some(integrity));
+        (bundles, assets)
+    }
+
+    #[test]
+    fn a_bundle_of_style_sheets_is_joined_from_the_minified_forms_of_its_parts() {
+        let (written, _) = minified_bundles(false, true);
+        let (bundles, assets) = minified_bundles(true, true);
+        let built = &bundles.built[0];
+
+        assert_ne!(built.url, written.built[0].url);
+        assert_eq!(
+            assets.by_url[&built.url].bytes.as_ref(),
+            b"a{background:url(../shop/minified/img/a.svg)}\nb {\n}\n\n"
+        );
+        assert_eq!(built.integrity, integrity_of(&assets.by_url[&built.url].bytes));
+        // The bundle of the parts as written is still served, at its own URL.
+        assert!(assets.by_url.contains_key(&written.built[0].url));
+
+        let covering = &bundles.built[1];
+        let minified = assets.minified_form(&MIN_ALL_JS).unwrap();
+        assert_eq!(covering.url, minified.url);
+        assert_eq!(covering.integrity, integrity_of(b"const a=1;"));
+
+        let mut style = HeadItem::style(MIN_MORE.url());
+        let mut script = HeadItem::script(MIN_A_JS.url());
+        assert_eq!(bundles.apply(&mut style), None);
+        assert_eq!(bundles.apply(&mut script), None);
+        assert_eq!(style, HeadItem::style(&built.url).integrity(&built.integrity));
+        assert_eq!(script, HeadItem::script(&covering.url).integrity(&covering.integrity));
+    }
+
+    #[test]
+    fn without_minifying_the_bundles_are_as_before() {
+        let (minifying, _) = minified_bundles(false, true);
+        let mut assets = Assets::new();
+        let mut bundles = Bundles::default();
+        bundles.add(Bundle::styles("site/minified.css", [&MIN_LOOK, &MIN_MORE]), &mut assets);
+        bundles.add(Bundle::covering(&MIN_ALL_JS, [&MIN_A_JS]), &mut assets);
+        for (built, before) in minifying.built.iter().zip(&bundles.built) {
+            assert_eq!((&built.url, &built.integrity), (&before.url, &before.integrity));
+        }
+        assert_eq!(minifying.built[1].url, MIN_ALL_JS.url());
+    }
+
+    #[test]
+    fn an_assets_item_takes_its_minified_form_when_the_application_minifies() {
+        let minified = |assets: &Assets| assets.minified_form(&MIN_LOOK).cloned().unwrap();
+        let (bundles, assets) = minified_bundles(true, false);
+        let form = minified(&assets);
+        assert_eq!(form.integrity, integrity_of(b"a{background:url(img/a.svg)}"));
+
+        // Without an integrity, with the asset's own, or with the application's.
+        for asked in [
+            HeadItem::style(MIN_LOOK.url()),
+            HeadItem::style(MIN_LOOK.url()).integrity(MIN_LOOK.integrity()),
+        ] {
+            let mut item = asked.clone();
+            assert_eq!(bundles.apply(&mut item), None);
+            assert_eq!(item, HeadItem::style(&form.url).integrity(&form.integrity), "{asked:?}");
+        }
+        let mut preload = HeadItem::preload(crate::head::Preload::Style, MIN_LOOK.url());
+        bundles.apply(&mut preload);
+        assert_eq!(preload.url, form.url);
+        assert_eq!(preload.integrity_hashes(), Some(form.integrity.as_str()));
+
+        // Another integrity keeps the asset as written, which the browser checks it against.
+        let asked = HeadItem::style(MIN_LOOK.url()).integrity("sha384-AAAA");
+        let mut item = asked.clone();
+        bundles.apply(&mut item);
+        assert_eq!(item, asked);
+
+        // An application that does not minify keeps the asset as written.
+        let (bundles, _) = minified_bundles(false, false);
+        let mut item = HeadItem::style(MIN_LOOK.url());
+        bundles.apply(&mut item);
+        assert_eq!(item, HeadItem::style(MIN_LOOK.url()).integrity(MIN_LOOK.integrity()));
+    }
+
+    #[test]
+    fn a_part_that_differs_from_its_bundle_takes_its_minified_form() {
+        let (bundles, assets) = minified_bundles(true, true);
+        let mut item = HeadItem::style(MIN_LOOK.url()).media("print");
+        assert!(bundles.apply(&mut item).is_some(), "a warning");
+        let form = assets.minified_form(&MIN_LOOK).unwrap();
+        assert_eq!(
+            item,
+            HeadItem::style(&form.url).integrity(&form.integrity).media("print")
+        );
     }
 
     #[test]

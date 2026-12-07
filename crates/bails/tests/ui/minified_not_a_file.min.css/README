@@ -1,0 +1,1 @@
+A folder where the minified form of minified_not_a_file.css would be: `asset!` refuses it.

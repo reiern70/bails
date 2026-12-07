@@ -1,5 +1,5 @@
-//! The files of assets next to the code or a template (#255): the paths `asset!` and `bails:asset` take, and the content
-//! types of their extensions.
+//! The files of assets next to the code or a template (#255): the paths `asset!` and `bails:asset` take, the content
+//! types of their extensions, and the names of their minified forms (#323).
 
 /// The content types of the extensions an asset's file may have without naming its content type.
 pub const CONTENT_TYPES: &[(&str, &str)] = &[
@@ -52,9 +52,31 @@ pub fn path_problem(path: &str) -> Option<String> {
     })
 }
 
+/// The name of the minified form of the file named `file`, next to it (#323): `cart.min.js` for `cart.js`, with the
+/// same folder and extension. `None` for a file without a stem or an extension, and for a file whose name says it is
+/// minified already, `cart.min.js`.
+pub fn minified_name(file: &str) -> Option<String> {
+    let (stem, extension) = file.rsplit_once('.')?;
+    let base = stem.rsplit('/').next().unwrap_or(stem);
+    if base.is_empty() || extension.is_empty() || extension.contains('/') || base.ends_with(".min") {
+        return None;
+    }
+    Some(format!("{stem}.min.{extension}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_minified_form_is_named_next_to_its_file() {
+        assert_eq!(minified_name("cart.js").as_deref(), Some("cart.min.js"));
+        assert_eq!(minified_name("styles/cart.css").as_deref(), Some("styles/cart.min.css"));
+        assert_eq!(minified_name("a.b/c.d.css").as_deref(), Some("a.b/c.d.min.css"));
+        for file in ["cart.min.js", "cart", ".js", "cart.", "a/.js", "a.b/c"] {
+            assert_eq!(minified_name(file), None, "{file}");
+        }
+    }
 
     #[test]
     fn paths_stay_below_the_folder() {

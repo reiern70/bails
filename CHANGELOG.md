@@ -614,6 +614,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   made, trusted to hold its parts. A part asked for otherwise than its bundle is written keeps its part, with a warning
   in development. A bundle's items carry its `integrity`, and `AppBuilder::asset_integrity` gives every asset's items
   theirs (`Asset::integrity`). The workshop example bundles its two style sheets.
+- **Minified assets** (#323), as Wicket's minified resources and its JavaScript and CSS compressors: `asset!` and a
+  template's `bails:asset` compile in the file next to theirs named as minified, `cart.min.js` for `cart.js`
+  (`Asset::minified` for an asset made otherwise), and `AppBuilder::minifier` takes a `Minifier` of the application's,
+  run once for each asset without one when the application is built; Bails brings none and depends on none. In
+  `Mode::Production` the head items of an asset take its minified form, and in development the asset as written;
+  `AppBuilder::minifying` says otherwise. Each form is served at the URL of its own content, with its own `integrity`,
+  in both modes, so the URL of a minified form never answers with the file; a bundle of style sheets is joined of its
+  parts' minified forms, made once the application is built, whatever the order of `bundle` and `minifier`. A
+  minified file outside the crate's directory, as through a symbolic link, does not compile, and an error of the
+  minifier stops the build, naming the asset.
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
@@ -884,6 +894,12 @@ Changes to interfaces that were on `main` before this release, for applications 
   `-->`, so a `bails:id` in what the browser shows was hidden from the template. An empty comment is `<!---->`, and a
   comment ends with `-->`. `bails_template::template::read_with` and `layouts::Read::new` take `Settings`, the white
   space and the comments, and `Read::settings` holds what `Read::whitespace` held.
+
+- A file named as minified next to an asset's, `cart.min.js` beside `cart.js` or `look.min.css` beside `look.css`,
+  is compiled in as the asset's minified form (#323), and served in its place in `Mode::Production`: an application
+  whose tree holds such files serves them from now on. They are the application's to keep in step with their sources,
+  as its bundler's build does; delete one that is stale, or set `AppBuilder::minifying(false)`. One outside the
+  crate's directory, as through a symbolic link, no longer compiles.
 
 ### Known limitations
 

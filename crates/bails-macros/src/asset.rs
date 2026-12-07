@@ -1,4 +1,5 @@
-//! `asset!("cart.css")`: an asset of a file next to the code (#255), as Wicket's package resources.
+//! `asset!("cart.css")`: an asset of a file next to the code (#255), as Wicket's package resources, with its minified
+//! form when one is next to it, `cart.min.css` (#323).
 
 use std::path::{Path, PathBuf};
 
@@ -69,9 +70,16 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
     if !file.is_file() {
         return Err(error(format!("cannot find the asset; looked for {}", file.display())));
     }
+    let crate_dir = crate_dir();
+    let minified = match minified_sibling(&file, &crate_dir).map_err(error)? {
+        Some(minified) => {
+            let minified = minified.to_string_lossy().into_owned();
+            quote!(.minified(::core::include_bytes!(#minified)))
+        }
+        None => quote!(),
+    };
     let file = file.canonicalize().unwrap_or(file);
     let path = file.to_string_lossy().into_owned();
-    let crate_dir = crate_dir();
     Ok(quote! {
         {
             // The file is recorded only with debug assertions, so a release binary holds no path of the machine it was
@@ -86,9 +94,51 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
                 ::core::option::Option::None;
             ::bails::asset::Asset::__in_module(
                 #module, #relative, #content_type, ::core::include_bytes!(#path), __BAILS_SOURCE,
-            )
+            )#minified
         }
     })
+}
+
+/// The minified form of the asset whose file is `file`, as written next to the code or the template (#323): the
+/// canonical path of the file next to it named as [`assets::minified_name`] says, `cart.min.js` for `cart.js`, when
+/// there is one. Only that name, next to the file, is looked for.
+///
+/// # Errors
+///
+/// When it is there but cannot be read, is not a file, or is outside the crate's directory `crate_dir`, as through a
+/// symbolic link: what a request serves must not come from elsewhere, so the build stops rather than leave it out.
+pub fn minified_sibling(file: &Path, crate_dir: &str) -> Result<Option<PathBuf>, String> {
+    let Some(name) = file
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(assets::minified_name)
+    else {
+        return Ok(None);
+    };
+    let minified = file.with_file_name(name);
+    if minified.symlink_metadata().is_err() {
+        return Ok(None);
+    }
+    let canonical = minified.canonicalize().map_err(|error| {
+        format!(
+            "cannot read the minified form of the asset, {}: {error}",
+            minified.display()
+        )
+    })?;
+    if !canonical.is_file() {
+        return Err(format!(
+            "the minified form of the asset, {}, is not a file",
+            minified.display()
+        ));
+    }
+    if !crate_dir.is_empty() && !canonical.starts_with(crate_dir) {
+        return Err(format!(
+            "the minified form of the asset, {}, is outside the crate's directory, as through a symbolic link: move \
+             it next to the asset, or remove it",
+            minified.display()
+        ));
+    }
+    Ok(Some(canonical))
 }
 
 /// The canonical directory of the crate being compiled, out of which development mode reads no file.
@@ -109,4 +159,80 @@ fn next_to(source_file: Option<PathBuf>, relative: &str) -> Option<PathBuf> {
         std::env::current_dir().ok()?.join(source_file)
     };
     Some(source_file.parent()?.join(relative))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new empty folder, the crate's directory of a test, and inside it the folder of its code.
+    fn folders(test: &str) -> (PathBuf, PathBuf) {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let root = std::env::temp_dir().join(format!("bails-minified-{test}-{}-{nanos}", std::process::id()));
+        let code = root.join("crate").join("src");
+        std::fs::create_dir_all(&code).unwrap();
+        (root.canonicalize().unwrap(), code.canonicalize().unwrap())
+    }
+
+    fn crate_dir(root: &Path) -> String {
+        root.join("crate").to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn the_minified_form_is_the_file_next_to_the_asset() {
+        let (root, code) = folders("next");
+        std::fs::write(code.join("cart.js"), "export const cart = 1;").unwrap();
+        assert_eq!(minified_sibling(&code.join("cart.js"), &crate_dir(&root)), Ok(None));
+
+        std::fs::write(code.join("cart.min.js"), "export const cart=1;").unwrap();
+        assert_eq!(
+            minified_sibling(&code.join("cart.js"), &crate_dir(&root)),
+            Ok(Some(code.join("cart.min.js")))
+        );
+
+        // A file named as minified has no minified form of its own.
+        std::fs::write(code.join("cart.min.min.js"), "").unwrap();
+        assert_eq!(minified_sibling(&code.join("cart.min.js"), &crate_dir(&root)), Ok(None));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_minified_form_that_is_not_a_file_stops_the_build() {
+        let (root, code) = folders("folder");
+        std::fs::create_dir(code.join("cart.min.js")).unwrap();
+        let problem = minified_sibling(&code.join("cart.js"), &crate_dir(&root)).unwrap_err();
+        assert!(problem.contains("is not a file"), "{problem}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_minified_form_outside_the_crate_stops_the_build() {
+        let (root, code) = folders("outside");
+        std::fs::write(root.join("secret.js"), "secret").unwrap();
+        std::os::unix::fs::symlink(root.join("secret.js"), code.join("cart.min.js")).unwrap();
+        let problem = minified_sibling(&code.join("cart.js"), &crate_dir(&root)).unwrap_err();
+        assert!(problem.contains("outside the crate's directory"), "{problem}");
+
+        std::fs::remove_file(code.join("cart.min.js")).unwrap();
+        std::os::unix::fs::symlink(root.join("missing.js"), code.join("cart.min.js")).unwrap();
+        let problem = minified_sibling(&code.join("cart.js"), &crate_dir(&root)).unwrap_err();
+        assert!(problem.contains("cannot read the minified form"), "{problem}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_crate_is_followed() {
+        let (root, code) = folders("inside");
+        std::fs::write(code.join("built.js"), "export const cart=1;").unwrap();
+        std::os::unix::fs::symlink(code.join("built.js"), code.join("cart.min.js")).unwrap();
+        assert_eq!(
+            minified_sibling(&code.join("cart.js"), &crate_dir(&root)),
+            Ok(Some(code.join("built.js")))
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
