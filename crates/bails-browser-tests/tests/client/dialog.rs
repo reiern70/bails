@@ -1,16 +1,17 @@
-//! The dialog and the notifications of Advanced Widgets (#63), the dialog rendered on the server with Bails' own module
-//! (#229), in a browser. On the contacts example: a dialog opened by Ajax, its form refused in it without loading the
-//! page and saved, a notification on the page; Escape closes it at once and the server follows; a second dialog over
-//! the first, each closed by itself; and a dialog open when the page loads again. On a page of its own: the focus a
-//! dialog takes, keeps and gives back as it closes, by the user or by the server; Escape after a menu's in it, on the
-//! dialog on top; the backdrop; a close the server refuses, which shows the dialog again; one of a page whose state
-//! expired, which loads it again; and the header that moves the dialog inside the window and folds it, which an update
-//! keeps, its width and one the module refuses.
+//! The dialog and the notifications of Advanced Widgets (#63), the dialog rendered on the server (#229) with the module
+//! of `@antilia/rendered` (#400), in a browser. On the contacts example: a dialog opened by Ajax, its form refused in
+//! it without loading the page and saved, a notification on the page; Escape closes it at once and the server follows;
+//! a second dialog over the first, each closed by itself; and a dialog open when the page loads again. On a page of its
+//! own: the focus a dialog takes, keeps and gives back as it closes, by the user or by the server; Escape after a
+//! menu's in it, on the dialog on top; the backdrop; a close the server refuses, which shows the dialog again; one of a
+//! page whose state expired, which loads it again; and the header that moves the dialog inside the window and folds it,
+//! which an update keeps, its width and one the module refuses. The page the module leaves keeps the states of the
+//! contract of `@antilia/rendered`.
 
-use antilia_widgets::{Dialog, DialogState, Menu, MenuItem, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Menu, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
-    App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, template,
+    App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
@@ -19,6 +20,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
+use crate::markup_contract;
 
 /// The JavaScript expression of the number of dialogs shown: their overlays in the page, not hidden.
 const SHOWN: &str =
@@ -589,6 +591,156 @@ async fn a_width_that_is_not_a_length_is_left_out() {
         tab.eval::<String>(&format!("getComputedStyle({}).backgroundColor", dialog("hostile")))
             .await,
         "rgb(255, 0, 0)"
+    );
+    browser.close().await;
+}
+
+// The contract of `@antilia/rendered`: the dialogs of the crate's own test, whose markup is that of its fixtures.
+
+#[template("dialog_contract.html")]
+struct ContractView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Contract {
+    edit: DialogState,
+    plain: DialogState,
+}
+
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Contract;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Contract> {
+        Ok(Contract::default())
+    }
+
+    fn build(_contract: &Contract) -> Box<dyn Component<Contract>> {
+        Box::new(ContractView {
+            open: Link::new(|contract: &mut Contract, cx| contract.edit.open(cx, "edit")),
+            other: Link::new(|contract: &mut Contract, cx| contract.plain.open(cx, "plain")),
+            edit: Dialog::new(lens!(Contract => edit)).size(DialogSize::Medium),
+            plain: Dialog::new(lens!(Contract => plain))
+                .close_on_escape(false)
+                .close_on_click(true)
+                .trap_focus(false)
+                .draggable(false)
+                .foldable(false)
+                .width("40em")
+                .labelled_by("plain-title"),
+        })
+    }
+}
+
+/// The JavaScript expression of the page as the contract checks it: its markup, without the style attributes the module
+/// sets through the CSSOM, which a strict Content Security Policy lets it set.
+const MARKUP: &str = "(() => { const copy = document.documentElement.cloneNode(true); \
+                      copy.querySelectorAll('[style]').forEach((element) => element.removeAttribute('style')); \
+                      return copy.outerHTML; })()";
+
+/// What in the page `html` breaks the contract's `state`, whose fixture `fixture` the dialog `id` should be.
+fn broken(html: &str, state: &str, fixture: &str, id: &str) -> Vec<String> {
+    markup_contract::check(
+        &markup_contract::contract("dialog"),
+        state,
+        fixture,
+        html,
+        &format!("#{id}"),
+    )
+}
+
+/// Keeps the page's markup in `window.caught` once `selector` finds an element, as the module changes the page.
+async fn catch(tab: &Tab, selector: &str) {
+    tab.run(&format!(
+        "window.caught = null; \
+         new MutationObserver((_, observer) => {{ \
+             if (document.querySelector({})) {{ window.caught = {MARKUP}; observer.disconnect(); }} }}) \
+             .observe(document.body, {{ subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] }})",
+        serde_json::to_string(selector).unwrap()
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    let app = App::builder()
+        .mount::<ContractPage>("/dialogs")
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/dialogs")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+
+    // Shown: opened, the dialog takes the focus and keeps it, its cross titled and the dialog named by its title.
+    tab.click(&by_path("open")).await;
+    tab.wait_for(&shown("bails-edit")).await;
+    tab.wait_for("document.activeElement?.name === 'name'").await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "shown", "shown.html", "bails-edit"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Dragging: its header pressed and moved.
+    catch(&tab, ".modal-dialog-dragging").await;
+    tab.drag("#bails-edit .modal-dialog-title", -40.0, -30.0).await;
+    tab.wait_for("window.caught !== null").await;
+    let html: String = tab.eval("window.caught").await;
+    assert_eq!(
+        broken(&html, "dragging", "dragging.html", "bails-edit"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Closing: its cross hides it at once, until the answer of its close writes it closed.
+    catch(&tab, "#bails-edit > .modal-dialog-overlay[hidden]").await;
+    tab.click("#bails-edit .modal-dialog-close").await;
+    tab.wait_for("window.caught !== null").await;
+    let html: String = tab.eval("window.caught").await;
+    assert_eq!(
+        broken(&html, "closing", "closing.html", "bails-edit"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    tab.wait_for("document.querySelector('#bails-edit > .modal-dialog-overlay') === null")
+        .await;
+
+    // Folded: on the page loaded anew, the dialog opened and a double click on its header.
+    let tab = browser.open(&server.url("/dialogs")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    tab.click(&by_path("open")).await;
+    tab.wait_for(&shown("bails-edit")).await;
+    tab.double_click("#bails-edit .modal-dialog-title").await;
+    tab.wait_for(&format!(
+        "{}.classList.contains('modal-dialog-folded')",
+        dialog("bails-edit")
+    ))
+    .await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "folded", "folded.html", "bails-edit"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    tab.click("#bails-edit .modal-dialog-close").await;
+    tab.wait_for("document.querySelector('#bails-edit > .modal-dialog-overlay') === null")
+        .await;
+
+    // Shown, with each option the other way: it keeps no focus, and is named by the title the server gave.
+    tab.click(&by_path("other")).await;
+    tab.wait_for(&shown("bails-plain")).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "shown", "shown-options.html", "bails-plain"),
+        Vec::<String>::new(),
+        "{html}"
     );
     browser.close().await;
 }

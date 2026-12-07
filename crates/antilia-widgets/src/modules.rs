@@ -39,7 +39,8 @@ pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
 );
 
 /// `modules/dialog.js`: the dialogs' focus, kept in the one on top and given back as it closes, their closing by
-/// Escape, their cross and their backdrop, moved by their header and folded.
+/// Escape, their cross and their backdrop, moved by their header and folded: the module of `@antilia/rendered` with
+/// Bails' adapter.
 pub(crate) static DIALOG_JS: Asset = Asset::new(
     "widgets/modules/dialog.js",
     "text/javascript; charset=utf-8",

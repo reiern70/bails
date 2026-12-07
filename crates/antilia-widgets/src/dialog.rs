@@ -1,7 +1,7 @@
 //! The dialog (#63, #229): a panel of the page shown over it, which a handler opens and closes, as Wicket's
 //! `ModalDialog`. The server writes it in the markup of Advanced Widgets' dialog, whose style sheets, themes and looks
-//! draw it as they are; the widgets' own module `dialog.js`, Bails' own, keeps the focus in it, closes it by Escape,
-//! its cross and its backdrop, and moves and folds it by its header.
+//! draw it as they are; the module `dialog.js`, Advanced Widgets' `@antilia/rendered` with Bails' adapter (#400), keeps
+//! the focus in it, closes it by Escape, its cross and its backdrop, and moves and folds it by its header.
 //!
 //! A [`Dialog`] is a component whose element holds the dialog's content, the components of its template's body: a
 //! panel of the page, rendered and updated as any other. Whether it is open is kept in the page state, in a
@@ -49,8 +49,8 @@
 //!
 //! # In the browser
 //!
-//! While it is open, the server writes the dialog a `dialog` that is `aria-modal="true"`, named by its title when
-//! [`labelled_by`](Dialog::labelled_by) gives its `id`, which takes the focus itself when it
+//! While it is open, the server writes the dialog a `dialog` that is `aria-modal="true"`, named by its title's `id`
+//! ([`labelled_by`](Dialog::labelled_by)), which takes the focus itself when it
 //! [keeps it](Dialog::trap_focus), with the classes of its size and of what its header does; its element says what the
 //! browser does, and the URL of its event `close`. The module `dialog.js`:
 //!
@@ -63,8 +63,8 @@
 //!   as a menu's to close its submenu, leaves it open;
 //! - moves it by dragging its header, inside the window, and folds it to its header by a double click on it
 //!   ([`draggable`](Dialog::draggable), [`foldable`](Dialog::foldable));
-//! - sets its [width](Dialog::width), checked, titles its cross, and names it by its title, `modal-dialog-title`, when
-//!   [`labelled_by`](Dialog::labelled_by) does not.
+//! - sets its [width](Dialog::width), checked, titles its cross, and names it by its title's text when the server did
+//!   not name it.
 //!
 //! It writes no markup of its own: it sets attributes and classes of the server's elements, and the dialog's position
 //! and width, and runs under the page's Content Security Policy (#183). It does not keep the page from scrolling under
@@ -98,8 +98,10 @@
 //! `.antilia-scrollbar` is #329.
 
 use std::fmt;
+use std::sync::OnceLock;
 
 use bails::component::{child_of, for_each_child_of};
+use bails::markup::StaticElement;
 use bails::{
     BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
     RenderContext, Result, WithChildren,
@@ -118,6 +120,9 @@ pub const THEME_CLASS: &str = "dialog-theme-default";
 /// The attribute of the dialog's element, which the module finds it by: how many times it was opened, so the browser
 /// starts it anew each time.
 const HOST: &str = "data-antilia-dialog";
+
+/// The class of the dialog's title, which names it.
+const TITLE: &str = "modal-dialog-title";
 
 /// What the page state keeps of a [`Dialog`]: whether it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,6 +215,8 @@ pub struct Dialog<S, L, C = ()> {
     options: Options,
     on_close: Option<Handler<S>>,
     look: WidgetLook<S>,
+    /// The title in the static start of the body of the markup at an address, found at its first render (#437).
+    title: OnceLock<(usize, Option<StaticElement>)>,
 }
 
 impl<S, L> Dialog<S, L>
@@ -226,6 +233,7 @@ where
             options: Options::default(),
             on_close: None,
             look: WidgetLook::default(),
+            title: OnceLock::new(),
         }
     }
 }
@@ -239,6 +247,7 @@ impl<S, L, C> Dialog<S, L, C> {
             options: self.options,
             on_close: self.on_close,
             look: self.look,
+            title: self.title,
         }
     }
 
@@ -288,8 +297,9 @@ impl<S, L, C> Dialog<S, L, C> {
     }
 
     /// The same dialog, named for screen readers by the element of its template whose `id` is `id`, its title:
-    /// `<h2 id="edit-title" class="modal-dialog-title">`. Without it, the module names it by its title,
-    /// `.modal-dialog-title`, in the browser.
+    /// `<h2 id="edit-title" class="modal-dialog-title">`. Without it, the dialog is named by its title,
+    /// `.modal-dialog-title`, when the template wrote it before any component (#437): by its `id`, else by
+    /// `<dialog's id>-title`, which the dialog writes on it; else the module names it by its title's text.
     pub fn labelled_by(mut self, id: impl Into<String>) -> Self {
         self.options.labelled_by = Some(id.into());
         self
@@ -317,6 +327,17 @@ where
     /// Whether the dialog is open in `state`; not when the state has no place for it.
     fn is_open(&self, state: &S) -> bool {
         self.state.get(state).is_some_and(DialogState::is_open)
+    }
+}
+
+impl<S, L, C> Dialog<S, L, C> {
+    /// The title, `.modal-dialog-title`, that the template of `markup` wrote in the static start of its body (#437).
+    fn title(&self, markup: &Markup) -> Option<StaticElement> {
+        let address = std::ptr::from_ref(markup) as usize;
+        match self.title.get_or_init(|| (address, markup.static_element(TITLE))) {
+            (found, title) if *found == address => title.clone(),
+            _ => markup.static_element(TITLE),
+        }
     }
 }
 
@@ -365,6 +386,22 @@ where
             let label = cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned());
             cx.set_attribute("data-close-label", &label);
         }
+        // Named by its title (#437): the id the template gave it, else one the dialog writes on it.
+        let (labelled_by, title) = match (&options.labelled_by, dialog.open) {
+            (Some(id), _) => (Some(id.clone()), None),
+            (None, true) => match self.title(markup) {
+                Some(title) => match title.id() {
+                    Some(id) if !id.is_empty() && !id.contains('&') => (Some(id.to_owned()), None),
+                    Some(_) => (None, None),
+                    None => match cx.markup_id(markup) {
+                        Some(id) => (Some(format!("{id}-title")), Some(title)),
+                        None => (None, None),
+                    },
+                },
+                None => (None, None),
+            },
+            (None, false) => (None, None),
+        };
         cx.open_tag(markup);
         if dialog.open {
             let look = self.look.get(state, cx);
@@ -391,13 +428,18 @@ where
             if options.trap_focus {
                 out.markup(" tabindex=\"0\"");
             }
-            if let Some(id) = &options.labelled_by {
+            if let Some(id) = &labelled_by {
                 out.attribute("aria-labelledby", id);
             }
             out.markup("><div");
             out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
             out.markup(">");
-            cx.render_body(markup, &self.children, state)?;
+            match (&title, &labelled_by) {
+                (Some(title), Some(id)) => {
+                    cx.render_body_with_attribute(markup, &self.children, state, title, ("id", id))?;
+                }
+                _ => cx.render_body(markup, &self.children, state)?,
+            }
             cx.out().markup("</div></div></div>");
         }
         cx.close_tag(markup);

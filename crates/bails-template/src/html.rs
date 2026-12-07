@@ -144,6 +144,58 @@ pub fn parse(source: &str) -> Result<Vec<Node>, Error> {
     .run()
 }
 
+/// The start tags of `fragment`, a piece of a template that may open elements it does not close and close some it did
+/// not open, as the static start of a body does (#437), in order, without children. Comments, declarations, CDATA,
+/// attribute values and the raw text of `<script>`, `<style>`, `<textarea>` and `<title>` hide tags as [`parse`] reads
+/// them; a raw-text element the fragment does not close holds the rest of it.
+pub fn start_tags(fragment: &str) -> Result<Vec<Element>, Error> {
+    let mut parser = Parser {
+        source: fragment,
+        bytes: fragment.as_bytes(),
+        pos: 0,
+        text_start: 0,
+        stack: Vec::new(),
+        roots: Vec::new(),
+    };
+    let mut tags = Vec::new();
+    while let Some(at) = fragment[parser.pos..].find('<').map(|at| parser.pos + at) {
+        let rest = &fragment[at..];
+        if rest.starts_with("<!--") {
+            parser.pos = comment_end(fragment, at)?;
+        } else if rest.starts_with("<![CDATA[") {
+            parser.pos = parser.skip_past(at + 9, "]]>", at, "the CDATA section is never closed: no `]]>`")?;
+        } else if rest.starts_with("<!") || rest.starts_with("<?") {
+            parser.pos = parser.skip_past(at + 2, ">", at, "the declaration is never closed: no `>`")?;
+        } else if parser.bytes.get(at + 1).is_some_and(u8::is_ascii_alphabetic) {
+            let (name, attributes, self_closing) = parser.tag(at)?;
+            let void = is_one_of(&name, VOID);
+            let raw = !void && !self_closing && is_one_of(&name, RAW_TEXT);
+            let start_tag_end = parser.pos;
+            tags.push(Element {
+                name,
+                start: at,
+                start_tag_end,
+                attributes,
+                self_closing,
+                void,
+                children: Vec::new(),
+                end_tag: None,
+            });
+            if raw {
+                let name = &tags[tags.len() - 1].name;
+                match parser.raw_text_end(start_tag_end, name) {
+                    Some(end) => parser.pos = end + 2,
+                    None => break,
+                }
+            }
+        } else {
+            // An end tag, whose name and `>` hold no `<`, or a `<` that starts no tag.
+            parser.pos = at + 1;
+        }
+    }
+    Ok(tags)
+}
+
 struct Parser<'s> {
     source: &'s str,
     bytes: &'s [u8],
@@ -670,6 +722,37 @@ mod tests {
         };
         assert_eq!(comment_end(source, start), Ok(source.len() - 1));
         assert_eq!(&source[start..end], source);
+    }
+
+    #[test]
+    fn the_start_tags_of_a_fragment_are_read_without_their_elements_closed() {
+        let source = "</p><div class=\"a\"><h2 id='t' class=\"b c\">Hi <b>x</b></h2><!-- <i class=\"b\"> -->\
+                      <input value='<h2 class=\"b\">'><textarea><h3 class=\"b\"></textarea><script>'<h4>'</script>\
+                      <p>a < b";
+        let tags = start_tags(source).unwrap();
+
+        let names: Vec<_> = tags.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["div", "h2", "b", "input", "textarea", "script", "p"]);
+        let h2 = &tags[1];
+        assert_eq!(&source[h2.start..h2.start_tag_end], "<h2 id='t' class=\"b c\">");
+        assert_eq!(h2.attributes[0].value.as_deref(), Some("t"));
+        assert!(tags[3].void);
+        assert_eq!(tags[3].attributes[0].value.as_deref(), Some("<h2 class=\"b\">"));
+
+        // A raw-text element left open holds the rest.
+        let tags = start_tags("<div><textarea><h2 class=\"b\">").unwrap();
+        assert_eq!(
+            tags.iter().map(|tag| tag.name.as_str()).collect::<Vec<_>>(),
+            ["div", "textarea"]
+        );
+        assert_eq!(
+            start_tags("<p class=\"a>").unwrap_err().message,
+            "the value of `class` in <p> is never closed with \""
+        );
+        assert_eq!(
+            start_tags("<!-- open").unwrap_err().message,
+            "the comment is never closed: no `-->`"
+        );
     }
 
     #[test]

@@ -4,10 +4,15 @@
 //! and the notifications its handlers send, which follow the browser to the next page it shows. The notifications
 //! themselves are tested in `notifications.rs`.
 
+mod markup_contract;
+
+use std::collections::BTreeSet;
+
 use antilia_widgets::{Dialog, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::form::{FeedbackPanel, Level};
 use bails::{
-    App, Button, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
+    App, Button, Component, ComponentExt, Constant, Form, Label, Link, Mode, Page, PageContext, Result, TextField,
+    TrustedHtml, TrustedLabel, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -217,8 +222,8 @@ async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
     assert!(
         dialog.html().contains(
             "<div class=\"modal-dialog-overlay\"><div class=\"modal-dialog modal-dialog-medium modal-dialog-draggable \
-             modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"0\">\
-             <div class=\"modal-dialog-content\">"
+             modal-dialog-foldable modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"0\" \
+             aria-labelledby=\"bails-edit-title\"><div class=\"modal-dialog-content\">"
         ),
         "{}",
         dialog.html()
@@ -226,7 +231,7 @@ async fn a_closed_dialog_is_its_element_alone_and_a_link_opens_it_by_ajax() {
     assert!(
         dialog
             .html()
-            .contains("<h2 class=\"modal-dialog-title\">New contact</h2>")
+            .contains("<h2 id=\"bails-edit-title\" class=\"modal-dialog-title\">New contact</h2>")
     );
     assert!(!is_open(&tester, "edit:confirm"), "the dialog over it stays closed");
 
@@ -435,5 +440,254 @@ async fn the_dialog_writes_its_options_its_size_and_its_look() {
              tabindex=\"0\"><div class=\"modal-dialog-content modal-content\">"
         ),
         "{styled}"
+    );
+}
+
+// The contract of `@antilia/rendered`.
+
+#[template("templates/dialog_contract.html")]
+struct ContractView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Contract {
+    edit: DialogState,
+    plain: DialogState,
+}
+
+/// A dialog of a form, and one with each of its options the other way.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Contract;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Contract> {
+        Ok(Contract::default())
+    }
+
+    fn build(_contract: &Contract) -> Box<dyn Component<Contract>> {
+        Box::new(ContractView {
+            open: Link::new(|contract: &mut Contract, cx| contract.edit.open(cx, "edit")),
+            other: Link::new(|contract: &mut Contract, cx| contract.plain.open(cx, "plain")),
+            edit: Dialog::new(lens!(Contract => edit)).size(DialogSize::Medium),
+            plain: Dialog::new(lens!(Contract => plain))
+                .close_on_escape(false)
+                .close_on_click(true)
+                .trap_focus(false)
+                .draggable(false)
+                .foldable(false)
+                .width("40em")
+                .labelled_by("plain-title"),
+        })
+    }
+}
+
+/// The states the server writes, each with a fixture of the contract, its dialog, and the link that opens it first, if
+/// any; the others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str, Option<&str>); 3] = [
+    ("closed", "closed.html", "edit", None),
+    ("open", "open.html", "edit", Some("open")),
+    ("open", "open-options.html", "plain", Some("other")),
+];
+
+/// The states of the contract the module makes in the browser.
+const MODULE_STATES: [&str; 4] = ["shown", "folded", "dragging", "closing"];
+
+/// The element of the dialog.
+const HOST: &str = "[data-antilia-dialog]";
+
+/// The markup of the dialog at `path`, once `open` is clicked, if any.
+async fn contract_markup(path: &str, open: Option<&str>) -> String {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<ContractPage>("/dialogs")
+        .widgets()
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<ContractPage>(()).await;
+    if let Some(link) = open {
+        tester.click(link).await;
+    }
+    tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("dialog");
+
+    for (state, fixture, path, open) in WRITTEN {
+        let html = contract_markup(path, open).await;
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, HOST),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, ..)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("dialog");
+    let html = contract_markup("edit", Some("open")).await;
+    let check = |page: &str| markup_contract::check(&contract, "open", "open.html", page, HOST);
+
+    assert_eq!(check(&html), Vec::<String>::new());
+    assert_eq!(
+        check(&html.replacen(r#" aria-modal="true""#, "", 1)),
+        [
+            r#"<div> 1:<div> 1:<div> has the attributes {"aria-labelledby": "edit-title", "class": "modal-dialog modal-dialog-draggable modal-dialog-foldable modal-dialog-medium modal-dialog-sized", "role": "dialog", "tabindex": "0"}, not {"aria-labelledby": "edit-title", "aria-modal": "true", "class": "modal-dialog modal-dialog-draggable modal-dialog-foldable modal-dialog-medium modal-dialog-sized", "role": "dialog", "tabindex": "0"}"#
+        ]
+    );
+    // What the browser does is the server's to say: a dialog that Escape does not close is another dialog.
+    assert_eq!(
+        check(&html.replacen(r#" data-close-on-escape="""#, "", 1)),
+        [
+            r#"<div> has the attributes {"class": "dialog-theme-default", "data-antilia-dialog": "1", "data-close-label": "Close", "data-trap-focus": "", "id": "edit"}, not {"class": "dialog-theme-default", "data-antilia-dialog": "1", "data-close-label": "Close", "data-close-on-escape": "", "data-trap-focus": "", "id": "edit"}"#
+        ]
+    );
+    assert_eq!(
+        check(&html.replacen("modal-dialog-overlay", "modal-dialog-backdrop", 1)),
+        [
+            r#"<div> 1:<div> has the attributes {"class": "modal-dialog-backdrop"}, not {"class": "modal-dialog-overlay"}"#
+        ]
+    );
+    // The server names the dialog by its title's id (#437).
+    assert_eq!(
+        check(&html.replacen(r#" id="bails-edit-title""#, "", 1)),
+        [
+            r#"<div> 1:<div> 1:<div> 1:<div> 1:<div> 1:<h2> has the attributes {"class": "modal-dialog-title"}, not {"class": "modal-dialog-title", "id": "edit-title"}"#
+        ]
+    );
+    assert_eq!(
+        check(&html.replacen(r#" data-modal-close="""#, "", 1)),
+        [
+            r#"<div> 1:<div> 1:<div> 1:<div> 3:<div> 1:<button> has the attributes {"type": "button"}, not {"data-modal-close": "", "type": "button"}"#
+        ]
+    );
+}
+
+// The title that names a dialog (#437).
+
+#[template("templates/dialog_titles.html")]
+struct TitlesView;
+
+#[derive(Serialize, Deserialize)]
+struct Titles {
+    own: DialogState,
+    spoken: DialogState,
+    late: DialogState,
+    twice: DialogState,
+    raw: DialogState,
+    field: String,
+}
+
+/// HTML a component writes that looks like a dialog's title.
+const RAW_TITLE: &str = r#"<h2 class="modal-dialog-title">Raw</h2>"#;
+
+/// Dialogs open from the start, whose templates wrote their titles each in a way.
+struct TitlesPage;
+
+impl Page for TitlesPage {
+    type Params = ();
+    type State = Titles;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Titles> {
+        let open: DialogState = serde_json::from_value(json!({"open": true, "opened": 1})).unwrap();
+        Ok(Titles {
+            own: open.clone(),
+            spoken: open.clone(),
+            late: open.clone(),
+            twice: open.clone(),
+            raw: open,
+            field: r#"<h2 class="modal-dialog-title">"#.to_owned(),
+        })
+    }
+
+    fn build(_titles: &Titles) -> Box<dyn Component<Titles>> {
+        Box::new(TitlesView {
+            own: Dialog::new(lens!(Titles => own)),
+            spoken: Dialog::new(lens!(Titles => spoken)).with_children(titles_view::Spoken {
+                note: TrustedLabel::new(Constant(TrustedHtml::trust(RAW_TITLE))),
+            }),
+            late: Dialog::new(lens!(Titles => late)).with_children(titles_view::Late {
+                first: Label::new(|_: &Titles| "First"),
+            }),
+            twice: Dialog::new(lens!(Titles => twice)),
+            raw: Dialog::new(lens!(Titles => raw)).with_children(titles_view::Raw {
+                html: TrustedLabel::new(Constant(TrustedHtml::trust(RAW_TITLE))),
+                field: TextField::new(lens!(Titles => field)),
+            }),
+        })
+    }
+}
+
+/// The `aria-labelledby` of the dialog in `html`, if any.
+fn labelled_by(html: &str) -> Option<&str> {
+    let rest = html.split_once(r#" aria-labelledby=""#)?.1;
+    rest.split_once('"').map(|(id, _)| id)
+}
+
+#[tokio::test]
+async fn a_dialog_is_named_by_the_title_its_template_wrote_before_its_components() {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<TitlesPage>("/titles")
+        .widgets()
+        .texts(bails::Texts::builder().widget_texts(&["es"]).build().unwrap())
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<TitlesPage>(()).await;
+    let html = |path: &str| tester.element(path).unwrap().html().to_owned();
+
+    // A title with an id of its own names the dialog by it.
+    let own = html("own");
+    assert_eq!(labelled_by(&own), Some("own-heading"), "{own}");
+    assert!(
+        own.contains(r#"<h2 id="own-heading" class="modal-dialog-title">Own</h2>"#),
+        "{own}"
+    );
+    // A title without one gets the dialog's id and `-title`, its texts kept; nothing else does: not a comment, a
+    // field's value or a text area's text the template wrote, nor the HTML a component writes.
+    let spoken = html("spoken");
+    assert_eq!(labelled_by(&spoken), Some("bails-spoken-title"), "{spoken}");
+    assert!(
+        spoken.contains(r#"<h2 id="bails-spoken-title" class="big modal-dialog-title" title="Cerrar">Cerrar</h2>"#),
+        "{spoken}"
+    );
+    assert_eq!(spoken.matches("bails-spoken-title").count(), 2, "{spoken}");
+    assert!(
+        spoken.contains(r#"<input type="text" value="&lt;h2 class=&quot;modal-dialog-title&quot;&gt;">"#),
+        "{spoken}"
+    );
+    assert!(
+        spoken.contains(r#"<textarea>&lt;h2 class="modal-dialog-title"&gt;</textarea>"#),
+        "{spoken}"
+    );
+    assert!(spoken.contains(RAW_TITLE), "{spoken}");
+    // A title after a component, two titles, or only a component's: the server names the dialog by nothing, and the
+    // module names it by its title's text.
+    for path in ["late", "twice", "raw"] {
+        let dialog = html(path);
+        assert_eq!(labelled_by(&dialog), None, "{dialog}");
+        assert!(!dialog.contains(&format!("bails-{path}-title")), "{dialog}");
+    }
+    let raw = html("raw");
+    assert!(raw.contains(RAW_TITLE), "{raw}");
+    assert!(
+        raw.contains(r#"value="&lt;h2 class=&quot;modal-dialog-title&quot;&gt;""#),
+        "{raw}"
     );
 }

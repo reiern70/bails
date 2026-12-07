@@ -32,7 +32,7 @@ use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
-use crate::markup::{Element, ElementKind, Enclosure, HeadPart, MessageAttribute, Node};
+use crate::markup::{Element, ElementKind, Enclosure, HeadPart, MessageAttribute, Node, StaticElement};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
@@ -1538,6 +1538,35 @@ impl<'r> RenderContext<'r> {
             self.scope.leave(markup);
         }
         result
+    }
+
+    /// Renders the body of a component's `markup` as [`render_body`](Self::render_body) does, with the attribute
+    /// ` name="value"`, its value escaped, in the start tag of `element`, which [`Markup::static_element`] found in its
+    /// static start (#437). The name comes from code, never from input. An element of another markup is an error.
+    pub fn render_body_with_attribute<S>(
+        &mut self,
+        markup: &Markup,
+        children: &dyn Children<S>,
+        state: &S,
+        element: &StaticElement,
+        attribute: (&str, &str),
+    ) -> Result<()> {
+        let body = markup.body();
+        let split = element.split(body).filter(|_| markup.element().is_some());
+        let Some((node, before, after)) = split else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the element given an attribute is not in the body of the markup at {}",
+                    markup.location()
+                ),
+            ));
+        };
+        self.render_nodes(&body[..node], children, state)?;
+        self.out.markup(before);
+        self.out.attribute(attribute.0, attribute.1);
+        self.out.markup(after);
+        self.render_nodes(&body[node + 1..], children, state)
     }
 
     /// Asks the head for what the `<bails:head>`s of the template whose root is `markup` add (#36): its style sheets
