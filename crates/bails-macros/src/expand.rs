@@ -263,7 +263,9 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
         fragment_roots: Vec::new(),
     };
     let root_markup = statics.markup(&root);
-    let head_items = statics.head(&head);
+    let head_items = statics
+        .head(&head)
+        .map_err(|message| syn::Error::new(path.span(), message))?;
     let head_count = head_items.len();
     let has_messages = root.has_messages()
         || head.iter().any(|piece| match piece {
@@ -590,11 +592,15 @@ impl Statics {
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.
-    fn head(&mut self, head: &[HeadPiece]) -> Vec<TokenStream> {
+    ///
+    /// # Errors
+    ///
+    /// When an asset's minified form is not one it may take (#323): see [`crate::asset::minified_sibling`].
+    fn head(&mut self, head: &[HeadPiece]) -> Result<Vec<TokenStream>, String> {
         head.iter()
             .map(|piece| match piece {
-                HeadPiece::Style(url) => quote!(::bails::markup::HeadPart::Style(#url)),
-                HeadPiece::Script(url) => quote!(::bails::markup::HeadPart::Script(#url)),
+                HeadPiece::Style(url) => Ok(quote!(::bails::markup::HeadPart::Style(#url))),
+                HeadPiece::Script(url) => Ok(quote!(::bails::markup::HeadPart::Script(#url))),
                 HeadPiece::Asset {
                     kind, path, template, ..
                 } => {
@@ -604,8 +610,16 @@ impl Statics {
                     let source = format_ident!("ASSET_SOURCE_{n}");
                     let template = template.as_ref().expect("the merge sets the template's file");
                     let file = template.parent().unwrap_or(Path::new("")).join(path);
-                    let file = file.canonicalize().unwrap_or(file).to_string_lossy().into_owned();
                     let crate_dir = crate::asset::crate_dir();
+                    // Its minified form, next to it, `cart.min.css` (#323).
+                    let minified = match crate::asset::minified_sibling(&file, &crate_dir)? {
+                        Some(minified) => {
+                            let minified = minified.to_string_lossy().into_owned();
+                            quote!(.minified(::core::include_bytes!(#minified)))
+                        }
+                        None => quote!(),
+                    };
+                    let file = file.canonicalize().unwrap_or(file).to_string_lossy().into_owned();
                     let (content_type, part) = match kind {
                         AssetKind::Style => ("text/css; charset=utf-8", quote!(StyleAsset)),
                         AssetKind::Script => ("text/javascript; charset=utf-8", quote!(ScriptAsset)),
@@ -624,12 +638,12 @@ impl Statics {
                             ::core::option::Option::None;
                         pub(super) static #name: ::bails::asset::Asset = ::bails::asset::Asset::__in_template(
                             ::core::module_path!(), #path, #content_type, ::core::include_bytes!(#file), #source,
-                        );
+                        )#minified;
                         ::bails::asset::__private::inventory::submit! {
                             ::bails::asset::__private::TemplateAsset(&#name)
                         }
                     });
-                    quote!(::bails::markup::HeadPart::#part(&#name))
+                    Ok(quote!(::bails::markup::HeadPart::#part(&#name)))
                 }
                 HeadPiece::Markup {
                     body,
@@ -646,7 +660,7 @@ impl Statics {
                     self.items
                         .push(quote!(pub(super) static #name: [::bails::markup::Node; #count] = [#(#nodes),*];));
                     let location = format!("{label}:{line}:{column}");
-                    quote!(::bails::markup::HeadPart::Markup { body: &#name, location: #location })
+                    Ok(quote!(::bails::markup::HeadPart::Markup { body: &#name, location: #location }))
                 }
             })
             .collect()

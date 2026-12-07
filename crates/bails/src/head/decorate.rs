@@ -775,7 +775,7 @@ mod tests {
             Bundle::styles("shop/all.css", [&LOOK, &MORE]),
             &mut crate::asset::Assets::new(),
         );
-        app.bundles.finish(true, None);
+        app.bundles.finish(true, std::collections::HashMap::new(), None);
         let asked = || vec![HeadItem::style(LOOK.url()).media("print"), HeadItem::style(MORE.url())];
 
         let items = app.ajax(asked(), &route(), Mode::Production).unwrap();
@@ -802,7 +802,7 @@ mod tests {
             Bundle::styles("shop/all.css", [&LOOK, &MORE]),
             &mut crate::asset::Assets::new(),
         );
-        app.bundles.finish(true, None);
+        app.bundles.finish(true, std::collections::HashMap::new(), None);
         let asked = || {
             vec![
                 HeadItem::style(LOOK.url()),

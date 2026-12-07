@@ -124,8 +124,9 @@ A style sheet or a module in a file next to the template is asked for with `bail
 The macro compiles the file into the binary as an asset, as `asset!` does: named below the path of the template's
 module, and served at a URL with a hash of its content, `/_bails/shop/cart/cart-<hash>.css`, which development mode
 reads again when the file changes. The path is relative to the folder of the file the `<bails:head>` is in, the
-layout's for a layout's head. The assets of a template and its layouts are named by their paths, so two files with one
-path do not compile. Every application serves them without being told: the macro registers them with `inventory`, as it
+layout's for a layout's head. A file next to it named as minified, `cart.min.css` for `cart.css`, is compiled in as
+its minified form, which production serves in its place (#323). The assets of a template and its layouts are named by
+their paths, so two files with one path do not compile. Every application serves them without being told: the macro registers them with `inventory`, as it
 registers the texts the templates use for `Texts::check`. `inventory` registers on Linux, macOS, iOS, FreeBSD, Android,
 Windows and WebAssembly; on WebAssembly, the module's constructors must run (`__wasm_call_ctors`), as `wasm-bindgen`
 does. On another platform nothing is registered, and these URLs are not found: there, a template asks for an `asset!`
@@ -149,7 +150,9 @@ Each with the file, line and column:
 - a template that extends itself, or layouts that extend each other in a circle;
 - `<bails:panel>` and `<bails:extend>` in one file;
 - a `bails:asset` whose file is not there, whose path leaves the template's folder, which is on another element than a
-  plain `<link rel="stylesheet">` or `<script type="module">`, or whose path names another file in a layout.
+  plain `<link rel="stylesheet">` or `<script type="module">`, or whose path names another file in a layout;
+- a minified file next to an asset's, `cart.min.css`, that is not a file, or whose real path is outside the crate's
+  directory, as through a symbolic link (#323).
 
 ## Composition
 

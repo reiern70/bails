@@ -31,6 +31,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `HttpsConfig`, `HttpsMapper`, `@RequireHttps` | `AppBuilder::https(Https::host("example.com"))`, `.require_https::<P>()`, `Https::everywhere()` (#184) |
 | A request mapper of one's own after the mounted ones, for the paths nothing is mounted at | `AppBuilder::fallback(…)`, before the page not found (#184) |
 | `ResourceSettings.setCachingStrategy`, `FilenameWithVersionResourceCachingStrategy` | The content's hash in each asset's URL; in development, the hash of its file as it is now (#255) |
+| `setUseMinifiedResources`, `setJavaScriptCompressor`, `setCssCompressor` | `cart.min.js` next to `cart.js`, or `AppBuilder::minifier`, served in production (#323) |
 | `WebPage` and `PageParameters` | `Page` with typed `Params` (a `serde` struct) and a `State` |
 | `Panel` with `<wicket:panel>` | A `#[template]` struct of a file with `<bails:panel>` |
 | `wicket:id` | `bails:id`, checked at compile time |
@@ -1445,6 +1446,23 @@ Bails rewrites the relative `url()`s of the joined sheets, as Wicket's `CssUrlRe
 and never joins scripts itself: ES modules cannot be glued. `AppBuilder::asset_integrity` gives the assets' items their
 `integrity`. See [`crates/bails/src/asset/bundle.rs`](../crates/bails/src/asset/bundle.rs).
 
+Wicket's minified resources and its JavaScript and CSS compressors (#323): in production, a component that asks for
+`cart.js` gets `cart.min.js` when that file is next to it, as `setUseMinifiedResources` does, or what the
+application's minifier makes of it, as a compressor:
+
+```rust
+let app = App::builder()
+    .minifier(|_name: &str, content_type: &str, bytes: &[u8]| -> Result<Option<Vec<u8>>, BoxError> {
+        my_minifier::minify(content_type, bytes) // a crate of the application's choice; `None` leaves the asset
+    })
+    .build();
+```
+
+Bails brings no minifier. The minifier runs once for each asset when the application is built, and an error stops the
+build. Each form is served at the URL of its own content, with its own `integrity`; development serves the files as
+written, and `AppBuilder::minifying` says otherwise. A `.min` file is the application's to keep in step with its
+source. See [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs), "Minified".
+
 `<wicket:head>` in a template is `<bails:head>`, where `<link rel="stylesheet" bails:asset="cart.css">` and
 `<script type="module" bails:asset="cart.js"></script>` ask for the files next to the template, as a
 `PackageResourceReference` of the panel's class: assets the macro compiles in, which every application serves and
@@ -2116,7 +2134,8 @@ there: the serialized pages and their store, the page lock, jQuery, the markup r
 | **Resource settings** | |
 | `setResourcePollFrequency` | `AppBuilder::poll_interval`, in `Mode::Development` (#255) |
 | `setCachingStrategy` | The content's hash in each asset's URL (#61); `AppBuilder::asset_integrity` |
-| `setJavaScriptCompressor`, `setCssCompressor`, `setUseMinifiedResources` | Not yet: assets are served as written, [#323](https://github.com/reiern70/bails/issues/323) |
+| `setUseMinifiedResources` | A file named as minified next to an asset's, `cart.min.js` for `cart.js`, which `asset!` and `bails:asset` compile in (`Asset::minified`), served in its place when `AppBuilder::minifying`: by default in `Mode::Production` (#323) |
+| `setJavaScriptCompressor`, `setCssCompressor` | `AppBuilder::minifier` with a `Minifier` of the application's, one for every content type, run once for each asset without a minified file when the application is built; none by default (#323) |
 | `setLocalizer`, `getStringResourceLoaders`, `setThrowExceptionOnMissingResource` | `Texts` with `TextsBuilder::dir`, `add`, `add_template`; `Texts::check` in a test finds the missing ones |
 | `setPackageResourceGuard` | None: only the files named with `asset!` or `bails:asset` are served, and none outside their folder |
 | **Security settings** | |
