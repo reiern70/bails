@@ -1,0 +1,143 @@
+//! The probe of the form traits (#384) finds a wrapper that does not forward an answer of what it wraps.
+
+use std::future::ready;
+
+use bails::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
+use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, Result};
+use bails_test::Probe;
+
+/// A wrapper that forwards the form's answers, or leaves them to the traits' defaults, and its type's name, or not.
+struct Wrapper {
+    inner: Probe,
+    forwards: bool,
+    names: bool,
+}
+
+impl Wrapper {
+    fn part(&self) -> FormPart<'_, ()> {
+        Component::<()>::form_part(&self.inner).expect("a probe is a form part")
+    }
+}
+
+impl Component<()> for Wrapper {
+    fn render(&self, markup: &Markup, state: &(), cx: &mut RenderContext<'_>) -> Result<()> {
+        self.inner.render(markup, state, cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, ()>> {
+        Some(match self.part() {
+            FormPart::Form(_) => FormPart::Form(self),
+            FormPart::Field(_) => FormPart::Field(self),
+            FormPart::Button(_) => FormPart::Button(self),
+        })
+    }
+
+    fn type_name(&self) -> &'static str {
+        if self.names {
+            Component::<()>::type_name(&self.inner)
+        } else {
+            std::any::type_name::<Self>()
+        }
+    }
+}
+
+impl FormHandler<()> for Wrapper {
+    fn validate(&self, _state: &()) -> Vec<ValidationError> {
+        Vec::new()
+    }
+
+    fn submit(&self, _state: &mut (), _cx: &mut EventContext<'_>) {}
+
+    fn independent(&self) -> bool {
+        matches!(self.part(), FormPart::Form(form) if self.forwards && form.independent())
+    }
+
+    fn validates_as_typed(&self) -> bool {
+        matches!(self.part(), FormPart::Form(form) if self.forwards && form.validates_as_typed())
+    }
+}
+
+impl Field<()> for Wrapper {
+    fn update<'a>(
+        &'a self,
+        _input: &'a [String],
+        _state: &'a mut (),
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(ready(Ok(())))
+    }
+
+    fn takes_files(&self) -> bool {
+        matches!(self.part(), FormPart::Field(field) if self.forwards && field.takes_files())
+    }
+
+    fn max_length(&self) -> Option<usize> {
+        match self.part() {
+            FormPart::Field(field) if self.forwards => field.max_length(),
+            _ => None,
+        }
+    }
+}
+
+impl Submitter<()> for Wrapper {
+    fn validates(&self) -> bool {
+        match self.part() {
+            FormPart::Button(button) if self.forwards => button.validates(),
+            _ => true,
+        }
+    }
+
+    fn submit(&self, _state: &mut (), _cx: &mut EventContext<'_>) {}
+}
+
+fn check(probe: Probe, forwards: bool, names: bool) {
+    let wrapper = Wrapper {
+        inner: probe,
+        forwards,
+        names,
+    };
+    probe.assert_forwarded_by::<()>(&wrapper);
+}
+
+#[test]
+fn a_wrapper_that_forwards_every_answer_passes() {
+    for probe in Probe::ALL {
+        check(probe, true, true);
+    }
+}
+
+#[test]
+#[should_panic(expected = "answers `FormHandler::independent` with false, not with the probe's true")]
+fn a_form_that_answers_the_default_fails() {
+    check(Probe::Form, false, true);
+}
+
+#[test]
+#[should_panic(expected = "answers `Field::takes_files` with false, not with the probe's true")]
+fn a_field_that_answers_the_default_fails() {
+    check(Probe::Field, false, true);
+}
+
+#[test]
+#[should_panic(expected = "answers `Submitter::validates` with true, not with the probe's false")]
+fn a_button_that_answers_the_default_fails() {
+    check(Probe::Button, false, true);
+}
+
+#[test]
+#[should_panic(expected = "answers `Component::type_name` with \"probe::Wrapper\"")]
+fn a_wrapper_that_gives_its_own_type_s_name_fails() {
+    check(Probe::Field, true, false);
+}
+
+#[test]
+#[should_panic(expected = "the wrapper of the probe Field is nothing to a form")]
+fn a_wrapper_that_is_no_form_part_fails() {
+    struct Nothing;
+    impl Component<()> for Nothing {
+        fn render(&self, _markup: &Markup, _state: &(), _cx: &mut RenderContext<'_>) -> Result<()> {
+            Ok(())
+        }
+    }
+    Probe::Field.assert_forwarded_by::<()>(&Nothing);
+}

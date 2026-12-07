@@ -627,12 +627,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
 - **Push** (#13, #14, #139): to a topic, a session or a page, over server-sent events or WebSockets, across servers,
   catching up after a reload.
 - **Tester** (#8): drives the application in memory, with or without JavaScript, by component path: forms, Ajax
-  answers, resources, pushes and the downloads a handler orders (#179).
+  answers, resources, pushes and the downloads a handler orders (#179). A `Probe` checks that a component which wraps
+  a form, a field or a button, with another state, forwards every answer the form asks of it (#384).
 - **Widgets** (#23, #155): the dialogs, notifications, tabs, wizard, data table, drop-downs, date pickers, chips,
   auto-completes, uploader, buttons that copy and menu (#113) of Advanced Widgets; their browser side is built by
   Advanced Widgets from its own source and vendored from a release of it (#119). A CRUD panel built on them: records
   listed, searched, sorted and paged, created and edited in a dialog with the application's own form, and deleted
-  after a question, each at the version it was read at.
+  after a question, each at the version it was read at. A form inside that record form, one that checks its input as
+  the user types or an independent one, works as anywhere else, and the record's file fields are left out of such a
+  check (#384).
 - **Widgets rendered on the server** (#229): the widgets become plain Bails components one by one, rendered on the
   server in the markup Advanced Widgets' style sheets, themes and looks draw unchanged, with a small module of Bails'
   own in the browser, plain TypeScript built by `widgets/scripts/build.mjs` into `crates/antilia-widgets/modules/` and
