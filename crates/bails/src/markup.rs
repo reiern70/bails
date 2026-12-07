@@ -330,6 +330,87 @@ impl Markup {
             .as_ref()
             .is_some_and(|element| element.kind != ElementKind::Container)
     }
+
+    /// The one element whose `class` holds `class` in the static start of the body, the HTML the template wrote before
+    /// its first component or enclosure (#437), which a component may give an attribute as it renders its body
+    /// ([`RenderContext::render_body_with_attribute`](crate::RenderContext::render_body_with_attribute)). `None` when
+    /// none is there, or more than one: what components render is never looked into.
+    pub fn static_element(&self, class: &str) -> Option<StaticElement> {
+        // The static start, each text and attribute of the page's language read as a space, which keeps tags whole.
+        let mut start = String::new();
+        let mut texts = Vec::new();
+        for (index, node) in self.body.iter().enumerate() {
+            match node {
+                Node::Text(text) => {
+                    texts.push((start.len(), index));
+                    start.push_str(text);
+                }
+                Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce => start.push(' '),
+                Node::Child(_) | Node::Enclosure(_) => break,
+            }
+        }
+        let tags = bails_template::html::start_tags(&start).ok()?;
+        let mut found = tags.iter().filter(|tag| {
+            tag.attributes.iter().any(|attribute| {
+                attribute.name.eq_ignore_ascii_case("class")
+                    && attribute
+                        .value
+                        .as_deref()
+                        .is_some_and(|classes| classes.split_ascii_whitespace().any(|name| name == class))
+            })
+        });
+        let tag = found.next()?;
+        if found.next().is_some() {
+            return None;
+        }
+        // Its name ends in the text its `<` is in.
+        let name_end = tag.start + 1 + tag.name.len();
+        let &(text_start, node) = texts.iter().rev().find(|(text_start, _)| *text_start <= tag.start)?;
+        let id = tag
+            .attributes
+            .iter()
+            .find(|attribute| attribute.name.eq_ignore_ascii_case("id"))
+            .map(|attribute| attribute.value.clone().unwrap_or_default());
+        Some(StaticElement {
+            body: self.body.as_ptr() as usize,
+            node,
+            at: name_end - text_start,
+            id,
+        })
+    }
+}
+
+/// An element of the static start of a body, as [`Markup::static_element`] finds it (#437).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StaticElement {
+    /// The address of the body it is in.
+    body: usize,
+    /// The static chunk its start tag is in.
+    node: usize,
+    /// Where its name ends in that chunk.
+    at: usize,
+    id: Option<String>,
+}
+
+impl StaticElement {
+    /// Its `id` as the template wrote it, escaped HTML; empty for an `id` without a value.
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+
+    /// The static chunk of `body` its start tag is in, split where its name ends; `None` for another body.
+    pub(crate) fn split(&self, body: &'static [Node]) -> Option<(usize, &'static str, &'static str)> {
+        if body.as_ptr() as usize != self.body {
+            return None;
+        }
+        match body.get(self.node)? {
+            Node::Text(text) if text.is_char_boundary(self.at) && self.at <= text.len() => {
+                let (before, after) = text.split_at(self.at);
+                Some((self.node, before, after))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Debug for Markup {
@@ -605,4 +686,50 @@ impl Attribute {
 #[doc(hidden)]
 pub mod __private {
     pub use crate::reread::{Source, current, files_read, read_again, same};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AT: &str = "dialog.html:1:1";
+    static FIRST: Markup = Markup::new("first", Element::new("p", &[], ElementKind::Normal), &[], AT);
+    static BODY: [Node; 7] = [
+        Node::Text("<!-- <h3 class=\"title\"> --><div class=\"header\"><h2 class=\"big title\""),
+        Node::MessageAttribute(MessageAttribute::new("title", "close", AT)),
+        Node::Text("><textarea><h3 class=\"title\"></textarea>"),
+        Node::Message(Message::new("close", AT)),
+        Node::Text("</h2></div><input value=\"<h4 class='title'>\"><h5 id=\"kept\" class=\"named\">"),
+        Node::Child(&FIRST),
+        Node::Text("<h6 class=\"late\"></h6>"),
+    ];
+    static DIALOG: Markup = Markup::new("dialog", Element::new("div", &[], ElementKind::Normal), &BODY, AT);
+    static TWICE: Markup = Markup::new(
+        "twice",
+        Element::new("div", &[], ElementKind::Normal),
+        &[Node::Text("<h2 class=\"title\">One</h2><h2 class=\"title\">Two</h2>")],
+        AT,
+    );
+
+    #[test]
+    fn the_one_element_of_a_class_in_the_static_start_of_a_body_is_found_where_its_name_ends() {
+        let title = DIALOG.static_element("title").unwrap();
+        assert_eq!(title.id(), None);
+        let (node, before, after) = title.split(DIALOG.body()).unwrap();
+        assert_eq!(node, 0);
+        assert!(before.ends_with("<div class=\"header\"><h2"), "{before}");
+        assert_eq!(after, " class=\"big title\"");
+        assert_eq!(DIALOG.static_element("named").unwrap().id(), Some("kept"));
+        let header = DIALOG.static_element("header").unwrap();
+        assert_eq!(
+            header.split(DIALOG.body()).unwrap().2,
+            " class=\"header\"><h2 class=\"big title\""
+        );
+
+        // Not after the first component, not twice, not of another class, nor of another body.
+        assert_eq!(DIALOG.static_element("late"), None);
+        assert_eq!(TWICE.static_element("title"), None);
+        assert_eq!(DIALOG.static_element("big title"), None);
+        assert_eq!(title.split(TWICE.body()), None);
+    }
 }

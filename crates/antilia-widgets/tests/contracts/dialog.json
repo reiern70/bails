@@ -111,7 +111,7 @@
 			"look": "dialog-title",
 			"classes": ["modal-dialog-title"],
 			"attributes": {
-				"id": { "required": false }
+				"id": { "required": true }
 			}
 		},
 		{
@@ -159,7 +159,10 @@
 		"closed": { "fixtures": ["closed.html"], "parts": ["root"], "absent": ["overlay"] },
 		"open": {
 			"fixtures": ["open.html", "open-options.html"],
-			"parts": ["root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "overlay-shown"],
+			"parts": [
+				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "overlay-shown",
+				"dialog-labelled"
+			],
 			"absent": ["overlay-hidden", "close-titled", "header-folded"],
 			"lacks": { "dialog": ["modal-dialog-trap", "modal-dialog-folded", "modal-dialog-dragging"] },
 			"styles": [
