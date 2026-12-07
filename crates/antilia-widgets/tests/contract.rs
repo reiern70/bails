@@ -10,13 +10,11 @@ use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
 use antilia_widgets::upload::UploaderOptions;
-use antilia_widgets::{ClipboardOptions, CopyOn};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 /// The fixtures, by their names, as the browser side's build carries them.
 const FIXTURES: &[(&str, &str)] = &[
-    ("clipboard", include_str!("fixtures/clipboard.json")),
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
     ("uploader", include_str!("fixtures/uploader.json")),
@@ -85,22 +83,6 @@ fn the_fixtures_are_those_this_test_knows() {
     assert_eq!(
         found, known,
         "a fixture of the vendored @antilia/core this test does not check, or one gone"
-    );
-}
-
-#[test]
-fn clipboard() {
-    agrees(
-        "clipboard",
-        &[
-            ("click", ClipboardOptions::new("INV-0042")),
-            (
-                "dblclick",
-                ClipboardOptions::new("INV-0042")
-                    .on(CopyOn::DoubleClick)
-                    .copied("Copiado"),
-            ),
-        ],
     );
 }
 

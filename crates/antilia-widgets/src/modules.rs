@@ -13,6 +13,14 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
     include_bytes!("../modules/autocomplete.js"),
 );
 
+/// `modules/clipboard.js`: the copy buttons' copying, on a click or a double click, their check mark and their word
+/// to screen readers.
+pub(crate) static CLIPBOARD_JS: Asset = Asset::new(
+    "widgets/modules/clipboard.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/clipboard.js"),
+);
+
 /// `modules/date-picker.js`: the date pickers' calendars, drawn, opened, placed and closed, their keys, the dates
 /// typed into their boxes, and the date chosen written into their `<input>`s.
 pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
@@ -67,6 +75,15 @@ pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
     include_bytes!("../styles/autocomplete.css"),
 );
 
+/// `styles/clipboard.css`: Bails' own style sheet of the copy button, written by hand, not built: while the button
+/// shows its check mark, its label is hidden, keeping its width, and the mark takes its place; in a browser that runs no
+/// script, which cannot copy, the button is hidden.
+pub(crate) static CLIPBOARD_CSS: Asset = Asset::new(
+    "widgets/styles/clipboard.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/clipboard.css"),
+);
+
 /// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
 /// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
 /// `<input>`, the browser's own date picker, and hides the field and the calendar.
@@ -87,6 +104,7 @@ pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
+    &CLIPBOARD_JS,
     &DATE_PICKER_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
@@ -94,6 +112,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &NOTIFICATIONS_JS,
     &TABS_JS,
     &AUTOCOMPLETE_CSS,
+    &CLIPBOARD_CSS,
     &DATE_PICKER_CSS,
     &NO_SCRIPT_CSS,
 ];

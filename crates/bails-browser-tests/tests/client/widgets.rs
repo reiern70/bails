@@ -1,6 +1,6 @@
-//! The widgets of Advanced Widgets (#61) in a browser, on the coupons example: the copy buttons start when the page
-//! loads, a button an Ajax answer adds starts, one it takes out stops, the page's theme gives its colors, and a
-//! button's check mark takes its label's place (#100).
+//! The copy buttons (#61), rendered on the server (#229), in a browser, on the coupons example: the buttons the page
+//! has copy, and those an Ajax answer brings, the page's theme gives their colors, and a button's check mark takes its
+//! label's place (#100).
 
 use axum::Router;
 use bails::Mode;
@@ -98,7 +98,7 @@ async fn copy(tab: &Tab, path: &str, before: usize, text: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_when_taken_out() {
+async fn the_copy_buttons_copy_with_the_page_and_with_ajax_answers() {
     let server = bails_browser_tests::Server::start(Router::new().bails(coupons::app(Mode::Development))).await;
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/")).await;
@@ -109,8 +109,8 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     )
     .await;
 
-    // The page loaded the widget's module and the style sheets once, the themes', the looks', the button's, the
-    // bar's on top of the examples (#222) and the page's own, and the buttons it had copy.
+    // The page loaded the buttons' module and the style sheets once, the themes', the looks', Advanced Widgets' and
+    // Bails' own of the button, the bar's on top of the examples (#222) and the page's own, and the buttons it had copy.
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('script[data-bails-head]').length")
             .await,
@@ -119,7 +119,7 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
     assert_eq!(
         tab.eval::<usize>("document.querySelectorAll('link[data-bails-head]').length")
             .await,
-        5
+        6
     );
     copy(&tab, "page:copy", 0, "A-1001").await;
     copy(&tab, "page:codes:rows:1:copy", 1, "SAVE-1").await;
@@ -128,17 +128,14 @@ async fn the_copy_buttons_start_with_the_page_and_with_ajax_answers_and_stop_whe
         .await;
 
     // A code an Ajax answer brings copies too.
-    tab.run("window.marker = 'kept'; window.first = byPath('page:codes:rows:1:copy')")
-        .await;
+    tab.run("window.marker = 'kept'").await;
     tab.click(&by_path("page:add")).await;
     tab.wait_for("byPath('page:codes:rows:2:copy') !== null").await;
     copy(&tab, "page:codes:rows:2:copy", 2, "SAVE-2").await;
 
-    // A code an Ajax answer takes out stops: its button, put back into the page, copies nothing.
+    // A code an Ajax answer takes out goes with its button; the others go on copying.
     tab.click(&by_path("page:codes:rows:1:remove")).await;
     tab.wait_for("byPath('page:codes:rows:1:copy') === null").await;
-    tab.run("document.body.append(window.first); window.first.click(); window.first.remove()")
-        .await;
     copy(&tab, "page:codes:rows:2:copy", 3, "SAVE-2").await;
     assert_eq!(
         tab.eval::<Vec<String>>(COPIED).await,

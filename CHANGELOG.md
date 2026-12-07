@@ -716,7 +716,19 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   browser's own (`styles/date-picker.css`). `DatePickerOptions` is no longer written into the page, the date pickers'
   element is no longer a widget's (`data-antilia`, `data-antilia-options`, `data-bails-widget`), and the page no longer
   loads Advanced Widgets' `date-picker.js`, nor the chunk only it imported. A field of a time of day alone and one of a
-  moment in a time zone wait for #370 and #371.
+  moment in a time zone wait for #370 and #371. The buttons that copy are the ninth: `Clipboard` writes on its element,
+  a `<button>` or another that holds a body, the text in `data-antilia-copy`, `data-antilia-copy-on="dblclick"` when a
+  double click copies, the words screen readers read once it is copied in `data-antilia-copied`
+  (`ClipboardOptions::copied`, else `antilia-clipboard-copied` in the page's language, «Copied») and the look's classes
+  of the button in `data-antilia-host-class`; after its body, a `<template>` of the check mark and of the status that
+  tells it. Its module, one listener on the document, reads the text as the button is clicked, never before, so a
+  button an Ajax update changed copies the new text; writes it with `navigator.clipboard.writeText`, and where that is
+  missing or refused, through a hidden `<textarea>` and `document.execCommand('copy')`, which gives the focus back to
+  the button; shows the check mark in the label's place for a second and a half; and writes the words with
+  `textContent` into a `role="status"` region the page has from its start, so screen readers read the first copy too.
+  Without JavaScript the button, which could copy nothing, is hidden (`styles/clipboard.css`). `ClipboardOptions` is no
+  longer written into the page, the button's element is no longer a widget's (`data-antilia`, `data-antilia-options`,
+  `data-bails-widget`), and the page no longer loads Advanced Widgets' `clipboard.js`.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -827,6 +839,13 @@ Changes to interfaces that were on `main` before this release, for applications 
   is formatted in the page's language. A value of the application's own returns `Ok(…)` of what it returned.
   `Label` shows a value with `LabelValue`, which every `Display` has, so a label of a value it showed before shows it
   as it did.
+- `Clipboard` is a component of its own, no longer a `Widget` (#229): `Clipboard::new(options)` in place of
+  `WidgetComponent::<Clipboard, _>::new(options)`, and `Clipboard::copying` gives a `Clipboard`, no longer a
+  `WidgetComponent`. Its element holds the check mark, so it is a `<button>` or another element with a body, never an
+  `<input>`, which fails the page. It carries `data-antilia-copy`, `data-antilia-copy-on`, `data-antilia-copied` and
+  `data-antilia-host-class` in place of `data-antilia="clipboard"`, `data-antilia-options` and `data-bails-widget`, and
+  a `<template>` after its body: a style sheet or a script of the application's own that found the buttons by
+  `[data-antilia="clipboard"]` finds them by `[data-antilia-copy]`. Without JavaScript the button is hidden.
 
 ### Known limitations
 
