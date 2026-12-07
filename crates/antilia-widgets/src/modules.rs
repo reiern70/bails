@@ -69,7 +69,8 @@ pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
     include_bytes!("../modules/notifications.js"),
 );
 
-/// `modules/tabs.js`: the tabs' choice in place, their keys, and the menu of all tabs.
+/// `modules/tabs.js`: the tabs' choice in place, their keys, and the menu of all tabs: the module of
+/// `@antilia/rendered` with Bails' adapter.
 pub(crate) static TABS_JS: Asset = Asset::new(
     "widgets/modules/tabs.js",
     "text/javascript; charset=utf-8",

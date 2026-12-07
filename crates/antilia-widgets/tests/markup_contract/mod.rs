@@ -1,8 +1,9 @@
 //! The markup contracts of the widgets of `@antilia/rendered` (#400), which `widgets/scripts/assets.mjs` vendors into
 //! `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for what is Bails'
-//! own: its `bails:` and `data-bails-*` attributes, the URLs of its events, the hidden inputs of the page's state and
-//! token, and its markup ids, which stand for the fixture's ids, or are left out where the fixture has none; and names
-//! only the `data-antilia-*` attributes the contract names.
+//! own: its `bails:` and `data-bails-*` attributes, the URLs of its events, the `href` of a link whose click is its own
+//! event (#140), there and in the fixture, the hidden inputs of the page's state and token, and its markup ids, which
+//! stand for the fixture's ids, or are left out where the fixture has none; and names only the `data-antilia-*`
+//! attributes the contract names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -301,10 +302,15 @@ fn same(rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String, problem
         problems.push(format!("{path} of the fixture is a <{}>", rendered.value().name()));
         return;
     }
-    let (mut got, wanted) = (attributes_of(rendered), attributes_of(fixture));
+    let (mut got, mut wanted) = (attributes_of(rendered), attributes_of(fixture));
     // Bails' own markup id, of an element the fixture has without one.
     if !wanted.contains_key("id") && got.get("id").is_some_and(|id| id.starts_with("bails-")) {
         got.remove("id");
+    }
+    // The URL of a link whose click is its own event, `data-bails-on-click=""` (#140), is Bails' own.
+    if rendered.value().attr("data-bails-on-click") == Some("") {
+        got.remove("href");
+        wanted.remove("href");
     }
     for name in ID_ATTRIBUTES {
         if let (Some(value), Some(theirs)) = (got.get(name), wanted.get(name)) {

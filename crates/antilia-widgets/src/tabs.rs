@@ -1,7 +1,7 @@
 //! The tabs (#65, #229): a list of tabs above their panels, or beside them, and the panel of the tab chosen, with a
 //! menu of all tabs for more tabs than fit. The server writes them in the markup of Advanced Widgets' tabs, whose style
-//! sheets, themes and looks draw them as they are; the widgets' own module `tabs.js`, Bails' own, makes them work in
-//! the browser.
+//! sheets, themes and looks draw them as they are; the module of Advanced Widgets' `@antilia/rendered`,
+//! `modules/tabs.js` with Bails' adapter, makes them work in the browser.
 //!
 //! # Panels
 //!

@@ -1,0 +1,250 @@
+{
+	"widget": "tabs",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-tabs]",
+			"look": "tabs",
+			"classes": ["antilia-tabs"],
+			"attributes": {
+				"data-antilia-tabs": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "list",
+			"in": "root",
+			"selector": ":scope > .antilia-tabs-list",
+			"look": "tabs-list",
+			"classes": ["antilia-tabs-list"],
+			"attributes": {
+				"role": { "required": true, "values": ["tablist"] },
+				"aria-orientation": { "required": true, "values": ["horizontal", "vertical"] }
+			}
+		},
+		{
+			"name": "tab-chosen",
+			"in": "list",
+			"selector": ":scope > .antilia-tab[data-selected]",
+			"look": "tab",
+			"classes": ["antilia-tab"],
+			"attributes": {
+				"role": { "required": true, "values": ["presentation"] },
+				"data-tab": { "required": true }
+			}
+		},
+		{
+			"name": "link-chosen",
+			"in": "tab-chosen",
+			"selector": ":scope > a.antilia-tab-button",
+			"look": "tab-button",
+			"classes": ["antilia-tab-button"],
+			"attributes": {
+				"role": { "required": true, "values": ["tab"] },
+				"href": { "required": true },
+				"aria-selected": { "required": true, "values": ["true"] },
+				"aria-controls": { "required": true },
+				"tabindex": { "required": true, "values": ["0"] }
+			}
+		},
+		{
+			"name": "tab-other",
+			"in": "list",
+			"selector": ":scope > .antilia-tab:not([data-selected])",
+			"look": "tab",
+			"classes": ["antilia-tab"],
+			"attributes": {
+				"role": { "required": true, "values": ["presentation"] },
+				"data-tab": { "required": true }
+			}
+		},
+		{
+			"name": "link-other",
+			"in": "tab-other",
+			"selector": ":scope > a.antilia-tab-button",
+			"look": "tab-button",
+			"classes": ["antilia-tab-button"],
+			"attributes": {
+				"role": { "required": true, "values": ["tab"] },
+				"href": { "required": true },
+				"aria-selected": { "required": true, "values": ["false"] },
+				"aria-controls": { "required": true },
+				"tabindex": { "required": true, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "overflow",
+			"in": "list",
+			"selector": ":scope > .antilia-tabs-overflow",
+			"classes": ["antilia-tabs-overflow"],
+			"attributes": {
+				"data-current-classes": { "required": true }
+			}
+		},
+		{
+			"name": "overflow-hidden",
+			"in": "list",
+			"selector": ":scope > .antilia-tabs-overflow[hidden]"
+		},
+		{
+			"name": "overflow-button",
+			"in": "overflow",
+			"selector": ".antilia-tabs-overflow-button",
+			"classes": ["antilia-tabs-overflow-button"],
+			"attributes": {
+				"aria-haspopup": { "required": true, "values": ["menu"] },
+				"aria-controls": { "required": true },
+				"aria-expanded": { "required": true, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "overflow-closed",
+			"in": "overflow",
+			"selector": ".antilia-tabs-overflow-button[aria-expanded=\"false\"]"
+		},
+		{
+			"name": "overflow-open",
+			"in": "overflow",
+			"selector": ".antilia-tabs-overflow-button[aria-expanded=\"true\"]"
+		},
+		{
+			"name": "submenu",
+			"in": "overflow",
+			"selector": ".antilia-menu-submenu",
+			"look": "menu-submenu",
+			"classes": ["antilia-menu-submenu"],
+			"attributes": {
+				"role": { "required": true, "values": ["menu"] }
+			}
+		},
+		{
+			"name": "submenu-hidden",
+			"in": "overflow",
+			"selector": ".antilia-menu-submenu[hidden]"
+		},
+		{
+			"name": "entry-current",
+			"in": "submenu",
+			"selector": "a.antilia-menu-submenu-link[aria-current]",
+			"look": "menu-submenu-link",
+			"classes": ["antilia-menu-submenu-link"],
+			"attributes": {
+				"data-tab": { "required": true },
+				"href": { "required": true },
+				"aria-current": { "required": true, "values": ["true"] },
+				"role": { "required": true, "values": ["menuitem"] }
+			}
+		},
+		{
+			"name": "entry",
+			"in": "submenu",
+			"selector": "a.antilia-menu-submenu-link:not([aria-current])",
+			"look": "menu-submenu-link",
+			"classes": ["antilia-menu-submenu-link"],
+			"attributes": {
+				"data-tab": { "required": true },
+				"href": { "required": true },
+				"role": { "required": true, "values": ["menuitem"] }
+			}
+		},
+		{
+			"name": "panels",
+			"in": "root",
+			"selector": ":scope > .antilia-tabs-panels",
+			"look": "tabs-panels",
+			"classes": ["antilia-tabs-panels"]
+		},
+		{
+			"name": "panel-shown",
+			"in": "panels",
+			"selector": ":scope > .antilia-tabs-panel:not([hidden])",
+			"look": "tabs-panel",
+			"classes": ["antilia-tabs-panel"],
+			"attributes": {
+				"role": { "required": true, "values": ["tabpanel"] },
+				"data-tab": { "required": true },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "panel-hidden",
+			"in": "panels",
+			"selector": ":scope > .antilia-tabs-panel[hidden]",
+			"look": "tabs-panel",
+			"classes": ["antilia-tabs-panel"],
+			"attributes": {
+				"role": { "required": true, "values": ["tabpanel"] },
+				"data-tab": { "required": true },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "panel-lazy",
+			"in": "panels",
+			"selector": ":scope > .antilia-tabs-panel[hidden][data-load]:empty"
+		},
+		{
+			"name": "panel-busy",
+			"in": "panels",
+			"selector": ":scope > .antilia-tabs-panel[aria-busy=\"true\"]:not([hidden])[data-load]"
+		}
+	],
+	"states": {
+		"chosen": {
+			"fixtures": ["settings.html", "billing.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "tab-other", "link-other", "overflow", "overflow-button",
+				"overflow-closed", "submenu", "entry-current", "entry", "panels", "panel-shown", "panel-hidden",
+				"overflow-hidden", "submenu-hidden"
+			],
+			"absent": ["panel-lazy", "panel-busy", "overflow-open"],
+			"classes": { "entry-current": ["antilia-menu-current"] },
+			"lacks": { "entry": ["antilia-menu-current"] },
+			"styles": [
+				{
+					"sheet": "bails/tabs.css",
+					"selector": "a.antilia-tab-button",
+					"declarations": { "text-decoration": "none" }
+				}
+			]
+		},
+		"lazy": {
+			"fixtures": ["reports.html", "reports-stock.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "tab-other", "link-other", "overflow", "overflow-button",
+				"overflow-closed", "submenu", "entry-current", "entry", "panels", "panel-shown", "panel-hidden",
+				"overflow-hidden", "submenu-hidden", "panel-lazy"
+			],
+			"absent": ["panel-busy", "overflow-open"],
+			"classes": { "entry-current": ["antilia-menu-current"] }
+		},
+		"loading": {
+			"fixtures": ["loading.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "tab-other", "link-other", "overflow", "overflow-button",
+				"overflow-closed", "submenu", "entry-current", "entry", "panels", "panel-shown", "panel-hidden",
+				"panel-busy"
+			],
+			"absent": ["overflow-open"]
+		},
+		"overflowing": {
+			"fixtures": ["overflowing.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "tab-other", "link-other", "overflow", "overflow-button",
+				"overflow-closed", "submenu", "entry-current", "entry", "panels", "panel-shown", "panel-hidden",
+				"submenu-hidden"
+			],
+			"absent": ["overflow-hidden", "overflow-open"]
+		},
+		"menu-open": {
+			"fixtures": ["menu-open.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "tab-other", "link-other", "overflow", "overflow-button",
+				"submenu", "entry-current", "entry", "panels", "panel-shown", "panel-hidden", "overflow-open"
+			],
+			"absent": ["overflow-hidden", "submenu-hidden", "overflow-closed"]
+		}
+	},
+	"events": [
+		{ "name": "select", "part": "root", "fields": ["tab", "from"] }
+	]
+}

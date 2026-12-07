@@ -4,7 +4,12 @@
 //! client, shows the tab; hidden and unknown tabs; lazy tabs, whose panel is rendered only once it is chosen, by Ajax;
 //! and the classes of their look. Driven with the tester (#8), as the module drives the tabs in a browser: a click on
 //! a tab sends its key, and the tab shown before, to the tabs' `data-bails-on-select`. Only the panel of the lazy tab
-//! chosen hears what the page announces (#185).
+//! chosen hears what the page announces (#185). The markup the server writes is that of the contract of
+//! `@antilia/rendered` (#400).
+
+mod markup_contract;
+
+use std::collections::BTreeSet;
 
 use antilia_widgets::tabs::{Design, Orientation};
 use antilia_widgets::{Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
@@ -729,4 +734,125 @@ async fn only_the_panel_of_the_lazy_tab_chosen_hears_what_the_page_announces() {
         .await;
     tester.click("count").await;
     tester.assert_text("heard", "staff");
+}
+
+// The contract of `@antilia/rendered`.
+
+/// The states the server writes, each with a fixture of the contract, its tabs, and the tab chosen by Ajax first, if
+/// any, with the tab shown before; the others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str, Option<Select>); 4] = [
+    ("chosen", "settings.html", "tabs", None),
+    ("chosen", "billing.html", "tabs", Some(("billing", "profile"))),
+    ("lazy", "reports.html", "reports", None),
+    ("lazy", "reports-stock.html", "reports", Some(("stock", "sales"))),
+];
+
+/// A tab chosen by Ajax, and the tab shown before.
+type Select = (&'static str, &'static str);
+
+/// The states of the contract the module makes in the browser.
+const MODULE_STATES: [&str; 3] = ["loading", "overflowing", "menu-open"];
+
+/// The element of the tabs.
+const HOST: &str = "[data-antilia-tabs]";
+
+/// The markup of the tabs at `path`, on the settings or on the reports, once `select` is chosen by Ajax, if any.
+async fn contract_markup(path: &str, select: Option<Select>) -> String {
+    let mut tester = if path == "tabs" {
+        settings(None).await
+    } else {
+        reports().await
+    };
+    if let Some((tab, from)) = select {
+        tester.fire_with(path, "select", &[("tab", tab), ("from", from)]).await;
+        tester.assert_status(StatusCode::OK);
+    }
+    tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .html()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("tabs");
+
+    for (state, fixture, path, select) in WRITTEN {
+        let html = contract_markup(path, select).await;
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, HOST),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, ..)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("tabs");
+    let html = contract_markup("tabs", None).await;
+    let check = |page: &str| markup_contract::check(&contract, "chosen", "settings.html", page, HOST);
+    let select = between(&html, "data-bails-on-select=\"", "\"");
+
+    assert_eq!(
+        check(&html.replacen(r#"data-antilia-tabs="""#, r#"data-antilia-tabs="side""#, 1))[0],
+        r#"root has data-antilia-tabs="side", which the contract does not take"#
+    );
+    assert_eq!(
+        check(&html.replacen(r#" role="tablist""#, "", 1)),
+        [
+            r#"<div> 1:<div> has the attributes {"aria-orientation": "horizontal", "class": "antilia-tabs-list"}, not {"aria-orientation": "horizontal", "class": "antilia-tabs-list", "role": "tablist"}"#
+        ]
+    );
+    // An id stands for one of the fixture's, the same everywhere: the panel is not labelled by the other tab.
+    assert_eq!(
+        check(&html.replacen(
+            r#"aria-labelledby="bails-tabs-tab-profile""#,
+            r#"aria-labelledby="bails-tabs-tab-billing""#,
+            1
+        )),
+        [
+            r#"<div> 2:<div> 1:<div> has the attributes {"aria-labelledby": "tabs-tab-billing", "class": "antilia-tabs-panel", "data-tab": "profile", "id": "tabs-profile", "role": "tabpanel"}, not {"aria-labelledby": "tabs-tab-profile", "class": "antilia-tabs-panel", "data-tab": "profile", "id": "tabs-profile", "role": "tabpanel"}"#
+        ]
+    );
+    // A tab's link that is the URL of the tabs' event is no link to the page at the tab.
+    assert_eq!(
+        check(&html.replacen(r#"href="/settings?tab=profile""#, &format!(r#"href="{select}""#), 1)),
+        [format!(
+            "<div> 1:<div> 1:<div> 1:<a> has the attributes {}\"{select}\"{}, not {}\"/settings?tab=profile\"{}",
+            TAB_LINK.0, TAB_LINK.1, TAB_LINK.0, TAB_LINK.1
+        )]
+    );
+    // The URL of a link whose click is its own event is Bails' own, unless the click is not.
+    let upgrade = between(&html, "<a href=\"", "\"");
+    assert_eq!(check(&html.replacen(upgrade, "/elsewhere", 1)), Vec::<String>::new());
+    assert_eq!(
+        check(&html.replacen(r#" data-bails-on-click="""#, "", 1)),
+        [format!(
+            r#"<div> 2:<div> 2:<div> 3:<a> has the attributes {{"href": "{}"}}, not {{"href": "/settings"}}"#,
+            upgrade.replace("&amp;", "&")
+        )]
+    );
+}
+
+/// The attributes of the chosen tab's link of the settings, as the check writes them, before and after its `href`.
+const TAB_LINK: (&str, &str) = (
+    r#"{"aria-controls": "tabs-profile", "aria-selected": "true", "class": "antilia-tab-button", "href": "#,
+    r#", "id": "tabs-tab-profile", "role": "tab", "tabindex": "0"}"#,
+);
+
+/// The text of `text` between `start` and the next `end`.
+fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+    let from = text.find(start).unwrap_or_else(|| panic!("{start} in {text}")) + start.len();
+    &text[from..from + text[from..].find(end).unwrap_or_else(|| panic!("{end} after {start}"))]
 }
