@@ -1,0 +1,345 @@
+{
+	"widget": "dropdown",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-dropdown]",
+			"look": "dropdown",
+			"classes": ["antilia-dropdown"],
+			"attributes": {
+				"data-antilia-dropdown": { "required": true, "values": [""] },
+				"data-active-class": { "required": true },
+				"data-more": { "required": false },
+				"data-remove": { "required": false }
+			}
+		},
+		{
+			"name": "select",
+			"in": "root",
+			"selector": ":scope > select.antilia-dropdown-native",
+			"classes": ["antilia-dropdown-native"],
+			"attributes": {
+				"id": { "required": true },
+				"name": { "required": true }
+			}
+		},
+		{
+			"name": "disabled-select",
+			"in": "root",
+			"selector": ":scope > select.antilia-dropdown-native[disabled]"
+		},
+		{
+			"name": "toggle",
+			"in": "root",
+			"selector": ":scope > button.antilia-dropdown-toggle",
+			"look": "dropdown-toggle",
+			"classes": ["antilia-dropdown-toggle"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"id": { "required": true },
+				"aria-haspopup": { "required": true, "values": ["listbox"] },
+				"aria-expanded": { "required": true, "values": ["false", "true"] },
+				"aria-controls": { "required": true }
+			}
+		},
+		{
+			"name": "expanded-toggle",
+			"in": "root",
+			"selector": ":scope > button.antilia-dropdown-toggle[aria-expanded=\"true\"]"
+		},
+		{
+			"name": "disabled-toggle",
+			"in": "root",
+			"selector": ":scope > button.antilia-dropdown-toggle[disabled]"
+		},
+		{
+			"name": "value",
+			"in": "toggle",
+			"selector": ":scope > .antilia-dropdown-value:not(.antilia-dropdown-placeholder)",
+			"look": "dropdown-value",
+			"classes": ["antilia-dropdown-value"]
+		},
+		{
+			"name": "placeholder",
+			"in": "toggle",
+			"selector": ":scope > .antilia-dropdown-placeholder",
+			"look": "dropdown-placeholder",
+			"classes": ["antilia-dropdown-value", "antilia-dropdown-placeholder"]
+		},
+		{
+			"name": "chip",
+			"in": "value",
+			"selector": ":scope > .antilia-chip:not(.antilia-chip-more)",
+			"look": "chip",
+			"classes": ["antilia-chip"],
+			"attributes": {
+				"data-index": { "required": true }
+			}
+		},
+		{
+			"name": "chip-remove",
+			"in": "chip",
+			"selector": ":scope > .antilia-chip-remove",
+			"look": "chip-remove",
+			"classes": ["antilia-chip-remove"],
+			"attributes": {
+				"role": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true }
+			}
+		},
+		{
+			"name": "chip-more",
+			"in": "value",
+			"selector": ":scope > .antilia-chip-more",
+			"look": "chip-more",
+			"classes": ["antilia-chip", "antilia-chip-more"]
+		},
+		{
+			"name": "arrow",
+			"in": "toggle",
+			"selector": ":scope > .antilia-dropdown-arrow",
+			"look": "dropdown-arrow",
+			"classes": ["antilia-dropdown-arrow"]
+		},
+		{
+			"name": "menu",
+			"in": "root",
+			"selector": ":scope > .antilia-dropdown-menu",
+			"look": "dropdown-menu",
+			"classes": ["antilia-dropdown-menu"],
+			"attributes": {
+				"popover": { "required": true, "values": ["manual"] }
+			}
+		},
+		{
+			"name": "shown-menu",
+			"in": "root",
+			"selector": ":scope > .antilia-dropdown-menu:not([hidden])"
+		},
+		{
+			"name": "filter",
+			"in": "menu",
+			"selector": ":scope > input.antilia-dropdown-filter",
+			"look": "dropdown-filter",
+			"classes": ["antilia-dropdown-filter"],
+			"attributes": {
+				"type": { "required": true, "values": ["search"] },
+				"role": { "required": true, "values": ["combobox"] },
+				"aria-controls": { "required": true }
+			}
+		},
+		{
+			"name": "list",
+			"in": "menu",
+			"selector": "ul.antilia-dropdown-list",
+			"look": "dropdown-list",
+			"classes": ["antilia-dropdown-list"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["listbox"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"aria-multiselectable": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "option",
+			"in": "list",
+			"selector": "[role=\"option\"][data-index]",
+			"look": "dropdown-option",
+			"classes": ["antilia-dropdown-option"],
+			"attributes": {
+				"id": { "required": true },
+				"aria-selected": { "required": true, "values": ["false", "true"] }
+			}
+		},
+		{
+			"name": "option-none",
+			"in": "list",
+			"selector": ".antilia-dropdown-option-none",
+			"look": "dropdown-option-none",
+			"classes": ["antilia-dropdown-option", "antilia-dropdown-option-none"]
+		},
+		{
+			"name": "active-option",
+			"in": "list",
+			"selector": "[role=\"option\"].antilia-dropdown-active",
+			"look": "dropdown-option-active",
+			"classes": ["antilia-dropdown-option", "antilia-dropdown-active"]
+		},
+		{
+			"name": "hidden-option",
+			"in": "list",
+			"selector": "[role=\"option\"][hidden]"
+		},
+		{
+			"name": "check",
+			"in": "option",
+			"selector": ":scope > .antilia-dropdown-check",
+			"look": "dropdown-check",
+			"classes": ["antilia-dropdown-check"]
+		},
+		{
+			"name": "text",
+			"in": "option",
+			"selector": ":scope > .antilia-dropdown-text",
+			"look": "dropdown-text",
+			"classes": ["antilia-dropdown-text"]
+		},
+		{
+			"name": "group",
+			"in": "list",
+			"selector": ":scope > .antilia-dropdown-group",
+			"look": "dropdown-group",
+			"classes": ["antilia-dropdown-group"],
+			"attributes": {
+				"role": { "required": true, "values": ["group"] },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "group-label",
+			"in": "group",
+			"selector": ":scope > .antilia-dropdown-group-label",
+			"look": "dropdown-group-label",
+			"classes": ["antilia-dropdown-group-label"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "group-list",
+			"in": "group",
+			"selector": ":scope > .antilia-dropdown-group-list",
+			"look": "dropdown-group-list",
+			"classes": ["antilia-dropdown-group-list"],
+			"attributes": {
+				"role": { "required": true, "values": ["none"] }
+			}
+		},
+		{
+			"name": "empty",
+			"in": "menu",
+			"selector": ":scope > .antilia-dropdown-empty",
+			"look": "dropdown-empty",
+			"classes": ["antilia-dropdown-empty"]
+		},
+		{
+			"name": "shown-empty",
+			"in": "menu",
+			"selector": ":scope > .antilia-dropdown-empty:not([hidden])"
+		},
+		{
+			"name": "template",
+			"in": "root",
+			"selector": ":scope > template"
+		},
+		{
+			"name": "template-value",
+			"in": "template",
+			"selector": ".antilia-dropdown-value:not(.antilia-dropdown-placeholder)",
+			"look": "dropdown-value",
+			"classes": ["antilia-dropdown-value"]
+		},
+		{
+			"name": "template-placeholder",
+			"in": "template",
+			"selector": ".antilia-dropdown-placeholder",
+			"look": "dropdown-placeholder",
+			"classes": ["antilia-dropdown-value", "antilia-dropdown-placeholder"]
+		},
+		{
+			"name": "template-chip",
+			"in": "template",
+			"selector": ".antilia-chip:not(.antilia-chip-more)",
+			"look": "chip",
+			"classes": ["antilia-chip"],
+			"attributes": {
+				"data-index": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "template-chip-more",
+			"in": "template",
+			"selector": ".antilia-chip-more",
+			"look": "chip-more",
+			"classes": ["antilia-chip", "antilia-chip-more"]
+		}
+	],
+	"states": {
+		"closed": {
+			"fixtures": ["closed.html", "closed-groups.html"],
+			"parts": ["root", "select", "toggle", "value", "arrow", "menu", "list", "option", "text", "empty", "template",
+				"template-value", "template-placeholder"],
+			"absent": ["placeholder", "expanded-toggle", "disabled-toggle", "shown-menu", "filter", "active-option",
+				"hidden-option", "shown-empty", "chip"],
+			"lacks": { "root": ["antilia-dropdown-open", "antilia-dropdown-multiple"] }
+		},
+		"placeholder": {
+			"fixtures": ["placeholder.html"],
+			"parts": ["root", "select", "toggle", "placeholder", "arrow", "menu", "filter", "list", "option", "option-none",
+				"empty", "template", "template-value", "template-placeholder"],
+			"absent": ["value", "expanded-toggle", "shown-menu", "active-option", "hidden-option", "shown-empty"],
+			"lacks": { "root": ["antilia-dropdown-open"] }
+		},
+		"several": {
+			"fixtures": ["several.html"],
+			"parts": ["root", "select", "toggle", "value", "chip", "chip-remove", "chip-more", "arrow", "menu", "list",
+				"option", "check", "text", "empty", "template", "template-value", "template-placeholder", "template-chip",
+				"template-chip-more"],
+			"absent": ["placeholder", "expanded-toggle", "shown-menu", "active-option"],
+			"classes": { "root": ["antilia-dropdown-multiple"] },
+			"lacks": { "root": ["antilia-dropdown-open"] },
+			"texts": { "chip-more": "+2 more" }
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "select", "disabled-select", "toggle", "disabled-toggle", "value", "menu", "list", "option",
+				"template"],
+			"absent": ["expanded-toggle", "shown-menu", "active-option"]
+		},
+		"open": {
+			"fixtures": ["open.html"],
+			"parts": ["root", "select", "toggle", "expanded-toggle", "value", "menu", "shown-menu", "list", "option",
+				"active-option", "template"],
+			"absent": ["hidden-option", "shown-empty"],
+			"classes": { "root": ["antilia-dropdown-open"] },
+			"texts": { "active-option": "Pesto" }
+		},
+		"filtered": {
+			"fixtures": ["filtered.html"],
+			"parts": ["root", "select", "toggle", "expanded-toggle", "placeholder", "menu", "shown-menu", "filter", "list",
+				"option", "active-option", "hidden-option", "template"],
+			"absent": ["shown-empty"],
+			"classes": { "root": ["antilia-dropdown-open"] },
+			"texts": { "active-option": "XS" }
+		},
+		"no-match": {
+			"fixtures": ["no-match.html"],
+			"parts": ["root", "select", "toggle", "expanded-toggle", "menu", "shown-menu", "filter", "list", "option",
+				"hidden-option", "empty", "shown-empty", "template"],
+			"absent": ["active-option"],
+			"classes": { "root": ["antilia-dropdown-open"] },
+			"texts": { "shown-empty": "No matches" }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "select", "toggle", "menu", "template"],
+			"absent": ["expanded-toggle", "shown-menu"],
+			"styles": [
+				{
+					"sheet": "server/dropdown.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-dropdown > select.antilia-dropdown-native",
+					"declarations": { "position": "static", "opacity": "1", "pointer-events": "auto" }
+				},
+				{
+					"sheet": "server/dropdown.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-dropdown > .antilia-dropdown-toggle, .antilia-dropdown > .antilia-dropdown-menu",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": []
+}

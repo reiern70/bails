@@ -1,7 +1,7 @@
 //! The widgets' own modules (#229): the browser side Bails writes itself for the widgets the server renders, built from
 //! `widgets/src/` by `widgets/scripts/build.mjs` into `modules/`, and committed, so building this crate needs no Node.
 //! Each is one ES module that stands alone; the page loads it as a head item of its widget's component. Next to them,
-//! [`NO_SCRIPT_CSS`], Bails' own style sheet of the widgets in a browser without script.
+//! Bails' own style sheets of some of the widgets.
 
 use bails::asset::Asset;
 
@@ -111,14 +111,6 @@ pub(crate) static DATE_PICKER_CSS: Asset = Asset::new(
     include_bytes!("../styles/date-picker.css"),
 );
 
-/// `styles/no-script.css`: Bails' own style sheet of the widgets in a browser that runs no script, written by hand,
-/// not built: a drop-down shows its `<select>` there, and hides its button and its list.
-pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
-    "widgets/styles/no-script.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/no-script.css"),
-);
-
 /// `styles/uploader.css`: Bails' own style sheet of the upload field, written by hand, not built: in a browser that
 /// runs no script it shows the file input, which sends the files whole with the form, and the uploads the field holds,
 /// and hides the picker, the toolbar, the question and the buttons of the uploads; and it writes the question's text in
@@ -144,6 +136,5 @@ pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_CSS,
     &DATA_TABLE_CSS,
     &DATE_PICKER_CSS,
-    &NO_SCRIPT_CSS,
     &UPLOADER_CSS,
 ];

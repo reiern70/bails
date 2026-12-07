@@ -4,7 +4,8 @@
 //! outside; the chips of a drop-down of several, their x and Backspace; a change the server refuses, and a value edited
 //! into the page, which it never takes; an update while the list is open; Escape in a dialog; the list that opens above
 //! when there is no room below; a change of a page whose state expired; and the page without scripts, where the
-//! `<select>` is the field.
+//! `<select>` is the field. The states the module leaves a drop-down in are those of the contract of
+//! `@antilia/rendered` (#400).
 
 use antilia_widgets::{Dialog, DialogState, Dropdown, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use axum::Router;
@@ -18,6 +19,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
+use crate::markup_contract;
 
 #[template("dropdown_page.html")]
 struct DropdownView;
@@ -132,6 +134,49 @@ impl Page for DropdownPage {
     }
 }
 
+#[template("dropdown_contract.html")]
+struct ContractView;
+
+/// The choices of the drop-downs of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Pizza {
+    sauce: String,
+    size: String,
+}
+
+/// A page whose drop-downs have the values of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Pizza;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Pizza> {
+        Ok(Pizza {
+            sauce: "Pesto".to_owned(),
+            ..Pizza::default()
+        })
+    }
+
+    fn build(_pizza: &Pizza) -> Box<dyn Component<Pizza>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                sauce: Dropdown::new(lens!(Pizza => sauce), |_: &Pizza| {
+                    ["Tomato & <basil>", "Pesto", r#"Cream "fresca""#]
+                        .map(str::to_owned)
+                        .to_vec()
+                }),
+                size: Dropdown::new(lens!(Pizza => size), |_: &Pizza| {
+                    ["", "XS", "S", "M", "L", "XL", "XXL", "XXXL"]
+                        .map(str::to_owned)
+                        .to_vec()
+                })
+                .required(),
+            }),
+        })
+    }
+}
+
 /// Serves the page of the drop-downs, with a store that forgets when told.
 async fn serve(store: &Forgetful) -> Server {
     let texts = Texts::builder()
@@ -141,6 +186,7 @@ async fn serve(store: &Forgetful) -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<DropdownPage>("/dropdown")
+        .mount::<ContractPage>("/contract")
         .widgets()
         .texts(texts)
         .store(store.clone())
@@ -843,5 +889,64 @@ async fn without_scripts_the_select_is_the_field_the_form_sends() {
     ))
     .await;
     assert!(server.ajax().is_empty(), "no Ajax without scripts");
+    browser.close().await;
+}
+
+/// The page, without the places the module gives the lists through the CSSOM, which a strict CSP lets it set.
+async fn unplaced(tab: &Tab) -> String {
+    tab.eval(
+        "(() => { const page = document.documentElement.cloneNode(true); \
+         for (const each of page.querySelectorAll('.antilia-dropdown-menu, .antilia-dropdown-list')) \
+         { each.removeAttribute('style'); } return page.outerHTML; })()",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/contract")).await;
+    started(&tab).await;
+    let contract = markup_contract::contract("dropdown");
+    let check = |state: &str, fixture: &str, html: &str, element: &str| {
+        markup_contract::check(&contract, state, fixture, html, element)
+    };
+
+    tab.click("#sauce-control-toggle").await;
+    tab.wait_for("document.getElementById('sauce').classList.contains('antilia-dropdown-open')")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("open", "open.html", &html, "#sauce"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    tab.press("Escape").await;
+    tab.click("#size-control-toggle").await;
+    tab.wait_for("document.activeElement?.classList.contains('antilia-dropdown-filter')")
+        .await;
+    tab.type_text("x").await;
+    tab.wait_for("document.querySelectorAll('#size-control-list [role=\"option\"][hidden]').length === 4")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("filtered", "filtered.html", &html, "#size"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    tab.press("Backspace").await;
+    tab.type_text("zz").await;
+    tab.wait_for("!document.querySelector('#size .antilia-dropdown-empty').hidden")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("no-match", "no-match.html", &html, "#size"),
+        Vec::<String>::new(),
+        "{html}"
+    );
     browser.close().await;
 }

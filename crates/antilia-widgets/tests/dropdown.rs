@@ -2,7 +2,12 @@
 //! and a listbox of the options, with their roles and ids; a filter from eight choices; chips for the choices of a
 //! drop-down of several, three of them and one for the rest; the labels escaped everywhere they are written; a
 //! disabled drop-down whose select and button are disabled; a change by Ajax, and a value that is not among the
-//! choices refused; the parts in the looks of Bootstrap and daisyUI; and the form sent without the client.
+//! choices refused; the parts in the looks of Bootstrap and daisyUI; the form sent without the client; and the markup
+//! of each state the server writes is that of the contract of `@antilia/rendered` (#400).
+
+mod markup_contract;
+
+use std::collections::BTreeSet;
 
 use antilia_widgets::{Dropdown, Look, LookExt, MultiDropdown, WidgetTextsExt, WidgetsExt};
 use bails::{
@@ -92,6 +97,84 @@ impl Page for OrderPage {
     }
 }
 
+#[template("templates/dropdown_contract.html")]
+struct ContractView;
+
+/// The choices of the drop-downs of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Pizza {
+    sauce: String,
+    size: String,
+    toppings: Vec<String>,
+    drink: String,
+    locked: String,
+}
+
+fn pizza_sizes(_: &Pizza) -> Vec<String> {
+    ["", "XS", "S", "M", "L", "XL", "XXL", "XXXL"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+fn pizza_sauces(_: &Pizza) -> Vec<String> {
+    ["Tomato & <basil>", "Pesto", r#"Cream "fresca""#]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+fn pizza_toppings(_: &Pizza) -> Vec<String> {
+    ["Ham", "Olives", "Pineapple", "Onion", "Basil", r#"Chili "hot""#]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+fn drinks(_: &Pizza) -> Vec<String> {
+    ["Water", "Lemonade", "Cola", "Red wine", "White wine"]
+        .map(str::to_owned)
+        .to_vec()
+}
+
+/// Water alone, then the soft drinks and the wines in their groups.
+fn drink_group(drink: &str) -> Option<String> {
+    match drink {
+        "Water" => None,
+        "Lemonade" | "Cola" => Some("Soft".into()),
+        _ => Some("Wine".into()),
+    }
+}
+
+/// A page whose drop-downs have the values of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Pizza;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Pizza> {
+        Ok(Pizza {
+            sauce: "Pesto".into(),
+            toppings: ["Ham", "Olives", "Pineapple", "Onion", r#"Chili "hot""#]
+                .map(str::to_owned)
+                .to_vec(),
+            drink: "Cola".into(),
+            locked: "Pesto".into(),
+            ..Pizza::default()
+        })
+    }
+
+    fn build(_pizza: &Pizza) -> Box<dyn Component<Pizza>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                sauce: Dropdown::new(lens!(Pizza => sauce), pizza_sauces),
+                size: Dropdown::new(lens!(Pizza => size), pizza_sizes).required(),
+                toppings: MultiDropdown::new(lens!(Pizza => toppings), pizza_toppings),
+                drink: Dropdown::new(lens!(Pizza => drink), drinks).groups(|drink: &String| drink_group(drink)),
+                locked: Dropdown::new(lens!(Pizza => locked), pizza_sauces).enabled_when(|_: &Pizza| false),
+            }),
+        })
+    }
+}
+
 fn app() -> App {
     let texts = Texts::builder()
         .add("en", "")
@@ -101,6 +184,7 @@ fn app() -> App {
         .expect("the texts read");
     App::builder()
         .mount::<OrderPage>("/order")
+        .mount::<ContractPage>("/contract")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -313,7 +397,7 @@ async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
         "{urls:?}"
     );
     assert!(
-        urls.iter().any(|url| url.contains("/widgets/styles/no-script-")),
+        urls.iter().any(|url| url.contains("/widgets/server/dropdown-")),
         "{urls:?}"
     );
     assert!(
@@ -384,4 +468,78 @@ async fn the_form_works_without_the_client() {
         .assert_text("size-shown", "S")
         .assert_value("form:sauce", r#"Cream "fresca""#)
         .assert_values("form:toppings", &["Basil"]);
+}
+
+/// The states the server writes, each with a fixture of the contract and the drop-down of the page that is it; the
+/// others, `open`, `filtered` and `no-match`, are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str); 6] = [
+    ("closed", "closed.html", "#sauce"),
+    ("closed", "closed-groups.html", "#drink"),
+    ("placeholder", "placeholder.html", "#size"),
+    ("several", "several.html", "#toppings"),
+    ("disabled", "disabled.html", "#locked"),
+    ("no-script", "no-script.html", "#sauce"),
+];
+
+/// The states the module leaves the drop-downs in.
+const SHOWN: [&str; 3] = ["open", "filtered", "no-match"];
+
+async fn contract_page() -> String {
+    let mut tester = Tester::new(app());
+    tester.start::<ContractPage>(()).await;
+    tester.html().to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("dropdown");
+    let html = contract_page().await;
+
+    for (state, fixture, element) in WRITTEN {
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, element),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, _)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_drop_down_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("dropdown");
+    let html = contract_page().await;
+    let check = |page: &str| markup_contract::check(&contract, "closed", "closed.html", page, "#sauce");
+
+    assert_eq!(
+        check(&html.replacen(
+            r#"data-active-class="antilia-dropdown-active""#,
+            r#"data-antilia-options="{}""#,
+            1
+        ))[..2],
+        [
+            "root has no data-active-class",
+            "root has data-antilia-options, which the contract does not name",
+        ]
+    );
+    assert!(
+        check(&html.replacen(r#"<option value="Pesto" selected>"#, r#"<option value="Pesto">"#, 1))
+            .iter()
+            .any(|problem| problem.contains(r#""selected": """#)),
+        "a choice the fixture has not"
+    );
+    assert!(
+        check(&html.replacen("Pesto</span>", "Pesto!</span>", 1))
+            .iter()
+            .any(|problem| problem.contains("Pesto!")),
+        "a text the fixture has not"
+    );
 }
