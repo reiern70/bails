@@ -1,13 +1,13 @@
-//! Resumable uploads (#66): files sent in pieces with the uploader of Advanced Widgets (`resumable-upload.ts`), over
-//! the [tus protocol 1.0](https://tus.io/protocols/resumable-upload), which pause, resume and survive a broken
-//! connection without starting again.
+//! Resumable uploads (#66): files sent in pieces over the [tus protocol 1.0](https://tus.io/protocols/resumable-upload),
+//! which pause, resume and survive a broken connection without starting again.
 //!
-//! - [`UploadField`] is a form field: the uploader draws it in the browser, and its value is the uploads finished,
-//!   a `Vec<`[`Upload`]`>`, which the form's handler takes ([`Uploads::persist`]) or reads ([`Uploads::open`]).
+//! - [`UploadField`] is a form field, which the server renders as Advanced Widgets' uploader (#229), and a module of
+//!   this crate's own drives in the browser; its value is the uploads finished, a `Vec<`[`Upload`]`>`, which the
+//!   form's handler takes ([`Uploads::persist`]) or reads ([`Uploads::open`]).
 //! - [`Uploads`] is the tus server's side the application sets up: where the pieces are kept, an [`UploadStore`]
 //!   ([`DiskStore`] first), how long an upload not finished, or not taken, is kept, and the key its grants are signed
 //!   with. [`UploadsExt::uploads`] mounts its resources and puts it into every request's extensions.
-//! - When the uploader does not start, the field's file input stays in the form, which sends its files whole with the
+//! - Without JavaScript, the field's file input stays in the form, which sends its files whole with the
 //!   submit, as `multipart/form-data`: [`Uploads`] takes them too, as the application's
 //!   [`FileParts`](bails::form::FileParts), into the same store and within the same limits.
 //!
@@ -81,15 +81,15 @@
 //! The limits are checked on every piece: the size the upload said, which may be no larger than the field's largest,
 //! and no piece past it; the type, told by the content once its first bytes came ([`FileType`]), and for text by every
 //! piece; the number of files, as an upload starts, among those of the session for the field. A file refused is
-//! deleted at once. The answers name what was refused in the header `Wicket-Upload-Error`, the uploader's, with the
-//! key of its text.
+//! deleted at once. The answers name what was refused in the header `Antilia-Upload-Error`, with the key of its
+//! text, which the field writes into the page.
 //!
 //! On a submit, the field takes the uploads the browser names, each finished, made by the same session for the field
 //! itself, and within its limits; any other id, such as one made up, is the field's error.
 //!
 //! # Files sent whole
 //!
-//! A form whose uploader did not start sends its files with the submit, after the field's grant (`docs/ajax-protocol.md`
+//! A form whose uploader's module did not start sends its files with the submit, after the field's grant (`docs/ajax-protocol.md`
 //! of Bails). Each goes into the store as its bytes come, once the request token proved the page and the grant the
 //! field: no larger than the field's largest, nor than the application's
 //! [file limit](bails::AppBuilder::file_limit), of a type it takes, told by the content as for pieces, and no more
@@ -118,15 +118,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use bails::AppBuilder;
-use bails::asset::Asset;
 use serde::{Deserialize, Serialize};
 
-pub use field::{GRANT_SUFFIX, UploadField, UploaderOptions};
+pub use field::{GRANT_SUFFIX, UploadField};
 pub use store::{DiskStore, UploadId, UploadRecord, UploadStore};
 pub use types::FileType;
 
 use self::grant::Grant;
-use crate::{Widget, assets};
 
 /// An upload finished, the value of an [`UploadField`]: what the browser said of the file, and the type its content
 /// shows. Its bytes stay in the [`Uploads`]' store until a handler takes them with [`Uploads::persist`], or they
@@ -458,22 +456,5 @@ impl UploadsExt for AppBuilder {
             .file_parts(uploads)
             .mount_resource::<tus::Start>(path)
             .mount_resource::<tus::Piece>(&format!("{path}/{{id}}"))
-    }
-}
-
-/// The uploader of Advanced Widgets, which draws an [`UploadField`] in the browser.
-#[derive(Debug)]
-pub struct Uploader;
-
-impl Widget for Uploader {
-    const NAME: &'static str = "uploader";
-    type Options = UploaderOptions;
-
-    fn script() -> &'static Asset {
-        &assets::UPLOADER_JS
-    }
-
-    fn styles() -> Vec<&'static Asset> {
-        vec![&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::UPLOADER_CSS]
     }
 }

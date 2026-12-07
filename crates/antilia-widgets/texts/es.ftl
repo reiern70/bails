@@ -91,7 +91,6 @@ antilia-notifications-info = Información
 ## The uploader (#66).
 
 antilia-uploader-list = Subidas
-antilia-uploader-ready = Listo para enviar
 antilia-uploader-queued = Esperando su turno
 antilia-uploader-starting = Empezando…
 antilia-uploader-sent = { $sent } de { $size }
@@ -108,7 +107,6 @@ antilia-uploader-lost = Se cortó la conexión con el servidor
 antilia-uploader-server-error = El servidor rechazó la subida ({ $status })
 antilia-uploader-canceled = Cancelado
 antilia-uploader-too-large = Mayor que { $size }, el máximo para un archivo
-antilia-uploader-start = Empezar { $file }
 antilia-uploader-pause = Pausar { $file }
 antilia-uploader-resume = Reanudar { $file }
 antilia-uploader-cancel = Cancelar { $file }
@@ -129,13 +127,8 @@ antilia-picker-drop = Arrastre un archivo aquí o
 antilia-picker-drop-many = Arrastre archivos aquí o
 antilia-picker-browse = examine
 antilia-picker-none = Ningún archivo elegido
-antilia-picker-chosen = { $count } archivos, { $size }
 antilia-picker-clear = Quitar
 antilia-picker-rejected = No admitidos: { $file }
-antilia-picker-too-large = { $file }: más de { $most }, lo máximo por archivo
-antilia-picker-too-many = { $count } archivos, más de los { $most } que se envían de una vez
-antilia-picker-too-much = { $size } en total, más de los { $most } que se envían de una vez
-antilia-picker-remove = Quitar { $file }
 antilia-upload-too-large = Mayor que { $size }, el máximo para un archivo.
 antilia-upload-too-many =
     { $count ->

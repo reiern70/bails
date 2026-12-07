@@ -66,6 +66,14 @@ pub(crate) static TABS_JS: Asset = Asset::new(
     include_bytes!("../modules/tabs.js"),
 );
 
+/// `modules/uploader.js`: the upload fields' files sent in pieces over tus, which pause, resume, try again and go on
+/// after a reload; their picker, the file dialog and the files dropped; and their list, its progress and its question.
+pub(crate) static UPLOADER_JS: Asset = Asset::new(
+    "widgets/modules/uploader.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/uploader.js"),
+);
+
 /// `styles/autocomplete.css`: Bails' own style sheet of the auto-complete, written by hand, not built: it keeps its
 /// `<input>` out of sight, as Advanced Widgets' style sheet of the drop-down keeps its `<select>`, and in a browser that
 /// runs no script shows the `<input>` and hides the field and the list.
@@ -101,6 +109,16 @@ pub(crate) static NO_SCRIPT_CSS: Asset = Asset::new(
     include_bytes!("../styles/no-script.css"),
 );
 
+/// `styles/uploader.css`: Bails' own style sheet of the upload field, written by hand, not built: in a browser that
+/// runs no script it shows the file input, which sends the files whole with the form, and the uploads the field holds,
+/// and hides the picker, the toolbar, the question and the buttons of the uploads; and it writes the question's text in
+/// the theme's color, which a look's warning would hide.
+pub(crate) static UPLOADER_CSS: Asset = Asset::new(
+    "widgets/styles/uploader.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../styles/uploader.css"),
+);
+
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
@@ -111,8 +129,10 @@ pub(crate) static ALL: &[&Asset] = &[
     &MENU_JS,
     &NOTIFICATIONS_JS,
     &TABS_JS,
+    &UPLOADER_JS,
     &AUTOCOMPLETE_CSS,
     &CLIPBOARD_CSS,
     &DATE_PICKER_CSS,
     &NO_SCRIPT_CSS,
+    &UPLOADER_CSS,
 ];

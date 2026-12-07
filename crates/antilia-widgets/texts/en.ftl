@@ -105,7 +105,6 @@ antilia-notifications-info = Information
 # What its list of files and its states say. Each { $sent } and { $size } is a size, { $rate } a size, { $time } a
 # duration, and { $file } a file's name.
 antilia-uploader-list = Uploads
-antilia-uploader-ready = Ready to send
 antilia-uploader-queued = Waiting for its turn
 antilia-uploader-starting = Starting…
 antilia-uploader-sent = { $sent } of { $size }
@@ -124,7 +123,6 @@ antilia-uploader-server-error = The server refused the upload ({ $status })
 antilia-uploader-canceled = Canceled
 antilia-uploader-too-large = Larger than { $size }, the most for a file
 # The labels of its buttons.
-antilia-uploader-start = Start { $file }
 antilia-uploader-pause = Pause { $file }
 antilia-uploader-resume = Resume { $file }
 antilia-uploader-cancel = Cancel { $file }
@@ -140,20 +138,15 @@ antilia-uploader-cancel-uploads = Cancel
 antilia-uploader-continue-uploads = Continue
 antilia-uploader-discard-uploads = Discard
 antilia-uploader-continue-file = Continue { $file }: choose it again
-# Its file picker: { $count } files, { $size } and { $most } sizes.
+# Its file picker: { $file } is a file's name.
 antilia-picker-choose = Choose a file…
 antilia-picker-choose-many = Choose files…
 antilia-picker-drop = Drop a file here or
 antilia-picker-drop-many = Drop files here or
 antilia-picker-browse = browse
 antilia-picker-none = No file chosen
-antilia-picker-chosen = { $count } files, { $size }
 antilia-picker-clear = Clear
 antilia-picker-rejected = Not accepted: { $file }
-antilia-picker-too-large = { $file }: larger than { $most }, the most for a file
-antilia-picker-too-many = { $count } files, more than the { $most } sent at once
-antilia-picker-too-much = { $size } together, more than the { $most } sent at once
-antilia-picker-remove = Remove { $file }
 # The refusals of the server, and the errors of the field: { $size } is the most a file may weigh, { $count } the
 # most files.
 antilia-upload-too-large = Larger than { $size }, the most for a file.

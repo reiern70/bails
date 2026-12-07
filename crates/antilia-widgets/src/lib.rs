@@ -9,8 +9,8 @@
 //!
 //! # A widget
 //!
-//! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62) or the
-//! resumable uploader: its [name](Widget::NAME), its typed [options](Widget::Options), and the
+//! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62): its
+//! [name](Widget::NAME), its typed [options](Widget::Options), and the
 //! [script](Widget::script) and [style sheets](Widget::styles) that draw it. The server writes the widget's element
 //! with three attributes, and the browser side does the rest:
 //!
@@ -78,7 +78,8 @@
 //!   shown without JavaScript too, and those a handler sends, `cx.notify(Level::Success, "Saved.")`, to the next page
 //!   the browser shows (#63, #229).
 //! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
-//!   tus server and can resume after a break, and whose value is the finished uploads (#66).
+//!   tus server and can resume after a break, and whose value is the finished uploads (#66); rendered on the server,
+//!   its files sent by a module of this crate's own, and sent whole with the form without JavaScript (#229).
 //! - [`tabs`]: the tabs, each a panel of the template, the tab chosen kept in the page state and in its URL, the panels
 //!   of lazy tabs rendered when they are first chosen (#65), rendered on the server with a menu of all tabs for more
 //!   than fit (#229): `Tabs::new("tab", lens!(Settings => tab))`.
@@ -296,8 +297,8 @@ pub const OPTIONS_ATTRIBUTE: &str = "data-antilia-options";
 
 /// A kind of component that `@antilia/core` draws in the browser; the [crate] says what the page holds of it.
 pub trait Widget: Send + Sync + 'static {
-    /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `data-table`,
-    /// `uploader`. Lower-case ASCII letters, digits and `-`.
+    /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `data-table`.
+    /// Lower-case ASCII letters, digits and `-`.
     const NAME: &'static str;
 
     /// The widget's options, written as JSON into `data-antilia-options`: a `serde` struct, which the browser side

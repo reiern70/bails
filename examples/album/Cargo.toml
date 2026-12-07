@@ -28,7 +28,6 @@ bails-axum.workspace = true
 favicon.workspace = true
 http.workspace = true
 bails-test.workspace = true
-serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
 
 [lints]

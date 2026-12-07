@@ -1,0 +1,36 @@
+/*
+ * Bails' own style sheet of the upload field of antilia-widgets that the server renders (#229). Apache-2.0.
+ *
+ * In a browser that runs no script the module does not take the field over: the file input, which Advanced Widgets'
+ * style sheet keeps out of sight for the module's picker, shows, and the form sends its files whole; the uploads the
+ * field holds stay listed, with the hidden inputs that send them, and the picker, the toolbar, the question, the
+ * announcer and the buttons of the uploads, which only the module drives, are hidden.
+ *
+ * The question the field asks is on Advanced Widgets' background of the theme, not the warning's: its text takes the
+ * theme's color, not the one a look's warning gives the text on a warning's background, such as daisyUI's, which
+ * would hide it.
+ */
+[data-antilia-upload] .antilia-resumable-upload-question {
+	color: var(--antilia-theme-text, inherit);
+}
+
+@media (scripting: none) {
+	[data-antilia-upload] .antilia-file-picker-native {
+		position: static !important;
+		width: auto !important;
+		height: auto !important;
+		margin: 0 0 0.5rem !important;
+		overflow: visible !important;
+		clip: auto !important;
+		clip-path: none !important;
+		white-space: normal !important;
+	}
+
+	[data-antilia-upload] .antilia-file-picker,
+	[data-antilia-upload] .antilia-resumable-upload-toolbar,
+	[data-antilia-upload] .antilia-resumable-upload-question,
+	[data-antilia-upload] .antilia-resumable-upload-announcer,
+	[data-antilia-upload] .antilia-resumable-upload-actions {
+		display: none !important;
+	}
+}

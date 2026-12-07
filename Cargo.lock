@@ -55,7 +55,6 @@ dependencies = [
  "favicon",
  "http",
  "serde",
- "serde_json",
  "site-bar",
  "tokio",
 ]
