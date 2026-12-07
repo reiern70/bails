@@ -1,7 +1,6 @@
 //! The widgets' own modules (#229): the browser side Bails writes itself for the widgets the server renders, built from
 //! `widgets/src/` by `widgets/scripts/build.mjs` into `modules/`, and committed, so building this crate needs no Node.
-//! Each is one ES module that stands alone; the page loads it as a head item of its widget's component. Next to them,
-//! Bails' own style sheets of some of the widgets.
+//! Each is one ES module that stands alone; the page loads it as a head item of its widget's component.
 
 use bails::asset::Asset;
 
@@ -31,7 +30,8 @@ pub(crate) static DATA_TABLE_JS: Asset = Asset::new(
 );
 
 /// `modules/date-picker.js`: the date pickers' calendars, drawn, opened, placed and closed, their keys, the dates
-/// typed into their boxes, and the date chosen written into their `<input>`s.
+/// typed into their boxes, and the date chosen written into their `<input>`s: the module of `@antilia/rendered` with
+/// Bails' adapter.
 pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
     "widgets/modules/date-picker.js",
     "text/javascript; charset=utf-8",
@@ -87,15 +87,6 @@ pub(crate) static UPLOADER_JS: Asset = Asset::new(
     include_bytes!("../modules/uploader.js"),
 );
 
-/// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
-/// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
-/// `<input>`, the browser's own date picker, and hides the field and the calendar.
-pub(crate) static DATE_PICKER_CSS: Asset = Asset::new(
-    "widgets/styles/date-picker.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/date-picker.css"),
-);
-
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
@@ -108,5 +99,4 @@ pub(crate) static ALL: &[&Asset] = &[
     &NOTIFICATIONS_JS,
     &TABS_JS,
     &UPLOADER_JS,
-    &DATE_PICKER_CSS,
 ];

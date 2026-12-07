@@ -3,7 +3,7 @@
  * the server renders, without dependencies, as the client's build does (client/scripts/build.mjs): Node strips the
  * types of each module of widgets/src/, and the client's minifier makes it smaller. Each module is one ES module that
  * stands alone, with no import and no export: the page loads it as a head item of the widget's component. What modules
- * share is in widgets/src/shared/: a module imports from it by name, `import { a, b } from './shared/listbox.ts';`,
+ * share is in widgets/src/shared/: a module imports from it by name, `import { a, b } from './shared/sample.ts';`,
  * and the build puts the shared file into the module in place of the import, in a function of its own whose names
  * stay its own but those imported, so the built module still stands alone. A module of @antilia/rendered (#400) is
  * imported the same way, `import { startClipboard } from '@antilia/rendered/clipboard';`: the build puts in the file of

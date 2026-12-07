@@ -2,7 +2,12 @@
 //! page's language writes it, a button and a calendar, a dialog with its header, its clock with a time, and the parts
 //! the module copies; the first day of the week and the clock of the language's region; the server's strict reading of
 //! ISO dates, and the first and last dates, refused and never moved, by a form and by Ajax, in the messages of the
-//! page's language; a disabled date picker; and the form sent without the client.
+//! page's language; a disabled date picker; and the form sent without the client. The markup of each state the server
+//! writes is that of the contract of `@antilia/rendered` (#400).
+
+mod markup_contract;
+
+use std::collections::BTreeSet;
 
 use antilia_widgets::{DatePicker, WidgetTextsExt, WidgetsExt};
 use bails::{
@@ -141,6 +146,58 @@ impl Page for NoLocalePage {
     }
 }
 
+#[template("templates/date_picker_contract.html")]
+struct ContractView;
+
+/// The dates of the date pickers of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Dates {
+    birthday: Option<NaiveDate>,
+    arrival: Option<NaiveDate>,
+    departure: Option<NaiveDateTime>,
+    meeting: Option<NaiveDateTime>,
+    locked: Option<NaiveDate>,
+}
+
+/// A page whose date pickers have the dates and the options of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Dates;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Dates> {
+        let fifth = NaiveDate::from_ymd_opt(2027, 1, 5).unwrap();
+        Ok(Dates {
+            arrival: Some(fifth),
+            departure: fifth.and_hms_opt(14, 30, 0),
+            meeting: fifth.and_hms_opt(9, 15, 0),
+            locked: NaiveDate::from_ymd_opt(2027, 3, 10),
+            ..Dates::default()
+        })
+    }
+
+    fn build(_dates: &Dates) -> Box<dyn Component<Dates>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                birthday: DatePicker::new(lens!(Dates => birthday)),
+                arrival: DatePicker::new(lens!(Dates => arrival))
+                    .required()
+                    .min(NaiveDate::from_ymd_opt(2027, 1, 1).unwrap())
+                    .max("2027-12-31"),
+                departure: DatePicker::new(lens!(Dates => departure))
+                    .min("2027-01-01T09:00")
+                    .max("2027-12-31")
+                    .configure(|options| options.minute_step = Some(15)),
+                meeting: DatePicker::new(lens!(Dates => meeting))
+                    .configure(|options| options.locale = Some("en-GB".into())),
+                locked: DatePicker::new(lens!(Dates => locked)).enabled_when(|_: &Dates| false),
+                save: Button::new(|_: &mut Dates, _cx| {}),
+            }),
+        })
+    }
+}
+
 fn app() -> App {
     let texts = Texts::builder()
         .add("en", "")
@@ -155,6 +212,7 @@ fn app() -> App {
         .mount::<BrokenPage>("/broken")
         .mount::<PanamaPage>("/panama")
         .mount::<NoLocalePage>("/no-locale")
+        .mount::<ContractPage>("/date-pickers")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -320,7 +378,7 @@ async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
     let urls: Vec<&str> = head.iter().map(|item| item.url.as_str()).collect();
     for wanted in [
         "/widgets/modules/date-picker-",
-        "/widgets/styles/date-picker-",
+        "/widgets/server/date-picker-",
         "/widgets/date-picker-",
     ] {
         assert!(urls.iter().any(|url| url.contains(wanted)), "{wanted} in {urls:?}");
@@ -600,4 +658,111 @@ async fn a_first_date_that_is_none_fails_the_page() {
 #[should_panic(expected = "the max of a DatePicker must be a date such as 2027-01-31")]
 fn a_last_date_that_is_none_is_refused_as_the_picker_is_built() {
     let _ = DatePicker::<_, Option<NaiveDate>>::new(lens!(Stay => arrival)).max("31/12/2027");
+}
+
+/// The states the server writes, each with a fixture of the contract and the date picker of the page that is it; the
+/// others, `open`, `open-up`, `months`, `years`, `time-open` and `outside`, are the module's, which the browser test
+/// checks.
+const WRITTEN: [(&str, &str, &str); 6] = [
+    ("empty", "empty.html", "#birthday"),
+    ("chosen", "chosen.html", "#arrival"),
+    ("time", "time.html", "#departure"),
+    ("time-24", "time-24.html", "#meeting"),
+    ("disabled", "disabled.html", "#locked"),
+    ("no-script", "no-script.html", "#arrival"),
+];
+
+/// The states the module leaves the date pickers in.
+const SHOWN: [&str; 6] = ["open", "open-up", "months", "years", "time-open", "outside"];
+
+/// The page of the contract's date pickers, in English.
+async fn contract_page() -> Tester {
+    let mut tester = Tester::new(app());
+    tester.set_header(ACCEPT_LANGUAGE, "en");
+    tester.start::<ContractPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("date-picker");
+    let mut tester = contract_page().await;
+    let html = tester.html().to_owned();
+
+    for (state, fixture, element) in WRITTEN {
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, element),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+
+    // A date before the first: Bails marks the refused field with its own class besides the contract's.
+    tester
+        .form("form")
+        .fill("arrival", "2026-12-31")
+        .submit_with("save")
+        .await;
+    let refused = tester.html().replace(" bails-invalid", "");
+    assert_eq!(
+        markup_contract::check(&contract, "refused", "refused.html", &refused, "#arrival"),
+        Vec::<String>::new(),
+        "refused: refused.html in {refused}"
+    );
+
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, _)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                state == "refused"
+                    || SHOWN.contains(&state.as_str())
+                    || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_date_picker_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("date-picker");
+    let html = contract_page().await.html().to_owned();
+    let check = |page: &str, state: &str, name: &str, element: &str| {
+        markup_contract::check(&contract, state, name, page, element)
+    };
+
+    assert_eq!(
+        check(
+            &html.replacen(r#"data-first-day="0""#, r#"data-antilia-week="0""#, 1),
+            "empty",
+            "empty.html",
+            "#birthday"
+        )[..2],
+        [
+            "root has no data-first-day",
+            "root has data-antilia-week, which the contract does not name",
+        ]
+    );
+    assert!(
+        check(
+            &html.replacen(r#"value="2027-01-05""#, r#"value="2027-01-06""#, 1),
+            "chosen",
+            "chosen.html",
+            "#arrival"
+        )
+        .iter()
+        .any(|problem| problem.contains("2027-01-06")),
+        "a date the fixture has not"
+    );
+    assert!(
+        check(
+            &html.replacen("<li>January</li>", "<li>Januar</li>", 1),
+            "empty",
+            "empty.html",
+            "#birthday"
+        )
+        .iter()
+        .any(|problem| problem.contains("Januar")),
+        "a month's name the fixture has not"
+    );
 }

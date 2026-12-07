@@ -34,22 +34,22 @@
 //!
 //! # In the browser
 //!
-//! Bails' own module, `modules/date-picker.js`, draws the calendar of a month from the template, the names as text,
-//! and follows the date picker dialog of the ARIA Authoring Practices: the button opens it, the focus on the day
-//! chosen, else today, else the first that can be chosen; the arrows move by a day and a week, Home and End to the
-//! week's first and last day, Page Up and Page Down by a month, with Shift by a year; Enter and Space choose; Escape
-//! closes it, and Tab and Shift+Tab stay in it. Its title shows the months of the year and then twelve years. The days
-//! before the first date and after the last are not chosen. What is typed into the box is read as the page's language
-//! writes a date; text that is no date empties the field, and a date out of the range shows invalid, which the server
-//! refuses. The `<input>` holds the date as ISO text and sends its `input` and `change` events, so a form and
-//! [`on_update`](bails::ComponentExt::on_update) take it. A change the server refuses leaves the date picker as it was
-//! before.
+//! The module of Advanced Widgets' `@antilia/rendered`, `modules/date-picker.js` with Bails' adapter, draws the
+//! calendar of a month from the template, the names as text, and follows the date picker dialog of the ARIA Authoring
+//! Practices: the button opens it, the focus on the day chosen, else today, else the first that can be chosen; the
+//! arrows move by a day and a week, Home and End to the week's first and last day, Page Up and Page Down by a month,
+//! with Shift by a year; Enter and Space choose; Escape closes it, and Tab and Shift+Tab stay in it. Its title shows
+//! the months of the year and then twelve years. The days before the first date and after the last are not chosen. What
+//! is typed into the box is read as the page's language writes a date; text that is no date empties the field, and a
+//! date out of the range shows invalid, which the server refuses. The `<input>` holds the date as ISO text and sends
+//! its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update) take it. A change the
+//! server refuses leaves the date picker as it was before.
 //!
 //! # Without the client
 //!
 //! A browser that runs no script shows the `<input>` itself, the browser's own `<input type="date">`, with the same
-//! first and last dates, and hides the field and the calendar: Bails' own style sheet `styles/date-picker.css` does so
-//! where `@media (scripting: none)` holds.
+//! first and last dates, and hides the field and the calendar: `@antilia/rendered`'s style sheet
+//! `server/date-picker.css` does so where `@media (scripting: none)` holds.
 //!
 //! # What the server takes
 //!
@@ -101,15 +101,15 @@ const DISABLED_CLASS: &str = "antilia-datepicker-disabled";
 /// The class of the wrapper of a date picker whose date is refused, as Advanced Widgets' date picker has it.
 const INVALID_CLASS: &str = "antilia-datepicker-invalid";
 
-/// Asks for the date picker's module and style sheets: Advanced Widgets', then Bails' own, which keeps the `<input>`
-/// out of sight, and shows it in a browser without script.
+/// Asks for the date picker's module and style sheets: Advanced Widgets', the server's among them, which keeps the
+/// `<input>` out of sight, and shows it in a browser without script.
 fn styles(head: &mut Head<'_>) {
     head.script(modules::DATE_PICKER_JS.url());
     for style in [
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,
         &assets::DATE_PICKER_CSS,
-        &modules::DATE_PICKER_CSS,
+        &assets::SERVER_DATE_PICKER_CSS,
     ] {
         head.style(style.url());
     }

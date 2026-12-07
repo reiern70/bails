@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -72,6 +72,7 @@ test('a module imports shared code by name, and the build puts it in: the built 
 	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
 	try {
 		cpSync(SOURCES, sources, { recursive: true });
+		mkdirSync(join(sources, 'shared'), { recursive: true });
 		writeFileSync(
 			join(sources, 'shared', 'sample.ts'),
 			"const HIDDEN = 'kept inside';\nexport function shout(text: string): string {\n\treturn `${text}!`;\n}\n" +
@@ -99,6 +100,7 @@ test('a module imports only what shared code exports, and shared code imports an
 	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
 	try {
 		cpSync(SOURCES, sources, { recursive: true });
+		mkdirSync(join(sources, 'shared'), { recursive: true });
 		const source = join(sources, 'notifications.ts');
 		const original = readFileSync(source, 'utf8');
 		writeFileSync(join(sources, 'shared', 'sample.ts'), 'function inner(): number {\n\treturn 1;\n}\nexport const ONE = inner();\n');
@@ -119,15 +121,22 @@ test('a module imports only what shared code exports, and shared code imports an
 
 test('a change of shared code leaves stale the modules that import it', () => {
 	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
+	const output = mkdtempSync(join(tmpdir(), 'bails-widgets-modules-'));
 	try {
 		cpSync(SOURCES, sources, { recursive: true });
-		const shared = join(sources, 'shared', 'listbox.ts');
-		writeFileSync(shared, readFileSync(shared, 'utf8').replace('const GAP = 4;', 'const GAP = 6;'));
+		mkdirSync(join(sources, 'shared'), { recursive: true });
+		const shared = join(sources, 'shared', 'sample.ts');
+		writeFileSync(shared, 'export const GAP = 4;\n');
+		const source = join(sources, 'notifications.ts');
+		writeFileSync(source, `import { GAP } from './shared/sample.ts';\nconsole.log(GAP);\n${readFileSync(source, 'utf8')}`);
+		write(build(sources), output);
+		writeFileSync(shared, 'export const GAP = 6;\n');
 
-		const found = differences(build(sources));
-		assert.deepEqual(found, [`${join(OUTPUT, 'date-picker.js')} is not the build of widgets/src/date-picker.ts`]);
+		const found = differences(build(sources), output);
+		assert.deepEqual(found, [`${join(output, 'notifications.js')} is not the build of widgets/src/notifications.ts`]);
 	} finally {
 		rmSync(sources, { recursive: true, force: true });
+		rmSync(output, { recursive: true, force: true });
 	}
 });
 
@@ -164,6 +173,7 @@ for (const [name, start] of [
 	['autocomplete', 'startAutocompletes'],
 	['clipboard', 'startClipboard'],
 	['data-table', 'startDataTable'],
+	['date-picker', 'startDatePickers'],
 	['dialog', 'startDialogs'],
 	['dropdown', 'startDropdowns'],
 	['menu', 'startMenu'],

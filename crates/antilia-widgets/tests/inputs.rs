@@ -253,7 +253,7 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
         "the date picker's module in {head:?}"
     );
     assert!(
-        has(HeadKind::Style, "/widgets/date-picker-") && has(HeadKind::Style, "/widgets/styles/date-picker-"),
+        has(HeadKind::Style, "/widgets/date-picker-") && has(HeadKind::Style, "/widgets/server/date-picker-"),
         "the date picker's style sheets in {head:?}"
     );
     assert!(
