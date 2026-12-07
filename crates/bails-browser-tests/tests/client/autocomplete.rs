@@ -6,12 +6,13 @@
 //! the chips of an auto-complete of several, their x and Backspace; only the hidden `<input>` sent; a change the server
 //! refuses, and a key edited into the page, which it never takes; an update while the list is open; Escape in a
 //! dialog; the list that opens above when there is no room below; a change of a page whose state expired; and the page
-//! without scripts, where the `<input>` is the field, though a drop-down's style sheets came first.
+//! without scripts, where the `<input>` is the field, though a drop-down's style sheets came first. The states the
+//! module leaves an auto-complete in, chips too, are those of the contract of `@antilia/rendered` (#400).
 
 use std::time::Duration;
 
 use antilia_widgets::{
-    Autocomplete, ChoiceProvider, Dialog, DialogState, Dropdown, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
 };
 use axum::Router;
 use bails::{
@@ -24,6 +25,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
+use crate::markup_contract;
 
 #[template("autocomplete_page.html")]
 struct AutocompleteView;
@@ -199,6 +201,94 @@ impl Page for AutocompletePage {
     }
 }
 
+#[template("autocomplete_contract.html")]
+struct ContractView;
+
+/// The customers of the contract's fixtures, whose names hold what was typed; `sl` takes a while.
+struct Customers;
+
+/// The customers' names, their ids from 1.
+const CUSTOMERS: [&str; 7] = [
+    "Ana Pérez",
+    "Andrés Gil",
+    "Juana Ríos",
+    "Luis Mora",
+    "Mariana Paz",
+    "Pedro Ana",
+    r#"Tom & <Jerry> "T""#,
+];
+
+impl<S: Sync> ChoiceProvider<S> for Customers {
+    type Choice = Person;
+
+    fn search<'a>(
+        &'a self,
+        term: &'a str,
+        max: usize,
+        _state: &'a S,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<Person>>> {
+        Box::pin(async move {
+            if term == "sl" {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
+            Ok((1..)
+                .zip(CUSTOMERS)
+                .filter(|(_, name)| name.to_lowercase().contains(&term.to_lowercase()))
+                .map(|(id, name)| Person {
+                    id,
+                    name: name.to_owned(),
+                })
+                .take(max)
+                .collect())
+        })
+    }
+
+    fn key(&self, person: &Person) -> String {
+        person.id.to_string()
+    }
+
+    fn label(&self, person: &Person) -> String {
+        person.name.clone()
+    }
+
+    fn choice<'a>(&'a self, _key: &'a str, _state: &'a S, _cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<Person>> {
+        Box::pin(async move { None })
+    }
+}
+
+/// The choices of the auto-completes of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Copies {
+    customer: Option<Person>,
+    tags: Vec<String>,
+}
+
+/// A page whose auto-completes have the values of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Copies;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Copies> {
+        Ok(Copies {
+            tags: vec!["rust".into()],
+            ..Copies::default()
+        })
+    }
+
+    fn build(_copies: &Copies) -> Box<dyn Component<Copies>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
+                tags: Chips::new(lens!(Copies => tags))
+                    .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
+            }),
+        })
+    }
+}
+
 /// Serves the page of the auto-completes, with a store that forgets when told.
 async fn serve(store: &Forgetful) -> Server {
     let texts = Texts::builder()
@@ -208,6 +298,7 @@ async fn serve(store: &Forgetful) -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<AutocompletePage>("/autocomplete")
+        .mount::<ContractPage>("/autocompletes")
         .widgets()
         .texts(texts)
         .store(store.clone())
@@ -1021,5 +1112,81 @@ async fn without_scripts_the_input_is_the_field_the_form_sends() {
     ))
     .await;
     assert!(server.ajax().is_empty(), "no Ajax without scripts");
+    browser.close().await;
+}
+
+/// The page's markup without the places the module gives the lists through the CSSOM.
+async fn unplaced(tab: &Tab) -> String {
+    tab.eval(
+        "(() => { const page = document.documentElement.cloneNode(true); \
+         for (const each of page.querySelectorAll('.antilia-autocomplete-menu, .antilia-autocomplete-list')) \
+         { each.removeAttribute('style'); } return page.outerHTML; })()",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/autocompletes")).await;
+    started(&tab).await;
+    let contract = markup_contract::contract("autocomplete");
+    let check = |state: &str, fixture: &str, html: &str, element: &str| {
+        markup_contract::check(&contract, state, fixture, html, element)
+    };
+
+    tab.click("#customer-control-text").await;
+    tab.type_text("an").await;
+    tab.wait_for("document.querySelectorAll('#customer-control-list [role=\"option\"]').length === 5")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("open", "open.html", &html, "#customer"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    tab.press("Backspace").await;
+    tab.press("Backspace").await;
+    tab.type_text("zz").await;
+    tab.wait_for(
+        "(() => { const status = document.querySelector('#customer .antilia-autocomplete-status'); \
+         return !status.hidden && status.textContent === 'No matches'; })()",
+    )
+    .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("no-match", "no-match.html", &html, "#customer"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    tab.press("Backspace").await;
+    tab.press("Backspace").await;
+    tab.type_text("sl").await;
+    tab.wait_for(
+        "(() => { const status = document.querySelector('#customer .antilia-autocomplete-status'); \
+         return !status.hidden && status.textContent === 'Searching…'; })()",
+    )
+    .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("searching", "searching.html", &html, "#customer"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    tab.click("#tags-control-text").await;
+    tab.type_text("a").await;
+    tab.wait_for("document.querySelectorAll('#tags-control-list [role=\"option\"]').length === 3")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("written-open", "written-open.html", &html, "#tags"),
+        Vec::<String>::new(),
+        "{html}"
+    );
     browser.close().await;
 }

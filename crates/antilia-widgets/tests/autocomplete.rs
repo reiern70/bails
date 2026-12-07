@@ -5,11 +5,17 @@
 //! characters and trimmed, with at most the choices the field shows, as JSON no cache keeps; refuses more than 200
 //! characters; and finds nothing, without asking the provider, under the minimum. The keys a form or a change sends
 //! become the provider's choices in the state, or the error `not-a-choice`; a page that refuses the form shows the
-//! choices it keeps with their labels; a disabled auto-complete takes nothing; and the form works without the client.
+//! choices it keeps with their labels; a disabled auto-complete takes nothing; the form works without the client; and
+//! the markup of each state the server writes, of chips too, is that of the contract of `@antilia/rendered` (#400).
 
+mod markup_contract;
+
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
-use antilia_widgets::{Autocomplete, ChoiceProvider, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{
+    Autocomplete, Chips, ChoiceProvider, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
+};
 use bails::form::Length;
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result,
@@ -195,6 +201,50 @@ impl Page for InvoicePage {
     }
 }
 
+#[template("templates/autocomplete_contract.html")]
+struct ContractView;
+
+/// The choices of the auto-completes of the contract's fixtures.
+#[derive(Default, Serialize, Deserialize)]
+struct Copies {
+    customer: Option<Customer>,
+    chosen: Option<Customer>,
+    copies: Vec<Customer>,
+    tags: Vec<String>,
+    locked: Option<Customer>,
+}
+
+/// A page whose auto-completes have the values of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Copies;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Copies> {
+        Ok(Copies {
+            chosen: customer(7),
+            copies: [1, 4].into_iter().filter_map(customer).collect(),
+            tags: vec!["rust".into()],
+            locked: customer(2),
+            ..Copies::default()
+        })
+    }
+
+    fn build(_copies: &Copies) -> Box<dyn Component<Copies>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
+                chosen: Autocomplete::new(lens!(Copies => chosen), Customers),
+                copies: MultiAutocomplete::new(lens!(Copies => copies), Customers).max_values(5),
+                tags: Chips::new(lens!(Copies => tags))
+                    .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
+                locked: Autocomplete::new(lens!(Copies => locked), Customers).enabled_when(|_: &Copies| false),
+            }),
+        })
+    }
+}
+
 fn tester() -> Tester {
     let texts = Texts::builder()
         .add("en", "")
@@ -203,6 +253,7 @@ fn tester() -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<InvoicePage>("/invoice")
+        .mount::<ContractPage>("/autocompletes")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -395,8 +446,8 @@ async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
         ("/widgets/modules/autocomplete-", "the module"),
         ("/widgets/autocomplete-", "Advanced Widgets' style sheet"),
         (
-            "/widgets/styles/autocomplete-",
-            "Bails' own style sheet, also for a browser without script",
+            "/widgets/server/autocomplete-",
+            "the server's style sheet, also for a browser without script",
         ),
     ] {
         assert!(urls.iter().any(|url| url.contains(part)), "{what}: {urls:?}");
@@ -686,4 +737,95 @@ async fn the_form_works_without_the_client_with_the_keys_typed() {
         .assert_text("customer-shown", "Juana Ríos")
         .assert_text("copies-shown", "Ana Pérez, Andrés Gil")
         .assert_value("form:copies", "1, 2");
+}
+
+/// The states the server writes, each with a fixture of the contract and the auto-complete of the page that is it;
+/// the others, `searching`, `open`, `no-match` and `written-open`, are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str); 6] = [
+    ("empty", "empty.html", "#customer"),
+    ("one-chosen", "one-chosen.html", "#chosen"),
+    ("several", "several.html", "#copies"),
+    ("written", "written.html", "#tags"),
+    ("disabled", "disabled.html", "#locked"),
+    ("no-script", "no-script.html", "#copies"),
+];
+
+/// The states the module leaves the auto-completes in.
+const SHOWN: [&str; 4] = ["searching", "open", "no-match", "written-open"];
+
+async fn contract_page() -> String {
+    let mut tester = tester();
+    tester.start::<ContractPage>(()).await;
+    tester.html().to_owned()
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("autocomplete");
+    let html = contract_page().await;
+
+    for (state, fixture, element) in WRITTEN {
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, element),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, _)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_auto_complete_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("autocomplete");
+    let html = contract_page().await;
+    let check = |page: &str, state: &str, name: &str, element: &str| {
+        markup_contract::check(&contract, state, name, page, element)
+    };
+
+    assert_eq!(
+        check(
+            &html.replacen(
+                r#"data-active-class="antilia-autocomplete-active""#,
+                r#"data-antilia-options="{}""#,
+                1
+            ),
+            "empty",
+            "empty.html",
+            "#customer"
+        )[..2],
+        [
+            "root has no data-active-class",
+            "root has data-antilia-options, which the contract does not name",
+        ]
+    );
+    assert!(
+        check(
+            &html.replacen(r#"data-id="7""#, r#"data-id="8""#, 1),
+            "one-chosen",
+            "one-chosen.html",
+            "#chosen"
+        )
+        .iter()
+        .any(|problem| problem.contains(r#""data-id": "8""#)),
+        "a chip the fixture has not"
+    );
+    assert!(
+        check(
+            &html.replacen("<li>wicket</li>", "<li>wicket!</li>", 1),
+            "written",
+            "written.html",
+            "#tags"
+        )
+        .iter()
+        .any(|problem| problem.contains("wicket!")),
+        "a suggestion the fixture has not"
+    );
 }

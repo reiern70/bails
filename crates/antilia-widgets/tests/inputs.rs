@@ -274,7 +274,7 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
     );
     assert!(
         has(HeadKind::Script, "/widgets/modules/autocomplete-")
-            && has(HeadKind::Style, "/widgets/styles/autocomplete-"),
+            && has(HeadKind::Style, "/widgets/server/autocomplete-"),
         "the chips' module and style sheets, the auto-complete's, in {head:?}"
     );
     assert!(

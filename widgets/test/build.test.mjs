@@ -125,10 +125,7 @@ test('a change of shared code leaves stale the modules that import it', () => {
 		writeFileSync(shared, readFileSync(shared, 'utf8').replace('const GAP = 4;', 'const GAP = 6;'));
 
 		const found = differences(build(sources));
-		assert.deepEqual(found, [
-			`${join(OUTPUT, 'autocomplete.js')} is not the build of widgets/src/autocomplete.ts`,
-			`${join(OUTPUT, 'date-picker.js')} is not the build of widgets/src/date-picker.ts`
-		]);
+		assert.deepEqual(found, [`${join(OUTPUT, 'date-picker.js')} is not the build of widgets/src/date-picker.ts`]);
 	} finally {
 		rmSync(sources, { recursive: true, force: true });
 	}
@@ -163,7 +160,16 @@ function buildImporting(names, path, modules) {
 	}
 }
 
-for (const [name, start] of [['clipboard', 'startClipboard'], ['data-table', 'startDataTable'], ['dropdown', 'startDropdowns'], ['menu', 'startMenu'], ['notifications', 'startNotifications'], ['tabs', 'startTabs'], ['uploader', 'startUploader']]) {
+for (const [name, start] of [
+	['autocomplete', 'startAutocompletes'],
+	['clipboard', 'startClipboard'],
+	['data-table', 'startDataTable'],
+	['dropdown', 'startDropdowns'],
+	['menu', 'startMenu'],
+	['notifications', 'startNotifications'],
+	['tabs', 'startTabs'],
+	['uploader', 'startUploader']
+]) {
 	test(`the ${name} module is the module of the vendored @antilia/rendered with Bails' adapter, standing alone`, () => {
 		const built = build().get(`${name}.js`);
 		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
