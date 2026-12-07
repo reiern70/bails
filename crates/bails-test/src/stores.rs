@@ -433,10 +433,11 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
     ///
     /// The first spend of a render takes a number higher than the version rendered and every version of the page kept;
     /// a later one finds the same number, with a token that finds the version saved under it. Another render of the
-    /// same version, as after the back button or in a second tab, takes a higher one. Renders are kept apart by
-    /// session. Spends at once of one render, as a double click on two servers, find one first and the others spent,
-    /// with its number; spends at once of many renders of one version take a number each. An ended session's renders
-    /// are forgotten, by a store that keeps the states on the server.
+    /// same version, as after the back button or in a second tab, takes a higher one; so does a render of the version
+    /// it made, made in the same millisecond (#388). Renders are kept apart by session. Spends at once of one render, as
+    /// a double click on two servers, find one first and the others spent, with its number; spends at once of many
+    /// renders of one version take a number each. An ended session's renders are forgotten, by a store that keeps the
+    /// states on the server.
     pub async fn renders(&self) {
         const CHECK: &str = "renders";
         if !self.store.spends_renders() {
@@ -532,6 +533,44 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             tabs.len(),
             "{CHECK}: renders spent at once took the same version number"
         );
+
+        // Two renders of a page made in the same millisecond, as an Ajax answer and the next one make them, are two
+        // renders (#388): each is spent once, and spent again names the version its own first spend took.
+        let quick = SessionId::generate();
+        self.save(CHECK, &key(&quick, 4, 0), state("zero"), HOUR).await;
+        let minted = now_millis();
+        let first = RenderKey {
+            render: render_id(minted, 1),
+            ..render(&quick, 4, 0, 0)
+        };
+        let made = self.first(CHECK, &first, "a render").await;
+        self.save(CHECK, &key(&quick, 4, made), state("made"), HOUR).await;
+        let second = RenderKey {
+            render: render_id(minted, 2),
+            ..render(&quick, 4, made, 0)
+        };
+        let next = self
+            .first(
+                CHECK,
+                &second,
+                "a render made in the same millisecond as another of its page",
+            )
+            .await;
+        assert!(
+            next > made,
+            "{CHECK}: a render of version {made} took version {next}, not higher"
+        );
+        for (render, version) in [(&first, made), (&second, next)] {
+            match self.spend(CHECK, render).await {
+                Spend::Spent { version: named, .. } => assert_eq!(
+                    named, version,
+                    "{CHECK}: a render made in the same millisecond as another, spent again, names another version"
+                ),
+                Spend::First { .. } => {
+                    panic!("{CHECK}: a render made in the same millisecond as another was spent twice")
+                }
+            }
+        }
 
         if self.on_the_server {
             self.store

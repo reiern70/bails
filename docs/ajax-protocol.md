@@ -362,11 +362,12 @@ drops, which the client takes as no answer.
 
 The state token a page's events bring (#176), in its `bails-state` meta element, its forms' hidden `bails-state`, its
 links' `s` and each Ajax answer's `state`, is the version's token, `~`, and the id of the render: 32 characters of
-base64url, 8 bytes of an id, when the render was made, in milliseconds, and 20 random bits (#218), and 16 of an HMAC,
-made with the application's secret, of the session's key, the version's token and the id. Each render of a page has an
-id of its own: the page loaded, reloaded or shown again by the back button, and each Ajax answer that keeps it. The
-address bar, an answer's `url` and the resources' URLs hold the version's token alone, so a reload, a bookmark or a
-copied URL renders the page anew, with a new id.
+base64url, 8 bytes of an id, when the render was made, in milliseconds, and 20 random bits (#218), never the same in two
+renders a server makes in one millisecond (#388), and 16 of an HMAC, made with the application's secret, of the
+session's key, the version's token and the id. Each render of a page has an id of its own: the page loaded, reloaded or
+shown again by the back button, and each Ajax answer that keeps it. The address bar, an answer's `url` and the
+resources' URLs hold the version's token alone, so a reload, a bookmark or a copied URL renders the page anew, with a
+new id.
 
 The server checks the id first, then the link's key or the request token, then that the event's component is there,
 visible and enabled; then, before the handler runs, it spends the render. The render's first event runs, and makes a

@@ -114,8 +114,9 @@ Bails writes no such secret of its own (#210). What a page holds of its session 
     pad. The server unmasks it before it compares it, in constant time; the client sends it as the page holds it,
     and never needs it unmasked.
   - The links' keys (#131), which each answer makes with a random nonce of its own, which the key carries.
-  - The render's id in the state token of the events (#176), when it was made and 20 random bits (#218), the
-    download tickets (#179) and the nonce of the Content Security Policy (#183).
+  - The render's id in the state token of the events (#176), when it was made and 20 random bits (#218), drawn again
+    when another render the server made in the same millisecond has them (#388), the download tickets (#179) and the
+    nonce of the Content Security Policy (#183).
   - The pad and the nonce come from the operating system's generator. An answer for which it gives none fails, with
     `500`; it never goes out without them.
 - **Bound to the page instance**, which each fresh visit makes anew, with a random id. They stay the same only over

@@ -163,10 +163,11 @@ pub struct StoredState {
 /// as with NTP: a server whose clock lags by more than the span of a page's last remembered renders has its renders of
 /// that page refused, and the page reloads; none runs twice.
 ///
-/// Of n renders of one page made in the same millisecond, two share an id with a chance of about n² / 2²¹: the second
-/// is then taken for a render spent already, and its event goes to what the first one's made, the page's newest
-/// version, without running. The id needs no more randomness: the signature that binds it to its session and its
-/// version keeps anyone from making one.
+/// A server never gives two of its renders made in the same millisecond the same id: it draws the random bits again
+/// when they are those of another (#388). Renders of one page that two servers make in the same millisecond share an
+/// id with a chance of 1 in 2²⁰ for each pair: the second is then taken for a render spent already, and its event goes
+/// to what the first one's made, without running (#390). The id needs no more randomness: the signature that binds it
+/// to its session and its version keeps anyone from making one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenderKey {
     /// The session the page belongs to.
@@ -191,7 +192,8 @@ impl RenderKey {
 /// the year 2527.
 pub const RENDER_MINT_BITS: u32 = 44;
 
-/// How many low bits of a render's id are random (#218).
+/// How many low bits of a render's id are random (#218), never the same in two renders a server makes in one
+/// millisecond (#388).
 pub const RENDER_RANDOM_BITS: u32 = 64 - RENDER_MINT_BITS;
 
 /// The id of a render made at `minted`, in milliseconds since the Unix epoch, with the low [`RENDER_RANDOM_BITS`] bits
@@ -200,9 +202,58 @@ pub const fn render_id(minted: u64, random: u64) -> u64 {
     (minted << RENDER_RANDOM_BITS) | (random & ((1 << RENDER_RANDOM_BITS) - 1))
 }
 
-/// A new render's id: made now, with random bits from the operating system (#218).
+/// A new render's id: made now, with random bits from the operating system (#218), drawn again when they are those of
+/// another render this server made in the same millisecond, so that no two of its renders share an id (#388).
 pub fn new_render_id() -> u64 {
-    render_id(now_millis(), u64::from_ne_bytes(random_bytes()))
+    MINTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .mint(now_millis, || u64::from_ne_bytes(random_bytes()))
+}
+
+/// The ids of the renders this server made in the last millisecond it made one (#388).
+static MINTED: std::sync::Mutex<Minted> = std::sync::Mutex::new(Minted::new());
+
+/// How many renders a server makes in one millisecond at most (#388), four million a second: past them, the next one
+/// waits for the next millisecond.
+const MINTED_PER_MILLI: usize = 1 << 12;
+
+/// The ids of the renders made in one millisecond (#388), which no other render made in it takes.
+struct Minted {
+    millis: u64,
+    ids: Vec<u64>,
+}
+
+impl Minted {
+    const fn new() -> Self {
+        Self {
+            millis: 0,
+            ids: Vec::new(),
+        }
+    }
+
+    /// A render's id, made at the time `now` reads, with the low bits of `random`, drawn again while they are those of
+    /// another render made in the same millisecond.
+    fn mint(&mut self, now: impl Fn() -> u64, mut random: impl FnMut() -> u64) -> u64 {
+        let mut millis = now();
+        if self.ids.len() >= MINTED_PER_MILLI {
+            while millis == self.millis {
+                std::thread::yield_now();
+                millis = now();
+            }
+        }
+        if millis != self.millis {
+            self.millis = millis;
+            self.ids.clear();
+        }
+        loop {
+            let id = render_id(millis, random());
+            if !self.ids.contains(&id) {
+                self.ids.push(id);
+                return id;
+            }
+        }
+    }
 }
 
 /// The time now, in milliseconds since the Unix epoch.
@@ -411,6 +462,56 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.as_str().len(), 32);
         assert_ne!(InstanceId::generate(), InstanceId::generate());
+    }
+
+    #[test]
+    fn the_renders_a_server_makes_never_share_an_id() {
+        // Thousands in each millisecond: with 20 random bits drawn once, a few dozen shared an id (#388).
+        let ids: Vec<u64> = (0..100_000).map(|_| new_render_id()).collect();
+
+        let distinct: std::collections::HashSet<u64> = ids.iter().copied().collect();
+        assert_eq!(
+            distinct.len(),
+            ids.len(),
+            "{} ids were made twice",
+            ids.len() - distinct.len()
+        );
+    }
+
+    /// A source of random numbers that gives `draws`, one after the other.
+    fn drawn(draws: &[u64]) -> impl FnMut() -> u64 + '_ {
+        let mut draws = draws.iter();
+        move || *draws.next().expect("no more draws")
+    }
+
+    #[test]
+    fn a_render_draws_again_the_bits_another_of_its_millisecond_took() {
+        const NOW: u64 = 1_780_000_000_000;
+        let mut minted = Minted::new();
+
+        assert_eq!(minted.mint(|| NOW, drawn(&[5])), render_id(NOW, 5));
+        // The same low bits, with others above them that the id does not keep, are drawn again.
+        assert_eq!(minted.mint(|| NOW, drawn(&[5, 5 | (1 << 20), 7])), render_id(NOW, 7));
+        assert_eq!(minted.mint(|| NOW + 1, drawn(&[5])), render_id(NOW + 1, 5));
+        assert_eq!(minted.mint(|| NOW + 1, drawn(&[5, 7])), render_id(NOW + 1, 7));
+    }
+
+    #[test]
+    fn past_the_renders_of_a_millisecond_the_next_waits_for_the_next_millisecond() {
+        const NOW: u64 = 1_780_000_000_000;
+        let mut minted = Minted::new();
+        let mut count = 0..;
+        for _ in 0..MINTED_PER_MILLI {
+            minted.mint(|| NOW, || count.next().unwrap());
+        }
+
+        let reads = std::cell::Cell::new(0);
+        let clock = || {
+            reads.set(reads.get() + 1);
+            if reads.get() < 3 { NOW } else { NOW + 1 }
+        };
+        assert_eq!(minted.mint(clock, drawn(&[0])), render_id(NOW + 1, 0));
+        assert_eq!(reads.get(), 3);
     }
 
     #[derive(Debug, PartialEq, Serialize, Deserialize)]

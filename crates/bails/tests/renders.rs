@@ -81,6 +81,12 @@ impl Page for RendersPage {
                 ran(cx);
                 tally.count += 1;
             }),
+            // Adds one and updates the count by Ajax, as the benchmark's rows do (#388).
+            bump: Link::new(|tally: &mut Tally, cx| {
+                ran(cx);
+                tally.count += 1;
+                cx.add("count");
+            }),
             grow: Link::new(|tally: &mut Tally, cx| {
                 ran(cx);
                 tally.count += 1;
@@ -628,6 +634,60 @@ async fn two_renders_of_one_version_make_versions_that_never_overwrite_each_othe
         assert_eq!(browser.count(saved.location()).await, 10, "{kind:?}");
         assert_eq!(browser.count(&format!("/renders?s={version}")).await, 0, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
+    }
+}
+
+/// The id of the render the state token of an event carries: the first 8 bytes of the base64url after its `~`.
+fn render_id(state: &str) -> u64 {
+    let (_, render) = state.rsplit_once('~').expect("the state token carries the render");
+    let bits = render.bytes().take(11).fold(0u128, |bits, byte| {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => panic!("not base64url: {render}"),
+        };
+        (bits << 6) | u128::from(value)
+    });
+    (bits >> 2) as u64
+}
+
+#[tokio::test]
+async fn ajax_events_one_after_the_other_each_update_the_page_from_the_version_they_came_from() {
+    // Several renders of the page in each millisecond, each from the answer before: two that shared an id took the
+    // second's event for a double submit of the first, which sent the browser to what the first made (#388).
+    const EVENTS: u32 = 300;
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let mut state = page.meta("bails-state");
+        let mut renders = std::collections::HashSet::from([render_id(&state)]);
+        for count in 1..=EVENTS {
+            let bumped = browser.fire_with(&page, &state, "bump.click", true).await;
+            assert_eq!(bumped.status, StatusCode::OK, "{kind:?}: {}", bumped.body);
+            let answer: serde_json::Value = serde_json::from_str(&bumped.body).expect("JSON");
+            let updates = answer["updates"].as_array();
+            assert!(
+                updates.is_some_and(|updates| updates.len() == 1
+                    && updates[0]["html"]
+                        .as_str()
+                        .is_some_and(|html| html.contains(&format!(">{count}<")))),
+                "{kind:?}: event {count} from {state}: {answer}"
+            );
+            state = answer["state"].as_str().expect("the events' state token").to_owned();
+            assert!(
+                renders.insert(render_id(&state)),
+                "{kind:?}: event {count} was answered with the id of a render made before: {state}"
+            );
+        }
+        assert_eq!(runs.count(), EVENTS as usize, "{kind:?}");
+        assert_eq!(
+            browser.count(&format!("/renders?s={}", without_renders(&state))).await,
+            EVENTS,
+            "{kind:?}"
+        );
     }
 }
 
