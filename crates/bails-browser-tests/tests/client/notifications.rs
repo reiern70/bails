@@ -1,13 +1,13 @@
-//! The notifications of antilia-widgets, rendered on the server (#229), in a browser: Bails' own module moves those of
-//! each render into the stack the user sees, and shows those the handlers send from the templates of the page; a
-//! notification closes after its time, unless the pointer is over it, and an error stays; its button and Escape close
-//! it, and the focus moves on to the next; a stack shows as many as its maximum and closes the oldest; an Ajax update,
-//! even of the whole body, keeps those shown; and without JavaScript the page shows them, and their button loads its
-//! next version without them.
+//! The notifications of antilia-widgets, rendered on the server (#229), in a browser: the module of `@antilia/rendered`
+//! moves those of each render into the stack the user sees, and shows those the handlers send from the templates of the
+//! page; a notification closes after its time, unless the pointer is over it, and an error stays; its button and Escape
+//! close it, and the focus moves on to the next; a stack shows as many as its maximum and closes the oldest; an Ajax
+//! update, even of the whole body, keeps those shown; without JavaScript the page shows them, and their button loads
+//! its next version without them; and the page the module leaves is that of the states of the contract (#400).
 
 use std::time::Duration;
 
-use antilia_widgets::{Notifications, NotifyExt, WidgetsExt};
+use antilia_widgets::{Notification, Notifications, NotifyExt, WidgetsExt};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
@@ -20,6 +20,7 @@ use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chromiumoxide::layout::Point;
 use serde::{Deserialize, Serialize};
 
+use crate::markup_contract;
 use crate::no_client::take_refused_scripts;
 
 #[template("notices.html")]
@@ -94,10 +95,42 @@ impl Page for NoticesPage {
     }
 }
 
+#[template("notices_contract.html")]
+struct ContractView;
+
+/// A page whose notifications say what those of the contract's fixtures say.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Notices;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notices> {
+        Ok(Notices::default())
+    }
+
+    fn build(_notices: &Notices) -> Box<dyn Component<Notices>> {
+        Box::new(ContractView {
+            notifications: Notifications::new().feedback(),
+            count: Label::new(|notices: &Notices| notices.count).with_markup_id(),
+            greet: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello <b>you</b>.");
+                cx.add("notifications");
+            }),
+            save: Link::new(|notices: &mut Notices, cx| {
+                notices.count += 1;
+                cx.notify_with(Notification::new(Level::Success, "The order <b>A-1</b> was saved.").title("Saved"));
+                cx.add("count");
+            }),
+        })
+    }
+}
+
 fn notices() -> Router {
     let app = App::builder()
         .mode(Mode::Development)
         .mount::<NoticesPage>("/notices")
+        .mount::<ContractPage>("/contract")
         .widgets()
         .build();
     Router::new().bails(app)
@@ -401,5 +434,78 @@ async fn without_javascript_the_page_shows_the_notifications_and_their_button_lo
         "the button changed nothing but the notifications"
     );
     take_refused_scripts(&browser);
+    browser.close().await;
+}
+
+/// The JavaScript expression of the page as the contract checks it: its markup, without the style attributes the module
+/// sets through the CSSOM, which a strict Content Security Policy lets it set, and which the test checks apart.
+const MARKUP: &str = "(() => { const copy = document.documentElement.cloneNode(true); \
+                      copy.querySelectorAll('[style]').forEach((element) => element.removeAttribute('style')); \
+                      return copy.outerHTML; })()";
+
+/// What in the page `html` breaks the contract's `state`, whose fixture `fixture` its notifications should be.
+fn broken(html: &str, state: &str, fixture: &str) -> Vec<String> {
+    markup_contract::check(
+        &markup_contract::contract("notifications"),
+        state,
+        fixture,
+        html,
+        "#bails-notifications",
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    let server = Server::start(notices()).await;
+    let browser = Browser::launch().await;
+    let tab = open(&browser, &server, "/contract").await;
+
+    // Shown: the feedback message of the event, moved into the stack the user sees, with its time.
+    tab.click(&by_path("greet")).await;
+    showing(&tab, &["Hello <b>you</b>."]).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(broken(&html, "shown", "shown.html"), Vec::<String>::new(), "{html}");
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "{SHOWN}[0].style.getPropertyValue('--antilia-notification-timeout')"
+        ))
+        .await,
+        "5000ms"
+    );
+
+    // Paused: the pointer is over it.
+    tab.hover("[data-antilia-notifications-live] > .antilia-notification")
+        .await;
+    tab.wait_for(&format!("{SHOWN}[0].classList.contains('antilia-notification-paused')"))
+        .await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(broken(&html, "paused", "paused.html"), Vec::<String>::new(), "{html}");
+
+    // Leaving: the page as its button closes it, the pointer away, before it is taken out.
+    tab.page().move_mouse(Point { x: 1.0, y: 1.0 }).await.unwrap();
+    tab.wait_for(&format!(
+        "!{SHOWN}[0].classList.contains('antilia-notification-paused')"
+    ))
+    .await;
+    tab.run(&format!(
+        "window.leaving = null; \
+         new MutationObserver((_, observer) => {{ \
+             if (document.querySelector('.antilia-notification-leaving')) {{ \
+                 window.leaving = {MARKUP}; observer.disconnect(); }} }}) \
+             .observe(document.body, {{ subtree: true, attributes: true, attributeFilter: ['class'] }}); \
+         document.querySelector('[data-antilia-notifications-live] .antilia-notification-close').click()"
+    ))
+    .await;
+    tab.wait_for("window.leaving !== null").await;
+    let html: String = tab.eval("window.leaving").await;
+    assert_eq!(broken(&html, "leaving", "leaving.html"), Vec::<String>::new(), "{html}");
+    showing(&tab, &[]).await;
+
+    // Called: a handler's notification, from the page's template, with its title.
+    tab.click(&by_path("save")).await;
+    showing(&tab, &["The order <b>A-1</b> was saved."]).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(broken(&html, "called", "called.html"), Vec::<String>::new(), "{html}");
     browser.close().await;
 }

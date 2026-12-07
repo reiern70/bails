@@ -61,7 +61,8 @@ pub(crate) static MENU_JS: Asset = Asset::new(
     include_bytes!("../modules/menu.js"),
 );
 
-/// `modules/notifications.js`: the notifications' countdowns, their closing and the calls that show one.
+/// `modules/notifications.js`: the notifications' countdowns, their closing and the calls that show one: the module of
+/// `@antilia/rendered` with Bails' adapter.
 pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
     "widgets/modules/notifications.js",
     "text/javascript; charset=utf-8",

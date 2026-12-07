@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { MODULES, OUTPUT, SOURCES, build, differences, write } from '../scripts/build.mjs';
+import { MODULES, OUTPUT, SOURCES, build, differences, packaged, write } from '../scripts/build.mjs';
 
 const SCRIPT = join(import.meta.dirname, '../scripts/build.mjs');
 
@@ -25,7 +25,7 @@ test('a module built from a changed source is not the one committed, and the che
 	try {
 		cpSync(SOURCES, sources, { recursive: true });
 		const source = join(sources, 'notifications.ts');
-		writeFileSync(source, readFileSync(source, 'utf8').replace('const LEAVE = 200;', 'const LEAVE = 300;'));
+		writeFileSync(source, readFileSync(source, 'utf8').replace('bailsAdapter());', 'bailsAdapter(), document);'));
 
 		const found = differences(build(sources));
 		assert.equal(found.length, 1, found.join('\n'));
@@ -147,9 +147,9 @@ test('a built module has no eval, no inline handler and no markup set from text'
 	}
 });
 
-/** Modules of @antilia/rendered as a test gives them, in place of the vendored tarball's. */
+/** Modules of @antilia/rendered as a test gives them, over the vendored tarball's. */
 function rendered(modules) {
-	return () => ({ tarball: 'antilia-rendered-v0.0.0-RC1.tgz', modules: new Map(Object.entries(modules)) });
+	return () => ({ tarball: 'antilia-rendered-v0.0.0-RC1.tgz', modules: new Map([...packaged().modules, ...Object.entries(modules)]) });
 }
 
 /** Builds the sources with the clipboard importing `names` of the module `path` of @antilia/rendered. */
@@ -164,14 +164,16 @@ function buildImporting(names, path, modules) {
 	}
 }
 
-test('the clipboard is the module of the vendored @antilia/rendered with Bails\' adapter, standing alone', () => {
-	const built = build().get('clipboard.js');
-	assert.match(built, /^\/\* The browser side of the widgets of antilia-widgets, built from widgets\/src\/clipboard\.ts and the modules of @antilia\/rendered in widgets\/vendor\/antilia-rendered-v[^ ]+\.tgz by widgets\/scripts\/build\.mjs\. Apache-2\.0\. \*\/\n/);
-	assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
-	assert.match(built, /const\{startClipboard\}=\(\(\)=>\{/);
-	assert.match(built, /startClipboard\(bailsAdapter\(\)\);\n$/);
-	assert.doesNotMatch(built, /window\.Bails\?\.onNodeAdded/);
-});
+for (const [name, start] of [['clipboard', 'startClipboard'], ['notifications', 'startNotifications']]) {
+	test(`the ${name} module is the module of the vendored @antilia/rendered with Bails' adapter, standing alone`, () => {
+		const built = build().get(`${name}.js`);
+		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
+		assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
+		assert.match(built, new RegExp(`const\\{${start}\\}=\\(\\(\\)=>\\{`));
+		assert.match(built, new RegExp(`${start}\\(bailsAdapter\\(\\)\\);\n$`));
+		assert.doesNotMatch(built, /window\.Bails\?\./);
+	});
+}
 
 test('a module of @antilia/rendered goes in a function that gives back the names imported, renamed as exported', () => {
 	const built = buildImporting('start', 'sample', {

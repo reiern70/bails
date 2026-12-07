@@ -3,15 +3,14 @@
 //! focus comes back; the page's status is there before the first copy; without scripts the buttons are hidden. The
 //! page a copy leaves is the `copied` state of the contract of `@antilia/rendered` (#400).
 
-#[path = "../../../antilia-widgets/tests/markup_contract/mod.rs"]
-mod markup_contract;
-
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{App, Component, ComponentExt, Link, Mode, Page, PageContext, Result, Texts, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path};
 use serde::{Deserialize, Serialize};
+
+use crate::markup_contract;
 
 #[template("clipboard_page.html")]
 struct CopyView;
