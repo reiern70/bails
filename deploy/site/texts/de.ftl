@@ -48,4 +48,27 @@ example-themes = Ein Farbschema aus einem eingebauten, seine Farben auf dem Serv
 example-counter = Eine Zahl und die Links, die sie ändern, per einfachem POST und per Ajax.
 example-tasks = Eine Aufgabenliste für jeden Besucher, die der Server an jeden darauf geöffneten Tab sendet, mit einer Benachrichtigung über das Geänderte.
 
+# The tags of the widgets each example shows (#397); `shows` is for screen readers.
+shows = Zeigt:
+feature-tabs = Tabs
+feature-wizard = Assistent
+feature-menu = Menü
+feature-dialog = Dialog
+feature-notifications = Benachrichtigungen
+feature-dropdown = Auswahlliste
+feature-autocomplete = Autovervollständigung
+feature-chips = Chips
+feature-date-picker = Datumsauswahl
+feature-clipboard = Zwischenablage
+feature-themes = Designs
+feature-looks = Darstellungen
+feature-uploader = Datei-Upload
+feature-data-table = Datentabelle
+feature-crud-panel = CRUD-Panel
+feature-push = Push
+feature-file-fields = Dateifelder
+feature-forms = Formulare
+feature-ajax = Ajax
+feature-theme-editor = Design-Editor
+
 footer = Bails steht unter der Apache-Lizenz, Version 2.0.
