@@ -847,9 +847,11 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The markup to render for `markup`, the root of a template a component renders: in [`Mode::Development`], the
-    /// template read again when its files changed, or an error when its components changed (#255); else `markup`.
+    /// The markup to render for `markup`, the root of a template a component renders: its form in the page's language
+    /// (#245); in [`Mode::Development`], the template read again when its files changed, or an error when its components
+    /// changed (#255).
     pub(crate) fn template_root(&self, markup: &'static Markup) -> Result<&'static Markup> {
+        let markup = markup.in_language(self.locale());
         if self.mode == Mode::Development {
             crate::reread::check(markup, self.poll)
         } else {
@@ -996,6 +998,8 @@ impl<'r> RenderContext<'r> {
         state: &S,
     ) -> Result<(String, OwnId, Vec<HeadItem>)> {
         let depth = self.path.depth() + 1;
+        let _chosen = crate::markup::choosing(self.locale());
+        self.head.set_locale(self.locale().clone());
         self.render_child_with(id, component, markup, state, true)?;
         self.refused.take().map_or(Ok(()), Err)?;
         let own = match self.first.take().filter(|(at, _)| *at == depth) {
@@ -1010,6 +1014,9 @@ impl<'r> RenderContext<'r> {
     /// Renders the page's `root` component: asks it for its head items (#60), as [`render_child`](Self::render_child)
     /// asks each child, and renders it into the empty markup.
     pub(crate) fn render_root<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
+        // The templates' structs give their forms in the page's language while it renders (#245).
+        let _chosen = crate::markup::choosing(self.locale());
+        self.head.set_locale(self.locale().clone());
         root.head(state, &mut self.head)?;
         let around = self.given.len();
         root.provide(state, &mut Given::new(&mut self.given));
@@ -1299,12 +1306,13 @@ impl<'r> RenderContext<'r> {
         routes.url_of_resource::<R>(params)
     }
 
-    /// The URL of `asset` (#61), for the component to write into its markup, `<img src="…">`: its
+    /// The URL of `asset` (#61), for the component to write into its markup, `<img src="…">`: its form's (#245)
     /// [`url`](crate::asset::Asset::url) with the application's [base path](crate::AppBuilder::base_path) in front
     /// (#199), `/shop/_bails/shop/logo-<hash>.svg`, or as it is without one, and outside a page, as in tests of
     /// components. A [head item](crate::HeadItem) of an asset needs no such care: the page writes it with the base
     /// path.
     pub fn url_of_asset(&self, asset: &crate::asset::Asset) -> String {
+        let asset = asset.in_language(self.locale());
         crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
     }
 
@@ -1581,10 +1589,12 @@ impl<'r> RenderContext<'r> {
                     self.head.script(*url);
                 }
                 HeadPart::StyleAsset(asset) => {
-                    self.head.style(asset.url());
+                    let url = asset.in_language(self.locale()).url();
+                    self.head.style(url);
                 }
                 HeadPart::ScriptAsset(asset) => {
-                    self.head.script(asset.url());
+                    let url = asset.in_language(self.locale()).url();
+                    self.head.script(url);
                 }
                 HeadPart::Markup { body, location } => {
                     if self.head.has_markup(location) {

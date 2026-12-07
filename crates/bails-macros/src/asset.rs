@@ -59,6 +59,7 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
         }
     };
     let module = quote!(::core::module_path!());
+    let constructor = quote!(::bails::asset::Asset::__in_module);
     let Some(file) = next_to(source_file, &relative) else {
         // The compiler does not say where the code is: `include_bytes!` finds the file, and nothing is read again.
         return Ok(quote! {
@@ -70,15 +71,65 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
     if !file.is_file() {
         return Err(error(format!("cannot find the asset; looked for {}", file.display())));
     }
-    let crate_dir = crate_dir();
-    let minified = match minified_sibling(&file, &crate_dir).map_err(error)? {
+    with_forms(&constructor, &module, &relative, &file, &content_type, &crate_dir()).map_err(error)
+}
+
+/// The expression of the asset of `file`, with its minified form (#323) and its forms in other languages (#245).
+///
+/// # Errors
+///
+/// When a minified form or a form in another language is not one it may take.
+pub fn with_forms(
+    constructor: &TokenStream,
+    module: &TokenStream,
+    relative: &str,
+    file: &Path,
+    content_type: &str,
+    crate_dir: &str,
+) -> Result<TokenStream, String> {
+    let own = one(constructor, module, relative, file, content_type, crate_dir)?;
+    let forms = bails_template::forms::forms_of(file)?;
+    if forms.is_empty() {
+        return Ok(own);
+    }
+    let mut statics = Vec::new();
+    let mut entries = Vec::new();
+    for (k, form) in forms.iter().enumerate() {
+        let relative = match relative.rsplit_once('/') {
+            Some((folder, _)) => format!("{folder}/{}", form.name),
+            None => form.name.clone(),
+        };
+        let expression = one(constructor, module, &relative, &form.file, content_type, crate_dir)?;
+        let ident = quote::format_ident!("__BAILS_FORM_{k}");
+        statics.push(quote!(static #ident: ::bails::asset::Asset = #expression;));
+        let tag = &form.tag;
+        entries.push(quote!((#tag, &#ident)));
+    }
+    Ok(quote! {
+        {
+            #(#statics)*
+            (#own).with_languages(&[#(#entries),*])
+        }
+    })
+}
+
+/// The expression of the asset of `file` alone, with its minified form.
+fn one(
+    constructor: &TokenStream,
+    module: &TokenStream,
+    relative: &str,
+    file: &Path,
+    content_type: &str,
+    crate_dir: &str,
+) -> Result<TokenStream, String> {
+    let minified = match minified_sibling(file, crate_dir)? {
         Some(minified) => {
             let minified = minified.to_string_lossy().into_owned();
             quote!(.minified(::core::include_bytes!(#minified)))
         }
         None => quote!(),
     };
-    let file = file.canonicalize().unwrap_or(file);
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
     let path = file.to_string_lossy().into_owned();
     Ok(quote! {
         {
@@ -92,9 +143,7 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
             #[cfg(not(debug_assertions))]
             const __BAILS_SOURCE: ::core::option::Option<&'static ::bails::asset::__private::File> =
                 ::core::option::Option::None;
-            ::bails::asset::Asset::__in_module(
-                #module, #relative, #content_type, ::core::include_bytes!(#path), __BAILS_SOURCE,
-            )#minified
+            #constructor(#module, #relative, #content_type, ::core::include_bytes!(#path), __BAILS_SOURCE)#minified
         }
     })
 }

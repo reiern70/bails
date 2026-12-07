@@ -57,6 +57,28 @@ impl Read {
 pub fn chain(
     first: Read,
     mut locate: impl FnMut(&Path, &str) -> Result<PathBuf, String>,
+    read: impl FnMut(&Path, &str) -> Result<String, String>,
+) -> Result<Vec<Read>, String> {
+    chain_with(
+        first,
+        |file, layout, _| locate(file, layout).map(|file| Located { file, label: None }),
+        read,
+    )
+}
+
+/// A layout's file, as `locate` found it (#245).
+#[derive(Debug)]
+pub struct Located {
+    /// The file to read.
+    pub file: PathBuf,
+    /// Its label; `None` for the path next to the template's label.
+    pub label: Option<String>,
+}
+
+/// The chain of [`chain`], with the layouts' files given by `locate` (#245).
+pub fn chain_with(
+    first: Read,
+    mut locate: impl FnMut(&Path, &str, usize) -> Result<Located, String>,
     mut read: impl FnMut(&Path, &str) -> Result<String, String>,
 ) -> Result<Vec<Read>, String> {
     let first_settings = first.settings;
@@ -66,8 +88,9 @@ pub fn chain(
         let Some((layout, offset)) = &current.template.layout else {
             break;
         };
-        let file = locate(&current.file, layout).map_err(|message| current.error(*offset, message))?;
-        let label = next_to(&current.label, layout);
+        let located = locate(&current.file, layout, chain.len()).map_err(|message| current.error(*offset, message))?;
+        let file = located.file;
+        let label = located.label.unwrap_or_else(|| next_to(&current.label, layout));
         if let Some(first) = chain.iter().position(|read| read.file == file) {
             let message = if first + 1 == chain.len() {
                 format!("`{}` extends itself", current.label)

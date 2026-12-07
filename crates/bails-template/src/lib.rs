@@ -2,14 +2,12 @@
 //! `bails:id`s, `<bails:message>`s and `bails:message-…` attributes (#242), layout, heads, fragments and enclosures
 //! ([`template`]), and the merging of a template with the layouts it extends ([`layouts`], #36), and the paths and
 //! content types of assets' files ([`assets`], #255).
-//!
-//! `bails-macros` reads templates with it when a crate compiles, and `bails` reads them again with it in development,
-//! when a template's file changed (#255), so both read a template the same way. It is a part of Bails, not an interface
-//! of its own: use `bails`, whose `#[template]` reads the templates.
 
 pub mod assets;
+pub mod forms;
 pub mod html;
 pub mod layouts;
+pub mod shape;
 pub mod template;
 
 /// The hash of a template file's content, FNV-1a of 64 bits: the macro records it for each file it reads, and

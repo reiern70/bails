@@ -38,6 +38,7 @@ use std::sync::{LazyLock, Mutex, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use bails_template::layouts::{self, Read};
+use bails_template::shape::{self, Shape, ShapeKind};
 use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Settings, Slot, Whitespace};
 
 use crate::markup::{
@@ -70,6 +71,8 @@ pub struct Source {
     keep_whitespace: bool,
     /// Whether its comments are stripped, rather than written (#322).
     strip_comments: bool,
+    /// For a form in another language (#245): its files' labels, and the template's own files whose places they take.
+    form: Option<(&'static [&'static str], &'static [&'static str])>,
     /// The roots, for a source made in a test, whose roots refer to it.
     #[cfg(test)]
     later: Option<&'static std::sync::OnceLock<&'static [&'static Markup]>>,
@@ -97,8 +100,25 @@ impl Source {
             fragments,
             keep_whitespace,
             strip_comments,
+            form: None,
             #[cfg(test)]
             later: None,
+        }
+    }
+
+    /// The source of a form in another language (#245), its files labelled `labels`, in the places of `named`.
+    pub const fn of_form(self, labels: &'static [&'static str], named: &'static [&'static str]) -> Self {
+        Self {
+            form: Some((labels, named)),
+            ..self
+        }
+    }
+
+    /// The labels of its files, as errors name them.
+    fn labels(&self, info: &TemplateInfo) -> Vec<&'static str> {
+        match self.form {
+            Some((labels, _)) => labels.to_vec(),
+            None => info.files().collect(),
         }
     }
 
@@ -184,12 +204,12 @@ pub fn files_read() -> usize {
 /// reader agree; an error when the template has no source.
 pub fn read_again(info: &'static TemplateInfo) -> std::result::Result<Vec<(&'static Markup, &'static Markup)>, String> {
     let (source, _) = info.source().ok_or("the template has no source")?;
-    let label = info.location();
-    let (contents, _) = read_files(source, label, info.layouts()).map_err(|unread| match unread {
+    let labels = source.labels(info);
+    let (contents, _) = read_files(source, &labels).map_err(|unread| match unread {
         Unread::Outside(named) => format!("{named} is outside its crate's directory"),
         Unread::Failed(error) => error,
     })?;
-    let read = build(source, label, &contents)?;
+    let read = build(source, &labels, &contents)?;
     Ok(source.roots().iter().copied().zip(read).collect())
 }
 
@@ -209,10 +229,10 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
         }
         return Ok(markup);
     };
-    let Some(&compiled) = source.roots().get(root) else {
+    if source.roots().get(root).is_none() {
         return Ok(markup);
-    };
-    let label = compiled.template_file();
+    }
+    let labels = source.labels(info);
     let mut sources = SOURCES.lock().unwrap_or_else(PoisonError::into_inner);
     let seen = sources.entry(address(source)).or_insert_with(|| Seen {
         files: source.files,
@@ -225,22 +245,23 @@ pub(crate) fn check(markup: &'static Markup, poll: Duration) -> Result<&'static 
     let now = Instant::now();
     if !seen.outside && seen.looked.is_none_or(|looked| now.duration_since(looked) >= poll) {
         seen.looked = Some(now);
-        look(source, label, info.layouts(), seen);
+        look(source, &labels, seen);
     }
     if let Some(error) = &seen.error {
         return Err(Error::new(ErrorKind::Internal, error.clone()));
     }
+    let compiled = source.roots()[root];
     Ok(read_roots().get(&(address(source), root)).copied().unwrap_or(compiled))
 }
 
-/// Looks at the files of `source`, labelled `label` and `layouts`, and builds the template anew when what they hold
-/// changed.
-fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen) {
+/// Looks at the files of `source`, labelled `labels`, and builds the template anew when what they hold changed.
+fn look(source: &'static Source, labels: &[&str], seen: &mut Seen) {
+    let label = labels.first().copied().unwrap_or_default();
     let stamps: Vec<Option<Stamp>> = source.files.iter().map(stamp).collect();
     if stamps == seen.stamps {
         return;
     }
-    let (contents, hashes) = match read_files(source, label, layouts) {
+    let (contents, hashes) = match read_files(source, labels) {
         Ok(read) => read,
         Err(Unread::Outside(named)) => {
             // Never read: the template renders as it was built.
@@ -262,7 +283,7 @@ fn look(source: &'static Source, label: &str, layouts: &[&str], seen: &mut Seen)
         seen.error = None;
         return;
     }
-    let roots = match build(source, label, &contents).and_then(|roots| {
+    let roots = match build(source, labels, &contents).and_then(|roots| {
         let compiled = source.roots();
         for (k, (old, new)) in compiled.iter().zip(&roots).enumerate() {
             let place = match k.checked_sub(1).and_then(|k| source.fragments.get(k)) {
@@ -325,17 +346,12 @@ pub(crate) fn stamp(file: impl AsRef<std::path::Path>) -> Option<Stamp> {
     })
 }
 
-/// What the files of `source` hold, and their hashes; an error names the file by its label, the template's `label` or
-/// one of its `layouts`.
-fn read_files(source: &Source, label: &str, layouts: &[&str]) -> std::result::Result<(Vec<String>, Vec<u64>), Unread> {
+/// What the files of `source` hold, and their hashes; an error names the file by one of `labels`.
+fn read_files(source: &Source, labels: &[&str]) -> std::result::Result<(Vec<String>, Vec<u64>), Unread> {
     let mut contents = Vec::with_capacity(source.files.len());
     let mut hashes = Vec::with_capacity(source.files.len());
     for (k, file) in source.files.iter().enumerate() {
-        let named = if k == 0 {
-            label
-        } else {
-            layouts.get(k - 1).copied().unwrap_or(label)
-        };
+        let named = labels.get(k).or(labels.first()).copied().unwrap_or_default();
         let bytes = match read_confined(Path::new(file), Path::new(source.crate_dir), LIMIT) {
             Ok(bytes) => bytes,
             Err(Refused::Outside) => return Err(Unread::Outside(named.to_owned())),
@@ -401,13 +417,13 @@ pub(crate) fn confined(file: &Path, dir: &Path, limit: u64) -> std::result::Resu
     Ok(bytes)
 }
 
-/// The template of `source`, labelled `label`, built from `contents`, what its files hold: its roots, the template's
-/// then its fragments', in the order of the file.
+/// The roots of the template of `source`, labelled `labels`, built from `contents`.
 fn build(
     source: &'static Source,
-    label: &str,
+    labels: &[&str],
     contents: &[String],
 ) -> std::result::Result<Vec<&'static Markup>, String> {
+    let label = labels.first().copied().unwrap_or_default();
     // Read as the macro read it (#184, #322).
     let settings = Settings {
         whitespace: if source.keep_whitespace {
@@ -427,17 +443,26 @@ fn build(
         contents[0].clone(),
         settings,
     )?;
-    let mut next = 0;
-    let chain = layouts::chain(
+    let chain = layouts::chain_with(
         first,
-        |file, layout| {
-            next += 1;
+        |file, layout, next| {
             let found = file
                 .parent()
                 .map(|dir| dir.join(layout))
                 .and_then(|candidate| candidate.canonicalize().ok());
-            match (found, source.files.get(next)) {
-                (Some(found), Some(&expected)) if found == Path::new(expected) => Ok(found),
+            // A form's layouts are the forms of the template's own, in the places of the files the template names.
+            let expected = match source.form {
+                Some((_, named)) => named.get(next),
+                None => source.files.get(next),
+            };
+            match (found, expected, source.files.get(next)) {
+                (Some(found), Some(&expected), Some(&file)) if found == Path::new(expected) => Ok(layouts::Located {
+                    file: PathBuf::from(file),
+                    label: source
+                        .form
+                        .and_then(|_| labels.get(next))
+                        .map(|label| (*label).to_owned()),
+                }),
                 _ => Err(format!(
                     "extends the layout `{layout}`, which it did not when the application was built; rebuild the \
                      application to use it"
@@ -467,37 +492,31 @@ fn build(
             listed(&names)
         ));
     }
-    let layouts: &'static [&'static str] = leak_slice(merged.layouts.iter().map(|layout| leak_str(layout)).collect());
-    let compiled = source
-        .roots()
-        .first()
-        .and_then(|root| root.template())
-        .map_or(&[][..], TemplateInfo::head);
-    let head = head(&merged.head, compiled, label)?;
-    let label = leak_str(label);
-    let info: &'static TemplateInfo = Box::leak(Box::new(TemplateInfo::new(label, layouts, head).read_from(source, 0)));
-    let mut roots = vec![Builder::new(info, false).markup(&merged.root)];
+    let compiled = |k: usize| source.roots().get(k).and_then(|root| root.template());
+    let head = head(&merged.head, compiled(0).map_or(&[][..], TemplateInfo::head), label)?;
+    // The template's own file and layouts, which name its texts' bundles, a form's too (#245).
+    let (location, layouts) = match compiled(0) {
+        Some(info) => (info.location(), info.layouts()),
+        None => (
+            leak_str(label),
+            leak_slice(merged.layouts.iter().map(|layout| leak_str(layout)).collect()),
+        ),
+    };
+    let info_of = |k: usize| -> &'static TemplateInfo {
+        let mut info = TemplateInfo::new(location, layouts, head).read_from(source, k);
+        if let Some((forms, root)) = compiled(k).and_then(TemplateInfo::forms_and_root) {
+            info = info.with_forms(forms, root);
+        }
+        Box::leak(Box::new(info))
+    };
+    let mut roots = vec![Builder::new(info_of(0), false).markup(&merged.root)];
     for (k, fragment) in merged.fragments.iter().enumerate() {
-        let info: &'static TemplateInfo = Box::leak(Box::new(
-            TemplateInfo::new(label, layouts, head).read_from(source, k + 1),
-        ));
-        roots.push(Builder::new(info, true).markup(&fragment.root));
+        roots.push(Builder::new(info_of(k + 1), true).markup(&fragment.root));
     }
     Ok(roots)
 }
 
-/// `names` as a list, `none` when empty.
-fn listed(names: &[&str]) -> String {
-    if names.is_empty() {
-        "none".to_owned()
-    } else {
-        names
-            .iter()
-            .map(|name| format!("`{name}`"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
+use bails_template::shape::listed;
 
 /// Builds the markup of a template's root, as the macro writes it, in memory that lives as long as the process.
 struct Builder {
@@ -704,61 +723,27 @@ fn message_attribute(attribute: &bails_template::template::MessageAttribute) -> 
 /// Whether `new` has the components of `old`: the same ids in the same order at each level, of kinds that render
 /// alike, in the same enclosures. `at` is the path of their level; the error says what changed.
 fn same_components(old: &Markup, new: &Markup, at: &str) -> std::result::Result<(), String> {
-    let olds: Vec<&Markup> = old.children().collect();
-    let news: Vec<&Markup> = new.children().collect();
-    let old_ids: Vec<&str> = olds.iter().map(|markup| markup.id()).collect();
-    let new_ids: Vec<&str> = news.iter().map(|markup| markup.id()).collect();
-    let level = if at.is_empty() {
-        "at its root".to_owned()
-    } else {
-        format!("in `{at}`")
-    };
-    if old_ids != new_ids {
-        let added: Vec<&str> = new_ids.iter().copied().filter(|id| !old_ids.contains(id)).collect();
-        let removed: Vec<&str> = old_ids.iter().copied().filter(|id| !new_ids.contains(id)).collect();
-        let mut changes = Vec::new();
-        if !added.is_empty() {
-            changes.push(format!("added {}", listed(&added)));
-        }
-        if !removed.is_empty() {
-            changes.push(format!("removed {}", listed(&removed)));
-        }
-        if changes.is_empty() {
-            changes.push(format!("ordered {} as {}", listed(&old_ids), listed(&new_ids)));
-        }
-        return Err(format!("{level}, {}", changes.join(" and ")));
-    }
-    for (old, new) in olds.into_iter().zip(news) {
-        let id = old.id();
-        if kind_of(old) != kind_of(new) {
-            return Err(format!(
-                "{level}, `{id}` became {} where it was {}",
-                kind_of(new),
-                kind_of(old)
-            ));
-        }
-        if enclosures(old) != enclosures(new) {
-            return Err(format!("{level}, the enclosures around `{id}` changed"));
-        }
-        let path = if at.is_empty() {
-            id.to_owned()
-        } else {
-            format!("{at}:{id}")
-        };
-        same_components(old, new, &path)?;
-    }
-    Ok(())
+    shape::compare(&shapes(old), &shapes(new), at)
 }
 
-/// What kind of element a markup has, as far as its component cares: a void element, a `<bails:container>`, or one
-/// with a body and a tag, written with an end tag or without a body alike.
-fn kind_of(markup: &Markup) -> &'static str {
-    match markup.element().map(Element::kind) {
-        Some(ElementKind::Void) => "a void element",
-        Some(ElementKind::Container) => "a <bails:container>",
-        Some(ElementKind::Normal | ElementKind::SelfClosing) => "an element with a body",
-        None => "a root",
-    }
+/// The components `markup` holds.
+fn shapes(markup: &Markup) -> Vec<Shape> {
+    markup
+        .children()
+        .map(|child| Shape {
+            id: child.id().to_owned(),
+            kind: match child.element().map(Element::kind) {
+                Some(ElementKind::Void) => ShapeKind::Void,
+                Some(ElementKind::Container) => ShapeKind::Container,
+                Some(ElementKind::Normal | ElementKind::SelfClosing) | None => ShapeKind::Body,
+            },
+            enclosures: enclosures(child)
+                .into_iter()
+                .map(|path| path.iter().map(|segment| (*segment).to_owned()).collect())
+                .collect(),
+            children: shapes(child),
+        })
+        .collect()
 }
 
 /// The paths of the enclosures a markup sits in, the innermost first.

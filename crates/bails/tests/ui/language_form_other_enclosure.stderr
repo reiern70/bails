@@ -1,0 +1,5 @@
+error: `languages/enclosure.es.html`, the form of `languages/enclosure.html` in `es`, has other components than `languages/enclosure.html`: at its root, the enclosures around `phone` changed. A form in another language holds the same bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the same struct renders both
+ --> tests/ui/language_form_other_enclosure.rs:1:19
+  |
+1 | #[bails::template("languages/enclosure.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^

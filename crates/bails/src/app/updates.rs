@@ -139,6 +139,14 @@ impl Wanted {
         state: &S,
         rendering: &Rendering<'_>,
     ) -> Result<Option<AjaxResponse>> {
+        // The way down to each component goes through the forms in the answer's language its render takes (#245), so
+        // the component is rendered with the element, and focused by the id, of the form the page shows.
+        let locale = if rendering.page.language() == rendering.language {
+            rendering.page.locale()
+        } else {
+            rendering.language
+        };
+        let _chosen = crate::markup::choosing(locale);
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
         for target in &self.updates {

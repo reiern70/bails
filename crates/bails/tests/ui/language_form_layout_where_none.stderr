@@ -1,0 +1,5 @@
+error: languages/unframed.es.html:1:15: extends the layout `other_frame.html`, where `languages/unframed.html` extends none: a form in another language extends the layouts its template's file does
+ --> tests/ui/language_form_layout_where_none.rs:1:19
+  |
+1 | #[bails::template("languages/unframed.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
