@@ -5,17 +5,21 @@
 //! an upload canceled or removed, offers an upload left unfinished again after a reload, to its own session only,
 //! waits for the network and asks before going on, tries a piece the server failed again a few times only, takes the
 //! files dropped on it, never follows an upload the server places on another site, and keeps its uploads going through
-//! the Ajax updates of the page. Without scripts, the file input shows and the form sends its files whole.
+//! the Ajax updates of the page. Without scripts, the file input shows and the form sends its files whole. And the page
+//! the module leaves is that of the states of the contract of `@antilia/rendered` (#400).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use antilia_widgets::upload::{DiskStore, FileType, Upload, UploadField, Uploads, UploadsExt};
+use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use bails::Mode;
+use bails::{App, Component, Form, Mode, Page, PageContext, Texts, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Exchange, Server, Tab, by_path, eventually};
 use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
@@ -24,8 +28,11 @@ use chromiumoxide::cdp::browser_protocol::network::EmulateNetworkConditionsParam
 use chromiumoxide::cdp::browser_protocol::network::{
     ClearBrowserCookiesParams, EmulateNetworkConditionsByRuleParams, EnableParams, NetworkConditions,
 };
-use http::header::LOCATION;
+use http::header::{CONTENT_LENGTH, LOCATION};
 use http::{HeaderValue, Method, StatusCode};
+use serde::{Deserialize, Serialize};
+
+use crate::markup_contract;
 
 /// The first bytes of a PNG image.
 const PNG: [u8; 16] = *b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -882,6 +889,309 @@ async fn without_scripts_the_file_input_shows_and_the_form_sends_the_file_whole(
             .any(|exchange| exchange.uri.starts_with("/uploads")),
         "the form sends the file whole"
     );
+    browser.close().await;
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// What the server in front of the contract's page holds back, when a test asks it to.
+#[derive(Default)]
+struct Holds {
+    /// The next request about an upload it holds.
+    next: Mutex<Option<Hold>>,
+    /// How many it held.
+    held: AtomicUsize,
+}
+
+/// A request about an upload the server never answers.
+#[derive(Clone, Copy)]
+enum Hold {
+    /// A piece, of which the server takes only its first bytes.
+    Piece(usize),
+    /// A question how far the upload got.
+    Asking,
+}
+
+impl Holds {
+    /// Holds the next request `hold` stands for.
+    fn hold(&self, hold: Hold) {
+        *self.next.lock().unwrap_or_else(PoisonError::into_inner) = Some(hold);
+    }
+
+    /// The hold for a request `method` about an upload, if the server is to hold it.
+    fn of(&self, method: &Method) -> Option<Hold> {
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        match (*next, method) {
+            (Some(Hold::Piece(_)), &Method::PATCH) | (Some(Hold::Asking), &Method::HEAD) => next.take(),
+            _ => None,
+        }
+    }
+
+    /// Waits until the server holds its `count`th request.
+    async fn held(&self, count: usize) {
+        eventually(
+            &format!("the server holding its request {count}"),
+            || async { (self.held.load(Ordering::SeqCst) >= count).then_some(()) },
+            || format!("it held {}", self.held.load(Ordering::SeqCst)),
+        )
+        .await;
+    }
+}
+
+/// `router`, holding the requests about uploads the test asks for.
+fn holding(router: Router, holds: Arc<Holds>) -> Router {
+    router.layer(from_fn(move |request: Request, next: Next| {
+        let holds = Arc::clone(&holds);
+        async move {
+            let hold = if request.uri().path().starts_with("/uploads/") {
+                holds.of(request.method())
+            } else {
+                None
+            };
+            match hold {
+                None => return next.run(request).await,
+                Some(Hold::Piece(bytes)) if bytes > 0 => {
+                    let (mut parts, body) = request.into_parts();
+                    let mut piece = axum::body::to_bytes(body, usize::MAX).await.expect("the piece");
+                    piece.truncate(bytes);
+                    parts.headers.insert(CONTENT_LENGTH, HeaderValue::from(piece.len()));
+                    let taken = next
+                        .run(Request::from_parts(parts, axum::body::Body::from(piece)))
+                        .await;
+                    assert!(
+                        taken.status().is_success(),
+                        "the server takes the piece: {}",
+                        taken.status()
+                    );
+                }
+                Some(_) => {}
+            }
+            holds.held.fetch_add(1, Ordering::SeqCst);
+            std::future::pending::<Response>().await
+        }
+    }))
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Photos {
+    photos: Vec<Upload>,
+}
+
+#[template("uploads_contract.html")]
+struct ContractView;
+
+/// A page whose upload field is that of the contract's fixtures.
+struct ContractPage;
+
+impl Page for ContractPage {
+    type Params = ();
+    type State = Photos;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Photos> {
+        Ok(Photos::default())
+    }
+
+    fn build(_photos: &Photos) -> Box<dyn Component<Photos>> {
+        Box::new(ContractView {
+            form: Form::new(contract_view::Form {
+                photos: UploadField::new(lens!(Photos => photos))
+                    .required()
+                    .max_files(2)
+                    .max_size(1000)
+                    .types(&[FileType::Png, FileType::Jpeg]),
+            }),
+        })
+    }
+}
+
+/// The upload field of the contract's page.
+const PHOTOS: &str = "[data-antilia-upload][data-place=\"form:photos\"]";
+
+/// The states the server writes, which antilia-widgets' tests check.
+const WRITTEN: [&str; 4] = ["written", "holding", "disabled", "no-script"];
+
+/// Opens the contract's page in a new tab, once the module took its field over.
+async fn photos(browser: &Browser, server: &Server) -> Tab {
+    let tab = browser.open(&server.url("/photos")).await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?})?.tabIndex === -1",
+        format!("{PHOTOS} .antilia-file-picker-native")
+    ))
+    .await;
+    tab
+}
+
+/// Chooses `chosen` in the file input of the contract's page.
+async fn pick(tab: &Tab, chosen: &[(&str, &[u8], usize)]) {
+    tab.run(&format!(
+        "(() => {{
+            const input = document.querySelector({:?});
+            input.files = {}.files;
+            input.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }})()",
+        format!("{PHOTOS} input[type=\"file\"]"),
+        files(chosen)
+    ))
+    .await;
+}
+
+/// The JavaScript expression of the state of the first upload in the contract's page.
+const ITEM_STATE: &str = "document.querySelector('[data-place=\"form:photos\"] li.antilia-resumable-upload-item')\
+                          ?.dataset.state";
+
+/// The JavaScript expression of the status of the first upload in the contract's page.
+const STATUS: &str = "document.querySelector('[data-place=\"form:photos\"] .antilia-upload-status')?.textContent";
+
+/// What in the tab's field breaks the contract's `state`, with its grant and the values only the server knows,
+/// `(rendered, fixture's)`, put as the fixture has them.
+async fn broken(tab: &Tab, state: &str, fixed: &[(&str, &str)]) -> Vec<String> {
+    let grant: String = tab
+        .eval(&format!(
+            "document.querySelector({:?}).value",
+            format!("{PHOTOS} > input[name$=\".grant\"]")
+        ))
+        .await;
+    let html: String = tab.eval("document.documentElement.outerHTML").await;
+    let html = fixed
+        .iter()
+        .chain([&(grant.as_str(), "grant-of-photos")])
+        .fold(html, |html, (rendered, fixture)| html.replace(rendered, fixture));
+    markup_contract::check(
+        &markup_contract::contract("uploader"),
+        state,
+        &format!("{state}.html"),
+        &html,
+        PHOTOS,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "bails-browser-contract-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    let texts = Texts::builder()
+        .add("en", "")
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    let store = Uploads::new(DiskStore::new(&folder).expect("the store's folder"));
+    let app = App::builder()
+        .mount::<ContractPage>("/photos")
+        .texts(texts)
+        .widgets()
+        .uploads("/uploads", store)
+        .mode(Mode::Development)
+        .build();
+    let holds = Arc::new(Holds::default());
+    let server = Server::start(holding(Router::new().bails(app), Arc::clone(&holds))).await;
+    let browser = Browser::launch().await;
+    let beach: &[(&str, &[u8], usize)] = &[("beach.png", &PNG, 33)];
+    let mut checked = BTreeSet::new();
+    let mut keeps = |state: &'static str, problems: Vec<String>| {
+        assert_eq!(problems, Vec::<String>::new(), "{state}");
+        checked.insert(state);
+    };
+
+    // Taken over; a file dragged over the zone; one of a type the field does not take.
+    let tab = photos(&browser, &server).await;
+    keeps("taken", broken(&tab, "taken", &[]).await);
+    let zone = format!(
+        "document.querySelector({:?})",
+        format!("{PHOTOS} .antilia-file-picker-zone")
+    );
+    let dragged = files(&[("beach.png", &PNG, 33)]);
+    tab.run(&format!(
+        "{zone}.dispatchEvent(new DragEvent('dragenter', {{ bubbles: true, cancelable: true, dataTransfer: {dragged} }}))"
+    ))
+    .await;
+    tab.wait_for(&format!("{zone}.classList.contains('antilia-file-picker-zone-over')"))
+        .await;
+    keeps("over", broken(&tab, "over", &[]).await);
+    tab.run(&format!(
+        "{zone}.dispatchEvent(new DragEvent('dragleave', {{ bubbles: true, cancelable: true, dataTransfer: {dragged} }}))"
+    ))
+    .await;
+    pick(&tab, &[("notes.txt", b"notes", 5)]).await;
+    tab.wait_for(&format!(
+        "{zone}.classList.contains('antilia-file-picker-zone-invalid')"
+    ))
+    .await;
+    keeps("rejected", broken(&tab, "rejected", &[]).await);
+
+    // A file larger than the field takes.
+    let tab = photos(&browser, &server).await;
+    pick(&tab, &[("beach.png", &PNG, 1001)]).await;
+    tab.wait_for(&format!("{ITEM_STATE} === 'failed'")).await;
+    keeps("failed", broken(&tab, "failed", &[]).await);
+
+    // A file the server has whole.
+    let tab = photos(&browser, &server).await;
+    pick(&tab, beach).await;
+    tab.wait_for(&format!("{ITEM_STATE} === 'done'")).await;
+    let id: String = tab
+        .eval("document.querySelector('[data-place=\"form:photos\"] li[data-upload-id]').dataset.uploadId")
+        .await;
+    keeps("done", broken(&tab, "done", &[(id.as_str(), "u-1")]).await);
+
+    // Paused once the server holds 16 bytes of it; resumed, while the server is asked how far it got.
+    let tab = photos(&browser, &server).await;
+    holds.hold(Hold::Piece(16));
+    pick(&tab, beach).await;
+    holds.held(1).await;
+    tab.click(&format!("{PHOTOS} button.antilia-resumable-upload-pause"))
+        .await;
+    // Paused at once, it shows how far the upload got once the server tells.
+    tab.wait_for(&format!(
+        "{ITEM_STATE} === 'paused' && {STATUS} === 'Paused at 16 byte of 33 byte'"
+    ))
+    .await;
+    keeps("paused", broken(&tab, "paused", &[]).await);
+    holds.hold(Hold::Asking);
+    tab.click(&format!("{PHOTOS} button.antilia-resumable-upload-play"))
+        .await;
+    holds.held(2).await;
+    tab.wait_for(&format!("{ITEM_STATE} === 'uploading'")).await;
+    // The announcer says what the resume did, where the fixture's upload was just starting.
+    let announced = [("beach.png: 16 byte of 33 byte", "beach.png: Starting…")];
+    keeps("uploading", broken(&tab, "uploading", &announced).await);
+
+    // Offered again on another page, which asks how far it got; discarded.
+    let tab = photos(&browser, &server).await;
+    let question = format!(
+        "document.querySelector({:?})",
+        format!("{PHOTOS} .antilia-resumable-upload-question")
+    );
+    tab.wait_for(&format!("!{question}.hidden")).await;
+    keeps("recalled", broken(&tab, "recalled", &[]).await);
+    tab.click(&format!("{PHOTOS} .antilia-resumable-upload-question-cancel"))
+        .await;
+    tab.wait_for(&format!("{question}.hidden && {ITEM_STATE} === undefined"))
+        .await;
+
+    // Going while the network went away, and asking once it is back.
+    let tab = photos(&browser, &server).await;
+    holds.hold(Hold::Piece(0));
+    pick(&tab, beach).await;
+    holds.held(3).await;
+    network(&tab, true, None).await;
+    tab.wait_for(&format!("{ITEM_STATE} === 'offline'")).await;
+    network(&tab, false, None).await;
+    tab.wait_for(&format!("!{question}.hidden")).await;
+    keeps("reconnected", broken(&tab, "reconnected", &[]).await);
+
+    let contract = markup_contract::contract("uploader");
+    for state in contract.states.keys() {
+        assert!(
+            WRITTEN.contains(&state.as_str()) || checked.contains(state.as_str()),
+            "the contract's {state} is checked"
+        );
+    }
     browser.close().await;
     let _ = std::fs::remove_dir_all(&folder);
 }

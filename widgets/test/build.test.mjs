@@ -163,7 +163,7 @@ function buildImporting(names, path, modules) {
 	}
 }
 
-for (const [name, start] of [['clipboard', 'startClipboard'], ['dropdown', 'startDropdowns'], ['menu', 'startMenu'], ['notifications', 'startNotifications'], ['tabs', 'startTabs']]) {
+for (const [name, start] of [['clipboard', 'startClipboard'], ['dropdown', 'startDropdowns'], ['menu', 'startMenu'], ['notifications', 'startNotifications'], ['tabs', 'startTabs'], ['uploader', 'startUploader']]) {
 	test(`the ${name} module is the module of the vendored @antilia/rendered with Bails' adapter, standing alone`, () => {
 		const built = build().get(`${name}.js`);
 		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));

@@ -113,16 +113,6 @@ pub(crate) static DATE_PICKER_CSS: Asset = Asset::new(
     include_bytes!("../styles/date-picker.css"),
 );
 
-/// `styles/uploader.css`: Bails' own style sheet of the upload field, written by hand, not built: in a browser that
-/// runs no script it shows the file input, which sends the files whole with the form, and the uploads the field holds,
-/// and hides the picker, the toolbar, the question and the buttons of the uploads; and it writes the question's text in
-/// the theme's color, which a look's warning would hide.
-pub(crate) static UPLOADER_CSS: Asset = Asset::new(
-    "widgets/styles/uploader.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/uploader.css"),
-);
-
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
@@ -138,5 +128,4 @@ pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_CSS,
     &DATA_TABLE_CSS,
     &DATE_PICKER_CSS,
-    &UPLOADER_CSS,
 ];
