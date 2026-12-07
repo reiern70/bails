@@ -28,19 +28,19 @@
 //!
 //! # In the browser
 //!
-//! Bails' own module, `modules/dropdown.js`, opens the list by the button, its keys and the pointer, places it under
-//! the button or above it, filters it, and moves its active option with the keys; a choice is written into the
-//! `<select>`, which sends its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update)
-//! take it as from any `<select>`. The `<select>` is then out of sight and out of the keyboard's way, and a `<label>`
-//! that names it gives the button its name and the focus, never the browser's own list of the `<select>`. The filter's
-//! own `input` and `change` events go no further than the module: they are never the drop-down's. A change the server
-//! refuses leaves the drop-down as it was before.
+//! The module of Advanced Widgets' `@antilia/rendered`, `modules/dropdown.js` with Bails' adapter, opens the list by
+//! the button, its keys and the pointer, places it under the button or above it, filters it, and moves its active
+//! option with the keys; a choice is written into the `<select>`, which sends its `input` and `change` events, so a
+//! form and [`on_update`](bails::ComponentExt::on_update) take it as from any `<select>`. The `<select>` is then out of
+//! sight and out of the keyboard's way, and a `<label>` that names it gives the button its name and the focus, never
+//! the browser's own list of the `<select>`. The filter's own `input` and `change` events go no further than the
+//! module: they are never the drop-down's. A change the server refuses leaves the drop-down as it was before.
 //!
 //! # Without the client
 //!
 //! A browser that runs no script shows the `<select>` itself, a plain one or one of several, and hides the button and
-//! the list: Bails' own style sheet `styles/no-script.css` does so where `@media (scripting: none)` holds. The form sends
-//! the `<select>` as it would the drop-down.
+//! the list: `@antilia/rendered`'s style sheet `server/dropdown.css` does so where `@media (scripting: none)` holds.
+//! The form sends the `<select>` as it would the drop-down.
 //!
 //! # What it takes
 //!
@@ -160,14 +160,14 @@ struct Choices<M, R, G> {
     configure: Configure<DropdownOptions>,
 }
 
-/// Asks for the drop-down's module and style sheets: Advanced Widgets', then Bails' own for a browser without script.
+/// Asks for the drop-down's module and style sheets: Advanced Widgets', the server's among them.
 fn styles(head: &mut Head<'_>) {
     head.script(modules::DROPDOWN_JS.url());
     for style in [
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,
         &assets::DROPDOWN_CSS,
-        &modules::NO_SCRIPT_CSS,
+        &assets::SERVER_DROPDOWN_CSS,
     ] {
         head.style(style.url());
     }

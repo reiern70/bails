@@ -269,7 +269,7 @@ async fn the_page_loads_the_script_and_the_style_sheets_of_each_input() {
         "the drop-down's style sheet in {head:?}"
     );
     assert!(
-        has(HeadKind::Style, "/widgets/styles/no-script-"),
+        has(HeadKind::Style, "/widgets/server/dropdown-"),
         "the style sheet without the client in {head:?}"
     );
     assert!(
