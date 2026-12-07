@@ -127,7 +127,7 @@ fn reloads(tester: &Tester) -> bool {
     tester
         .calls()
         .iter()
-        .any(|call| call.name == TOP_CALL && call.args[0] == "bails-products:table")
+        .any(|call| call.name == TOP_CALL && call.args[0] == serde_json::json!({ "id": "bails-products:table" }))
 }
 
 /// The product of the catalogue with `id`.

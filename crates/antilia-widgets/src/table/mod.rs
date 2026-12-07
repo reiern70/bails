@@ -100,7 +100,7 @@ pub const SORT_ACTION_PREFIX: &str = "_bails-sort:";
 /// The start of the names of the table's own actions, which the application's may not take.
 pub const RESERVED_ACTION_PREFIX: &str = "_";
 
-/// The function of the table's module that scrolls a table back to its first row: `antilia-table-top(id)`.
+/// The function of the table's module that scrolls a table back to its first row: `antilia-table-top({ id })`.
 pub const TOP_CALL: &str = "antilia-table-top";
 
 /// The rows a page shows when the reading is not told otherwise.
@@ -409,7 +409,7 @@ impl<R: Keyed> TableData<R> {
 pub fn reload(cx: &mut EventContext<'_>, path: &str) {
     cx.add(path);
     let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
-    cx.call(TOP_CALL, vec![json!(id)]);
+    cx.call(TOP_CALL, vec![json!({ "id": id })]);
 }
 
 /// The name of the event a link of a table sends without JavaScript (#131): `action-<action>-<key>`, the action's
@@ -1399,7 +1399,7 @@ pub fn styles() -> [&'static bails::asset::Asset; 4] {
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,
         &assets::DATA_TABLE_CSS,
-        &modules::DATA_TABLE_CSS,
+        &assets::SERVER_DATA_TABLE_CSS,
     ]
 }
 

@@ -5,8 +5,12 @@
 //! shows as well (#135); the sort keys the browser sends, which reach no provider unless a column of the table sorts
 //! by them (#151); and its links without JavaScript (#131), which a link the table did not write cannot forge.
 //! Driven with the tester (#8), as the table's module drives it in a browser: it sends a row's action and key to the
-//! table's `data-bails-on-action`, or follows a link.
+//! table's `data-bails-on-action`, or follows a link. And the markup of each state the server writes is that of the
+//! contract of `@antilia/rendered` (#400).
 
+mod markup_contract;
+
+use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 
@@ -568,7 +572,7 @@ async fn the_table_writes_its_rows_headers_navigation_and_footer_as_advanced_wid
             .any(|item| item.url.contains("/widgets/modules/data-table-")),
         "the table's module"
     );
-    assert!(head.iter().any(|item| item.url.contains("/widgets/styles/data-table-")));
+    assert!(head.iter().any(|item| item.url.contains("/widgets/server/data-table-")));
     assert!(
         !head.iter().any(|item| item.url.contains("/widgets/assets/data-table")),
         "no script of Advanced Widgets"
@@ -802,7 +806,10 @@ async fn the_navigation_shows_another_page_and_scrolls_the_table_back_into_sight
     tester.assert_updated("people");
     let calls: Vec<(String, Vec<serde_json::Value>)> =
         tester.calls().into_iter().map(|call| (call.name, call.args)).collect();
-    assert_eq!(calls, [("antilia-table-top".to_owned(), vec![json!("bails-people")])]);
+    assert_eq!(
+        calls,
+        [("antilia-table-top".to_owned(), vec![json!({ "id": "bails-people" })])]
+    );
     assert_eq!(rows(&tester)[0].number, 21);
 
     for (action, first) in [
@@ -1356,4 +1363,218 @@ async fn both_tables_sort_the_state_they_share_and_each_shows_the_order_of_its_o
     tester.reload().await;
     assert_eq!(keys_of(&tester, "browser")[..3], [1, 2, 3], "the provider's order");
     tester.assert_contains("<th class=\"number wicket_orderNone\" aria-sort=\"none\">");
+}
+
+// The markup of each state the server writes, against the contract of `@antilia/rendered` (#400), on tables of three
+// rows a page, as its fixtures have them.
+
+/// The states of the contract that only the module makes, which the browser tests check.
+const MODULE_STATES: [&str; 1] = ["refocused"];
+
+/// The rows of a table three at a time, sorted by name if asked; an `infinite` one grows by three up to nine.
+async fn three(shown: &Shown, cx: &PageContext<'_>, infinite: bool) -> Result<Data> {
+    let reading = Reading::new().per_page(3).sortable(["name"]);
+    let reading = if infinite { reading.infinite().most(9) } else { reading };
+    let people = reading.load_with_footer(&People, &shown.people, &Counted, cx).await?;
+    Ok(Data { people })
+}
+
+/// A table three rows a page, whose rows may be selected many at once.
+struct ThreePage;
+
+impl DataPage for ThreePage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::Many))
+    }
+}
+
+/// A table three rows a page, whose rows may be selected one at a time.
+struct ThreeOnePage;
+
+impl DataPage for ThreeOnePage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::One))
+    }
+}
+
+/// An infinite table, three rows at a time, nine at most.
+struct ThreeInfinitePage;
+
+impl DataPage for ThreeInfinitePage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, true).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::Many))
+    }
+}
+
+/// The tester of the tables three rows a page, on its own application.
+fn three_tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ThreePage>("/people")
+        .mount::<ThreeOnePage>("/person")
+        .mount::<ThreeInfinitePage>("/scroll")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(Db::new())
+}
+
+/// `html` with the URL of each link of the table put as the contract's fixtures have it, `/people?action=<action>`:
+/// the URL holds the page's state and the event's token, which only a render knows.
+fn neutral(html: &str) -> String {
+    const EVENT: &str = "e=people.action-";
+    let mut neutral = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("href=\"") {
+        let (before, after) = rest.split_at(at + "href=\"".len());
+        neutral.push_str(before);
+        let end = after.find('"').expect("the href ends");
+        match after[..end].split_once(EVENT) {
+            Some((_, event)) => {
+                let hex = event.split(['-', '~']).next().unwrap_or_default();
+                let bytes: Vec<u8> = (0..hex.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("the action's digits"))
+                    .collect();
+                let action = String::from_utf8(bytes).expect("the action's name");
+                neutral.push_str(&format!("/people?action={}", action.replace(':', "%3A")));
+            }
+            None => neutral.push_str(&after[..end]),
+        }
+        rest = &after[end..];
+    }
+    neutral.push_str(rest);
+    neutral
+}
+
+/// What in the tester's table breaks the contract's `state`, whose fixture `name` it should be.
+fn contract_check(tester: &Tester, state: &str, name: &str) -> Vec<String> {
+    let contract = markup_contract::contract("data-table");
+    markup_contract::check(&contract, state, name, &neutral(tester.html()), "#bails-people")
+}
+
+/// Checks the tester's table against the contract's `state`, whose fixture `name` it should be, and counts it checked.
+fn keeps(checked: &mut BTreeSet<(String, String)>, tester: &Tester, state: &str, name: &str) {
+    assert_eq!(
+        contract_check(tester, state, name),
+        Vec::<String>::new(),
+        "{state}: {name}"
+    );
+    checked.insert((state.to_owned(), name.to_owned()));
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let mut checked = BTreeSet::new();
+    let mut paged = three_tester();
+    paged.start::<ThreePage>(()).await;
+    keeps(&mut checked, &paged, "paged", "paged.html");
+    act(&mut paged, "_antilia-select", "2").await;
+    paged.reload().await;
+    keeps(&mut checked, &paged, "selected-some", "selected-some.html");
+    act(&mut paged, "_antilia-select-page", "").await;
+    paged.reload().await;
+    keeps(&mut checked, &paged, "selected-all", "selected-all.html");
+    paged.click("nobody").await;
+    keeps(&mut checked, &paged, "empty", "empty.html");
+
+    let mut one = three_tester();
+    one.start::<ThreeOnePage>(()).await;
+    keeps(&mut checked, &one, "single", "single.html");
+
+    // Its third page has a row whose action is busy, with the reason, and its fourth one disabled without one.
+    let mut disabled = three_tester();
+    disabled.start::<ThreePage>(()).await;
+    act(&mut disabled, "_bails-next", "").await;
+    act(&mut disabled, "_bails-next", "").await;
+    disabled.reload().await;
+    keeps(&mut checked, &disabled, "disabled", "disabled.html");
+    act(&mut disabled, "_bails-next", "").await;
+    disabled.reload().await;
+    keeps(&mut checked, &disabled, "disabled", "disabled-plain.html");
+
+    // An infinite table, which without JavaScript is the same, grown to its most.
+    let mut infinite = three_tester();
+    infinite.start::<ThreeInfinitePage>(()).await;
+    keeps(&mut checked, &infinite, "infinite", "infinite.html");
+    keeps(&mut checked, &infinite, "no-script", "no-script.html");
+    act(&mut infinite, "_antilia-more", "").await;
+    act(&mut infinite, "_antilia-more", "").await;
+    infinite.reload().await;
+    keeps(&mut checked, &infinite, "infinite-all", "infinite-all.html");
+
+    let contract = markup_contract::contract("data-table");
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || checked.contains(&(state.clone(), fixture.clone())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_tables_contract_fails_its_check() {
+    let mut tester = three_tester();
+    tester.start::<ThreePage>(()).await;
+    let contract = markup_contract::contract("data-table");
+    let html = neutral(tester.html());
+    let check = |page: &str| markup_contract::check(&contract, "paged", "paged.html", page, "#bails-people");
+    assert_eq!(check(&html), Vec::<String>::new());
+    // A link of the table that sends another action, a navigation that is no status, and a table its module would
+    // not find.
+    for (from, to) in [
+        ("/people?action=_bails-next", "/people?action=_bails-last"),
+        ("role=\"status\"", "role=\"log\""),
+        ("data-antilia-table=\"\"", "data-antilia-tables=\"\""),
+    ] {
+        assert!(html.contains(from), "{from}");
+        assert!(!check(&html.replacen(from, to, 1)).is_empty(), "{from} -> {to}");
+    }
+    assert_eq!(
+        check(&html.replace("id=\"bails-people\"", "")),
+        ["the page has no #bails-people"]
+    );
 }

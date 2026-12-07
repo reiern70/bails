@@ -1,12 +1,21 @@
 //! The data table of Advanced Widgets (#62) in a browser, on the people example: the server renders its rows (#229),
 //! with its navigation and its footer; the navigation's links, its headers and the search render other rows by Ajax,
 //! keeping the focus where it was; a row's button greets its person; its check boxes select people, kept on the
-//! server; and without JavaScript its links turn the pages and sort, and its buttons and check boxes are hidden.
+//! server; and without JavaScript its links turn the pages and sort, and its buttons and check boxes are hidden. And
+//! the page the module leaves is that of the states of the contract of `@antilia/rendered` (#400), whose table the
+//! server scrolls back into sight by its id.
 
+use antilia_widgets::table::{AntiliaTable, Column, Footer, Reading, Selection, TableData, TableState};
+use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
-use bails::Mode;
+use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::table::TableTextsExt;
+use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Texts, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_path};
+use serde::{Deserialize, Serialize};
+
+use crate::markup_contract;
 
 /// The JavaScript expression of the keys of the rows the table shows, in order.
 const KEYS: &str =
@@ -207,5 +216,213 @@ async fn without_javascript_the_links_turn_the_pages_and_sort_and_the_buttons_ar
         .await;
     tab.press("Enter").await;
     shows(&tab, 20, 460, "Showing 1 to 20 of 1000").await;
+    browser.close().await;
+}
+
+// The page the module leaves, against the contract of `@antilia/rendered` (#400), on a table three rows a page of the
+// people of its fixtures.
+
+/// A person of the contract's table.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Person {
+    id: u32,
+    name: String,
+}
+
+impl Keyed for Person {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+/// The people of the contract's fixtures: a thousand, `Person <id * 37 % 1000>`, but those whose id ends in 0.
+struct People;
+
+impl People {
+    fn all(filter: &str) -> Vec<Person> {
+        (1..=1000)
+            .filter(|id| id % 10 != 0)
+            .map(|id| Person {
+                id,
+                name: format!("Person {:03}", id * 37 % 1000),
+            })
+            .filter(|person| person.name.contains(filter))
+            .collect()
+    }
+}
+
+impl DataProvider for People {
+    type Row = Person;
+    type Filter = String;
+
+    async fn count(&self, filter: &String, _cx: &PageContext<'_>) -> bails::Result<u64> {
+        Ok(u64::try_from(Self::all(filter).len()).expect("a thousand fits"))
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> bails::Result<Vec<Person>> {
+        let mut rows = Self::all(query.filter);
+        if let Some(Sort { key, order }) = query.sort
+            && key == "name"
+        {
+            rows.sort_by(|a, b| a.name.cmp(&b.name));
+            if *order == SortOrder::Descending {
+                rows.reverse();
+            }
+        }
+        Ok(query.slice(&rows).to_vec())
+    }
+
+    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> bails::Result<Option<Person>> {
+        Ok(Self::all("").into_iter().find(|person| person.id == *id))
+    }
+}
+
+/// How many people the filter keeps, for the footer.
+struct Counted;
+
+impl Footer<String> for Counted {
+    async fn footer(&self, _filter: &String, count: u64, _cx: &PageContext<'_>) -> bails::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "count": count }))
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Shown {
+    people: TableState<String>,
+}
+
+struct Shows {
+    people: TableData<Person>,
+}
+
+#[template("table_contract.html")]
+struct TableContractView;
+
+/// A table three rows a page, whose rows may be selected many at once, as the contract's fixtures have it.
+struct ContractPage;
+
+impl DataPage for ContractPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        let people = Reading::new()
+            .per_page(3)
+            .sortable(["name"])
+            .load_with_footer(&People, &shown.people, &Counted, cx)
+            .await?;
+        Ok(Shows { people })
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableContractView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .selection(Selection::Many)
+            .columns(table_contract_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                id: Column::new(fields!(Person: id)).header("number"),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+/// The texts of the contract's table.
+const TEXTS: &str = "
+busy = Busy now
+name = Name
+number = Number
+greet = Greet
+    .title = Say \"hello\" & wave
+";
+
+/// `html` with the URL of each link of the table put as the contract's fixtures have it, `/people?action=<action>`:
+/// the URL holds the page's state and the event's token, which only a render knows.
+fn neutral(html: &str) -> String {
+    const EVENT: &str = "e=people.action-";
+    let mut neutral = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find("href=\"") {
+        let (before, after) = rest.split_at(at + "href=\"".len());
+        neutral.push_str(before);
+        let end = after.find('"').expect("the href ends");
+        match after[..end].split_once(EVENT) {
+            Some((_, event)) => {
+                let hex = event.split(['-', '~']).next().unwrap_or_default();
+                let bytes: Vec<u8> = (0..hex.len())
+                    .step_by(2)
+                    .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("the action's digits"))
+                    .collect();
+                let action = String::from_utf8(bytes).expect("the action's name");
+                neutral.push_str(&format!("/people?action={}", action.replace(':', "%3A")));
+            }
+            None => neutral.push_str(&after[..end]),
+        }
+        rest = &after[end..];
+    }
+    neutral.push_str(rest);
+    neutral
+}
+
+/// The JavaScript expression of the top of the table, from the window's.
+const TOP: &str = "document.getElementById('bails-people').getBoundingClientRect().top";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ContractPage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/people")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    shows(&tab, 3, 1, "Showing 1 to 3 of 900").await;
+
+    // The server scrolls the table it turns back into sight, which it names.
+    tab.run("window.scrollTo(0, 200)").await;
+    assert!(tab.eval::<f64>(TOP).await < 0.0);
+    tab.click("#bails-people [data-dt-action=\"_bails-next\"]").await;
+    shows(&tab, 3, 4, "Showing 4 to 6 of 900").await;
+    tab.wait_for(&format!("{TOP} >= 0")).await;
+
+    // Back on the first page, the link that turned it is disabled: the focus goes to the table.
+    let previous = "#bails-people [data-dt-action=\"_bails-previous\"]";
+    tab.run(&format!("document.querySelector('{previous}').focus()")).await;
+    tab.press("Enter").await;
+    shows(&tab, 3, 1, "Showing 1 to 3 of 900").await;
+    tab.wait_for("document.activeElement === document.getElementById('bails-people')")
+        .await;
+    let html: String = tab.eval("document.documentElement.outerHTML").await;
+    assert_eq!(
+        markup_contract::check(
+            &markup_contract::contract("data-table"),
+            "refocused",
+            "refocused.html",
+            &neutral(&html),
+            "#bails-people"
+        ),
+        Vec::<String>::new(),
+        "{html}"
+    );
     browser.close().await;
 }

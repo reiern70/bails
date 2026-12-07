@@ -95,15 +95,6 @@ pub(crate) static AUTOCOMPLETE_CSS: Asset = Asset::new(
     include_bytes!("../styles/autocomplete.css"),
 );
 
-/// `styles/data-table.css`: Bails' own style sheet of the data table, written by hand, not built: the last row of an
-/// infinite table, which holds the link to its next rows, keeps its place unseen, and is the link in a browser that runs
-/// no script, where the buttons and the checkboxes of the rows, which need the script, are hidden.
-pub(crate) static DATA_TABLE_CSS: Asset = Asset::new(
-    "widgets/styles/data-table.css",
-    "text/css; charset=utf-8",
-    include_bytes!("../styles/data-table.css"),
-);
-
 /// `styles/date-picker.css`: Bails' own style sheet of the date picker, written by hand, not built: it keeps its
 /// `<input>` out of sight, dims Today while the range does not take it, and in a browser that runs no script shows the
 /// `<input>`, the browser's own date picker, and hides the field and the calendar.
@@ -126,6 +117,5 @@ pub(crate) static ALL: &[&Asset] = &[
     &TABS_JS,
     &UPLOADER_JS,
     &AUTOCOMPLETE_CSS,
-    &DATA_TABLE_CSS,
     &DATE_PICKER_CSS,
 ];
