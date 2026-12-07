@@ -10,7 +10,7 @@
 //! # A widget
 //!
 //! A [`Widget`] is a kind of component that `@antilia/core` draws in the browser, such as the data table (#62) or the
-//! copy-to-clipboard button: its [name](Widget::NAME), its typed [options](Widget::Options), and the
+//! resumable uploader: its [name](Widget::NAME), its typed [options](Widget::Options), and the
 //! [script](Widget::script) and [style sheets](Widget::styles) that draw it. The server writes the widget's element
 //! with three attributes, and the browser side does the rest:
 //!
@@ -70,7 +70,8 @@
 //!   (#62); its columns are written in the page's HTML and checked against the fields of the row when the code is
 //!   built ([`fields!`]).
 //! - [`Clipboard`]: a button, or any element, that copies a text when it is clicked or double clicked, and shows a
-//!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`.
+//!   check mark once it did: `Clipboard::copying(|order: &Order| order.number.clone())`; rendered on the server, a
+//!   module of this crate's own copying, and hidden in a page without JavaScript (#229).
 //! - [`dialog`]: a panel shown over the page, which a handler opens and closes, `people.edit.open(cx, "edit")`, kept
 //!   open in the page state; dialogs stack (#63); rendered on the server, its focus kept in it and given back (#229).
 //! - [`notifications`]: messages in a corner of the window: the page's feedback messages, rendered on the server and
@@ -183,7 +184,7 @@
 //! Advanced Widgets words them, and the application adds those of its languages to its own texts with
 //! [`WidgetTextsExt::widget_texts`]. In another language it writes them itself, with the same keys. A page or a panel words one of them its own way in its template's bundle, as it does
 //! any text (#11): `orders-antilia-table-next` for the table `orders`. A widget whose browser side shows a text the server
-//! words, as the copy button's «Copied», gets it in the page's language from [`Widget::localize`].
+//! words gets it in the page's language from [`Widget::localize`].
 //!
 //! ```
 //! use antilia_widgets::WidgetTextsExt;
@@ -295,8 +296,8 @@ pub const OPTIONS_ATTRIBUTE: &str = "data-antilia-options";
 
 /// A kind of component that `@antilia/core` draws in the browser; the [crate] says what the page holds of it.
 pub trait Widget: Send + Sync + 'static {
-    /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `clipboard`,
-    /// `data-table`. Lower-case ASCII letters, digits and `-`.
+    /// The widget's name, `data-antilia="<name>"`, which the browser side's module of the widget starts: `data-table`,
+    /// `uploader`. Lower-case ASCII letters, digits and `-`.
     const NAME: &'static str;
 
     /// The widget's options, written as JSON into `data-antilia-options`: a `serde` struct, which the browser side

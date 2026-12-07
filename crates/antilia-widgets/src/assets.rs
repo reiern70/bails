@@ -9,7 +9,6 @@ assets! {
     chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
     chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
     style CLIPBOARD_CSS "clipboard.css";
-    script CLIPBOARD_JS "clipboard.js";
     style DATA_TABLE_CSS "data-table.css";
     script DATA_TABLE_JS "data-table.js";
     style DATE_PICKER_CSS "date-picker.css";

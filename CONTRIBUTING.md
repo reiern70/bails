@@ -102,7 +102,10 @@ common interfaces with the trait each one is in Bails, or the issue that will br
 
 3. **The change, its tests and its documents.** Code comes with its tests: unit and documentation tests, the
    headless tester's for pages, the client's tests for the client, and the browser tests where the browser is
-   involved. A change users see updates what describes it: the crate's documentation, the
+   involved. A test that sees what `tracing` logs sets its subscriber with `capture::set_default`
+   (`crates/bails/tests/capture/mod.rs`), not with `tracing::subscriber::set_default` alone, or it misses, now and
+   then, what another test logs first at the same place (#365). A change users see updates what describes it: the
+   crate's documentation, the
    [README](README.md)'s status, the [guide](docs/for-wicket-developers.md), the
    [Ajax protocol](docs/ajax-protocol.md) when the protocol changes, the examples, and its line in
    [CHANGELOG.md](CHANGELOG.md) under the version not yet released, with the issue's number. The shared interfaces

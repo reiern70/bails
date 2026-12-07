@@ -6,6 +6,8 @@
 //! refused, and the browser goes nowhere: the failure's own answer, an internal error, or the push dropped, with an
 //! error in the log that names the origin alone. A path of the application's goes as before.
 
+mod capture;
+
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -588,7 +590,7 @@ impl Logs {
     /// Keeps what this thread logs until the guard goes.
     fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         let logs = Self::default();
-        let guard = tracing::subscriber::set_default(logs.clone());
+        let guard = capture::set_default(logs.clone());
         (logs, guard)
     }
 

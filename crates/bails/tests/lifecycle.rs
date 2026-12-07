@@ -4,6 +4,8 @@
 //! event runs again (#176), failures mapped to answers of the application's own that keep nothing either, and the URLs
 //! of the pages mapped before anything is signed onto them.
 
+mod capture;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -455,7 +457,7 @@ impl RequestListener for Spanned {
 
 #[tokio::test]
 async fn the_rest_of_a_request_runs_in_the_spans_its_listeners_gave_the_first_outermost() {
-    let _subscriber = tracing::subscriber::set_default(Spans::default());
+    let _subscriber = capture::set_default(Spans::default());
     let (seen, runs) = (Seen::default(), Runs::default());
     let app = builder(&seen, &runs)
         .request_listener(Spanned("outer"))
