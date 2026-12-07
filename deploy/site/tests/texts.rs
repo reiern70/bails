@@ -159,7 +159,7 @@ async fn every_examples_page_carries_the_language_it_was_asked_in() {
     let site = site(Settings::default()).await.unwrap();
     let mut problems = Vec::new();
     for name in names() {
-        let on_site = EXAMPLES.iter().any(|(example, _)| *example == name);
+        let on_site = EXAMPLES.iter().any(|(example, _, _)| *example == name);
         if !on_site && !OFF_SITE.contains(&name.as_str()) {
             problems.push(format!("{name} is neither on the site nor in OFF_SITE"));
             continue;
@@ -187,7 +187,7 @@ fn off_site_names_examples_the_site_does_not_serve() {
     for name in OFF_SITE {
         assert!(names.iter().any(|example| example == name), "{name} is no example");
         assert!(
-            EXAMPLES.iter().all(|(example, _)| *example != name),
+            EXAMPLES.iter().all(|(example, _, _)| *example != name),
             "{name} is on the site"
         );
     }

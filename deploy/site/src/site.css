@@ -23,6 +23,57 @@ a {
 	color: var(--antilia-theme-accent);
 }
 
+/* Bootstrap's two themes take their colors from Bootstrap's own variables, which the index, without Bootstrap's style
+   sheet, gives itself (#397): those of Bootstrap 5.3, light and dark. */
+html.antilia-theme-bootstrap,
+html.antilia-theme-bootstrap-dark {
+	--bs-primary: #0d6efd;
+	--bs-primary-rgb: 13, 110, 253;
+	--bs-success: #198754;
+	--bs-success-rgb: 25, 135, 84;
+	--bs-danger: #dc3545;
+	--bs-danger-rgb: 220, 53, 69;
+	--bs-warning: #ffc107;
+	--bs-warning-rgb: 255, 193, 7;
+	--bs-info: #0dcaf0;
+	--bs-info-rgb: 13, 202, 240;
+	--bs-box-shadow-sm: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+	--bs-focus-ring-color: rgba(13, 110, 253, 0.25);
+	--bs-body-bg: #ffffff;
+	--bs-body-bg-rgb: 255, 255, 255;
+	--bs-body-color: #212529;
+	--bs-body-color-rgb: 33, 37, 41;
+	--bs-border-color: #dee2e6;
+	--bs-link-color: #0d6efd;
+	--bs-link-color-rgb: 13, 110, 253;
+	--bs-link-hover-color: #0a58ca;
+	--bs-link-hover-color-rgb: 10, 88, 202;
+	--bs-primary-bg-subtle: #cfe2ff;
+	--bs-primary-text-emphasis: #052c65;
+	--bs-secondary-bg: #e9ecef;
+	--bs-secondary-color: rgba(33, 37, 41, 0.75);
+	--bs-tertiary-bg: #f8f9fa;
+	--bs-warning-bg-subtle: #fff3cd;
+}
+
+html.antilia-theme-bootstrap-dark {
+	--bs-body-bg: #212529;
+	--bs-body-bg-rgb: 33, 37, 41;
+	--bs-body-color: #dee2e6;
+	--bs-body-color-rgb: 222, 226, 230;
+	--bs-border-color: #495057;
+	--bs-link-color: #6ea8fe;
+	--bs-link-color-rgb: 110, 168, 254;
+	--bs-link-hover-color: #8bb9fe;
+	--bs-link-hover-color-rgb: 139, 185, 254;
+	--bs-primary-bg-subtle: #031633;
+	--bs-primary-text-emphasis: #6ea8fe;
+	--bs-secondary-bg: #343a40;
+	--bs-secondary-color: rgba(222, 226, 230, 0.75);
+	--bs-tertiary-bg: #2b3035;
+	--bs-warning-bg-subtle: #332701;
+}
+
 .container {
 	width: 100%;
 	max-width: 72rem;
@@ -273,17 +324,35 @@ a {
 	list-style: none;
 }
 
+/* Each example is a link (#397): its name in the theme's link color, underlined on hover and focus, with an arrow
+   that moves, and a focus ring the keyboard sees; then what it shows, and the tags of its widgets. */
 .index-link {
 	display: block;
-	padding: 0.4rem;
+	padding: 0.45rem 0.5rem 0.55rem;
 	border-radius: 8px;
 	color: var(--antilia-theme-text);
 	text-decoration: none;
 }
 
-.index-name {
+.index-head {
 	display: block;
+}
+
+.index-name {
+	color: var(--antilia-theme-accent);
 	font-weight: 600;
+	text-decoration: underline transparent;
+	text-decoration-thickness: 2px;
+	text-underline-offset: 0.2em;
+	transition: text-decoration-color 0.15s;
+}
+
+.index-arrow {
+	display: inline-block;
+	margin-left: 0.35em;
+	color: var(--antilia-theme-accent);
+	font-weight: 600;
+	transition: transform 0.15s;
 }
 
 .index-what {
@@ -292,16 +361,52 @@ a {
 	font-size: 0.875rem;
 }
 
+.index-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3rem;
+	margin-top: 0.4rem;
+}
+
+.index-tag {
+	padding: 0.05rem 0.5rem;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: 999px;
+	background: var(--antilia-theme-surface-alt);
+	color: var(--antilia-theme-text);
+	font-size: 0.75rem;
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
 .index-link:hover,
 .index-link:focus-visible,
 .index-link.index-previewed {
 	background: var(--antilia-theme-primary-soft);
-	color: var(--antilia-theme-primary-text);
+}
+
+.index-link:hover .index-name,
+.index-link:focus-visible .index-name {
+	color: var(--antilia-theme-accent-hover);
+	text-decoration-color: currentColor;
+}
+
+.index-link:hover .index-arrow,
+.index-link:focus-visible .index-arrow {
+	color: var(--antilia-theme-accent-hover);
+	transform: translateX(0.25em);
 }
 
 .index-link:focus-visible {
 	outline: 2px solid var(--antilia-theme-accent);
-	outline-offset: -2px;
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.index-name,
+	.index-arrow {
+		transition: none;
+	}
 }
 
 .index-preview {

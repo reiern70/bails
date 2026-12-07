@@ -123,7 +123,7 @@ async fn the_index_links_every_example_under_the_domain_it_was_given() {
         let index = get(&site, host, "/", "203.0.113.1", &[]).await;
         assert_eq!(index.status, StatusCode::OK, "{host}");
         assert_eq!(index.headers[CONTENT_TYPE], "text/html; charset=utf-8");
-        for (name, _) in EXAMPLES {
+        for (name, _, _) in EXAMPLES {
             assert!(
                 index.body.contains(&format!("href=\"//{name}.bails.example.com/\"")),
                 "{name}: {}",
@@ -174,6 +174,55 @@ async fn the_index_links_every_example_under_the_domain_it_was_given() {
     let local = site_at_default().await;
     let index = get(&local, "localhost:3000", "/", "203.0.113.1", &[]).await;
     assert!(index.body.contains("href=\"//crud.localhost:3000/\""), "{}", index.body);
+}
+
+#[tokio::test]
+async fn the_index_shows_each_example_as_a_link_with_the_tags_of_what_it_shows() {
+    let site = site(at_example_com()).await.unwrap();
+    for (language, shows, tabs, wizard) in [
+        ("en", "Shows:", "tabs", "wizard"),
+        ("es", "Muestra:", "pestañas", "asistente"),
+        ("fr", "Montre\u{a0}:", "onglets", "assistant"),
+        ("de", "Zeigt:", "Tabs", "Assistent"),
+    ] {
+        let cookie = format!("bails-lang={language}");
+        let index = get_with(&site, "bails.example.com", &[(COOKIE.as_str(), &cookie)]).await;
+        let entry = &index.body[index.body.find("href=\"//account.bails.example.com/\"").unwrap()..];
+        let entry = &entry[..entry.find("</a>").unwrap()];
+        assert!(
+            entry.contains(
+                "<span class=\"index-head\"><span class=\"index-name\">account</span>\
+                 <span class=\"index-arrow\" aria-hidden=\"true\">&rarr;</span></span>"
+            ),
+            "{entry}"
+        );
+        assert!(
+            entry.ends_with(&format!(
+                "<span class=\"index-tags\"><span class=\"visually-hidden\">{shows}</span> \
+                 <span class=\"index-tag\">{tabs}</span> <span class=\"index-tag\">{wizard}</span></span>"
+            )),
+            "{language}: {entry}"
+        );
+    }
+    let index = get(&site, "bails.example.com", "/", "203.0.113.1", &[]).await;
+    assert_eq!(
+        index.body.matches("<span class=\"index-tags\">").count(),
+        EXAMPLES.len()
+    );
+    assert!(
+        index
+            .body
+            .contains("<span class=\"index-tag\">CRUD panel</span> <span class=\"index-tag\">data table</span>"),
+        "{}",
+        index.body
+    );
+    assert!(!index.body.contains(" style="), "the policy allows no inline style");
+    // The themes' colors, the browser's too, which is every visitor's until they choose one.
+    assert!(index.body.contains("class=\"antilia-theme antilia-theme-browser\""));
+    for style in antilia_widgets::Theme::styles() {
+        let link = format!("<link rel=\"stylesheet\" href=\"{}\">", style.url());
+        assert!(index.body.contains(&link), "{link}");
+    }
 }
 
 /// The site at its default settings, its index at `localhost:3000`.
@@ -326,7 +375,7 @@ async fn a_choice_that_is_not_offered_changes_nothing() {
 #[tokio::test]
 async fn each_example_answers_at_its_host_and_keeps_robots_out() {
     let site = site(settings()).await.unwrap();
-    for (name, _) in EXAMPLES {
+    for (name, _, _) in EXAMPLES {
         let host = format!("{name}.bails.example.com");
         let page = get(&site, &host, "/", "203.0.113.2", &[]).await;
         assert_eq!(page.status, StatusCode::OK, "{name}: {}", page.body);
@@ -1100,7 +1149,7 @@ async fn the_language_chosen_on_the_index_is_kept_in_the_sites_cookie_and_the_ex
     }
 
     // Each example reads the site's cookie: its page is in the language chosen on the index, with the bar's choice.
-    for (name, _) in EXAMPLES {
+    for (name, _, _) in EXAMPLES {
         let page = get_with(
             &site,
             &format!("{name}.bails.example.com"),
