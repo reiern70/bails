@@ -46,8 +46,9 @@
 //! ([`DatabaseStore::session_table`]): the session's id, its bytes and when it expires. The renders the pages' events
 //! spent (#176) are kept in a third, `bails_render` unless the application names another
 //! ([`DatabaseStore::render_table`]): the session, the page instance and the render's id as its primary key, the
-//! number of the version the render's event makes, unique within the instance, when the row expires, and the number
-//! of the version the render's event kept, when it left it as it was (#218), else `NULL`. The marks of
+//! number of the version the render's event makes, unique within the instance, when the row expires, the number of
+//! the version the render's event kept, when it left it as it was (#218), else `NULL`, and the number of the version
+//! the render is of (#390). The marks of
 //! the renders spent by the pages of a store that keeps their states in the page (#198) are kept in a fourth,
 //! `bails_spent` unless the application names another ([`DatabaseStore::spent_table`]): the mark as its primary key,
 //! the note of what the render's first event made, and when the row expires. The application creates them with
@@ -65,7 +66,7 @@
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, rendered BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
 //! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BYTEA,
@@ -84,7 +85,7 @@
 //!     expires_at BIGINT NOT NULL);
 //! CREATE INDEX IF NOT EXISTS bails_session_expires_at ON bails_session (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, rendered BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version));
 //! CREATE INDEX IF NOT EXISTS bails_render_expires_at ON bails_render (expires_at);
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BLOB,
@@ -101,7 +102,7 @@
 //! CREATE TABLE IF NOT EXISTS bails_session (session_id VARCHAR(64) NOT NULL PRIMARY KEY, data LONGBLOB NOT NULL,
 //!     expires_at BIGINT NOT NULL, INDEX bails_session_expires_at (expires_at));
 //! CREATE TABLE IF NOT EXISTS bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL,
-//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT,
+//!     render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, rendered BIGINT,
 //!     PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version),
 //!     INDEX bails_render_expires_at (expires_at));
 //! CREATE TABLE IF NOT EXISTS bails_spent (spent_id VARCHAR(32) NOT NULL PRIMARY KEY, note BLOB,
@@ -123,6 +124,9 @@
 //! tries again too, after a few milliseconds. A spent render is kept as long as a version, and the cleanup deletes it
 //! with the states; the store forgets none for their number, so the application's rule on a render's age (#218) is
 //! the only one it needs.
+//!
+//! A row of another version sends a render to the next [slot](RenderKey::slot) of its id (#390); one without
+//! `rendered`, from an older Bails, is taken as the render's.
 //!
 //! A version an event left as it was is kept (#218) with two statements: an `UPDATE` of the version's row, which
 //! renews its expiry and makes it the newest of its page and of its session, as a save would, and finds whether it is
@@ -250,7 +254,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{
-    InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken, StoredState,
+    InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    StoredState,
 };
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
@@ -790,30 +795,41 @@ impl<D: Dialect> DatabaseStore<D> {
         }))
     }
 
-    /// Spends `render` (#176): its row is inserted with the next version number, or found. Should another render take
-    /// that number at the same time, which leaves neither row, or the database end the statement for a deadlock, it
-    /// tries again, a few times.
+    /// Spends `render` (#176) in the first slot of its id that no render of another version holds (#390).
     async fn spend_now(&self, render: &RenderKey, ttl: Duration) -> bails::Result<Spend> {
         check_length(&render.session)?;
+        for slot in 0..RENDER_SLOTS {
+            if let Some(spend) = self.spend_in(render, render.slot(slot), ttl).await? {
+                return Ok(spend);
+            }
+        }
+        Ok(Spend::Clashed)
+    }
+
+    /// Spends `render` under `id`, one of its slots: its row is inserted with the next version number, or found; `None`
+    /// when another version's render holds it. Should another render take that number at the same time, which leaves
+    /// neither row, or the database end the statement for a deadlock, it tries again, a few times.
+    async fn spend_in(&self, render: &RenderKey, id: u64, ttl: Duration) -> bails::Result<Option<Spend>> {
         for tried in 1..=SPEND_TRIES {
             // The next number, or, after renders clashed, one a little further, at random, so they do not clash again.
             let step = match tried {
                 1 => 1,
                 _ => 1 + random() % (16 * u64::try_from(tried - 1).unwrap_or(u64::MAX)),
             };
-            match self.try_spend(render, ttl, i64::try_from(step).unwrap_or(1)).await {
+            match self.try_spend(render, id, ttl, i64::try_from(step).unwrap_or(1)).await {
                 Ok(Tried::Inserted(version)) => {
-                    return Ok(Spend::First {
+                    return Ok(Some(Spend::First {
                         version: version_number(version)?,
-                    });
+                    }));
                 }
                 Ok(Tried::Found(version)) => {
                     let version = version_number(version)?;
-                    return Ok(Spend::Spent {
+                    return Ok(Some(Spend::Spent {
                         version,
                         token: StateToken::new(format!("{}.{version}", render.instance.0)),
-                    });
+                    }));
                 }
+                Ok(Tried::Other) => return Ok(None),
                 Ok(Tried::Taken) => {}
                 Err(error) if deadlock(&error) => tokio::time::sleep(pause(tried)).await,
                 Err(error) => return Err(Error::internal("the database store cannot spend a render", error)),
@@ -827,39 +843,42 @@ impl<D: Dialect> DatabaseStore<D> {
         ))
     }
 
-    /// One try of [`spend_now`](Self::spend_now).
-    async fn try_spend(&self, render: &RenderKey, ttl: Duration, step: i64) -> Result<Tried, sqlx::Error> {
+    /// One try of [`spend_in`](Self::spend_in).
+    async fn try_spend(&self, render: &RenderKey, id: u64, ttl: Duration, step: i64) -> Result<Tried, sqlx::Error> {
         let session = || Value::Text(render.session.as_str().to_owned());
         let page = Value::Int(instance(render.instance));
-        let id = Value::Int(i64::from_ne_bytes(render.render.to_ne_bytes()));
+        let id = Value::Int(i64::from_ne_bytes(id.to_ne_bytes()));
+        let rendered = || Value::Int(i64::from(render.version));
         let expires = Value::Int(now_millis().saturating_add(millis(ttl)));
-        let versions = [
-            session(),
-            page.clone(),
-            session(),
-            page.clone(),
-            Value::Int(i64::from(render.version)),
-        ];
+        let versions = [session(), page.clone(), session(), page.clone(), rendered()];
+        let found = |spent: i64| if spent < 0 { Tried::Other } else { Tried::Found(spent) };
         match &self.statements.spend {
             Spending::Returning(spend) => {
-                let mut values = vec![session(), page.clone(), id.clone(), Value::Int(step), expires];
+                let mut values = vec![
+                    session(),
+                    page.clone(),
+                    id.clone(),
+                    Value::Int(step),
+                    expires,
+                    rendered(),
+                ];
                 values.extend(versions);
                 if let Some(version) = D::Database::fetch_int(&self.pool, spend, values).await? {
                     return Ok(Tried::Inserted(version));
                 }
-                let read = vec![session(), page, id];
+                let read = vec![rendered(), session(), page, id];
                 let spent = D::Database::fetch_int(&self.pool, &self.statements.read_render, read).await?;
-                Ok(spent.map_or(Tried::Taken, Tried::Found))
+                Ok(spent.map_or(Tried::Taken, found))
             }
             Spending::ProbeThenInsert { probe, insert } => {
-                let mut values = vec![session(), page.clone(), id.clone()];
+                let mut values = vec![rendered(), session(), page.clone(), id.clone()];
                 values.extend(versions);
                 let next = match D::Database::fetch_int_pair(&self.pool, probe, values).await? {
-                    Some((Some(spent), _)) => return Ok(Tried::Found(spent)),
+                    Some((Some(spent), _)) => return Ok(found(spent)),
                     Some((None, Some(highest))) => highest.saturating_add(step),
                     _ => return Err(sqlx::Error::RowNotFound),
                 };
-                let values = vec![session(), page, id, Value::Int(next), expires];
+                let values = vec![session(), page, id, Value::Int(next), expires, rendered()];
                 Ok(if D::Database::execute(&self.pool, insert, values).await? == 1 {
                     Tried::Inserted(next)
                 } else {
@@ -875,7 +894,8 @@ impl<D: Dialect> DatabaseStore<D> {
         let failed = |error| Error::internal("the database store cannot keep a page state", error);
         check_length(&render.session)?;
         let session = || Value::Text(render.session.as_str().to_owned());
-        let page = Value::Int(instance(render.instance));
+        let page = || Value::Int(instance(render.instance));
+        let rendered = || Value::Int(i64::from(render.version));
         let now = now_millis();
         let expires = now.saturating_add(millis(ttl));
         let kept = D::Database::execute(
@@ -886,8 +906,8 @@ impl<D: Dialect> DatabaseStore<D> {
                 Value::Int(expires),
                 Value::Int(self.tick()),
                 session(),
-                page.clone(),
-                Value::Int(i64::from(render.version)),
+                page(),
+                rendered(),
                 Value::Int(now),
             ],
         )
@@ -896,18 +916,17 @@ impl<D: Dialect> DatabaseStore<D> {
         if kept == 0 {
             return Ok(None);
         }
-        D::Database::execute(
-            &self.pool,
-            &self.statements.keep_render,
-            vec![
-                Value::Int(i64::from(render.version)),
-                session(),
-                page,
-                Value::Int(i64::from_ne_bytes(render.render.to_ne_bytes())),
-            ],
-        )
-        .await
-        .map_err(failed)?;
+        for slot in 0..RENDER_SLOTS {
+            let id = Value::Int(i64::from_ne_bytes(render.slot(slot).to_ne_bytes()));
+            let values = vec![rendered(), session(), page(), id, rendered()];
+            if D::Database::execute(&self.pool, &self.statements.keep_render, values)
+                .await
+                .map_err(failed)?
+                > 0
+            {
+                break;
+            }
+        }
         Ok(Some(StateToken::new(format!(
             "{}.{}",
             render.instance.0, render.version
@@ -921,6 +940,8 @@ enum Tried {
     Inserted(i64),
     /// The render was spent before, with this one.
     Found(i64),
+    /// A render of another version holds the slot (#390).
+    Other,
     /// Another render took the number at the same moment.
     Taken,
 }
@@ -1314,14 +1335,15 @@ impl Statements {
                 },
             },
             read_render: numbered::<D>(&format!(
-                "SELECT COALESCE(kept, version) FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?"
+                "SELECT {} FROM {renders} WHERE session_id = ? AND instance = ? AND render_id = ?",
+                dialect::spent_version()
             )),
             keep_state: numbered::<D>(&format!(
                 "UPDATE {table} SET expires_at = CASE WHEN expires_at < ? THEN ? ELSE expires_at END, saved_at = ? \
                  WHERE session_id = ? AND instance = ? AND version = ? AND expires_at > ?"
             )),
             keep_render: numbered::<D>(&format!(
-                "UPDATE {renders} SET kept = ? WHERE session_id = ? AND instance = ? AND render_id = ?"
+                "UPDATE {renders} SET kept = ? WHERE session_id = ? AND instance = ? AND render_id = ? AND rendered = ?"
             )),
             remove_page_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ? AND instance = ?")),
             remove_session_renders: numbered::<D>(&format!("DELETE FROM {renders} WHERE session_id = ?")),

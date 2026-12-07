@@ -15,6 +15,9 @@
 //! and a note of what its event made, no larger than 2 KiB either, sealed with a key derived from the secret too, so
 //! the set reads none of it and makes none the application takes. The versions' numbers stay this server's.
 //!
+//! A spent render is matched by its version and its id (#390); a set's mark by its id alone until #398, and an event
+//! its twin's mark took is answered with the version it came from.
+//!
 //! A render's id tells when it was made (#218), and the application refuses, as expired, a render made longer than the
 //! state's time to live ago, before it spends it, on every store: by then the store or the set may have forgotten it,
 //! while an event that changed nothing kept its version. In its own memory it also remembers, for each page, when the
@@ -100,6 +103,8 @@ pub(crate) enum Spent {
     First(u32),
     /// The render was spent before: its first event makes what this one waits for.
     Again(Again),
+    /// Every slot of the render's id holds another version's render (#390): the event runs nothing.
+    Clashed,
 }
 
 /// A render spent before, and where its first event's version is.
@@ -162,6 +167,13 @@ impl Inner {
                     made: Some(token),
                     render,
                 }),
+                Spend::Clashed => {
+                    tracing::warn!(
+                        "a render's id, in each of its slots, is held by spent renders of other versions of its page \
+                         (#390): its event runs nothing, and the browser gets the version it came from"
+                    );
+                    Spent::Clashed
+                }
             },
             Renders::Memory(renders) => match renders.spend(&render, self.state_ttl)? {
                 Some(version) => Spent::First(version),
@@ -432,6 +444,8 @@ impl SessionRenders {
 struct SpentRender {
     serial: u64,
     instance: InstanceId,
+    /// The version it is of (#390).
+    version: u32,
     render: u64,
     made: Option<Kept>,
     expires: Instant,
@@ -441,6 +455,11 @@ impl SpentRender {
     /// When the render was made (#218).
     fn minted(&self) -> u64 {
         self.render >> RENDER_RANDOM_BITS
+    }
+
+    /// Whether it is `render`, of a page of its session: of its page and its version, with its id (#390).
+    fn is(&self, render: &RenderKey) -> bool {
+        self.instance == render.instance && self.version == render.version && self.render == render.render
     }
 }
 
@@ -466,11 +485,7 @@ impl MemoryRenders {
             session.renders.pop_front();
             kept.count -= 1;
         }
-        if session
-            .renders
-            .iter()
-            .any(|spent| spent.instance == render.instance && spent.render == render.render)
-        {
+        if session.renders.iter().any(|spent| spent.is(render)) {
             return Ok(None);
         }
         let at = match session.pages.iter().position(|page| page.instance == render.instance) {
@@ -506,6 +521,7 @@ impl MemoryRenders {
         session.renders.push_back(SpentRender {
             serial: kept.serial,
             instance: render.instance,
+            version: render.version,
             render: render.render,
             made: None,
             expires: now + ttl,
@@ -530,12 +546,11 @@ impl MemoryRenders {
             return;
         };
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(spent) = kept.sessions.get_mut(&render.session).and_then(|session| {
-            session
-                .renders
-                .iter_mut()
-                .find(|spent| spent.instance == render.instance && spent.render == render.render)
-        }) {
+        if let Some(spent) = kept
+            .sessions
+            .get_mut(&render.session)
+            .and_then(|session| session.renders.iter_mut().find(|spent| spent.is(render)))
+        {
             spent.made = Some(made);
         }
     }
@@ -546,7 +561,7 @@ impl MemoryRenders {
             .get(&render.session)?
             .renders
             .iter()
-            .find(|spent| spent.instance == render.instance && spent.render == render.render)?
+            .find(|spent| spent.is(render))?
             .made
             .clone()
     }
@@ -636,7 +651,8 @@ impl SharedRenders {
     }
 
     /// The mark of `render` in the set: the first 16 bytes of an HMAC of its session's id, framed with its length,
-    /// its page instance and its id, so the set learns none of them, and no two renders share a mark.
+    /// its page instance and its id, so the set learns none of them, and no two ids of a page share a mark. Two renders
+    /// of different versions with one id do, until #398.
     fn mark(&self, render: &RenderKey) -> SpentId {
         let mut mac = self.marks.clone();
         let session = render.session.as_str().as_bytes();
@@ -845,6 +861,27 @@ mod tests {
         assert_eq!(renders.spend(&second, HOUR).unwrap(), None);
         assert!(matches!(renders.made_by(&first), Some(Kept::Token(token)) if token.as_str() == "1.4"));
         assert!(matches!(renders.made_by(&second), Some(Kept::Token(token)) if token.as_str() == "1.5"));
+    }
+
+    #[test]
+    fn renders_of_two_versions_that_share_an_id_are_spent_once_each_and_keep_what_each_made() {
+        // As two servers may make them in one millisecond (#390).
+        let renders = MemoryRenders::new();
+        let session = SessionId::generate();
+        let id = crate::state::render_id(now_millis(), 7);
+        let older = render(&session, 1, 3, id);
+        let newer = render(&session, 1, 5, id);
+
+        assert_eq!(renders.spend(&older, HOUR).unwrap(), Some(4));
+        renders.made(&older, &StateToken::new("1.4"), None);
+        assert!(renders.made_by(&newer).is_none());
+        assert_eq!(renders.spend(&newer, HOUR).unwrap(), Some(6));
+        renders.made(&newer, &StateToken::new("1.6"), None);
+
+        assert_eq!(renders.spend(&older, HOUR).unwrap(), None);
+        assert_eq!(renders.spend(&newer, HOUR).unwrap(), None);
+        assert!(matches!(renders.made_by(&older), Some(Kept::Token(token)) if token.as_str() == "1.4"));
+        assert!(matches!(renders.made_by(&newer), Some(Kept::Token(token)) if token.as_str() == "1.6"));
     }
 
     #[test]

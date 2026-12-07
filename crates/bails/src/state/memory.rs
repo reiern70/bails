@@ -81,9 +81,18 @@ struct Page {
 #[derive(Debug)]
 struct Spent {
     render: u64,
+    /// The version it is of (#390).
+    of: u32,
     /// The version its event makes, or, once it was kept, the one it kept (#218).
     version: u32,
     expires: Instant,
+}
+
+impl Spent {
+    /// Whether it is `render`: of its version, with its id (#390).
+    fn is(&self, render: &RenderKey) -> bool {
+        self.render == render.render && self.of == render.version
+    }
 }
 
 #[derive(Debug)]
@@ -149,7 +158,7 @@ impl MemoryStore {
         let page = self.used_page(&mut inner, &(render.session.clone(), render.instance));
         let now = Instant::now();
         page.renders.retain(|spent| spent.expires > now);
-        if let Some(spent) = page.renders.iter().find(|spent| spent.render == render.render) {
+        if let Some(spent) = page.renders.iter().find(|spent| spent.is(render)) {
             return Ok(Spend::Spent {
                 version: spent.version,
                 token: token(render.instance, spent.version),
@@ -170,6 +179,7 @@ impl MemoryStore {
         page.next = version;
         page.renders.push_back(Spent {
             render: render.render,
+            of: render.version,
             version,
             expires: now + ttl,
         });
@@ -196,7 +206,7 @@ impl MemoryStore {
         let mut version = page.versions.remove(at).expect("the version is there");
         version.expires = version.expires.max(now + ttl);
         page.versions.push_back(version);
-        if let Some(spent) = page.renders.iter_mut().find(|spent| spent.render == render.render) {
+        if let Some(spent) = page.renders.iter_mut().find(|spent| spent.is(render)) {
             spent.version = render.version;
         }
         self.used_page(&mut inner, &page_key);

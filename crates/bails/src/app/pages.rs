@@ -52,8 +52,8 @@ pub(crate) enum EventRender {
     /// Not spent yet: the page spends it once it found the event's target, shown and enabled. With the token of the
     /// version it is of.
     Unspent(u64, StateToken),
-    /// Spent already, as a submit with files spends it before their bytes come (#177).
-    Spent(Spent),
+    /// Spent already, as a submit with files spends it before their bytes come (#177); with its version's token.
+    Spent(Spent, StateToken),
 }
 
 /// What the event that made a version did besides its state (#176), sealed after the state: kept only when it did one
@@ -381,12 +381,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 app.save_unsaved(exchange).await;
                 return Ok(answer);
             }
-            if let EventRender::Spent(Spent::Again(again)) = &render {
-                // A submit with files that stopped before them cannot run again, even when the first failed.
-                return match stale::<P>(app, route, exchange, &stored, again, false).await? {
-                    Stale::Answered(response) => Ok(response),
-                    Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
-                };
+            match &render {
+                EventRender::Spent(Spent::Again(again), token) => {
+                    // A submit with files that stopped before them cannot run again, even when the first failed.
+                    return match stale::<P>(app, route, exchange, &stored, token, again, false).await? {
+                        Stale::Answered(response) => Ok(response),
+                        Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
+                    };
+                }
+                EventRender::Spent(Spent::Clashed, token) => return own::<P>(app, route, exchange, &stored, token),
+                EventRender::Spent(Spent::First(_), _) | EventRender::Unspent(..) => {}
             }
             let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
             let opened = (stored.key.instance, stored.key.version);
@@ -404,8 +408,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
             let version = match render {
-                EventRender::Spent(Spent::First(version)) => version,
-                EventRender::Spent(Spent::Again(_)) => unreachable!("answered above"),
+                EventRender::Spent(Spent::First(version), _) => version,
+                EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(&stored.key, id).await? {
                         Spent::First(version) => {
@@ -417,12 +421,15 @@ impl<P: DataPage> PageHandler for PageType<P> {
                             };
                             (version, render)
                         }
-                        Spent::Again(again) => match stale::<P>(app, route, exchange, &stored, &again, true).await? {
-                            Stale::Answered(response) => return Ok(response),
-                            // The first failed: this one tries again, and its version takes the place of the page as
-                            // it was, which the first left.
-                            Stale::Again(version) => (version, again.render),
-                        },
+                        Spent::Again(again) => {
+                            match stale::<P>(app, route, exchange, &stored, &token, &again, true).await? {
+                                Stale::Answered(response) => return Ok(response),
+                                // The first failed: this one tries again, and its version takes the place of the page
+                                // as it was, which the first left.
+                                Stale::Again(version) => (version, again.render),
+                            }
+                        }
+                        Spent::Clashed => return own::<P>(app, route, exchange, &stored, &token),
                     };
                     let key = StateKey {
                         version,
@@ -916,16 +923,31 @@ async fn stale<P: DataPage>(
     route: &Route,
     exchange: &Exchange,
     stored: &StoredState,
+    token: &StateToken,
     again: &Again,
     may_run: bool,
 ) -> Result<Stale> {
+    let came_from = stored.key.version;
     let (state, token) = match app.made(exchange, again).await? {
         Some(Made::Went(url)) => return Ok(Stale::Answered(app.redirect(exchange, &url)?)),
+        // A render's event never makes a version older than the render's: that is a twin's, matched by id alone (#390).
+        Some(Made::Version(_, made)) if made.key.version < came_from => {
+            tracing::warn!(
+                version = came_from,
+                spent = made.key.version,
+                "an event's render was found spent with what a render of an older version made (#390): it runs \
+                 nothing, and the browser gets the version it came from"
+            );
+            return Ok(Stale::Answered(own::<P>(app, route, exchange, stored, token)?));
+        }
         Some(Made::Version(token, made)) => {
             let (state, _, outcome) = open::<P>(app, route, &made.state)?;
             match outcome {
                 Some(Outcome::Went(url)) => return Ok(Stale::Answered(app.redirect(exchange, &url)?)),
-                Some(Outcome::Failed) if may_run => return Ok(Stale::Again(made.key.version)),
+                // A version of the number of the one the event came from is never what its render's first event left.
+                Some(Outcome::Failed) if may_run && made.key.version > came_from => {
+                    return Ok(Stale::Again(made.key.version));
+                }
                 Some(Outcome::Failed) | None => (state, token),
             }
         }
@@ -957,6 +979,19 @@ async fn stale<P: DataPage>(
     let base = base_url::<P>(app, route, exchange, &state)?;
     let url = with_param(&base, STATE_PARAM, token.as_str());
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
+}
+
+/// Answers an event with the version it came from, running nothing (#390).
+fn own<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+    token: &StateToken,
+) -> Result<Response<Body>> {
+    let (state, _, _) = open::<P>(app, route, &stored.state)?;
+    let base = base_url::<P>(app, route, exchange, &state)?;
+    app.redirect(exchange, &with_param(&base, STATE_PARAM, token.as_str()))
 }
 
 /// The error of a request to the component at `path`, which sits in a hidden enclosure, or below one (#158): the page

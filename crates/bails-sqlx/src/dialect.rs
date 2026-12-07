@@ -44,9 +44,9 @@ pub trait Dialect: Send + Sync + 'static {
 
     /// The statements that create the renders' table (#176) and its index on `expires_at`, unless they are there: the
     /// columns are `session_id` (a string of up to 64 characters), `instance`, `render_id`, `version`, `expires_at`
-    /// (in milliseconds since the Unix epoch) and `kept` (the version the render's event kept, `NULL` unless it kept
-    /// one, #218), with the primary key `(session_id, instance, render_id)` and the unique key
-    /// `(session_id, instance, version)`.
+    /// (in milliseconds since the Unix epoch), `kept` (the version the render's event kept, `NULL` unless it kept
+    /// one, #218) and `rendered` (the version the render is of, #390, `NULL` in a row an older Bails wrote), with the
+    /// primary key `(session_id, instance, render_id)` and the unique key `(session_id, instance, version)`.
     fn create_render_table(table: &str) -> Vec<String>;
 
     /// The statements that spend a render (#176): see [`Spending`].
@@ -74,19 +74,22 @@ pub struct SpentStatements {
 
 /// How a dialect spends a render (#176): inserts its row into the renders' table `renders`, with a version number a
 /// step higher than the highest of the instance's rows in `renders` and in the states' table `states` and than the
-/// version rendered, unless the render or that number has a row already, which it leaves as it is, without an error.
+/// version rendered, and the version rendered in `rendered` (#390), unless the render's id or that number has a row
+/// already, which it leaves as it is, without an error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spending {
     /// One statement does it, and gives the version of the row it inserted, and no row when it inserted none. It binds
-    /// `session_id`, `instance`, `render_id`, the step and `expires_at`, then `session_id` and `instance` for
-    /// `renders`, again for `states`, and the version rendered.
+    /// `session_id`, `instance`, `render_id`, the step, `expires_at` and `rendered`, then `session_id` and `instance`
+    /// for `renders`, again for `states`, and the version rendered.
     Returning(String),
     /// Where a statement cannot give what it inserted, and an `INSERT … SELECT` locks the rows it reads, so that spends
-    /// at the same moment deadlock, as in MySQL and MariaDB, two do it. `probe` reads, without locks, the render's
-    /// version, or `NULL`, and the highest number: it binds `session_id`, `instance` and `render_id`, then
-    /// `session_id` and `instance` for `renders`, again for `states`, and the version rendered. `insert` inserts the
-    /// row with the number the step higher: it binds `session_id`, `instance`, `render_id`, `version` and
-    /// `expires_at`, and the number of rows it changed is 1 when it inserted the row, and another when it did not.
+    /// at the same moment deadlock, as in MySQL and MariaDB, two do it. `probe` reads, without locks, the version of
+    /// the row of the render's id, `-1` when that row is of another version than the one rendered (#390), or `NULL`
+    /// when there is none, and the highest number: it binds the version rendered, `session_id`, `instance` and
+    /// `render_id`, then `session_id` and `instance` for `renders`, again for `states`, and the version rendered.
+    /// `insert` inserts the row with the number the step higher: it binds `session_id`, `instance`, `render_id`,
+    /// `version`, `expires_at` and `rendered`, and the number of rows it changed is 1 when it inserted the row, and
+    /// another when it did not.
     ProbeThenInsert {
         /// Reads the render's version and the highest number.
         probe: String,
@@ -128,7 +131,12 @@ pub(crate) const COLUMNS: &str = "session_id, instance, version, state, expires_
 
 /// The columns of the renders' table (#176), in this order.
 #[cfg(any(feature = "postgres", feature = "sqlite", feature = "mysql"))]
-const RENDER_COLUMNS: &str = "session_id, instance, render_id, version, expires_at";
+const RENDER_COLUMNS: &str = "session_id, instance, render_id, version, expires_at, rendered";
+
+/// The version a spend reads from the row of a render's id, binding the version rendered: `-1` for another's (#390).
+pub(crate) fn spent_version() -> &'static str {
+    "CASE WHEN rendered IS NULL OR rendered = ? THEN COALESCE(kept, version) ELSE -1 END"
+}
 
 /// The versions a spend (#176) takes the highest of, as a `FROM`: the instance's in `renders` and `states`, and the
 /// one rendered, which it binds cast with `cast`.
@@ -172,7 +180,7 @@ fn render_table(table: &str) -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL, \
          render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, \
-         PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version)"
+         rendered BIGINT, PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version)"
     )
 }
 
@@ -235,7 +243,7 @@ impl Dialect for Postgres {
 
     fn spend(renders: &str, states: &str) -> Spending {
         Spending::Returning(format!(
-            "INSERT INTO {renders} ({RENDER_COLUMNS}) SELECT ?, ?, ?, MAX(v) + ?, ? {} \
+            "INSERT INTO {renders} ({RENDER_COLUMNS}) SELECT ?, ?, ?, MAX(v) + ?, ?, ? {} \
              ON CONFLICT DO NOTHING RETURNING version",
             versions(renders, states, "BIGINT")
         ))
@@ -303,7 +311,7 @@ impl Dialect for Sqlite {
     fn spend(renders: &str, states: &str) -> Spending {
         // SQLite reads `ON CONFLICT` after a `SELECT` without a `WHERE` as a join's: the `WHERE` tells them apart.
         Spending::Returning(format!(
-            "INSERT INTO {renders} ({RENDER_COLUMNS}) SELECT ?, ?, ?, MAX(v) + ?, ? {} \
+            "INSERT INTO {renders} ({RENDER_COLUMNS}) SELECT ?, ?, ?, MAX(v) + ?, ?, ? {} \
              WHERE 1 = 1 ON CONFLICT DO NOTHING RETURNING version",
             versions(renders, states, "BIGINT")
         ))
@@ -378,13 +386,14 @@ impl Dialect for MySql {
         // by a millisecond, which changes nothing.
         Spending::ProbeThenInsert {
             probe: format!(
-                "SELECT (SELECT COALESCE(kept, version) FROM {renders} \
+                "SELECT (SELECT {} FROM {renders} \
                  WHERE session_id = ? AND instance = ? AND render_id = ?), \
                  MAX(v) {}",
+                spent_version(),
                 versions(renders, states, "SIGNED")
             ),
             insert: format!(
-                "INSERT INTO {renders} ({RENDER_COLUMNS}) VALUES (?, ?, ?, ?, ?) \
+                "INSERT INTO {renders} ({RENDER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?) \
                  ON DUPLICATE KEY UPDATE expires_at = expires_at + 1"
             ),
         }

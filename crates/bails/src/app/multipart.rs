@@ -16,7 +16,7 @@ use crate::form::{
 };
 use crate::multipart::{Bounds, Reader, files_at_least};
 use crate::state::{hex, random_bytes};
-use crate::{BoxError, Error, ErrorKind, InstanceId, RenderKey, SessionKey, StateKey, StoredState};
+use crate::{BoxError, Error, ErrorKind, InstanceId, RenderKey, SessionKey, StateKey, StateToken, StoredState};
 
 /// The most parts a body may have.
 const MAX_PARTS: usize = 1000;
@@ -46,6 +46,8 @@ pub(crate) struct Submitted {
 pub(crate) struct SpentEarly {
     pub(crate) stored: StoredState,
     pub(crate) spent: Spent,
+    /// The token of the version the render is of.
+    pub(crate) token: StateToken,
 }
 
 impl Submitted {
@@ -365,10 +367,10 @@ impl Inner {
                 version: stored.key.version,
                 render,
             };
-            self.unsaved(exchange, key, stored.state.clone(), render, token);
+            self.unsaved(exchange, key, stored.state.clone(), render, token.clone());
             self.detach(exchange);
         }
-        Ok(Some(SpentEarly { stored, spent }))
+        Ok(Some(SpentEarly { stored, spent, token }))
     }
 
     /// Checks, before the first file of a body goes anywhere, that the request brought its session and the session's

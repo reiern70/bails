@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{InstanceId, SessionId, SpentId, SpentSet, StateKey, StateStore};
+use bails::state::{InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
 use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
@@ -27,6 +27,8 @@ use testcontainers_modules::testcontainers::ImageExt;
 use testcontainers_modules::testcontainers::runners::AsyncRunner;
 
 use suite::{Note, Ops, owner};
+
+const HOUR: Duration = Duration::from_secs(3600);
 
 #[tokio::test]
 async fn the_postgres_store_passes_the_store_suite() {
@@ -46,6 +48,9 @@ async fn the_postgres_store_passes_the_store_suite() {
     };
 
     check(PostgresStore::new(pool().await), PostgresStore::new(pool().await)).await;
+    let old = pool().await;
+    upgrade(&old, "").await;
+    takes_an_old_render(PostgresStore::new(old).render_table("old_render")).await;
 }
 
 #[tokio::test]
@@ -62,6 +67,9 @@ async fn the_mysql_store_passes_the_store_suite() {
     };
 
     check(MySqlStore::new(pool().await), MySqlStore::new(pool().await)).await;
+    let old = pool().await;
+    upgrade(&old, ", INDEX old_render_expires_at (expires_at)").await;
+    takes_an_old_render(MySqlStore::new(old).render_table("old_render")).await;
 }
 
 #[tokio::test]
@@ -82,6 +90,67 @@ async fn the_mysql_store_passes_the_store_suite_on_mariadb() {
     };
 
     check(MySqlStore::new(pool().await), MySqlStore::new(pool().await)).await;
+    let old = pool().await;
+    upgrade(&old, ", INDEX old_render_expires_at (expires_at)").await;
+    takes_an_old_render(MySqlStore::new(old).render_table("old_render")).await;
+}
+
+/// The session of the render an older Bails spent in [`upgrade`].
+const OLD_SESSION: &str = "0123456789abcdef0123456789abcdef";
+
+/// The id of the render an older Bails spent in [`upgrade`], of version 7, made in 2026.
+const OLD_RENDER: i64 = 0x19e7_0448_8000_0009;
+
+/// Makes the renders' table `old_render` as a version of Bails before #390 made it, with `more` before its closing
+/// parenthesis, spends a render there as such a server did, then adds the column `rendered` (#390).
+async fn upgrade<E>(pool: E, more: &str)
+where
+    E: for<'e> sqlx::Executor<'e> + Copy,
+{
+    let statements = [
+        format!(
+            "CREATE TABLE old_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL, \
+             render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, \
+             PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version){more})"
+        ),
+        format!(
+            "INSERT INTO old_render (session_id, instance, render_id, version, expires_at) \
+             VALUES ('{OLD_SESSION}', 1, {OLD_RENDER}, 7, 99999999999999)"
+        ),
+        "ALTER TABLE old_render ADD COLUMN rendered BIGINT".to_owned(),
+    ];
+    for statement in statements {
+        sqlx::raw_sql(&statement).execute(pool).await.expect(&statement);
+    }
+}
+
+/// The store, on the table [`upgrade`] made, takes the render an older Bails spent there as any version's, and spends
+/// a new one with its version (#390).
+async fn takes_an_old_render<D: Dialect>(store: DatabaseStore<D>) {
+    store.create_table().await.unwrap();
+    let render = |version, id: i64| RenderKey {
+        session: SessionId::new(OLD_SESSION),
+        instance: InstanceId(1),
+        version,
+        render: u64::from_ne_bytes(id.to_ne_bytes()),
+    };
+    for version in [3, 6] {
+        assert!(
+            matches!(
+                store.spend(&render(version, OLD_RENDER), HOUR).await.unwrap(),
+                Spend::Spent { version: 7, .. }
+            ),
+            "a render of version {version}"
+        );
+    }
+    assert_eq!(
+        store.spend(&render(6, OLD_RENDER + 1), HOUR).await.unwrap(),
+        Spend::First { version: 8 }
+    );
+    assert!(matches!(
+        store.spend(&render(9, OLD_RENDER + 1), HOUR).await.unwrap(),
+        Spend::First { version: 10 }
+    ));
 }
 
 /// The store suite with the default and with tight limits, the session store suite, the spent set's suite on two
