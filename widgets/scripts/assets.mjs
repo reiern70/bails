@@ -60,7 +60,7 @@ const CSS = 'package/dist/css/';
 const CONTRACT = 'package/contract/';
 
 /** The widgets whose style sheets and contracts come from @antilia/rendered, and whose modules are built from it. */
-export const FROM_RENDERED = new Set(['clipboard']);
+export const FROM_RENDERED = new Set(['clipboard', 'notifications']);
 
 /**
  * The widgets the server renders as Bails components, one by one (#229), whose scripts, fixtures and the chunks only

@@ -1,8 +1,13 @@
 //! The notifications (#63), rendered on the server (#229): their stacks, their templates and the form a browser
 //! without JavaScript posts; the page's feedback messages written as notifications, in the markup Advanced Widgets'
 //! style sheets draw, with their texts as text, in the page's language and look; an Ajax update that brings those of a
-//! new render beside those shown; the notifications handlers send, as calls of the widgets' own module; and a page
-//! without JavaScript, which shows them and loads its next version without them.
+//! new render beside those shown; the notifications handlers send, as calls of the widgets' own module; a page
+//! without JavaScript, which shows them and loads its next version without them; and the markup of each state the
+//! server writes is that of the contract of `@antilia/rendered` (#400).
+
+mod markup_contract;
+
+use std::collections::BTreeSet;
 
 use antilia_widgets::{Look, Notifications, NotifyExt, Position, WidgetTextsExt, WidgetsExt};
 use bails::form::Level;
@@ -497,5 +502,122 @@ async fn without_javascript_the_notifications_in_a_form_post_their_own_form_and_
     assert!(
         action.contains("dismiss") && action.contains("submit"),
         "the close button posts the outer form to the notifications' own: {action}"
+    );
+}
+
+/// The states the server writes, each with a fixture of the contract, the page's setup and the link clicked first; the
+/// others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
+    (
+        "empty",
+        "empty.html",
+        Setup {
+            bottom: false,
+            bootstrap: false,
+        },
+        None,
+    ),
+    (
+        "written",
+        "written.html",
+        Setup {
+            bottom: false,
+            bootstrap: false,
+        },
+        Some("greet"),
+    ),
+    (
+        "written",
+        "written-bottom.html",
+        Setup {
+            bottom: true,
+            bootstrap: false,
+        },
+        Some("many"),
+    ),
+];
+
+/// The states of the contract the module makes in the browser.
+const MODULE_STATES: [&str; 4] = ["shown", "paused", "leaving", "called"];
+
+/// The element of the notifications.
+const HOST: &str = "[data-antilia-notifications]";
+
+/// The markup of the notifications of the page set up as `setup`, once `clicked` is clicked, if any.
+async fn contract_markup(setup: Setup, clicked: Option<&str>) -> String {
+    let mut tester = notices(setup).await;
+    if let Some(link) = clicked {
+        tester.click(link).await;
+    }
+    html(&tester, "notifications")
+}
+
+#[tokio::test]
+async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
+    let contract = markup_contract::contract("notifications");
+
+    for (state, fixture, setup, clicked) in WRITTEN {
+        let html = contract_markup(setup, clicked).await;
+        assert_eq!(
+            markup_contract::check(&contract, state, fixture, &html, HOST),
+            Vec::<String>::new(),
+            "{state}: {fixture} in {html}"
+        );
+    }
+    let written: BTreeSet<(&str, &str)> = WRITTEN.iter().map(|(state, fixture, ..)| (*state, *fixture)).collect();
+    for (state, expected) in &contract.states {
+        for fixture in &expected.fixtures {
+            assert!(
+                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                "the contract's {state}: {fixture} is checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn markup_that_breaks_the_contract_fails_its_check() {
+    let contract = markup_contract::contract("notifications");
+    let html = contract_markup(Setup::default(), Some("greet")).await;
+    let check = |page: &str| markup_contract::check(&contract, "written", "written.html", page, HOST);
+    let notification = "<div> 2:<form> 1:<section> 1:<div>";
+    let attributes = r#"{"aria-atomic": "true", "aria-labelledby": "notifications~1-title", "class": "antilia-notification antilia-notification-info", "data-timeout": "5000", "data-type": "info", "id": "notifications~1""#;
+    let title = between(&html, "<span class=\"antilia-notification-title\" id=\"", "\"");
+    let action = between(&html, " action=\"", "\"");
+
+    assert_eq!(
+        check(&html.replacen(
+            r#"data-antilia-notifications="top-right""#,
+            r#"data-antilia-notifications="middle""#,
+            1
+        ))[0],
+        r#"root has data-antilia-notifications="middle", which the contract does not take"#
+    );
+    assert_eq!(
+        check(&html.replacen(r#" role="status""#, "", 1)),
+        [format!(
+            "{notification} has the attributes {attributes}}}, not {attributes}, \"role\": \"status\"}}"
+        )]
+    );
+    // An id stands for one of the fixture's, the same everywhere: the notification is not labelled by the host.
+    assert_eq!(
+        check(&html.replacen(
+            &format!(r#"aria-labelledby="{title}""#),
+            r#"aria-labelledby="bails-notifications""#,
+            1
+        )),
+        [format!(
+            "{notification} has the attributes {}, \"role\": \"status\"}}, not {attributes}, \"role\": \"status\"}}",
+            attributes.replace("notifications~1-title", "notifications")
+        )]
+    );
+    // An action that is not the URL of the form's event, and a hidden input that is not Bails' own, are the page's.
+    assert_eq!(
+        check(&html.replacen(&format!(r#" action="{action}""#), r#" action="/elsewhere""#, 1)),
+        [r#"<div> 2:<form> has the attributes {"action": "/elsewhere", "method": "post"}, not {"method": "post"}"#]
+    );
+    assert_eq!(
+        check(&html.replacen(r#"name="bails-token""#, r#"name="token""#, 1)),
+        ["<div> 2:<form> holds 2 nodes, not 1"]
     );
 }

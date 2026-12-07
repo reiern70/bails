@@ -21,11 +21,12 @@
 //!
 //! The component's element holds a stack the client's updates leave alone (`data-bails-widget`), where the
 //! notifications the user sees stay while the page is updated; the stack of the notifications of the render; a
-//! `<template>` of a notification of each level; and a form for a browser without JavaScript. The widgets' own module
-//! `notifications.js`, Bails' own, moves the new notifications into the first stack, closes each after its time, when
-//! its button or Escape closes it, or when the stack has too many, waits while the pointer is over a notification or
-//! the focus is in it, moves the focus on from one that goes, and shows those of `cx.notify` from the templates, with
-//! their texts set as text. It writes no markup of its own and runs under the page's Content Security Policy (#183).
+//! `<template>` of a notification of each level; and a form for a browser without JavaScript. The module of Advanced
+//! Widgets' `@antilia/rendered`, `modules/notifications.js` with Bails' adapter, moves the new notifications into the
+//! first stack, closes each after its time, when its button or Escape closes it, or when the stack has too many, waits
+//! while the pointer is over a notification or the focus is in it, moves the focus on from one that goes, and shows
+//! those of `cx.notify` from the templates, with their texts set as text. It writes no markup of its own and runs under
+//! the page's Content Security Policy (#183).
 //!
 //! Without JavaScript, the page shows the notifications of the render, and their buttons post the form: the page's
 //! next version, which the browser loads, shows none of them, as the messages of an event are shown once.

@@ -1,0 +1,258 @@
+{
+	"widget": "notifications",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-notifications]",
+			"look": "notifications",
+			"classes": ["antilia-notifications"],
+			"attributes": {
+				"data-antilia-notifications": {
+					"required": true,
+					"values": ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"]
+				},
+				"data-max": { "required": false },
+				"data-pause-on-hover": { "required": false, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "live",
+			"in": "root",
+			"selector": ":scope > [data-antilia-notifications-live]",
+			"look": "notification-stack",
+			"classes": ["antilia-notifications-stack"],
+			"attributes": {
+				"data-antilia-notifications-live": { "required": true },
+				"aria-live": { "required": true, "values": ["polite"] }
+			}
+		},
+		{
+			"name": "incoming",
+			"in": "root",
+			"selector": "[data-antilia-notifications-incoming]",
+			"look": "notification-stack",
+			"classes": ["antilia-notifications-stack"],
+			"attributes": {
+				"data-antilia-notifications-incoming": { "required": true }
+			}
+		},
+		{
+			"name": "template-success",
+			"in": "root",
+			"selector": ":scope > template[data-antilia-notification=\"success\"]",
+			"attributes": {
+				"data-antilia-notification": { "required": true, "values": ["success"] }
+			}
+		},
+		{
+			"name": "template-info",
+			"in": "root",
+			"selector": ":scope > template[data-antilia-notification=\"info\"]",
+			"attributes": {
+				"data-antilia-notification": { "required": true, "values": ["info"] }
+			}
+		},
+		{
+			"name": "template-warning",
+			"in": "root",
+			"selector": ":scope > template[data-antilia-notification=\"warning\"]",
+			"attributes": {
+				"data-antilia-notification": { "required": true, "values": ["warning"] }
+			}
+		},
+		{
+			"name": "template-error",
+			"in": "root",
+			"selector": ":scope > template[data-antilia-notification=\"error\"]",
+			"attributes": {
+				"data-antilia-notification": { "required": true, "values": ["error"] }
+			}
+		},
+		{
+			"name": "templated",
+			"in": "template-info",
+			"selector": ".antilia-notification",
+			"look": "notification",
+			"classes": ["antilia-notification", "antilia-notification-info"],
+			"attributes": {
+				"data-type": { "required": true, "values": ["info"] },
+				"data-timeout": { "required": true },
+				"role": { "required": true, "values": ["status"] }
+			}
+		},
+		{
+			"name": "templated-title",
+			"in": "templated",
+			"selector": ".antilia-notification-title",
+			"look": "notification-title",
+			"classes": ["antilia-notification-title"]
+		},
+		{
+			"name": "templated-close",
+			"in": "templated",
+			"selector": "button.antilia-notification-close",
+			"look": "notification-close",
+			"classes": ["antilia-notification-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "templated-body",
+			"in": "templated",
+			"selector": ".antilia-notification-body",
+			"look": "notification-body",
+			"classes": ["antilia-notification-body"]
+		},
+		{
+			"name": "templated-countdown",
+			"in": "templated",
+			"selector": ".antilia-notification-countdown[hidden]",
+			"look": "notification-countdown",
+			"classes": ["antilia-notification-countdown"]
+		},
+		{
+			"name": "written",
+			"in": "incoming",
+			"selector": ":scope > .antilia-notification",
+			"look": "notification",
+			"classes": ["antilia-notification"],
+			"attributes": {
+				"data-type": { "required": true, "values": ["success", "info", "warning", "error"] },
+				"data-timeout": { "required": true },
+				"role": { "required": true, "values": ["status", "alert"] },
+				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "written-close",
+			"in": "written",
+			"selector": "button.antilia-notification-close",
+			"look": "notification-close",
+			"classes": ["antilia-notification-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] }
+			}
+		},
+		{
+			"name": "shown",
+			"in": "live",
+			"selector": ":scope > .antilia-notification",
+			"look": "notification",
+			"classes": ["antilia-notification"],
+			"attributes": {
+				"data-type": { "required": true, "values": ["success", "info", "warning", "error"] },
+				"data-timeout": { "required": true },
+				"aria-labelledby": { "required": true },
+				"role": { "required": false, "values": ["status", "alert"] }
+			}
+		},
+		{
+			"name": "shown-title",
+			"in": "shown",
+			"selector": ".antilia-notification-title",
+			"look": "notification-title",
+			"classes": ["antilia-notification-title"]
+		},
+		{
+			"name": "shown-close",
+			"in": "shown",
+			"selector": "button.antilia-notification-close",
+			"look": "notification-close",
+			"classes": ["antilia-notification-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		},
+		{
+			"name": "shown-body",
+			"in": "shown",
+			"selector": ".antilia-notification-body",
+			"look": "notification-body",
+			"classes": ["antilia-notification-body"]
+		},
+		{
+			"name": "shown-countdown",
+			"in": "shown",
+			"selector": ".antilia-notification-countdown:not([hidden])",
+			"look": "notification-countdown",
+			"classes": ["antilia-notification-countdown"]
+		},
+		{
+			"name": "leaving",
+			"in": "live",
+			"selector": ":scope > .antilia-notification-leaving",
+			"look": "notification",
+			"classes": ["antilia-notification", "antilia-notification-leaving"]
+		},
+		{
+			"name": "leaving-role",
+			"in": "live",
+			"selector": ":scope > .antilia-notification-leaving[role]"
+		}
+	],
+	"states": {
+		"empty": {
+			"fixtures": ["empty.html"],
+			"parts": [
+				"root", "live", "incoming", "template-success", "template-info", "template-warning", "template-error",
+				"templated", "templated-title", "templated-close", "templated-body", "templated-countdown"
+			],
+			"absent": ["written", "shown"]
+		},
+		"written": {
+			"fixtures": ["written.html", "written-bottom.html"],
+			"parts": [
+				"root", "live", "incoming", "template-success", "template-info", "template-warning", "template-error",
+				"written", "written-close"
+			],
+			"absent": ["shown"]
+		},
+		"shown": {
+			"fixtures": ["shown.html"],
+			"parts": [
+				"root", "live", "incoming", "shown", "shown-title", "shown-close", "shown-body", "shown-countdown"
+			],
+			"absent": ["written", "leaving"],
+			"classes": { "shown": ["antilia-notification-timed"] },
+			"lacks": { "shown": ["antilia-notification-paused", "antilia-notification-leaving"] }
+		},
+		"paused": {
+			"fixtures": ["paused.html"],
+			"parts": ["root", "live", "shown", "shown-close", "shown-countdown"],
+			"absent": ["leaving"],
+			"classes": { "shown": ["antilia-notification-timed", "antilia-notification-paused"] },
+			"lacks": { "shown": ["antilia-notification-leaving"] },
+			"styles": [
+				{
+					"sheet": "notifications.css",
+					"selector": ".antilia-notification-paused .antilia-notification-countdown",
+					"declarations": { "animation-play-state": "paused" }
+				}
+			]
+		},
+		"leaving": {
+			"fixtures": ["leaving.html"],
+			"parts": ["root", "live", "leaving"],
+			"absent": ["leaving-role"],
+			"styles": [
+				{
+					"sheet": "notifications.css",
+					"selector": ".antilia-notification-leaving",
+					"declarations": { "pointer-events": "none" }
+				}
+			]
+		},
+		"called": {
+			"fixtures": ["called.html"],
+			"parts": ["root", "live", "shown", "shown-title", "shown-close", "shown-body", "shown-countdown"],
+			"absent": ["written", "leaving"],
+			"classes": { "shown": ["antilia-notification-success", "antilia-notification-timed"] },
+			"texts": { "shown-title": "Saved", "shown-body": "The order <b>A-1</b> was saved." }
+		}
+	},
+	"events": [],
+	"calls": [
+		{ "name": "antilia.notifications.show", "fields": ["type", "title", "body", "timeout"] }
+	]
+}

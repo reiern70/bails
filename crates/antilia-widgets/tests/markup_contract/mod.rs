@@ -1,6 +1,8 @@
 //! The markup contracts of the widgets of `@antilia/rendered` (#400), which `widgets/scripts/assets.mjs` vendors into
-//! `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for Bails' own
-//! `bails:` attributes and markup ids, and names only the `data-antilia-*` attributes the contract names.
+//! `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for what is Bails'
+//! own: its `bails:` and `data-bails-*` attributes, the URLs of its events, the hidden inputs of the page's state and
+//! token, and its markup ids, which stand for the fixture's ids, or are left out where the fixture has none; and names
+//! only the `data-antilia-*` attributes the contract names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -87,17 +89,19 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
     if let Some(part) = contract.parts.first() {
         problems.extend(attributes(part, rendered));
     }
-    same(rendered, root, tag(root), &mut problems);
+    let mut ids = Ids::default();
+    same(rendered, root, tag(root), &mut problems, &mut ids);
     for other in elements {
         let found = other
             .value()
             .id()
+            .map(|id| ids.of_fixture.get(id).map_or(id, String::as_str))
             .and_then(|id| Selector::parse(&format!("[id=\"{id}\"]")).ok())
             .and_then(|by_id| page.select(&by_id).next());
         match found {
             Some(element) => {
                 problems.extend(inline(element));
-                same(element, other, tag(other), &mut problems);
+                same(element, other, tag(other), &mut problems, &mut ids);
             }
             None => problems.push(format!("the page has no {} of {name}, by its id", tag(other))),
         }
@@ -163,12 +167,77 @@ fn attributes(part: &Part, element: ElementRef<'_>) -> Vec<String> {
     problems
 }
 
-/// The attributes of an element but Bails' own, `bails:` ones and its markup id, the classes as a set.
+/// The attributes whose URL Bails writes as that of one of the element's events, `data-bails-on-<event>`.
+const ROUTED: [&str; 3] = ["action", "formaction", "href"];
+
+/// The attributes whose values are ids of the page, or lists of them.
+const ID_ATTRIBUTES: [&str; 11] = [
+    "id",
+    "for",
+    "form",
+    "list",
+    "aria-activedescendant",
+    "aria-controls",
+    "aria-describedby",
+    "aria-details",
+    "aria-errormessage",
+    "aria-labelledby",
+    "aria-owns",
+];
+
+/// The markup ids of the page as the fixture's: each of Bails' ids, `bails-<path>`, stands for one id of the fixture,
+/// the same everywhere.
+#[derive(Default)]
+struct Ids {
+    /// The fixture's id each id of the page stands for.
+    of_page: BTreeMap<String, String>,
+    /// The id of the page that stands for each id of the fixture.
+    of_fixture: BTreeMap<String, String>,
+}
+
+impl Ids {
+    /// The page's `value`, of an attribute whose fixture's value is `fixture`, with Bails' ids as the fixture's: a new
+    /// one stands for the fixture's id at its place, unless another stands for it already.
+    fn rename(&mut self, value: &str, fixture: &str) -> String {
+        let mut theirs = fixture.split_whitespace();
+        value
+            .split_whitespace()
+            .map(|id| {
+                let wanted = theirs.next();
+                if let Some(known) = self.of_page.get(id) {
+                    return known.clone();
+                }
+                match wanted {
+                    Some(wanted) if id.starts_with("bails-") && !self.of_fixture.contains_key(wanted) => {
+                        self.of_page.insert(id.to_owned(), wanted.to_owned());
+                        self.of_fixture.insert(wanted.to_owned(), id.to_owned());
+                        wanted.to_owned()
+                    }
+                    _ => id.to_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// The attributes of an element but Bails' own, `bails:` and `data-bails-*` ones and the URLs of its events, the
+/// classes as a set.
 fn attributes_of(element: ElementRef<'_>) -> BTreeMap<String, String> {
+    let routes: BTreeSet<&str> = element
+        .value()
+        .attrs()
+        .filter(|(name, _)| name.starts_with("data-bails-on-"))
+        .map(|(_, url)| url)
+        .collect();
     element
         .value()
         .attrs()
-        .filter(|(name, value)| !name.starts_with("bails:") && !(*name == "id" && value.starts_with("bails-")))
+        .filter(|(name, value)| {
+            !name.starts_with("bails:")
+                && !name.starts_with("data-bails-")
+                && !(ROUTED.contains(name) && routes.contains(value))
+        })
         .map(|(name, value)| {
             let value = if name == "class" {
                 value
@@ -204,7 +273,7 @@ macro_rules! item {
     };
 }
 
-/// The children of an element that count, those of a template's content in it.
+/// The children of an element that count, those of a template's content in it, but Bails' own hidden inputs.
 fn items(element: ElementRef<'_>) -> Vec<Item<'_>> {
     element
         .children()
@@ -214,24 +283,43 @@ fn items(element: ElementRef<'_>) -> Vec<Item<'_>> {
             )),
             _ => item!(child),
         })
+        .filter(|item| !matches!(item, Item::Element(element) if hidden_of_bails(*element)))
         .collect()
 }
 
+/// Whether the element is a hidden input of Bails' own, of the page's state or of its token.
+fn hidden_of_bails(element: ElementRef<'_>) -> bool {
+    let element = element.value();
+    element.name() == "input"
+        && element.attr("type") == Some("hidden")
+        && element.attr("name").is_some_and(|name| name.starts_with("bails-"))
+}
+
 /// Compares the rendered element with the fixture's, and what they hold.
-fn same(rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String, problems: &mut Vec<String>) {
+fn same(rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String, problems: &mut Vec<String>, ids: &mut Ids) {
     if rendered.value().name() != fixture.value().name() {
         problems.push(format!("{path} of the fixture is a <{}>", rendered.value().name()));
         return;
     }
-    let (got, wanted) = (attributes_of(rendered), attributes_of(fixture));
+    let (mut got, wanted) = (attributes_of(rendered), attributes_of(fixture));
+    // Bails' own markup id, of an element the fixture has without one.
+    if !wanted.contains_key("id") && got.get("id").is_some_and(|id| id.starts_with("bails-")) {
+        got.remove("id");
+    }
+    for name in ID_ATTRIBUTES {
+        if let (Some(value), Some(theirs)) = (got.get(name), wanted.get(name)) {
+            let renamed = ids.rename(value, theirs);
+            got.insert(name.to_owned(), renamed);
+        }
+    }
     if got != wanted {
         problems.push(format!("{path} has the attributes {got:?}, not {wanted:?}"));
     }
-    compare(items(rendered), items(fixture), &path, problems);
+    compare(items(rendered), items(fixture), &path, problems, ids);
 }
 
 /// Compares the children of two nodes.
-fn compare(rendered: Vec<Item<'_>>, fixture: Vec<Item<'_>>, path: &str, problems: &mut Vec<String>) {
+fn compare(rendered: Vec<Item<'_>>, fixture: Vec<Item<'_>>, path: &str, problems: &mut Vec<String>, ids: &mut Ids) {
     if rendered.len() != fixture.len() {
         problems.push(format!("{path} holds {} nodes, not {}", rendered.len(), fixture.len()));
         return;
@@ -240,10 +328,12 @@ fn compare(rendered: Vec<Item<'_>>, fixture: Vec<Item<'_>>, path: &str, problems
         match (got, wanted) {
             (Item::Element(got), Item::Element(wanted)) => {
                 let path = format!("{path} {}:{}", index + 1, tag(wanted));
-                same(got, wanted, path, problems);
+                same(got, wanted, path, problems, ids);
             }
             (Item::Text(got), Item::Text(wanted)) if got == wanted => {}
-            (Item::Content(got), Item::Content(wanted)) => compare(got, wanted, &format!("{path} content"), problems),
+            (Item::Content(got), Item::Content(wanted)) => {
+                compare(got, wanted, &format!("{path} content"), problems, ids);
+            }
             (got, wanted) => problems.push(format!("{path} {}: {got:?} is not {wanted:?}", index + 1)),
         }
     }

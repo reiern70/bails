@@ -60,6 +60,8 @@ mod listeners;
 mod look_ajax;
 mod look_around;
 mod looks;
+#[path = "../../../antilia-widgets/tests/markup_contract/mod.rs"]
+mod markup_contract;
 mod menu;
 mod morph;
 mod nested;
