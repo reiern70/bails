@@ -1,19 +1,19 @@
 //! The album: a title, photos and a note, whose files the resumable uploader of Advanced Widgets sends to the server in
-//! pieces over tus (#66), drawn in the browser by `@antilia/core`. Each file shows its progress, pauses and resumes,
-//! and goes on where it stopped after a broken connection, even from a page loaded again. The server checks each
-//! piece against the field's grant: the size, the type, told by the content and not by the name, and the number of
-//! files; a file refused says why in the uploader.
+//! pieces over tus (#66), written by the server and driven by a small module (#229). Each file shows its progress,
+//! pauses and resumes, and goes on where it stopped after a broken connection, even from a page loaded again. The
+//! server checks each piece against the field's grant: the size, the type, told by the content and not by the name, and
+//! the number of files; a file refused says why in the uploader.
 //!
 //! - the photos, up to four images, PNG, JPEG, GIF or WebP, of up to 8 MiB each, and at least one;
 //! - the notes, one text file of up to 64 KiB, if any.
 //!
-//! The form's handler moves the files into the album's [`Folder`] and lists them; a refused form keeps the files sent.
-//! A folder may have a limit of bytes: a file past it is not kept, and the page says why. The examples' site gives
-//! each visitor a folder of its own, with a limit, which takes the place of the application's (#200). When the
-//! uploader does not start, the form sends the files whole with the submit, with the same checks. The page's theme,
-//! light, dark or the browser's, is kept in its state and written on its `<body>`, which an Ajax answer updates whole
-//! when the theme changes: the uploader goes on in the new theme (#104); it starts as the one chosen on the examples'
-//! site, whose bar shows and changes it too.
+//! The form's handler moves the files into the album's [`Folder`] and lists them; a refused form keeps the files sent,
+//! and is updated by Ajax, so the uploads still going go on. A folder may have a limit of bytes: a file past it is not
+//! kept, and the page says why. The examples' site gives each visitor a folder of its own, with a limit, which takes
+//! the place of the application's (#200). Without JavaScript, the form sends the files whole with the submit, with the
+//! same checks. The page's theme, light, dark or the browser's, is kept in its state and written on its `<body>`, which
+//! an Ajax answer updates whole when the theme changes: the uploader goes on in the new theme (#104); it starts as the
+//! one chosen on the examples' site, whose bar shows and changes it too.
 //!
 //! The page, its messages and the uploader speak English, Spanish, French and German (#224).
 //!
@@ -155,7 +155,7 @@ impl Page for AlbumPage {
                 light: theme(Theme::DEFAULT),
                 dark: theme(Theme::DARK),
                 browser: theme(Theme::BROWSER),
-                messages: FeedbackPanel::new(),
+                messages: FeedbackPanel::new().with_markup_id(),
                 form: Form::new(page_view::page::Form {
                     title: TextField::new(lens!(Album => title)).required(),
                     photos: UploadField::new(lens!(Album => photos))
@@ -167,7 +167,14 @@ impl Page for AlbumPage {
                         .max_size(NOTES_SIZE)
                         .types(&[FileType::Text]),
                     save: Button::new(save),
-                }),
+                })
+                // A refused form is updated by Ajax, with its messages, so the uploads going go on; without
+                // JavaScript the page loads whole, as after a submit that passes.
+                .on_error(|_: &mut Album, cx| {
+                    cx.add("page:form");
+                    cx.add("page:messages");
+                })
+                .with_markup_id(),
                 kept: Container::new(page_view::page::Kept {
                     empty: Container::empty().visible_when(|album: &Album| album.kept.is_empty()),
                     rows: ListView::new(
@@ -178,7 +185,9 @@ impl Page for AlbumPage {
                         },
                     ),
                 }),
-            }),
+            })
+            // The theme's links update the whole `<body>`, which carries its id for that (#140).
+            .with_markup_id(),
         })
     }
 }
@@ -265,7 +274,9 @@ fn theme(chosen: Theme) -> impl Component<Album> {
     .enabled_when(move |album: &Album| album.theme != current)
 }
 
-/// The page's `<body>`, in the page's theme, which asks for the page's style sheet.
+/// The page's `<body>`, in the page's theme and in the look the visitor chose on the examples' site, which asks for the
+/// page's style sheet. The site's bar writes the look on `<html>`, but a look's colors follow the theme only on an
+/// element that is in both, such as daisyUI's buttons.
 struct Body<C>(C);
 
 impl<C> WithChildren for Body<C> {
@@ -275,6 +286,8 @@ impl<C> WithChildren for Body<C> {
 impl<C: Children<Album>> Component<Album> for Body<C> {
     fn render(&self, markup: &Markup, album: &Album, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.append_attribute("class", &album.theme.classes(), " ");
+        let look = cx.page_context().map(SiteLook::of).unwrap_or_default().look;
+        cx.append_attribute("class", &look.element_classes(), " ");
         cx.render_element(markup, &self.0, album)
     }
 

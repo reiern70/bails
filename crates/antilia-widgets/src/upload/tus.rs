@@ -19,14 +19,14 @@ use super::{FileType, UploadId, UploadRecord, Uploads, now};
 const VERSION: &str = "1.0.0";
 /// The content type of the pieces.
 const PIECE_TYPE: &str = "application/offset+octet-stream";
-/// The header that names what was refused, the key of its text: the uploader of Advanced Widgets reads it.
-pub(crate) const ERROR_HEADER: &str = "wicket-upload-error";
+/// The header that names what was refused, the key of its text, which the uploader's module shows.
+pub(crate) const ERROR_HEADER: &str = "antilia-upload-error";
 /// The longest `Upload-Metadata` taken.
 const MAX_METADATA: usize = 4096;
 /// The longest a file's name, or its type, is kept.
 const MAX_NAME: usize = 255;
 
-/// The keys of the texts of the refusals, which the field gives the uploader in its options.
+/// The keys of the texts of the refusals, which the field writes into the page for the uploader's module.
 pub(crate) mod keys {
     /// A file larger than the field takes.
     pub(crate) const TOO_LARGE: &str = "antilia-upload-too-large";

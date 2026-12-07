@@ -14,7 +14,8 @@ The widgets become plain Bails components one by one (#229): the server renders 
 style sheets draw, and a small module of Bails' own does in the browser what only the browser can. Those modules are
 the only code of the widgets in this folder, written anew, with no code of Advanced Widgets; see
 [The widgets rendered on the server](#the-widgets-rendered-on-the-server): the notifications, the tabs, the menu, the
-dialog, the drop-downs, the auto-completes, the chips, the date pickers and the buttons that copy so far.
+dialog, the drop-downs, the auto-completes, the chips, the date pickers, the buttons that copy and the upload fields
+so far.
 
 For the others, this folder holds no code of the widgets:
 
@@ -56,10 +57,13 @@ shows over the page, a drop-down is the `<select>` the form sends, an auto-compl
 date picker the browser's own `<input type="date">`, which the crate's `styles/no-script.css`, `styles/autocomplete.css`
 and `styles/date-picker.css` show in place of their buttons, fields, lists and calendars under
 `@media (scripting: none)`; a button that copies, which has nothing to do without them, `styles/clipboard.css` hides
-there. A dialog's width, the position of a dragged dialog and that of a list or a calendar are set
+there; and an upload field shows its file input, whose files the form sends whole, and the uploads it holds
+(`styles/uploader.css`). A dialog's width, the position of a dragged dialog and that of a list or a calendar are set
 through the CSSOM too, never in a `style` attribute. An auto-complete's module asks the component's resource for its
 choices with `fetch`, at the URL the server wrote, of the page's own origin, and reads the answer as data, never as
-markup.
+markup. An upload field's module sends its files in pieces over tus to the URL the server wrote, takes the URL of an
+upload only on the page's own origin and below it, and remembers the uploads not finished in `localStorage`, their URL
+and what their file was, never the field's grant nor the request token.
 
 - `scripts/build.mjs`: builds each module with Node alone, its types stripped (`stripTypeScriptTypes`), each import of
   `./shared/<file>.ts` replaced by that file in a function that gives back the names imported, and minified by the
@@ -85,8 +89,7 @@ in a browser.
 What the glue knows of Bails is the client's interface (`Bails.fire`, `register`, `onNodeAdded`, `onNodeRemoving`,
 `onMessage`, and the meta elements `bails-state` and `bails-token`), whose source is
 [`docs/ajax-protocol.md`](../docs/ajax-protocol.md) and whose types Advanced Widgets keeps in
-`src/bails/bails-client.d.ts`; and the JSON the Rust side writes: each widget's options (`DataTableConfig`,
-`UploaderOptions`, …) and a table's rows (`DataTableData`, with its `Navigation`). Of those, Advanced
+`src/bails/bails-client.d.ts`; and the JSON the Rust side writes: each widget's options (`DataTableConfig`) and a table's rows (`DataTableData`, with its `Navigation`). Of those, Advanced
 Widgets keeps a fixture per widget, `src/bails/fixtures/<widget>.json`, a few cases each, which its tests check against
 the glue's types and start the widgets with; the crate's test `contract` builds each case with its struct and compares
 the JSON, exactly. A field renamed, added or taken away on either side fails a test, not a page.

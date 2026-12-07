@@ -12,7 +12,10 @@ use std::time::Duration;
 use antilia_widgets::upload::{DiskStore, UploadsExt};
 use antilia_widgets::upload::{FileType, GRANT_SUFFIX, Upload, UploadField, UploadId, Uploads};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
-use bails::{App, Body, Button, Component, FeedbackPanel, Form, Label, Mode, Page, PageContext, Result, TextField};
+use bails::{
+    App, Body, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result,
+    TextField,
+};
 use bails::{Texts, lens, template};
 use bails_test::Tester;
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -51,6 +54,7 @@ impl Page for AlbumPage {
     fn build(_album: &Album) -> Box<dyn Component<Album>> {
         Box::new(AlbumView {
             saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
             messages: FeedbackPanel::new(),
             form: Form::new(album_view::Form {
                 title: TextField::new(lens!(Album => title)).required(),
@@ -72,6 +76,32 @@ impl Page for AlbumPage {
                             .push(format!("{} ({})", upload.name(), upload.content_type()));
                     }
                 }),
+            }),
+        })
+    }
+}
+
+/// The album with its notes locked: their field is disabled.
+struct LockedPage;
+
+impl Page for LockedPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos)),
+                notes: UploadField::new(lens!(Album => notes)).enabled_when(|_: &Album| false),
+                save: Button::new(|_: &mut Album, _| {}),
             }),
         })
     }
@@ -108,6 +138,7 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
         .expect("the texts read");
     let app = App::builder()
         .mount::<AlbumPage>("/album")
+        .mount::<LockedPage>("/locked")
         .texts(texts)
         .widgets()
         .uploads("/uploads", uploads.clone())
@@ -299,62 +330,114 @@ fn record(setup: &Setup, url: &str) -> Option<antilia_widgets::upload::UploadRec
 
 // The field.
 
+/// The version of the field's uploader, which the client leaves alone while it stays the same.
+fn widget_version(tester: &Tester, path: &str) -> String {
+    let html = tester.element(path).unwrap().html().to_owned();
+    let start = r#"<div class="antilia-resumable-upload" data-bails-widget=""#;
+    let version = &html[html.find(start).expect("the field has its uploader") + start.len()..];
+    version[..version.find('"').unwrap()].to_owned()
+}
+
 #[tokio::test]
 async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
     let setup = setup("render", Uploads::new);
     let tester = visit(&setup).await;
 
+    // The server writes the whole uploader: a file input that works without the client, the picker, the toolbar and
+    // the list, and the texts the client fills, each in an element of its own.
     tester
         .assert_attribute("form", "enctype", "multipart/form-data")
-        .assert_attribute("form:photos", "data-antilia", "uploader")
+        .assert_attribute("form:photos", "data-antilia-upload", "/uploads")
+        .assert_attribute("form:photos", "data-max-files", "2")
+        .assert_attribute("form:photos", "data-max-size", "1000")
+        .assert_attribute("form:photos", "data-place", "form:photos")
+        .assert_attribute("form:photos", "data-locale", "en")
         .assert_attribute("form:photos", "aria-required", "true")
-        .assert_contains(r#"<input type="file" name="photos" multiple accept="image/png,.png,image/jpeg,.jpg,.jpeg">"#)
-        .assert_contains(r#"<input type="file" name="notes" accept="text/*,.txt,.csv,.md,.json">"#)
+        .assert_contains(
+            r#"<input type="file" name="photos" multiple accept="image/png,.png,image/jpeg,.jpg,.jpeg" class="antilia-file-picker-native">"#,
+        )
+        .assert_contains(
+            r#"<input type="file" name="notes" accept="text/*,.txt,.csv,.md,.json" class="antilia-file-picker-native">"#,
+        )
         .assert_contains("<p>Notes as text.</p>");
-    let element = tester.element("form:photos").unwrap();
-    let options: serde_json::Value = serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
-    assert_eq!(options["endpoint"], "/uploads");
-    assert_eq!(options["name"], "photos");
-    assert_eq!(options["multiple"], true);
-    assert_eq!(options["maxFiles"], 2);
-    assert_eq!(options["fileMaxSize"], 1000);
-    assert_eq!(options["rememberedAs"], "form:photos");
-    assert_eq!(options["locale"], "en");
-    assert_eq!(options["texts"]["sent"], "{0} of {1}");
-    assert_eq!(options["texts"]["remove"], "Remove {0} from the list");
-    assert_eq!(
-        options["pickerTexts"]["tooLarge"],
-        "{0}: larger than {1}, the most for a file"
-    );
-    assert_eq!(
-        options["errorTexts"]["antilia-upload-too-large"],
-        "Larger than 1000 B, the most for a file."
-    );
-    assert_eq!(
-        options["errorTexts"]["antilia-upload-too-many"],
-        "2 files at most: take one out first."
-    );
-    assert_eq!(
-        options["errorTexts"]["resumableUploadLost"],
-        "The server no longer has the upload: choose the file again."
+    let page = tester.html().to_owned();
+    for written in [
+        r#"<span class="antilia-file-picker-prompt">Drop files here or <button"#,
+        r#"aria-label="Choose files…" aria-describedby="bails-form:photos-summary bails-form:photos-error">"#,
+        r#"<span class="antilia-file-picker-summary" id="bails-form:photos-summary" aria-live="polite">No file chosen</span>"#,
+        r#"<div class="antilia-file-picker-error" id="bails-form:photos-error" role="alert" hidden></div>"#,
+        r#"<span class="ant-button__label">Pause all</span>"#,
+        r#"<span class="ant-button__label">Clear finished</span>"#,
+        r#"<ul class="antilia-resumable-upload-list" aria-label="Uploads" hidden></ul>"#,
+        r#"<div class="antilia-resumable-upload-announcer" role="status"></div>"#,
+        r#"<li data-text="sent">{0} of {1}</li>"#,
+        r#"<li data-text="remove">Remove {0} from the list</li>"#,
+        r#"<li data-text="too-large">Larger than {0}, the most for a file</li>"#,
+        r#"<li data-error="antilia-upload-too-large">Larger than 1000 B, the most for a file.</li>"#,
+        r#"<li data-error="antilia-upload-too-many">2 files at most: take one out first.</li>"#,
+        r#"<li data-error="antilia-upload-lost">The server no longer has the upload: choose the file again.</li>"#,
+    ] {
+        assert!(page.contains(written), "{written}\n{page}");
+    }
+    tester
+        .assert_contains(
+            r#"aria-label="Choose a file…" aria-describedby="bails-form:notes-summary bails-form:notes-error">"#,
+        )
+        .assert_contains(r#"<li data-error="antilia-upload-too-many">One file at most: take it out first.</li>"#);
+    assert!(
+        tester
+            .element("form:notes")
+            .unwrap()
+            .attribute("aria-required")
+            .is_none()
     );
 
+    // No script in the page but the module, no handler in an attribute, no options for the client to read.
+    for path in ["form:photos", "form:notes"] {
+        let markup = tester.element(path).unwrap().html().to_owned();
+        assert!(!markup.contains("<script") && !markup.contains("data-antilia-options"));
+        assert!(
+            !markup
+                .split([' ', '<'])
+                .any(|word| word.starts_with("on") && word.contains('='))
+        );
+    }
+    let html = page;
+    assert!(html.contains(r#"<script type="module" src="/_bails/widgets/modules/uploader-"#));
+    assert!(html.contains(r#"<link rel="stylesheet" href="/_bails/widgets/styles/uploader-"#));
+    assert!(!html.contains("data-antilia=\"uploader\""));
+
     // The grant comes before the file input, so a form that sends its files whole sends it first. It is signed with
-    // the session's key, which the page does not hold, and kept out of the options, which stay the same from one
-    // render to the next.
+    // the session's key, which the page does not hold, and kept out of the uploader's version, which stays the same
+    // from one render to the next.
     let grant = grant_of(&tester, "form:photos");
+    let version = widget_version(&tester, "form:photos");
     tester.assert_contains(&format!(
-        r#"<input type="hidden" name="photos.grant" value="{grant}"><input type="file" name="photos""#
+        r#"<input type="hidden" name="photos.grant" value="{grant}"><div class="antilia-resumable-upload" data-bails-widget="{version}"><input type="file" name="photos""#
     ));
     let session = tester.cookie("bails-session").unwrap();
-    assert!(!grant.contains(session) && !tester.html().contains(session));
-    assert!(!element.attribute("data-antilia-options").unwrap().contains(&grant));
-    let version = element.attribute("data-bails-widget").unwrap().to_owned();
+    assert!(!grant.contains(session) && !html.contains(session));
+    assert!(!version.contains(&grant));
     let mut again = visit(&setup).await;
     again.reload().await;
+    assert_eq!(widget_version(&again, "form:photos"), version);
+}
+
+#[tokio::test]
+async fn a_field_disabled_writes_its_picker_and_file_input_disabled() {
+    let setup = setup("disabled", Uploads::new);
+    let mut tester = Tester::new(setup.app.clone());
+    tester.start::<LockedPage>(()).await;
+    tester
+        .assert_contains(r#"<input type="file" name="notes" class="antilia-file-picker-native" disabled>"#)
+        .assert_contains(r#"<div class="antilia-file-picker antilia-file-picker-drop-zone antilia-file-picker-disabled"><div class="antilia-file-picker-zone" aria-disabled="true">"#)
+        .assert_contains(r#"aria-describedby="bails-form:notes-summary bails-form:notes-error" disabled>"#)
+        .assert_contains(r#"<input type="file" name="photos" class="antilia-file-picker-native">"#);
+    let notes = tester.element("form:notes").unwrap().html().to_owned();
     assert_eq!(
-        again.element("form:photos").unwrap().attribute("data-bails-widget"),
-        Some(version.as_str())
+        notes.matches("<button").count(),
+        notes.matches(r#"disabled="""#).count() - 1,
+        "{notes}"
     );
 }
 
@@ -443,7 +526,7 @@ async fn a_file_larger_than_the_field_takes_is_refused_with_the_key_of_its_text(
 
     let refused = uploader.start(1001, "big.png").await;
     assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(refused.header("wicket-upload-error"), Some("antilia-upload-too-large"));
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-too-large"));
     assert_eq!(refused.header("tus-max-size"), Some("1000"));
     assert_eq!(uploader.start(1000, "fits.png").await.status, StatusCode::CREATED);
 }
@@ -458,7 +541,10 @@ async fn a_file_whose_content_is_not_of_the_fields_types_is_refused_and_deleted(
     let url = photos.started(40, "fake.png").await;
     let refused = photos.patch(&url, 0, &[b'a'; 20]).await;
     assert_eq!(refused.status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
-    assert_eq!(refused.header("wicket-upload-error"), Some("antilia-upload-wrong-type"));
+    assert_eq!(
+        refused.header("antilia-upload-error"),
+        Some("antilia-upload-wrong-type")
+    );
     assert_eq!(photos.head(&url).await.status, StatusCode::NOT_FOUND);
 
     // Text in its first piece, but not in its second.
@@ -489,19 +575,19 @@ async fn the_field_takes_no_more_files_than_it_holds_nor_a_session_too_many_at_o
     photos.started(PNG.len() as u64, "2.png").await;
     let refused = photos.start(10, "3.png").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert_eq!(refused.header("wicket-upload-error"), Some("antilia-upload-too-many"));
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-too-many"));
 
     // Two unfinished at once at most, whatever their fields.
     let refused = notes.start(10, "a.txt").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
     assert_eq!(
-        refused.header("wicket-upload-error"),
+        refused.header("antilia-upload-error"),
         Some("antilia-upload-too-many-at-once")
     );
     assert_eq!(photos.patch(&first, 0, PNG).await.status, StatusCode::NO_CONTENT);
     notes.started(10, "a.txt").await;
     let refused = notes.start(10, "b.txt").await;
-    assert_eq!(refused.header("wicket-upload-error"), Some("antilia-upload-too-many"));
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-too-many"));
     assert_eq!(setup.uploads.store().records().unwrap().len(), 3);
 }
 
@@ -520,7 +606,7 @@ async fn another_session_can_neither_start_with_a_grant_nor_touch_an_upload() {
     other.grant = uploader.grant.clone();
     let refused = other.start(10, "b.png").await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
-    assert_eq!(refused.header("wicket-upload-error"), Some("antilia-upload-grant"));
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-grant"));
     // My upload, from their session.
     assert_eq!(other.head(&url).await.status, StatusCode::NOT_FOUND);
     assert_eq!(other.patch(&url, 0, PNG).await.status, StatusCode::NOT_FOUND);
@@ -537,6 +623,43 @@ async fn another_session_can_neither_start_with_a_grant_nor_touch_an_upload() {
     assert_eq!(other.start(10, "b.png").await.status, StatusCode::FORBIDDEN);
     other.grant = grant;
     assert_eq!(other.start(10, "b.png").await.status, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn after_a_logout_the_same_browser_reaches_none_of_the_uploads_it_started() {
+    // A shared browser: the uploader keeps the address of an upload not finished, to go on after a reload. Once the
+    // session ends, the address leads nowhere: the browser's next session can neither ask how far it got, nor go on,
+    // nor delete it, nor send the id of one finished with the form.
+    let setup = setup("logout", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let mut before = Uploader::of(&tester, "form:photos");
+    let url = before.started(PNG.len() as u64, "a.png").await;
+    let done = before.upload("b.png", PNG).await;
+    let session = tester.cookie("bails-session").unwrap().to_owned();
+
+    tester.click("logout").await;
+    assert_ne!(tester.cookie("bails-session"), Some(session.as_str()));
+    let mut after = Uploader::of(&tester, "form:photos");
+    assert_eq!(after.head(&url).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(after.patch(&url, 0, PNG).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        after.send(Method::DELETE, &url, &[], b"").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(record(&setup, &url).unwrap().offset, 0);
+    tester
+        .fire_with(
+            "form",
+            "submit",
+            &[("title", "Summer"), ("photos", &done), ("save", "")],
+        )
+        .await;
+    tester.assert_feedback(
+        "messages",
+        &["An upload is not finished, or no longer there: choose its file again."],
+    );
+    assert_eq!(tester.element("saved").unwrap().text(), "");
+    assert!(!tester.html().contains(&done) && !tester.html().contains("b.png"));
 }
 
 #[tokio::test]
@@ -620,24 +743,26 @@ async fn a_refused_form_keeps_its_uploads_and_sends_them_again() {
     let mut tester = visit(&setup).await;
     let mut photos = Uploader::of(&tester, "form:photos");
     let first = photos.upload("beach.png", PNG).await;
-    let version = tester
-        .element("form:photos")
-        .unwrap()
-        .attribute("data-bails-widget")
-        .unwrap()
-        .to_owned();
+    let version = widget_version(&tester, "form:photos");
 
     tester
         .fire_with("form", "submit", &[("title", ""), ("photos", &first), ("save", "")])
         .await;
     tester.assert_feedback("messages", &["title is required."]);
-    tester.assert_contains(&format!(
-        r#"<li data-upload-id="{first}">beach.png (33 B)<input type="hidden" name="photos" value="{first}"></li>"#
-    ));
+    // The server writes the upload it keeps as done, with its name as text and its hidden input inside its item.
+    tester
+        .assert_contains(&format!(
+            r#"<li class="antilia-resumable-upload-item antilia-resumable-upload-item-done" data-state="done" data-upload-id="{first}" data-size="33">"#
+        ))
+        .assert_contains(r#"<span class="antilia-resumable-upload-name">beach.png</span><span class="antilia-resumable-upload-size">33 B</span>"#)
+        .assert_contains(r#"aria-label="Remove beach.png from the list""#)
+        .assert_contains(&format!(
+            r#"<div class="antilia-upload-status antilia-upload-status-done">Uploaded 33 B</div><input type="hidden" name="photos" value="{first}"></li>"#
+        ));
     assert_ne!(
-        tester.element("form:photos").unwrap().attribute("data-bails-widget"),
-        Some(version.as_str()),
-        "the widget starts anew, with the upload it keeps"
+        widget_version(&tester, "form:photos"),
+        version,
+        "the uploader is drawn anew, with the upload it keeps"
     );
 
     // Without the client too: the form sends the hidden inputs, and the empty file input.
@@ -646,6 +771,25 @@ async fn a_refused_form_keeps_its_uploads_and_sends_them_again() {
     tester
         .assert_feedback("messages", &[])
         .assert_text("saved", "beach.png (image/png)");
+}
+
+#[tokio::test]
+async fn a_file_name_is_written_as_text_and_never_filled_as_a_text_is() {
+    let setup = setup("names", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let id = photos.upload("<b>{1} of {0}.png", PNG).await;
+
+    tester
+        .fire_with("form", "submit", &[("title", ""), ("photos", &id), ("save", "")])
+        .await;
+    // The name is escaped, and put into the texts that name it in one pass: its own `{0}` and `{1}` stay as they are.
+    tester
+        .assert_contains(r#"<span class="antilia-resumable-upload-name">&lt;b&gt;{1} of {0}.png</span>"#)
+        .assert_contains(r#"aria-label="Resume &lt;b&gt;{1} of {0}.png""#)
+        .assert_contains(r#"aria-label="Remove &lt;b&gt;{1} of {0}.png from the list""#)
+        .assert_contains(r#"<progress class="antilia-progress-bar-value" max="100" value="100" aria-label="&lt;b&gt;{1} of {0}.png">"#);
+    assert!(!tester.html().contains("<b>"));
 }
 
 #[tokio::test]
@@ -865,7 +1009,7 @@ async fn a_file_sent_whole_too_large_of_another_type_or_one_too_many_is_its_fiel
             .element("form:photos")
             .unwrap()
             .html()
-            .matches("<li data-upload-id=")
+            .matches(" data-upload-id=")
             .count(),
         2
     );

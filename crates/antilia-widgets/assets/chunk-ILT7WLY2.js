@@ -1,2 +1,0 @@
-/* Advanced Widgets (https://github.com/reiern70/advanced-widgets) for Bails, built from frontend/core by scripts/build-bails.mjs. Apache-2.0. */
-import{d as t,f as e}from"./chunk-LVIFA4J2.js";function l(n={}){let{variant:o="secondary",size:r="medium",iconOnly:a=!1,className:s,look:i=t}=n;return[e(i,"button",`button-${o}`,`button-${r}`,a&&"button-icon-only"),s??""].filter(Boolean).join(" ")}export{l as a};

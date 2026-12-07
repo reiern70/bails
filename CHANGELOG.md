@@ -740,7 +740,34 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `textContent` into a `role="status"` region the page has from its start, so screen readers read the first copy too.
   Without JavaScript the button, which could copy nothing, is hidden (`styles/clipboard.css`). `ClipboardOptions` is no
   longer written into the page, the button's element is no longer a widget's (`data-antilia`, `data-antilia-options`,
-  `data-bails-widget`), and the page no longer loads Advanced Widgets' `clipboard.js`.
+  `data-bails-widget`), and the page no longer loads Advanced Widgets' `clipboard.js`. The upload fields are the tenth:
+  `UploadField` writes, after its grant's hidden input, the file input the form sends its files whole with when the
+  module does not run; the picker, with its drop zone and its button; the question it asks of the uploads left
+  unfinished, hidden; the toolbar; the list of the uploads it holds finished, each one's name as text and its hidden
+  input inside its item; a `role="status"` region; and a `<template>` of an item, of the question's parts, and of its
+  texts and the server's refusals in the page's language, as the text of `<li>`s. Its element says the rest
+  (`data-antilia-upload`, the endpoint, `data-max-files`, `data-max-size`, `data-chunk-size`, `data-place` and the
+  look's classes of the states), and the uploader carries `data-bails-widget`, the hash of what the server drew, so an
+  update leaves it alone while that stays the same, and draws it anew once it changes, as after a refused submit, with
+  the uploads it keeps. Its module takes the file input over, empties it once its files are taken, so the form never
+  sends them whole as well, and takes the files dropped on the zone; fails, before a byte goes, a file larger than the
+  field takes or past the files it holds, and leaves out one of a type it does not take; sends the others over tus,
+  three at once, in pieces, with the request token, only to an address of the page's origin under the endpoint; shows
+  each one's progress, rate and time left; pauses, asking the server how far it got, resumes from there, cancels and
+  removes, which deletes the upload on the server; tries a piece the connection or the server failed again after 1, 2, 4
+  seconds and so on, up to 30, six times, then fails it, which "Resume all" starts anew; waits while the browser is
+  offline, and asks once it is back; starts anew, once, an upload the server lost; and keeps in `localStorage`, per
+  field, at most twenty, until the server forgets them, the address and the file's name, size, type and date of each
+  upload not finished, never the grant nor the request token. After a reload it asks the server how far each got, shows
+  only those this session still has, so a shared browser shows nothing of another's after a logout, and offers to
+  continue them, their files chosen again, or to discard them. The texts' placeholders are filled in one pass, and the
+  names written with `textContent`. Without JavaScript the file input shows and the form sends the files whole, with
+  the same checks (`styles/uploader.css`). The field's element is no longer a widget's (`data-antilia`,
+  `data-antilia-options`), and the page no longer loads Advanced Widgets' `uploader.js`, nor the chunk only it
+  imported. The album's form, refused, is updated by Ajax with its messages, so the uploads still going go on, and its
+  theme links update the page again, which #140 had broken; its `<body>` is in the look chosen on the examples' site as
+  well as in its theme, since a look's colors follow the theme only on an element in both, which had left daisyUI's
+  buttons of the uploader dark on dark.
 - **Themes** (#223): the twelve themes of Advanced Widgets, from its default orange to dark and Bootstrap's two, and
   the browser's, light or dark as the user's system prefers. A component takes one on its element with
   `.theme(model)`, which writes its classes, and Bootstrap's `data-bs-theme` for the Bootstrap ones; an application
@@ -858,6 +885,15 @@ Changes to interfaces that were on `main` before this release, for applications 
   `data-antilia-host-class` in place of `data-antilia="clipboard"`, `data-antilia-options` and `data-bails-widget`, and
   a `<template>` after its body: a style sheet or a script of the application's own that found the buttons by
   `[data-antilia="clipboard"]` finds them by `[data-antilia-copy]`. Without JavaScript the button is hidden.
+- The upload field is a component of its own, rendered on the server (#229): `UploaderOptions` and the `Uploader` widget
+  are gone, and its element carries `data-antilia-upload` and the parts of the uploader in place of
+  `data-antilia="uploader"`, `data-antilia-options` and `data-bails-widget`: a style sheet or a script of the
+  application's own that found it by `[data-antilia="uploader"]` finds it by `[data-antilia-upload]`. The header the tus
+  server's refusals carry their text's key in is `Antilia-Upload-Error`, no longer `Wicket-Upload-Error`. The uploads a
+  browser remembers from before are no longer offered again: they were kept under another key. The texts
+  `antilia-uploader-ready`, `antilia-uploader-start`, `antilia-picker-chosen`, `antilia-picker-too-large`,
+  `antilia-picker-too-many`, `antilia-picker-too-much` and `antilia-picker-remove`, which nothing shows any more, are
+  gone.
 
 - A `TextField` takes at most 4 096 characters and a `TextArea` 16 384 by default, and both write a `maxlength`
   (#379): a field that takes more, as a hidden field of a long token or a text area of a long article, says so with

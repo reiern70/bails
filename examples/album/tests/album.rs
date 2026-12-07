@@ -10,6 +10,7 @@ use antilia_widgets::upload::{DiskStore, Uploads};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
+use site_bar::COOKIE;
 
 /// The first bytes of a PNG image, and a few more.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
@@ -41,14 +42,13 @@ async fn the_page_has_an_uploader_for_the_photos_and_one_for_the_notes() {
         ("page:form:photos", PHOTO_SIZE, 4, "image/png,.png,image/jpeg"),
         ("page:form:notes", NOTES_SIZE, 1, "text/*"),
     ] {
-        tester.assert_attribute(path, "data-antilia", "uploader");
-        let element = tester.element(path).unwrap();
-        let options: serde_json::Value =
-            serde_json::from_str(element.attribute("data-antilia-options").unwrap()).unwrap();
-        assert_eq!(options["fileMaxSize"], size, "{path}");
-        assert_eq!(options["maxFiles"], files, "{path}");
-        assert_eq!(options["chunkSize"], PIECE, "{path}");
-        assert!(options["accept"].as_str().unwrap().starts_with(accept), "{path}");
+        tester
+            .assert_attribute(path, "data-antilia-upload", "/uploads")
+            .assert_attribute(path, "data-max-size", &size.to_string())
+            .assert_attribute(path, "data-max-files", &files.to_string())
+            .assert_attribute(path, "data-chunk-size", &PIECE.to_string());
+        let element = tester.element(path).unwrap().html().to_owned();
+        assert!(element.contains(&format!(r#" accept="{accept}"#)), "{element}");
     }
     tester
         .assert_attribute("page:form:photos", "aria-required", "true")
@@ -245,4 +245,54 @@ async fn the_album_speaks_english_spanish_french_and_german() {
 #[test]
 fn every_language_has_every_text() {
     texts().check().unwrap();
+}
+
+#[tokio::test]
+async fn a_theme_link_updates_the_whole_page_in_its_theme() {
+    let folder = folder();
+    let mut tester = album(&folder).await;
+
+    tester.click("page:dark").await;
+    tester.assert_status(StatusCode::OK);
+    let class = tester.element("page").unwrap().attribute("class").unwrap().to_owned();
+    assert!(class.split(' ').any(|class| class == "antilia-theme-dark"), "{class}");
+}
+
+#[tokio::test]
+async fn the_body_is_in_the_page_theme_and_in_the_look_chosen_on_the_site() {
+    let folder = folder();
+    let mut tester = Tester::new(album::app(Mode::Development, &folder).unwrap());
+    tester.set_cookie(COOKIE, "dark.daisyui");
+    tester.start::<AlbumPage>(()).await;
+    let class = tester.element("page").unwrap().attribute("class").unwrap().to_owned();
+    for wanted in ["antilia-theme", "antilia-theme-dark", "antilia-look-daisyui"] {
+        assert!(class.split(' ').any(|class| class == wanted), "{wanted} in {class}");
+    }
+
+    // The look stays on the body the theme's link updates.
+    tester.click("page:light").await;
+    let class = tester.element("page").unwrap().attribute("class").unwrap().to_owned();
+    for wanted in ["antilia-theme-default", "antilia-look-daisyui"] {
+        assert!(class.split(' ').any(|class| class == wanted), "{wanted} in {class}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_album_is_updated_by_ajax_with_its_messages() {
+    let folder = folder();
+    let mut tester = album(&folder).await;
+
+    tester
+        .fire_with("page:form", "submit", &[("title", ""), ("save", "")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_feedback(
+        "page:messages",
+        &["Please give the album a title.", "Please add at least one photo."],
+    );
+    // The answer updates the form and its messages: the page stays, and the uploads going in it go on.
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.redirect, None);
+    let mut updated: Vec<&str> = answer.updates.iter().map(|update| update.id.as_str()).collect();
+    updated.sort_unstable();
+    assert_eq!(updated, ["bails-page:form", "bails-page:messages"]);
 }

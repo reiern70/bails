@@ -1,62 +1,260 @@
-//! The resumable uploader of Advanced Widgets (#66) in a browser, on the album example: a photo goes to the server in
-//! pieces over tus, pauses in the middle of a piece, and resumes where the server says it got, not from its start; a
-//! file that is no image is refused with the field's text; and the form saves the photo, which the album keeps.
+//! The resumable uploader of Advanced Widgets (#66), written by the server and driven by its module (#229), in a
+//! browser, on the album example: a photo goes to the server in pieces over tus, pauses in the middle of a piece, and
+//! resumes where the server says it got, not from its start; a file that is no image is refused with the field's text;
+//! and the form saves the photo, which the album keeps. The module sends no byte of a file the field refuses, deletes
+//! an upload canceled or removed, offers an upload left unfinished again after a reload, to its own session only,
+//! waits for the network and asks before going on, tries a piece the server failed again a few times only, takes the
+//! files dropped on it, never follows an upload the server places on another site, and keeps its uploads going through
+//! the Ajax updates of the page. Without scripts, the file input shows and the form sends its files whole.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Router;
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
 use bails::Mode;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Exchange, Server, Tab, by_path, eventually};
+use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
 #[allow(deprecated)]
 use chromiumoxide::cdp::browser_protocol::network::EmulateNetworkConditionsParams;
 use chromiumoxide::cdp::browser_protocol::network::{
-    EmulateNetworkConditionsByRuleParams, EnableParams, NetworkConditions,
+    ClearBrowserCookiesParams, EmulateNetworkConditionsByRuleParams, EnableParams, NetworkConditions,
 };
-use http::Method;
+use http::header::LOCATION;
+use http::{HeaderValue, Method, StatusCode};
 
 /// The first bytes of a PNG image.
 const PNG: [u8; 16] = *b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+/// The tries of a piece the server fails: the first, and the module's tries again.
+const TRIES: usize = 7;
+
+/// What the server in front of the album does wrong, when a test asks it to.
+#[derive(Default)]
+struct Faults {
+    /// How many pieces more it answers with `503 Service Unavailable`.
+    refused: Mutex<usize>,
+    /// Whether it tells the address of a new upload on another site.
+    elsewhere: AtomicBool,
+}
+
+impl Faults {
+    /// Answers the next `pieces` pieces with `503 Service Unavailable`.
+    fn refuse(&self, pieces: usize) {
+        *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = pieces;
+    }
+
+    /// Whether to answer this piece with `503 Service Unavailable`, as one of those it was told to.
+    fn refused(&self) -> bool {
+        let mut left = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let refused = *left > 0;
+        *left = left.saturating_sub(1);
+        refused
+    }
+}
+
+/// `router`, with the `faults` a test asks for.
+fn faulty(router: Router, faults: Arc<Faults>) -> Router {
+    router.layer(from_fn(move |request: Request, next: Next| {
+        let faults = Arc::clone(&faults);
+        async move {
+            let path = request.uri().path().to_owned();
+            let piece = request.method() == Method::PATCH && path.starts_with("/uploads/");
+            if piece && faults.refused() {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let start = request.method() == Method::POST && path == "/uploads";
+            let mut response: Response = next.run(request).await;
+            if start && faults.elsewhere.load(Ordering::SeqCst) {
+                let id = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|location| location.to_str().ok())
+                    .and_then(|location| location.rsplit('/').next())
+                    .unwrap_or_default()
+                    .to_owned();
+                let elsewhere = HeaderValue::from_str(&format!("https://elsewhere.example/uploads/{id}")).unwrap();
+                response.headers_mut().insert(LOCATION, elsewhere);
+            }
+            response
+        }
+    }))
+}
+
+/// The album in a browser: its folder, the faults of its server, the server and the tab it is open in.
+struct Album {
+    folder: PathBuf,
+    faults: Arc<Faults>,
+    server: Server,
+    browser: Browser,
+    tab: Tab,
+}
+
+impl Album {
+    /// Opens the album, once its two upload fields are taken over.
+    async fn open() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let folder = std::env::temp_dir().join(format!(
+            "bails-browser-album-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let app = album::app(Mode::Development, &folder).expect("the album's folders");
+        let faults = Arc::new(Faults::default());
+        let server = Server::start(faulty(Router::new().bails(app), Arc::clone(&faults))).await;
+        let browser = Browser::launch().await;
+        let tab = browser.open(&server.url("/")).await;
+        taken_over(&tab).await;
+        Self {
+            folder,
+            faults,
+            server,
+            browser,
+            tab,
+        }
+    }
+
+    /// The requests about uploads so far: each one's method, the offset it sent, and the one its answer told.
+    fn uploads(&self) -> Vec<(Method, Option<u64>, Option<u64>)> {
+        uploads(&self.server.exchanges())
+    }
+
+    /// Waits for the server to hold the first piece of an upload, after the first `after` requests.
+    async fn first_piece(&self, after: usize) {
+        eventually(
+            "the server holding the first piece",
+            || async {
+                let held = uploads(&self.server.exchanges()[after..])
+                    .iter()
+                    .any(|(method, _, told)| method == Method::PATCH && told.is_some_and(|told| told >= album::PIECE));
+                held.then_some(())
+            },
+            || format!("the uploads were {:?}", self.uploads()),
+        )
+        .await;
+    }
+
+    /// Waits for the answer to a request about uploads `method`, after the first `after` requests, and gives its
+    /// status.
+    async fn answered(&self, method: Method, after: usize) -> StatusCode {
+        eventually(
+            &format!("the server answering a {method}"),
+            || async {
+                self.server.exchanges()[after..]
+                    .iter()
+                    .find(|exchange| exchange.method == method && exchange.uri.starts_with("/uploads"))
+                    .and_then(|exchange| exchange.status)
+            },
+            || format!("the uploads were {:?}", self.uploads()),
+        )
+        .await
+    }
+
+    async fn close(self) {
+        self.browser.close().await;
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+/// Waits for the module to take the album's two upload fields over.
+async fn taken_over(tab: &Tab) {
+    tab.wait_for(
+        "[...document.querySelectorAll('.antilia-file-picker-native')].filter((input) => input.tabIndex === -1).length \
+         === 2",
+    )
+    .await;
+}
 
 /// The selector of the album's upload field `field`.
 fn field(field: &str) -> String {
     by_path(&format!("page:form:{field}"))
 }
 
-/// Chooses a file named `name` of `size` bytes that start with `head` in the file input of the upload field `name`,
-/// as the user does in the file dialog.
-async fn choose(tab: &Tab, of: &str, name: &str, head: &[u8], size: usize) {
+/// The selector of the elements `selector` finds in the album's upload field `of`.
+fn within(of: &str, selector: &str) -> String {
+    format!("{} {selector}", field(of))
+}
+
+/// The JavaScript expression of the first element `selector` finds in the album's upload field `of`.
+fn element(of: &str, selector: &str) -> String {
+    format!("document.querySelector({:?})", within(of, selector))
+}
+
+/// The JavaScript expression of the number of elements `selector` finds in the album's upload field `of`.
+fn count(of: &str, selector: &str) -> String {
+    format!("document.querySelectorAll({:?}).length", within(of, selector))
+}
+
+/// The JavaScript expression of a `DataTransfer` holding `files`, each a name, its size and the bytes it starts with,
+/// all made at the same moment: choosing one again is choosing the same file.
+fn files(files: &[(&str, &[u8], usize)]) -> String {
+    let made: Vec<String> = files
+        .iter()
+        .map(|(name, head, size)| {
+            let kind = if name.ends_with(".txt") {
+                "text/plain"
+            } else {
+                "image/png"
+            };
+            format!(
+                "(() => {{
+                    const bytes = new Uint8Array({size});
+                    bytes.set({head:?});
+                    return new File([bytes], {name:?}, {{ type: {kind:?}, lastModified: 1767225600000 }});
+                }})()"
+            )
+        })
+        .collect();
+    format!(
+        "(() => {{ const files = new DataTransfer(); for (const file of [{}]) files.items.add(file); return files; }})()",
+        made.join(", ")
+    )
+}
+
+/// Chooses `chosen` in the file input of the album's upload field `of`, as the user does in the file dialog.
+async fn choose(tab: &Tab, of: &str, chosen: &[(&str, &[u8], usize)]) {
     tab.run(&format!(
         "(() => {{
-            const input = document.querySelector('{} input[type=\"file\"]');
-            const bytes = new Uint8Array({size});
-            bytes.set({head:?});
-            const files = new DataTransfer();
-            files.items.add(new File([bytes], '{name}', {{ type: 'image/png' }}));
-            input.files = files.files;
+            const input = {};
+            input.files = {}.files;
             input.dispatchEvent(new Event('change', {{ bubbles: true }}));
         }})()",
-        field(of).replace('\\', "\\\\").replace('\'', "\\'")
+        element(of, "input[type=\"file\"]"),
+        files(chosen)
     ))
     .await;
 }
 
-/// Lets the browser send `bytes` a second at most, or as many as it can for `None`: by rule, or as a Chrome older than
-/// those rules does.
-pub(crate) async fn throttle(tab: &Tab, bytes: Option<f64>) {
+/// Lets the browser send `bytes` a second at most, or as many as it can for `None`, or nothing while it is `offline`:
+/// by rule, or as a Chrome older than those rules does.
+async fn network(tab: &Tab, offline: bool, bytes: Option<f64>) {
     let page = tab.page();
     page.execute(EnableParams::default()).await.expect("the network domain");
     let upload = bytes.unwrap_or(-1.0);
     let every_request = NetworkConditions::new("", 0.0, -1.0, upload);
-    if page
-        .execute(EmulateNetworkConditionsByRuleParams::new(false, vec![every_request]))
-        .await
-        .is_err()
-    {
-        #[allow(deprecated)]
-        let conditions = EmulateNetworkConditionsParams::new(false, 0.0, -1.0, upload);
-        page.execute(conditions).await.expect("the network's conditions");
+    // Only the older way takes the browser off the network as a whole, `navigator.onLine` too; it is asked first, so
+    // the browser goes back on it as well.
+    #[allow(deprecated)]
+    let conditions = EmulateNetworkConditionsParams::new(offline, 0.0, -1.0, upload);
+    let older = page.execute(conditions).await;
+    if !offline {
+        let by_rule = page
+            .execute(EmulateNetworkConditionsByRuleParams::new(false, vec![every_request]))
+            .await;
+        assert!(older.is_ok() || by_rule.is_ok(), "the network's conditions");
+    } else {
+        older.expect("the network off");
     }
+}
+
+/// Lets the browser send `bytes` a second at most, or as many as it can for `None`.
+pub(crate) async fn throttle(tab: &Tab, bytes: Option<f64>) {
+    network(tab, false, bytes).await;
 }
 
 /// The offset `headers` tell, in `Upload-Offset`.
@@ -76,80 +274,72 @@ fn uploads(exchanges: &[Exchange]) -> Vec<(Method, Option<u64>, Option<u64>)> {
         .collect()
 }
 
+/// The methods and statuses of the requests about uploads among `exchanges`.
+fn statuses(exchanges: &[Exchange]) -> Vec<(Method, Option<u16>)> {
+    exchanges
+        .iter()
+        .filter(|exchange| exchange.uri.starts_with("/uploads"))
+        .map(|exchange| (exchange.method.clone(), exchange.status.map(|status| status.as_u16())))
+        .collect()
+}
+
 /// The JavaScript expression of the text of the album's upload field `of`.
 fn text_of(of: &str) -> String {
     format!("byPath('page:form:{of}').textContent")
 }
 
+/// The JavaScript expression of the uploads the form of the album's upload field `of` sends.
+fn kept(of: &str) -> String {
+    format!(
+        "document.querySelectorAll({:?})",
+        within(of, &format!("input[type=\"hidden\"][name=\"{of}\"]"))
+    )
+}
+
+/// The JavaScript expression of the uploads the album's upload field `of` remembers in the browser.
+fn remembered(of: &str) -> String {
+    format!(
+        "Object.entries(localStorage).filter(([key]) => key.startsWith('antilia-upload:') && \
+         key.endsWith('|page:form:{of}')).flatMap(([, value]) => JSON.parse(value))"
+    )
+}
+
+/// The photo the album keeps in `folder` under `id`.
+fn photo(folder: &Path, id: &str) -> Vec<u8> {
+    std::fs::read(folder.join("album").join(id)).expect("the album keeps the photo")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_keeps_it() {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let folder = std::env::temp_dir().join(format!(
-        "bails-browser-album-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let _ = std::fs::remove_dir_all(&folder);
-    let app = album::app(Mode::Development, &folder).expect("the album's folders");
-    let server = Server::start(Router::new().bails(app)).await;
-    let browser = Browser::launch().await;
-    let tab = browser.open(&server.url("/")).await;
-    tab.wait_for("document.querySelectorAll('.antilia-resumable-upload').length === 2")
-        .await;
+    let album = Album::open().await;
+    let tab = &album.tab;
 
     // A photo of six pieces, sent slowly enough to pause it in the middle of one, once the server holds the first: the
     // server keeps no piece the pause breaks off, so before then there is nothing to resume from.
     let size = 6 * album::PIECE as usize - 100;
-    throttle(&tab, Some(400_000.0)).await;
-    choose(&tab, "photos", "harbour.png", &PNG, size).await;
-    eventually(
-        "the server holding the first piece",
-        || async {
-            let held = uploads(&server.exchanges())
-                .iter()
-                .any(|(method, _, told)| method == Method::PATCH && told.is_some_and(|told| told >= album::PIECE));
-            held.then_some(())
-        },
-        || format!("the uploads were {:?}", uploads(&server.exchanges())),
-    )
-    .await;
-    let before = server.exchanges().len();
-    tab.click(&format!("{} button[aria-label=\"Pause harbour.png\"]", field("photos")))
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
+    album.first_piece(0).await;
+    let before = album.server.exchanges().len();
+    tab.click(&within("photos", "button[aria-label=\"Pause harbour.png\"]"))
         .await;
     tab.wait_for(&format!("{}.includes('Paused at')", text_of("photos")))
         .await;
     // The pause asks how far the upload got too, to show it: what comes after its answer is the resume's.
-    eventually(
-        "the pause asking how far the upload got",
-        || async {
-            let asked = uploads(&server.exchanges()[before..])
-                .iter()
-                .any(|(method, _, told)| method == Method::HEAD && told.is_some());
-            asked.then_some(())
-        },
-        || format!("the uploads were {:?}", uploads(&server.exchanges())),
-    )
-    .await;
-    let paused = server.exchanges().len();
+    album.answered(Method::HEAD, before).await;
+    let paused = album.server.exchanges().len();
 
     // It resumes where the server says it got.
-    throttle(&tab, None).await;
-    tab.click(&format!(
-        "{} button[aria-label=\"Resume harbour.png\"]",
-        field("photos")
-    ))
-    .await;
-    let kept = format!(
-        "document.querySelectorAll('{} input[type=\"hidden\"][name=\"photos\"]')",
-        field("photos").replace('\\', "\\\\").replace('\'', "\\'")
-    );
-    tab.wait_for(&format!("{kept}.length === 1")).await;
-    let id: String = tab.eval(&format!("{kept}[0].value")).await;
+    throttle(tab, None).await;
+    tab.click(&within("photos", "button[aria-label=\"Resume harbour.png\"]"))
+        .await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    let id: String = tab.eval(&format!("{}[0].value", kept("photos"))).await;
     assert_eq!(id.len(), 32, "{id}");
     // On resuming, the uploader asks how far the upload got, and sends its next piece from there, past the start. A
     // piece the pause broke off may be logged as it fails, after the pause.
-    let log = uploads(&server.exchanges()[paused..]);
+    let log = uploads(&album.server.exchanges()[paused..]);
     let asked = log
         .iter()
         .position(|(method, ..)| method == Method::HEAD)
@@ -165,7 +355,12 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
     );
 
     // A file named as an image, whose content is none, is refused with the field's text.
-    choose(&tab, "photos", "holiday.png", b"Only words, named as an image.", 300).await;
+    choose(
+        tab,
+        "photos",
+        &[("holiday.png", b"Only words, named as an image.", 300)],
+    )
+    .await;
     tab.wait_for(&format!(
         "{}.includes('The file is not of a type this field takes.')",
         text_of("photos")
@@ -181,10 +376,512 @@ async fn a_photo_goes_in_pieces_pauses_resumes_where_it_stopped_and_the_album_ke
         tab.text(&by_path("page:kept")).await.trim(),
         "Summer: harbour.png (image/png, 1.5 MB)"
     );
-    let photo = std::fs::read(folder.join("album").join(&id)).expect("the album keeps the photo");
-    assert_eq!(photo.len(), size);
-    assert!(photo.starts_with(&PNG));
+    let kept = photo(&album.folder, &id);
+    assert_eq!(kept.len(), size);
+    assert!(kept.starts_with(&PNG));
+    album.close().await;
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn files_the_field_refuses_send_no_byte_and_names_show_as_they_are() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+
+    // A photo larger than the field takes fails before a byte goes; a file of a type it does not take is not listed.
+    choose(tab, "photos", &[("huge.png", &PNG, album::PHOTO_SIZE as usize + 1)]).await;
+    tab.wait_for(&format!(
+        "{0}?.classList.contains('antilia-resumable-upload-item-failed') && {0}.textContent.includes('the most for a \
+         file')",
+        element("photos", "li.antilia-resumable-upload-item")
+    ))
+    .await;
+    choose(tab, "notes", &[("photo.png", &PNG, 100)]).await;
+    tab.wait_for(&format!(
+        "{0}.textContent === 'Not accepted: photo.png' && !{0}.hidden",
+        element("notes", ".antilia-file-picker-error")
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<usize>(&count("notes", "li.antilia-resumable-upload-item"))
+            .await,
+        0
+    );
+    assert_eq!(album.uploads(), [], "no byte of a file refused goes");
+
+    // Of five photos, the field takes the four it holds; the fifth fails before a byte goes. The names, which look
+    // like the texts' placeholders or like markup, show as they are.
+    let names = [
+        "{1} of {0}.png",
+        "<img src=x onerror=alert(1)>.png",
+        "c.png",
+        "d.png",
+        "e.png",
+    ];
+    let chosen: Vec<(&str, &[u8], usize)> = names.iter().map(|name| (*name, &PNG[..], 100)).collect();
+    choose(tab, "photos", &chosen).await;
+    tab.wait_for(&format!("{}.length === 4", kept("photos"))).await;
+    let starts = album
+        .uploads()
+        .iter()
+        .filter(|(method, ..)| method == Method::POST)
+        .count();
+    assert_eq!(starts, 4, "{:?}", album.uploads());
+    let shown: Vec<String> = tab
+        .eval(&format!(
+            "[...document.querySelectorAll({:?})].map((name) => name.textContent)",
+            within("photos", ".antilia-resumable-upload-name")
+        ))
+        .await;
+    assert_eq!(shown[1..], names, "the names as text, after the photo too large");
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "[...document.querySelectorAll({:?})].at(-1).textContent",
+            within("photos", ".antilia-upload-status")
+        ))
+        .await,
+        "4 files at most: take one out first."
+    );
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "{}.getAttribute('aria-label')",
+            element("photos", "li[data-upload-id] .antilia-resumable-upload-stop")
+        ))
+        .await,
+        "Remove {1} of {0}.png from the list"
+    );
+    assert_eq!(
+        tab.eval::<usize>(&count("photos", "img")).await,
+        0,
+        "no markup comes of a name"
+    );
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_upload_canceled_or_removed_is_deleted_on_the_server() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+
+    // An upload canceled while it goes is deleted, and stays listed as canceled.
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, 6 * album::PIECE as usize)]).await;
+    album.first_piece(0).await;
+    let before = album.server.exchanges().len();
+    tab.click(&within("photos", "button[aria-label=\"Cancel harbour.png\"]"))
+        .await;
+    assert_eq!(album.answered(Method::DELETE, before).await, StatusCode::NO_CONTENT);
+    tab.wait_for(&format!("{}.includes('Canceled')", text_of("photos")))
+        .await;
+
+    // One finished is deleted as it is removed, with the hidden input that sent it.
+    throttle(tab, None).await;
+    choose(tab, "photos", &[("beach.png", &PNG, 100)]).await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    let before = album.server.exchanges().len();
+    tab.click(&within(
+        "photos",
+        "button[aria-label=\"Remove beach.png from the list\"]",
+    ))
+    .await;
+    assert_eq!(album.answered(Method::DELETE, before).await, StatusCode::NO_CONTENT);
+    tab.wait_for(&format!(
+        "{}.length === 0 && !{}.textContent.includes('beach.png')",
+        kept("photos"),
+        element("photos", ".antilia-resumable-upload-list")
+    ))
+    .await;
+
+    // The canceled one goes from the list without another request.
+    let before = album.server.exchanges().len();
+    tab.click(&within(
+        "photos",
+        "button[aria-label=\"Remove harbour.png from the list\"]",
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "{}.hidden",
+        element("photos", ".antilia-resumable-upload-list")
+    ))
+    .await;
+    assert_eq!(uploads(&album.server.exchanges()[before..]), []);
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_upload_left_unfinished_is_offered_again_after_a_reload_and_goes_on_where_it_stopped() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    let size = 6 * album::PIECE as usize;
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
+    album.first_piece(0).await;
+
+    // The browser keeps its address, the file's name, size, type and date, and when it expires: never the grant, nor
+    // the request token.
+    let entries: Vec<serde_json::Value> = tab.eval(&remembered("photos")).await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let mut keys: Vec<&str> = entries[0].as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["expires", "modified", "name", "size", "type", "url"]);
+    let url = entries[0]["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with(&album.server.url("/uploads/")), "{url}");
+    let stored: String = tab.eval("JSON.stringify(Object.entries(localStorage))").await;
+    let grant: String = tab
+        .eval(&format!("{}.value", element("photos", "input[name=\"photos.grant\"]")))
+        .await;
+    let token: String = tab
+        .eval("document.querySelector('meta[name=\"bails-token\"]').content")
+        .await;
+    assert!(!stored.contains(&grant) && !stored.contains(&token), "{stored}");
+
+    // After a reload, the field asks the server how far it got, and offers to continue it with its file. The reload
+    // breaks off the piece going: only the sending is slow, so the page loads as fast as ever.
+    let before = album.server.exchanges().len();
+    tab.run("location.reload()").await;
+    let question = element("photos", ".antilia-resumable-upload-question");
+    tab.wait_for(&format!(
+        "{question} && !{question}.hidden && {question}.textContent.includes('Uploads you started earlier did not \
+         end.')"
+    ))
+    .await;
+    taken_over(tab).await;
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "{}.getAttribute('aria-label')",
+            element("photos", ".antilia-resumable-upload-play")
+        ))
+        .await,
+        "Continue harbour.png: choose it again"
+    );
+    let text = tab.eval::<String>(&text_of("photos")).await;
+    assert!(text.contains("Stopped at"), "{text}");
+
+    // The same file, chosen again, goes on where the server got, and the question goes.
+    throttle(tab, None).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    assert!(tab.eval::<bool>(&format!("{question}.hidden")).await);
+    let log = uploads(&album.server.exchanges()[before..]);
+    assert!(
+        !log.iter().any(|(method, ..)| method == Method::POST),
+        "no upload starts anew: {log:?}"
+    );
+    let first = log
+        .iter()
+        .find(|(method, ..)| method == Method::PATCH)
+        .unwrap_or_else(|| panic!("it goes on: {log:?}"));
+    assert!(first.1.is_some_and(|sent| sent >= album::PIECE), "{log:?}");
+    let id: String = tab.eval(&format!("{}[0].value", kept("photos"))).await;
+    assert_eq!(url.rsplit('/').next(), Some(id.as_str()));
+    assert_eq!(
+        tab.eval::<Vec<serde_json::Value>>(&remembered("photos")).await,
+        Vec::<serde_json::Value>::new()
+    );
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_upload_left_unfinished_can_be_discarded_and_another_session_never_sees_it() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    let size = 6 * album::PIECE as usize;
+    let question = element("photos", ".antilia-resumable-upload-question");
+
+    // Discarded after a reload, it is deleted, and the browser forgets it.
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, size)]).await;
+    album.first_piece(0).await;
+    tab.run("location.reload()").await;
+    tab.wait_for(&format!("{question} && !{question}.hidden")).await;
+    let before = album.server.exchanges().len();
+    tab.click(&within("photos", ".antilia-resumable-upload-question-cancel"))
+        .await;
+    assert_eq!(album.answered(Method::DELETE, before).await, StatusCode::NO_CONTENT);
+    tab.wait_for(&format!(
+        "{question}.hidden && {}.hidden",
+        element("photos", ".antilia-resumable-upload-list")
+    ))
+    .await;
+    assert_eq!(tab.eval::<usize>(&format!("{}.length", remembered("photos"))).await, 0);
+
+    // One the browser remembers from a session that ended, as after a logout on a shared browser: the server tells the
+    // new session it has no such upload, so the field shows nothing of it, and forgets it.
+    throttle(tab, Some(400_000.0)).await;
+    let before = album.server.exchanges().len();
+    choose(tab, "photos", &[("private.png", &PNG, size)]).await;
+    album.first_piece(before).await;
+    tab.page()
+        .execute(ClearBrowserCookiesParams::default())
+        .await
+        .expect("the cookies cleared");
+    let before = album.server.exchanges().len();
+    tab.run("location.reload()").await;
+    assert_eq!(album.answered(Method::HEAD, before).await, StatusCode::NOT_FOUND);
+    taken_over(tab).await;
+    tab.wait_for(&format!("{}.length === 0", remembered("photos"))).await;
+    assert!(tab.eval::<bool>(&format!("{question}.hidden")).await);
+    assert!(!tab.eval::<String>(&text_of("photos")).await.contains("private.png"));
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_upload_waits_for_the_network_and_goes_on_once_the_user_says_so() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, 6 * album::PIECE as usize)]).await;
+    album.first_piece(0).await;
+
+    network(tab, true, None).await;
+    tab.wait_for(&format!("{}.includes('Connection lost at')", text_of("photos")))
+        .await;
+    let question = element("photos", ".antilia-resumable-upload-question");
+    network(tab, false, None).await;
+    tab.wait_for(&format!(
+        "!{question}.hidden && {question}.textContent.includes('The connection is back. Resume the uploads?')"
+    ))
+    .await;
+    // Each answer has its icon and its label.
+    for answer in ["resume", "cancel"] {
+        let button = element("photos", &format!(".antilia-resumable-upload-question-{answer}"));
+        assert!(
+            tab.eval::<bool>(&format!(
+                "{button}.querySelector('svg') !== null && {button}.textContent.trim() !== ''"
+            ))
+            .await,
+            "{answer}"
+        );
+    }
+    tab.click(&within("photos", ".antilia-resumable-upload-question-resume"))
+        .await;
+    tab.wait_for(&format!("{}.length === 1 && {question}.hidden", kept("photos")))
+        .await;
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_piece_the_server_fails_is_tried_again_a_few_times_then_the_upload_fails() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    let pieces = |after: usize| -> Vec<Option<u16>> {
+        statuses(&album.server.exchanges()[after..])
+            .into_iter()
+            .filter(|(method, _)| method == Method::PATCH)
+            .map(|(_, status)| status)
+            .collect()
+    };
+
+    // Twice failed, the piece goes the third time.
+    album.faults.refuse(2);
+    choose(tab, "photos", &[("beach.png", &PNG, 100)]).await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    assert_eq!(pieces(0), [Some(503), Some(503), Some(204)]);
+
+    // Failed for ever, it is tried a few times only, ever later, then fails. The page's clock goes faster, so the
+    // test does not wait the minute those tries take.
+    tab.run(
+        "(() => { const later = window.setTimeout.bind(window); window.setTimeout = (run, wait, ...args) => later(run, \
+         Math.min(wait ?? 0, 20), ...args); })()",
+    )
+    .await;
+    album.faults.refuse(usize::MAX);
+    let before = album.server.exchanges().len();
+    choose(tab, "photos", &[("harbour.png", &PNG, 100)]).await;
+    tab.wait_for(&format!(
+        "{}.includes('The server refused the upload (503)')",
+        text_of("photos")
+    ))
+    .await;
+    assert_eq!(pieces(before), [Some(503); TRIES]);
+    tab.run("new Promise((done) => setTimeout(done, 500))").await;
+    assert_eq!(pieces(before).len(), TRIES, "nothing more once it failed");
+    assert_eq!(
+        tab.eval::<usize>(&count("photos", "li.antilia-resumable-upload-item-failed"))
+            .await,
+        1
+    );
+
+    // Once the server takes pieces again, "Resume all" starts the failed upload anew.
+    album.faults.refuse(0);
+    let resume = element("photos", ".antilia-resumable-upload-resume-all");
+    assert!(tab.eval::<bool>(&format!("!{resume}.hidden")).await);
+    tab.click(&within("photos", ".antilia-resumable-upload-resume-all"))
+        .await;
+    tab.wait_for(&format!("{}.length === 2 && {resume}.hidden", kept("photos")))
+        .await;
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn files_dropped_on_the_picker_are_uploaded() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    let zone = element("photos", ".antilia-file-picker-zone");
+    let over = format!("{zone}.classList.contains('antilia-file-picker-zone-over')");
+    let dropped = files(&[("beach.png", &PNG, 100)]);
+
+    tab.run(&format!(
+        "{zone}.dispatchEvent(new DragEvent('dragenter', {{ bubbles: true, cancelable: true, dataTransfer: {dropped} \
+         }}))"
+    ))
+    .await;
+    assert!(tab.eval::<bool>(&over).await, "the zone shows the files over it");
+    tab.run(&format!(
+        "{zone}.dispatchEvent(new DragEvent('drop', {{ bubbles: true, cancelable: true, dataTransfer: {dropped} }}))"
+    ))
+    .await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    assert!(!tab.eval::<bool>(&over).await);
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_upload_the_server_places_on_another_site_is_never_followed() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    album.faults.elsewhere.store(true, Ordering::SeqCst);
+
+    choose(tab, "photos", &[("beach.png", &PNG, 100)]).await;
+    tab.wait_for(&format!("{}.includes('The upload failed')", text_of("photos")))
+        .await;
+    assert_eq!(statuses(&album.server.exchanges()), [(Method::POST, Some(201))]);
+    assert_eq!(tab.eval::<usize>(&format!("{}.length", remembered("photos"))).await, 0);
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_uploads_go_on_through_the_ajax_updates_of_the_page() {
+    let album = Album::open().await;
+    let tab = &album.tab;
+    throttle(tab, Some(400_000.0)).await;
+    choose(tab, "photos", &[("harbour.png", &PNG, 6 * album::PIECE as usize)]).await;
+    album.first_piece(0).await;
+    let item = element("photos", "li.antilia-resumable-upload-item");
+    tab.run(&format!("{item}.dataset.mark = 'going'")).await;
+    let marked = format!("{} !== null", element("photos", "li[data-mark=\"going\"]"));
+
+    // The theme updates the page's whole `<body>`: the uploader is left as it is, with its toolbar.
+    let ajax = album.server.ajax().len();
+    tab.click(&by_path("page:dark")).await;
+    album.server.wait_for_ajax(ajax + 1).await;
+    tab.wait_for("document.body.className.includes('dark')").await;
+    assert!(tab.eval::<bool>(&marked).await, "the upload going is where it was");
+    assert!(
+        !tab.eval::<bool>(&format!(
+            "{}.hidden",
+            element("photos", ".antilia-resumable-upload-pause-all")
+        ))
+        .await,
+        "the toolbar stays as the module left it"
+    );
+
+    // A refused submit updates the form by Ajax, which draws the uploader anew, with the photo it sent: the one going
+    // goes on in it, and the question of the uploads left unfinished is not asked, as the page stayed.
+    choose(tab, "photos", &[("beach.png", &PNG, 100)]).await;
+    tab.wait_for(&format!("{}.length === 1", kept("photos"))).await;
+    let ajax = album.server.ajax().len();
+    tab.click(&by_path("page:form:save")).await;
+    album.server.wait_for_ajax(ajax + 1).await;
+    tab.wait_for(&format!(
+        "{0} && {0}.dataset.state === 'done' && {0}.querySelector('.antilia-resumable-upload-name').textContent === \
+         'beach.png'",
+        element("photos", "li[data-upload-id]")
+    ))
+    .await;
+    assert!(tab.eval::<bool>(&marked).await, "the upload going is in the new list");
+    assert!(
+        tab.eval::<bool>(&format!(
+            "{}.hidden",
+            element("photos", ".antilia-resumable-upload-question")
+        ))
+        .await
+    );
+    throttle(tab, None).await;
+    tab.wait_for(&format!("{}.length === 2", kept("photos"))).await;
+
+    tab.type_into(&by_path("page:form:title"), "Summer").await;
+    tab.click(&by_path("page:form:save")).await;
+    tab.wait_for("byPath('page:kept').textContent.includes('harbour.png')")
+        .await;
+    assert!(tab.text(&by_path("page:kept")).await.contains("beach.png"));
+    album.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn without_scripts_the_file_input_shows_and_the_form_sends_the_file_whole() {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "bails-browser-album-plain-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let app = album::app(Mode::Development, &folder).expect("the album's folders");
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open_without_scripts(&server.url("/")).await;
+
+    let native = element("photos", "input[type=\"file\"]");
+    assert!(
+        tab.eval::<f64>(&format!("{native}.getBoundingClientRect().width"))
+            .await
+            > 1.0
+    );
+    for hidden in [".antilia-file-picker", ".antilia-resumable-upload-toolbar"] {
+        assert_eq!(
+            tab.eval::<String>(&format!("getComputedStyle({}).display", element("photos", hidden)))
+                .await,
+            "none",
+            "{hidden}"
+        );
+    }
+
+    let file = folder.join("harbour.png");
+    let mut bytes = PNG.to_vec();
+    bytes.resize(3000, 0);
+    std::fs::write(&file, &bytes).unwrap();
+    let input = tab
+        .page()
+        .find_element(within("photos", "input[type=\"file\"]"))
+        .await
+        .expect("the file input");
+    let chosen = SetFileInputFilesParams::builder()
+        .files(vec![file.to_string_lossy().into_owned()])
+        .backend_node_id(input.backend_node_id)
+        .build()
+        .expect("the files to choose");
+    tab.page().execute(chosen).await.expect("the file chosen");
+    tab.run(&format!(
+        "document.querySelector({:?}).value = 'Summer'",
+        by_path("page:form:title")
+    ))
+    .await;
+    tab.run(&format!(
+        "document.querySelector({:?}).focus()",
+        by_path("page:form:save")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for("document.body?.textContent.includes('Summer: harbour.png')")
+        .await;
+    assert!(
+        !server
+            .exchanges()
+            .iter()
+            .any(|exchange| exchange.uri.starts_with("/uploads")),
+        "the form sends the file whole"
+    );
     browser.close().await;
     let _ = std::fs::remove_dir_all(&folder);
 }

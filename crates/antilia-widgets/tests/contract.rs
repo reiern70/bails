@@ -9,7 +9,6 @@ use std::fs;
 use std::path::Path;
 
 use antilia_widgets::table::{DataTableColumn, DataTableConfig, DataTableData, DataTableRow, Navigation, Selection};
-use antilia_widgets::upload::UploaderOptions;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -17,7 +16,6 @@ use serde_json::{Value, json};
 const FIXTURES: &[(&str, &str)] = &[
     ("data-table", include_str!("fixtures/data-table.json")),
     ("data-table-rows", include_str!("fixtures/data-table-rows.json")),
-    ("uploader", include_str!("fixtures/uploader.json")),
 ];
 
 /// The fixtures of widgets the vendored `@antilia/core` builds and whose Rust side comes later, which this test does not
@@ -183,51 +181,6 @@ fn data_table_rows() {
                     top: false,
                     footer: None,
                     navigation: None,
-                },
-            ),
-        ],
-    );
-}
-
-#[test]
-fn uploader() {
-    agrees(
-        "uploader",
-        &[
-            (
-                "one",
-                UploaderOptions {
-                    endpoint: "/_bails/uploads".into(),
-                    name: "photo".into(),
-                    multiple: false,
-                    max_files: 1,
-                    accept: None,
-                    file_max_size: 10_485_760,
-                    chunk_size: 1_048_576,
-                    remembered_as: "form:photo".into(),
-                    disabled: false,
-                    locale: "en".into(),
-                    texts: map(&[("list", "Uploads"), ("remove", "Remove {0}")]),
-                    picker_texts: map(&[("choose", "Choose a file")]),
-                    error_texts: map(&[("antilia-upload-too-large", "The file is too large.")]),
-                },
-            ),
-            (
-                "many",
-                UploaderOptions {
-                    endpoint: "/_bails/uploads".into(),
-                    name: "photos".into(),
-                    multiple: true,
-                    max_files: 5,
-                    accept: text("image/*"),
-                    file_max_size: 10_485_760,
-                    chunk_size: 1_048_576,
-                    remembered_as: "form:photos".into(),
-                    disabled: true,
-                    locale: "es".into(),
-                    texts: map(&[("list", "Subidas"), ("remove", "Quitar {0}")]),
-                    picker_texts: map(&[("chooseMany", "Elegir archivos")]),
-                    error_texts: map(&[("antilia-upload-wrong-type", "Este tipo de archivo no se acepta.")]),
                 },
             ),
         ],

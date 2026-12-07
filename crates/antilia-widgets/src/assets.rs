@@ -5,7 +5,6 @@
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     style CHIPS_CSS "chips.css";
-    chunk CHUNK_ILT7WLY2_JS "chunk-ILT7WLY2.js";
     chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
     chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
     style CLIPBOARD_CSS "clipboard.css";
@@ -22,6 +21,5 @@ assets! {
     style TABS_CSS "tabs.css";
     style THEMES_CSS "themes.css";
     style UPLOADER_CSS "uploader.css";
-    script UPLOADER_JS "uploader.js";
     style WIZARD_CSS "wizard.css";
 }
