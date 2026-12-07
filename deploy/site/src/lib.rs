@@ -49,23 +49,147 @@ use limits::{Allowance, Limits};
 use site_bar::SiteIndex;
 use visitors::{Visitors, visit};
 
-/// Each example the site serves: the first label of its host, and its category on the index, which says what it
-/// shows in its texts (`texts/en.ftl`, `example-crud`).
-pub const EXAMPLES: [(&str, Category); 13] = [
-    ("crud", Category::Data),
-    ("people", Category::Data),
-    ("guestbook", Category::Forms),
-    ("booking", Category::Forms),
-    ("coupons", Category::Forms),
-    ("album", Category::Forms),
-    ("claims", Category::Forms),
-    ("contacts", Category::Layout),
-    ("account", Category::Layout),
-    ("notes", Category::Layout),
-    ("themes", Category::Layout),
-    ("counter", Category::Ajax),
-    ("tasks", Category::Ajax),
+/// Each example the site serves: its host's first label, its category on the index, and the widgets it shows (#397).
+pub const EXAMPLES: [(&str, Category, &[Feature]); 13] = [
+    (
+        "crud",
+        Category::Data,
+        &[
+            Feature::CrudPanel,
+            Feature::DataTable,
+            Feature::Dialog,
+            Feature::Dropdown,
+            Feature::DatePicker,
+            Feature::Notifications,
+        ],
+    ),
+    ("people", Category::Data, &[Feature::DataTable]),
+    ("guestbook", Category::Forms, &[Feature::Forms]),
+    (
+        "booking",
+        Category::Forms,
+        &[
+            Feature::Dropdown,
+            Feature::Autocomplete,
+            Feature::Chips,
+            Feature::DatePicker,
+            Feature::Themes,
+            Feature::Looks,
+        ],
+    ),
+    ("coupons", Category::Forms, &[Feature::Clipboard, Feature::Themes]),
+    ("album", Category::Forms, &[Feature::Uploader]),
+    ("claims", Category::Forms, &[Feature::FileFields]),
+    ("contacts", Category::Layout, &[Feature::Dialog, Feature::Notifications]),
+    ("account", Category::Layout, &[Feature::Tabs, Feature::Wizard]),
+    ("notes", Category::Layout, &[Feature::Menu]),
+    (
+        "themes",
+        Category::Layout,
+        &[Feature::ThemeEditor, Feature::Tabs, Feature::Dropdown],
+    ),
+    ("counter", Category::Ajax, &[Feature::Ajax]),
+    ("tasks", Category::Ajax, &[Feature::Push, Feature::Notifications]),
 ];
+
+/// A widget or a feature an example shows, a tag of it on the index (#397).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feature {
+    /// Antilia Widgets' tabs.
+    Tabs,
+    /// Antilia Widgets' wizard.
+    Wizard,
+    /// Antilia Widgets' menu.
+    Menu,
+    /// Antilia Widgets' dialog.
+    Dialog,
+    /// Antilia Widgets' notifications.
+    Notifications,
+    /// Antilia Widgets' drop-down.
+    Dropdown,
+    /// Antilia Widgets' auto-complete.
+    Autocomplete,
+    /// Antilia Widgets' chips.
+    Chips,
+    /// Antilia Widgets' date picker.
+    DatePicker,
+    /// Antilia Widgets' button that copies to the clipboard.
+    Clipboard,
+    /// The page's theme, chosen on the page.
+    Themes,
+    /// The widgets' look, chosen on the page.
+    Looks,
+    /// Antilia Widgets' resumable uploader.
+    Uploader,
+    /// Antilia Widgets' data table.
+    DataTable,
+    /// Antilia Widgets' CRUD panel.
+    CrudPanel,
+    /// What the server pushes to the pages open.
+    Push,
+    /// Bails' own file fields.
+    FileFields,
+    /// Bails' forms.
+    Forms,
+    /// What changes by Ajax.
+    Ajax,
+    /// Antilia Widgets' theme editor.
+    ThemeEditor,
+}
+
+impl Feature {
+    /// The feature's key: `date-picker`; its text on the index is `feature-date-picker`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Feature::Tabs => "tabs",
+            Feature::Wizard => "wizard",
+            Feature::Menu => "menu",
+            Feature::Dialog => "dialog",
+            Feature::Notifications => "notifications",
+            Feature::Dropdown => "dropdown",
+            Feature::Autocomplete => "autocomplete",
+            Feature::Chips => "chips",
+            Feature::DatePicker => "date-picker",
+            Feature::Clipboard => "clipboard",
+            Feature::Themes => "themes",
+            Feature::Looks => "looks",
+            Feature::Uploader => "uploader",
+            Feature::DataTable => "data-table",
+            Feature::CrudPanel => "crud-panel",
+            Feature::Push => "push",
+            Feature::FileFields => "file-fields",
+            Feature::Forms => "forms",
+            Feature::Ajax => "ajax",
+            Feature::ThemeEditor => "theme-editor",
+        }
+    }
+
+    /// What an example's code holds when it shows the feature, one of them at least: `Tabs::new(`.
+    pub fn evidence(self) -> &'static [&'static str] {
+        match self {
+            Feature::Tabs => &["Tabs::new("],
+            Feature::Wizard => &["Wizard::new("],
+            Feature::Menu => &["Menu::new("],
+            Feature::Dialog => &["Dialog::new(", "Crud::new("],
+            Feature::Notifications => &["Notifications::new("],
+            Feature::Dropdown => &["Dropdown::new("],
+            Feature::Autocomplete => &["Autocomplete::new("],
+            Feature::Chips => &["Chips::new("],
+            Feature::DatePicker => &["DatePicker::new("],
+            Feature::Clipboard => &["Clipboard::copying("],
+            Feature::Themes => &["ThemeChoice::", "Theme::DARK"],
+            Feature::Looks => &["LookChoice::"],
+            Feature::Uploader => &["UploadField::new("],
+            Feature::DataTable => &["AntiliaTable::new(", "Crud::new("],
+            Feature::CrudPanel => &["Crud::new("],
+            Feature::Push => &["Push::new("],
+            Feature::FileFields => &["FileField::new("],
+            Feature::Forms => &["Form::new("],
+            Feature::Ajax => &["cx.add("],
+            Feature::ThemeEditor => &["ThemeEditor::new("],
+        }
+    }
+}
 
 /// The categories of the examples on the index (#222).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -212,7 +212,7 @@ fn is_the_sites(site: &SiteIndex, origin: &[u8]) -> bool {
         return false;
     };
     host == site.domain()
-        || EXAMPLES.iter().any(|(name, _)| {
+        || EXAMPLES.iter().any(|(name, _, _)| {
             host.strip_prefix(name)
                 .and_then(|rest| rest.strip_prefix('.'))
                 .is_some_and(|rest| rest == site.domain())
@@ -282,6 +282,7 @@ pub fn written(site: &SiteIndex, chosen: &SiteLook, language: &str) -> String {
                 None => "light dark".into(),
             },
             "themes-css" => Theme::styles()[0].url().into(),
+            "browser-css" => Theme::styles()[1].url().into(),
             "site-css" => SITE_CSS.url().into(),
             "site-js" => SITE_JS.url().into(),
             "logo" => LOGO.url().into(),
@@ -348,8 +349,8 @@ fn options_of_languages(language: &str) -> String {
     written
 }
 
-/// The examples by category, each a link to its host under the site's domain, with what it shows and its preview's
-/// shots for the script.
+/// The examples by category, each a link to its host under the site's domain, with what it shows, its tags and its
+/// preview's shots for the script.
 fn categories(site: &SiteIndex, texts: &Texts) -> String {
     let mut written = String::new();
     for category in Category::ALL {
@@ -360,15 +361,27 @@ fn categories(site: &SiteIndex, texts: &Texts) -> String {
              <ul class=\"index-list\">\n",
             escaped(&texts.text(&format!("category-{key}")))
         );
-        for (name, _) in EXAMPLES.iter().filter(|(_, of)| *of == category) {
+        for (name, _, features) in EXAMPLES.iter().filter(|(_, of, _)| *of == category) {
             let (light, dark) = shots(name);
             let previewed = if *name == EXAMPLES[0].0 { " index-previewed" } else { "" };
+            let mut tags = String::new();
+            for feature in *features {
+                let _ = write!(
+                    tags,
+                    " <span class=\"index-tag\">{}</span>",
+                    escaped(&texts.text(&format!("feature-{}", feature.key())))
+                );
+            }
             let _ = writeln!(
                 written,
                 "<li><a class=\"index-link{previewed}\" href=\"{}\" data-light=\"{light}\" data-dark=\"{dark}\">\
-                 <span class=\"index-name\">{name}</span> <span class=\"index-what\">{}</span></a></li>",
+                 <span class=\"index-head\"><span class=\"index-name\">{name}</span>\
+                 <span class=\"index-arrow\" aria-hidden=\"true\">&rarr;</span></span> \
+                 <span class=\"index-what\">{}</span> \
+                 <span class=\"index-tags\"><span class=\"visually-hidden\">{}</span>{tags}</span></a></li>",
                 escaped(&site.example_url(name)),
-                escaped(&texts.text(&format!("example-{name}")))
+                escaped(&texts.text(&format!("example-{name}"))),
+                escaped(&texts.text("shows"))
             );
         }
         written.push_str("</ul>\n</section>\n");
