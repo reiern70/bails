@@ -828,6 +828,26 @@ mod tests {
     }
 
     #[test]
+    fn two_renders_of_a_page_made_in_one_millisecond_are_spent_once_each() {
+        // As an Ajax answer and the next one make them (#388): their ids differ in their random bits alone.
+        let renders = MemoryRenders::new();
+        let session = SessionId::generate();
+        let now = now_millis();
+        let first = render(&session, 1, 3, crate::state::render_id(now, 1));
+        let second = render(&session, 1, 4, crate::state::render_id(now, 2));
+
+        assert_eq!(renders.spend(&first, HOUR).unwrap(), Some(4));
+        renders.made(&first, &StateToken::new("1.4"), None);
+        assert_eq!(renders.spend(&second, HOUR).unwrap(), Some(5));
+        renders.made(&second, &StateToken::new("1.5"), None);
+
+        assert_eq!(renders.spend(&first, HOUR).unwrap(), None);
+        assert_eq!(renders.spend(&second, HOUR).unwrap(), None);
+        assert!(matches!(renders.made_by(&first), Some(Kept::Token(token)) if token.as_str() == "1.4"));
+        assert!(matches!(renders.made_by(&second), Some(Kept::Token(token)) if token.as_str() == "1.5"));
+    }
+
+    #[test]
     fn what_an_event_made_is_kept_with_its_render_when_it_is_small() {
         let renders = MemoryRenders::new();
         let session = SessionId::generate();

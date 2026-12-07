@@ -91,8 +91,9 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   that shows no message, saves no version: the application has the store keep the one it came from, and answers with its
   token and a new render, so a page whose timer ticks on a state that does not change neither fills the store nor sees
   its version expire; a login, a logout, a change of the language or a handler that sends the browser elsewhere saves
-  one as before. A render's id carries when it was made, 44 bits of milliseconds and 20 random bits, under the same
-  signature; the application refuses as expired a render made further than the state's time to live from now, and the
+  one as before. A render's id carries when it was made, 44 bits of milliseconds and 20 random bits, which a server
+  draws again when another render it made in the same millisecond has them (#388), under the same signature; the
+  application refuses as expired a render made further than the state's time to live from now, and the
   memory and Redis stores, and the application's own memory of spent renders, refuse one they do not remember made no
   later than the newest one of its page they forgot for their number, and the application's memory, of a page of its
   session it forgot, or, past 10 000 sessions forgotten whole, of any: so a render never runs twice, however long its
@@ -894,5 +895,7 @@ Changes to interfaces that were on `main` before this release, for applications 
   session ends (#297).
 - The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
   versions read them in a rolling deploy (#281).
+- Renders of one page that two servers make in the same millisecond share an id with a chance of 1 in 2²⁰ for each
+  pair: the second's event is taken for a double submit of the first, and goes to what the first's made (#390).
 
 The numbers in the issues are those of [the repository's issues](https://github.com/reiern70/bails/issues).

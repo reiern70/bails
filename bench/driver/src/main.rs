@@ -277,7 +277,8 @@ impl User {
                 let answer: Value = serde_json::from_str(&answer).map_err(|e| format!("not JSON: {e}"))?;
                 let updates = answer["updates"].as_array().map_or(0, Vec::len);
                 if updates == 0 {
-                    return Err(format!("the click updated nothing: {answer}"));
+                    // The state token it came from names the version and the render the click was of (#388).
+                    return Err(format!("the click from {} updated nothing: {answer}", self.state));
                 }
                 self.state = answer["state"].as_str().ok_or("the answer has no state")?.to_owned();
                 Ok(updates)
