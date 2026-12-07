@@ -1,8 +1,8 @@
 # The texts of page.html in German.
 
 title = Personen
-about = Die tausend Personen, vom Browser gezeichnet.
-on-the-server = Dieselben Personen, vom Server gerendert
+about = Die tausend Personen, in der Datentabelle von Advanced Widgets.
+on-the-server = Dieselben Personen, in der Tabelle von Bails
 name-or-city = Name oder Stadt
 find = Suchen
 how-many = Wie viele sind ausgewählt?

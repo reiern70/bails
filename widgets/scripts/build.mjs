@@ -22,7 +22,7 @@ import { Script } from 'node:vm';
 import { minify } from '../../client/scripts/minify.mjs';
 
 /** The modules, each a file of widgets/src/ and of the output. */
-export const MODULES = ['autocomplete', 'clipboard', 'date-picker', 'dialog', 'dropdown', 'menu', 'notifications', 'tabs', 'uploader'];
+export const MODULES = ['autocomplete', 'clipboard', 'data-table', 'date-picker', 'dialog', 'dropdown', 'menu', 'notifications', 'tabs', 'uploader'];
 
 /** Where the sources are. */
 export const SOURCES = join(import.meta.dirname, '../src');

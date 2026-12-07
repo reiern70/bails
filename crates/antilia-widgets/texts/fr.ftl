@@ -20,6 +20,7 @@ antilia-table-next = Page suivante
 antilia-table-last = Dernière page
 antilia-table-select-row = Sélectionner la ligne
 antilia-table-select-page = Sélectionner toutes les lignes de cette page
+antilia-table-more = Afficher plus
 
 ## The drop-down (#64).
 

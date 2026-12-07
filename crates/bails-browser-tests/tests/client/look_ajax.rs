@@ -1,16 +1,17 @@
-//! A page whose theme changes by Ajax (#104): its data table, its drop-downs and its copy button, started in the light
-//! theme, show the dark one as they would had the page loaded in it, and are still the widgets they were; and the
+//! A page whose theme changes by Ajax (#104): its data table, rendered on the server (#229), its drop-downs and its copy
+//! button, started in the light theme, show the dark one as they would had the page loaded in it, and are still the
+//! elements they were; and the
 //! theme chosen in its `ThemeChoice` (#223) is the page's.
 
 use std::sync::Mutex;
 
-use antilia_widgets::table::{AntiliaTable, Column, TableState};
+use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
 use antilia_widgets::{Clipboard, Dropdown, Theme, ThemeChoice, ThemeExt, WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query};
 use bails::{
-    App, Component, ComponentExt, Container, DuplicateTabs, Form, Keyed, Link, Mode, Page, PageContext, Result, Texts,
-    lens, template,
+    App, Component, ComponentExt, Container, DataPage, DuplicateTabs, Form, InState, Keyed, Link, Loaded, Mode,
+    PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Tab, by_id, by_path, eventually};
@@ -76,11 +77,19 @@ struct Looks {
     fruits: TableState<String>,
 }
 
+/// What the page reads for each request: the fruits the table shows.
+struct Shown {
+    fruits: TableData<Fruit>,
+}
+
+type View = Loaded<Looks, Shown>;
+
 struct LooksPage;
 
-impl Page for LooksPage {
+impl DataPage for LooksPage {
     type Params = ();
     type State = Looks;
+    type Data = Shown;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Looks> {
         Ok(Looks {
@@ -90,32 +99,40 @@ impl Page for LooksPage {
         })
     }
 
-    fn build(_looks: &Looks) -> Box<dyn Component<Looks>> {
+    async fn load(looks: &Looks, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            fruits: Reading::new().load(&Fruits, &looks.fruits, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
         Box::new(LooksView {
             page: Container::new(looks_view::Page {
                 light: theme(Theme::DEFAULT),
                 dark: theme(Theme::DARK),
-                theme: ThemeChoice::new(lens!(Looks => theme), "page"),
+                theme: ThemeChoice::new(InState(lens!(Looks => theme)), "page"),
                 form: Form::new(looks_view::page::Form {
-                    fruit: Dropdown::new(lens!(Looks => fruit), |_: &Looks| {
+                    fruit: Dropdown::new(InState(lens!(Looks => fruit)), |_: &View| {
                         FRUITS.iter().map(|fruit| (*fruit).to_owned()).collect::<Vec<_>>()
                     }),
                 }),
-                copy: Clipboard::copying(|_: &Looks| "A-1001".to_owned()),
-                fruits: AntiliaTable::new(Fruits, lens!(Looks => fruits)).columns(looks_view::page::Fruits {
-                    name: Column::new(fields!(Fruit: name)),
-                }),
+                copy: Clipboard::copying(|_: &View| "A-1001".to_owned()),
+                fruits: AntiliaTable::new(InState(lens!(Looks => fruits)), |page: &View| &page.data().fruits).columns(
+                    looks_view::page::Fruits {
+                        name: Column::new(fields!(Fruit: name)),
+                    },
+                ),
             })
-            .theme(|looks: &Looks| looks.theme.clone())
+            .theme(|page: &View| page.theme.clone())
             .with_markup_id(),
         })
     }
 }
 
 /// The link that gives the page `chosen` theme: the answer updates the whole `<body>`.
-fn theme(chosen: Theme) -> impl Component<Looks> {
-    Link::new(move |looks: &mut Looks, cx| {
-        looks.theme = chosen.clone();
+fn theme(chosen: Theme) -> impl Component<View> {
+    Link::new(move |page: &mut View, cx| {
+        page.theme = chosen.clone();
         cx.add("page");
     })
 }
@@ -140,15 +157,15 @@ fn app() -> App {
 /// the document: its background, its text's and its border's, and the color the scroll bars it holds paint below
 /// them.
 const COLORS: &str = "window.colors = () => Array.from(document.querySelectorAll(\
-     '[data-antilia], [data-antilia] *, [data-antilia-dropdown], [data-antilia-dropdown] *, \
+     '[data-antilia-table], [data-antilia-table] *, [data-antilia-dropdown], [data-antilia-dropdown] *, \
      [data-antilia-copy], [data-antilia-copy] *'), \
      (element) => { const style = getComputedStyle(element); \
      return [element.tagName, element.className?.baseVal ?? element.className, style.backgroundColor, style.color, \
      style.borderTopColor, element.style.getPropertyValue('--antilia-scrollbar-background')].join(' '); })";
 
 /// The selector of the widgets an answer that changes the theme keeps: all but the theme choice, whose value changes.
-const KEPT: &str = "'[data-antilia]:not([bails\\\\:path=\"page:theme\"]), \
-     [data-antilia-dropdown]:not([bails\\\\:path=\"page:theme\"]), [data-antilia-copy]'";
+const KEPT: &str = "'[data-antilia-table], [data-antilia-dropdown]:not([bails\\\\:path=\"page:theme\"]), \
+     [data-antilia-copy]'";
 
 /// Waits until the widgets of the page are started: the table shows its fruits, the drop-downs' module hides their
 /// `<select>`s (#229), and the copy button copies.
@@ -240,7 +257,7 @@ async fn the_widgets_take_the_look_an_ajax_answer_gives_the_page() {
     )
     .await;
 
-    // They are the widgets started in the light theme, not started again: the client kept their elements and the
+    // They are the elements of the light theme, not drawn again: the client kept the widgets' elements and the
     // table's rows. The theme choice, whose value the answer changed, was drawn anew.
     assert!(
         tab.eval::<bool>(&format!(

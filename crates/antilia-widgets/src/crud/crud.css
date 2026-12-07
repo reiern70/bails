@@ -1,17 +1,7 @@
 /*
- * The CRUD panel (#155): its toolbar, the search and «New», above the table; its messages without JavaScript; the
- * column of the rows' actions; and which of its two tables shows. The panel writes both: the data table of
- * @antilia/core, which the browser draws, and Bails' own, which the server writes for a browser without JavaScript.
- * The server's shows until @antilia/core has drawn the rows of the data table, which replaces the hidden row the
- * server writes into the data table's body (tr.antilia-crud-waiting), with none too; then the data table alone. A
- * table hidden so is display: none, which screen readers skip too. Until Advanced Widgets marks a table that started
- * (reiern70/advanced-widgets#205).
+ * The CRUD panel (#155): its toolbar, the search and «New», above the table; its messages without JavaScript; and the
+ * column of the rows' actions, links drawn as buttons.
  */
-
-.antilia-crud:has(tr.antilia-crud-waiting) .antilia-crud-table,
-.antilia-crud:not(:has(tr.antilia-crud-waiting)) .antilia-crud-plain {
-	display: none;
-}
 
 .antilia-crud-toolbar {
 	display: flex;
@@ -65,5 +55,7 @@
 }
 
 .antilia-crud td.antilia-crud-actions a.ant-button {
+	/* The text of the buttons, not the color of the links of the table's rows. */
+	color: inherit;
 	text-decoration: none;
 }

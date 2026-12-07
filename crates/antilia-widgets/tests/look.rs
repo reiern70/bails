@@ -1,15 +1,15 @@
-//! The look of the parts the widgets' server side writes (#223): the CRUD panel's buttons, its two tables and its
+//! The look of the parts the widgets' server side writes (#223): the CRUD panel's buttons, its table and its
 //! dialogs' frames, and the wizard's buttons. Without a look, and in Antilia's, the page is written as before, byte
 //! for byte; in Bootstrap's, those parts take Bootstrap's classes too, whether the widgets' own `look` gives it, a
 //! component around them in it, or the application's (#301), and the widgets' own wins over the application's. Driven
 //! with the tester, without the client, so each step loads the page whole.
 
-use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, DELETE_EVENT, EDIT_ACTION, row_event};
-use antilia_widgets::table::Column;
+use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::table::{Column, TableData, link_event};
 use antilia_widgets::wizard::WizardState;
 use antilia_widgets::{Look, LookExt, WidgetTextsExt, WidgetsExt, Wizard, fields};
 use bails::data::{InRequest, MemoryRecords};
-use bails::table::{TableRows, TableTextsExt};
+use bails::table::TableTextsExt;
 use bails::{
     App, Component, Container, DataPage, InState, Keyed, Label, Loaded, Mode, PageContext, Result, TextField, Texts,
     lens, template,
@@ -64,7 +64,7 @@ struct Desk {
 }
 
 struct Shown {
-    products: TableRows<Product>,
+    products: TableData<Product>,
 }
 
 type View = Loaded<Desk, Shown>;
@@ -193,15 +193,14 @@ fn written(tester: &Tester) -> String {
     html
 }
 
-/// The address of the plain table's link `action` of the product `1`, whose classes are `classes`.
+/// The address of the table's link `action` of the product `1`, whose classes are `classes`.
 fn link(tester: &Tester, classes: &str, action: &str) -> String {
     let html = tester.html();
-    let class = format!("class=\"{classes} {action}\" href=\"");
-    let event = if action == DELETE_ACTION { DELETE_EVENT } else { "edit" };
-    let target = format!("e=products.{}~", row_event(event, "1"));
-    html.match_indices(&class)
+    let start = format!("class=\"{classes} {action}\" data-dt-action=\"{action}\" href=\"");
+    let target = format!("e=products:table.{}~", link_event(action, Some("1")));
+    html.match_indices(&start)
         .map(|(at, _)| {
-            let rest = &html[at + class.len()..];
+            let rest = &html[at + start.len()..];
             &rest[..rest.find('"').expect("the link's href ends")]
         })
         .find(|href| href.contains(&target))
@@ -252,10 +251,9 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
     };
     for part in [
         "class=\"ant-data-table antilia-crud-table\"",
-        "<div class=\"navigatorLabel\"><div data-bails-navigation=\"label\" role=\"status\"></div></div>\
-         <div class=\"navigator\"><div><a class=\"first\"",
-        "class=\"ant-button ant-button--small antilia-crud-edit\" href=\"",
-        "class=\"ant-data-table antilia-crud-plain\"",
+        "<div class=\"navigatorLabel\"><div data-bails-navigation=\"label\" role=\"status\">Showing 1 to ",
+        "<div class=\"navigator\"><div><a class=\"first\"",
+        "class=\"ant-button ant-button--small antilia-crud-edit\" data-dt-action=\"antilia-crud-edit\" href=\"",
         "class=\"ant-button ant-button--primary antilia-wizard-next\"",
     ] {
         assert!(start.contains(part), "the page has {part}");
@@ -325,11 +323,6 @@ async fn bootstraps<const LOOK: u8>() -> Tester {
             "products:table",
             "class",
             "ant-data-table table table-hover antilia-crud-table",
-        )
-        .assert_attribute(
-            "products:plain",
-            "class",
-            "ant-data-table antilia-crud-plain table table-hover",
         )
         .assert_attribute(
             "wizard:form:next",

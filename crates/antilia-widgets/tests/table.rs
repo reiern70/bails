@@ -1,24 +1,23 @@
-//! The data table of Advanced Widgets (#62), server side: its columns, headers and navigation from its HTML and its
-//! code; the rows of a thousand people as JSON at the table's resource, paged, sorted, filtered and loaded further for
-//! an infinite table; row actions that get the row their key names; the navigation's and the headers' actions; and
-//! the selection kept in the page's state, the core's `TableState` or the widgets', which Bails' own table shows as
-//! well (#135); and the sort keys the browser sends, which reach no provider unless a column of the table sorts by
-//! them (#151). Driven with the tester (#8), as the widget drives the table in a browser:
-//! it fetches the `dataUrl` of the table's options with the page's state token, and sends a row's action and key to
-//! the table's `data-bails-on-action`.
+//! The data table of Advanced Widgets (#62), rendered on the server (#229): its rows, columns, headers, navigation and
+//! footer from its HTML, its code and the rows the page loads, paged, sorted, filtered and grown for an infinite table,
+//! up to its most; row actions that get the row their key names among those shown; the navigation's and the headers'
+//! actions; the selection kept in the page's state, the core's `TableState` or the widgets', which Bails' own table
+//! shows as well (#135); the sort keys the browser sends, which reach no provider unless a column of the table sorts
+//! by them (#151); and its links without JavaScript (#131), which a link the table did not write cannot forge.
+//! Driven with the tester (#8), as the table's module drives it in a browser: it sends a row's action and key to the
+//! table's `data-bails-on-action`, or follows a link.
 
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, Column, DataTableConfig, DataTableData, Footer, Navigation, RowActions, Selection,
-    TableState,
+    ACTION_EVENT, AntiliaTable, Column, Footer, Reading, RowActions, Selection, TableData, TableState, link_event,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode, Page,
+    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode,
     PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -45,12 +44,13 @@ impl Keyed for Person {
     }
 }
 
-/// The people, which the application puts into the requests' extensions, as it would a database pool, and the keys
-/// it was asked to sort them by.
+/// The people, which the application puts into the requests' extensions, as it would a database pool; the keys it was
+/// asked to sort them by; and the most rows one query asked for.
 #[derive(Clone)]
 struct Db {
     people: Arc<Vec<Person>>,
     sorts: Arc<Mutex<Vec<String>>>,
+    most: Arc<Mutex<u64>>,
 }
 
 impl Db {
@@ -67,12 +67,18 @@ impl Db {
         Self {
             people: Arc::new(people),
             sorts: Arc::default(),
+            most: Arc::default(),
         }
     }
 
     /// The keys the provider was asked to sort the people by, each once, in the order it first was.
     fn sorted_by(&self) -> Vec<String> {
         self.sorts.lock().unwrap().clone()
+    }
+
+    /// The most rows a query asked for.
+    fn most(&self) -> u64 {
+        *self.most.lock().unwrap()
     }
 }
 
@@ -108,11 +114,16 @@ impl DataProvider for People {
     }
 
     async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Person>> {
+        let db = Self::db(cx)?;
         if let Some(sort) = query.sort {
-            let mut sorts = Self::db(cx)?.sorts.lock().unwrap();
+            let mut sorts = db.sorts.lock().unwrap();
             if !sorts.contains(&sort.key) {
                 sorts.push(sort.key.clone());
             }
+        }
+        {
+            let mut most = db.most.lock().unwrap();
+            *most = (*most).max(query.count);
         }
         let mut rows = Self::kept(cx, query.filter)?;
         if let Some(Sort { key, order }) = query.sort
@@ -132,7 +143,7 @@ impl DataProvider for People {
 }
 
 // The pages: a table a page at a time whose rows may be selected many at once, the same whose rows may be selected
-// one at a time, and an infinite one.
+// one at a time, an infinite one, and one whose state sorts by a key its columns lost.
 
 #[template("templates/people.html")]
 struct PeopleView;
@@ -159,16 +170,35 @@ fn shown() -> Shown {
     }
 }
 
-fn view(table: AntiliaTable<Shown, People>) -> Box<dyn Component<Shown>> {
+/// The rows the page loaded.
+struct Data {
+    people: TableData<Person>,
+}
+
+type View = Loaded<Shown, Data>;
+
+/// The rows of a table a page at a time, whose column `name` sorts them.
+async fn paged(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+    let people = Reading::new()
+        .sortable(["name"])
+        .load_with_footer(&People, &shown.people, &Counted, cx)
+        .await?;
+    Ok(Data { people })
+}
+
+fn table() -> AntiliaTable<View, Person, String> {
+    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+}
+
+fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
     let table = table
         .columns(people_view::People {
             name: Column::new(fields!(Person: name)).sortable("name"),
             id: Column::new(fields!(Person: id)).header("number"),
             greet: Column::new(fields!(Person: name)),
         })
-        .footer(Counted)
-        .action("greet", |shown: &mut Shown, person: &Person, cx| {
-            shown.greeted = Some(person.name.clone());
+        .action("greet", |page: &mut View, person: &Person, cx| {
+            page.greeted = Some(person.name.clone());
             cx.add("greeted");
         })
         .row_actions(|person: &Person| match person.id {
@@ -179,63 +209,84 @@ fn view(table: AntiliaTable<Shown, People>) -> Box<dyn Component<Shown>> {
         });
     Box::new(PeopleView {
         people: table,
-        next: Link::new(|shown: &mut Shown, _| shown.people.set_page(shown.people.page() + 1)),
-        last: Link::new(|shown: &mut Shown, _| shown.people.set_page(999)),
-        sort: Link::new(|shown: &mut Shown, _| shown.people.sort_by("name")),
-        search: Link::new(|shown: &mut Shown, _| shown.people.set_filter("7".into())),
-        nobody: Link::new(|shown: &mut Shown, _| shown.people.set_filter("nobody".into())),
-        greeted: Label::new(lens!(Shown => greeted?)).with_markup_id(),
-        selected: Label::new(|shown: &Shown| shown.people.selected().len()),
+        next: Link::new(|page: &mut View, _| {
+            let next = page.people.page() + 1;
+            page.people.set_page(next);
+        }),
+        last: Link::new(|page: &mut View, _| page.people.set_page(999)),
+        sort: Link::new(|page: &mut View, _| page.people.sort_by("name")),
+        search: Link::new(|page: &mut View, _| page.people.set_filter("7".into())),
+        nobody: Link::new(|page: &mut View, _| page.people.set_filter("nobody".into())),
+        greeted: Label::new(InState(lens!(Shown => greeted?))).with_markup_id(),
+        selected: Label::new(|page: &View| page.people.selected().len()),
     })
 }
 
 struct PagedPage;
 
-impl Page for PagedPage {
+impl DataPage for PagedPage {
     type Params = ();
     type State = Shown;
+    type Data = Data;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
         Ok(shown())
     }
 
-    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
-        view(AntiliaTable::new(People, lens!(Shown => people)).selection(Selection::Many))
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::Many))
     }
 }
 
 struct OnePage;
 
-impl Page for OnePage {
+impl DataPage for OnePage {
     type Params = ();
     type State = Shown;
+    type Data = Data;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
         Ok(shown())
     }
 
-    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
-        view(AntiliaTable::new(People, lens!(Shown => people)).selection(Selection::One))
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::One))
     }
 }
 
+/// An infinite table, 25 rows at a time, a hundred at most.
 struct InfinitePage;
 
-impl Page for InfinitePage {
+impl DataPage for InfinitePage {
     type Params = ();
     type State = Shown;
+    type Data = Data;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
         Ok(shown())
     }
 
-    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
-        view(
-            AntiliaTable::new(People, lens!(Shown => people))
-                .rows_per_page(25)
-                .infinite()
-                .selection(Selection::Many),
-        )
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        let people = Reading::new()
+            .per_page(25)
+            .infinite()
+            .most(100)
+            .sortable(["name"])
+            .load_with_footer(&People, &shown.people, &Counted, cx)
+            .await?;
+        Ok(Data { people })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::Many))
     }
 }
 
@@ -243,9 +294,10 @@ impl Page for InfinitePage {
 /// a change of the table's code (#151).
 struct StalePage;
 
-impl Page for StalePage {
+impl DataPage for StalePage {
     type Params = ();
     type State = Shown;
+    type Data = Data;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
         let mut shown = shown();
@@ -253,8 +305,81 @@ impl Page for StalePage {
         Ok(shown)
     }
 
-    fn build(_shown: &Shown) -> Box<dyn Component<Shown>> {
-        view(AntiliaTable::new(People, lens!(Shown => people)).selection(Selection::Many))
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(table().selection(Selection::Many))
+    }
+}
+
+// Two tables of the same rows, on one page, whose actions are links.
+
+#[template("templates/two_tables.html")]
+struct TwoView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Two {
+    people: TableState<String>,
+    others: TableState<String>,
+    greeted: Option<String>,
+}
+
+struct TwoData {
+    people: TableData<Person>,
+    others: TableData<Person>,
+}
+
+type TwoLoaded = Loaded<Two, TwoData>;
+
+struct TwoPage;
+
+impl DataPage for TwoPage {
+    type Params = ();
+    type State = Two;
+    type Data = TwoData;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Two> {
+        Ok(Two::default())
+    }
+
+    async fn load(two: &Two, cx: &PageContext<'_>) -> Result<TwoData> {
+        Ok(TwoData {
+            people: Reading::new().load(&People, &two.people, cx).await?,
+            others: Reading::new().load(&People, &two.others, cx).await?,
+        })
+    }
+
+    fn build(_page: &TwoLoaded) -> Box<dyn Component<TwoLoaded>> {
+        let greet = |table: &'static str| {
+            move |page: &mut TwoLoaded, person: &Person, cx: &mut bails::EventContext<'_>| {
+                page.greeted = Some(format!("{} in {table}", person.name));
+                cx.add("greeted");
+            }
+        };
+        Box::new(TwoView {
+            people: AntiliaTable::new(InState(lens!(Two => people)), |page: &TwoLoaded| &page.data().people)
+                .columns(two_view::People {
+                    name: Column::new(fields!(Person: name)),
+                    greet: Column::new(fields!(Person: name)),
+                })
+                .action("greet", greet("people"))
+                .row_actions(|person: &Person| {
+                    if person.id == 2 {
+                        RowActions::new().disable("greet", "busy")
+                    } else {
+                        RowActions::new()
+                    }
+                }),
+            others: AntiliaTable::new(InState(lens!(Two => others)), |page: &TwoLoaded| &page.data().others)
+                .columns(two_view::Others {
+                    name: Column::new(fields!(Person: name)),
+                    greet: Column::new(fields!(Person: name)),
+                })
+                .action("greet", greet("others")),
+            greeted: Label::new(InState(lens!(Two => greeted?))).with_markup_id(),
+        })
     }
 }
 
@@ -283,6 +408,7 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<OnePage>("/person")
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
+        .mount::<TwoPage>("/two")
         .mount::<BothPage>("/both")
         .texts(texts)
         .mode(Mode::Development)
@@ -290,58 +416,61 @@ fn tester_with(db: &Db) -> Tester {
     Tester::new(app).with_extension(db.clone())
 }
 
-/// The table's options on the current page.
-fn options(tester: &Tester) -> DataTableConfig {
-    options_of(tester, "people")
+/// A row of a table, as the server wrote it.
+#[derive(Debug, PartialEq)]
+struct Row {
+    key: u32,
+    number: u64,
+    class: String,
+    checked: bool,
 }
 
-/// The options of the table at `path` on the current page.
-fn options_of(tester: &Tester, path: &str) -> DataTableConfig {
-    let options = tester
-        .element(path)
-        .and_then(|table| table.attribute("data-antilia-options").map(str::to_owned))
-        .expect("the table has its options");
-    serde_json::from_str(&options).expect("the options are JSON")
-}
-
-/// The token of the page's state, as the page has it now: its `bails-state` meta element.
-fn state(tester: &Tester) -> String {
-    const META: &str = "<meta name=\"bails-state\" content=\"";
+/// The rows of the table at `path` on the current page.
+fn rows_of(tester: &Tester, path: &str) -> Vec<Row> {
     let html = tester.html();
-    let start = html.find(META).expect("the page has its state") + META.len();
-    let end = start + html[start..].find('"').expect("the meta element ends");
-    html[start..end].to_owned()
+    let start = format!("<tr id=\"bails-{path}-row-");
+    html.match_indices(&start)
+        .map(|(at, _)| {
+            let tag = &html[at..at + html[at..].find('>').expect("the row's tag ends")];
+            let body = &html[at..at + html[at..].find("</tr>").expect("the row ends")];
+            Row {
+                key: attribute(tag, "data-key").parse().expect("a key"),
+                number: attribute(tag, "data-number").parse().expect("a number"),
+                class: attribute(tag, "class"),
+                checked: body.contains("aria-label=\"Select row\" checked>"),
+            }
+        })
+        .collect()
 }
 
-/// The URL of the rows, as the browser side loads them: the table's `dataUrl`, and the token of the page's state.
-fn rows_url(tester: &Tester) -> String {
-    rows_url_of(tester, "people")
+/// The value of the attribute `name` of the start tag `tag`.
+fn attribute(tag: &str, name: &str) -> String {
+    let start = format!(" {name}=\"");
+    let at = tag.find(&start).unwrap_or_else(|| panic!("{tag} has no {name}")) + start.len();
+    tag[at..at + tag[at..].find('"').unwrap()].to_owned()
 }
 
-/// The URL of the rows of the table at `path`, as [`rows_url`].
-fn rows_url_of(tester: &Tester, path: &str) -> String {
-    let url = options_of(tester, path)
-        .data_url
-        .expect("the options have the URL of the rows");
-    format!("{url}&s={}", state(tester))
+/// The rows of the paged table.
+fn rows(tester: &Tester) -> Vec<Row> {
+    rows_of(tester, "people")
 }
 
-/// The rows the table's `dataUrl` gives, with the state's token and `query` after it.
-async fn rows(tester: &mut Tester, query: &str) -> DataTableData<Person> {
-    let url = rows_url(tester);
-    fetch_rows(tester, format!("{url}{query}")).await
+/// The keys of the rows of the table at `path`.
+fn keys_of(tester: &Tester, path: &str) -> Vec<u32> {
+    rows_of(tester, path).iter().map(|row| row.key).collect()
 }
 
-/// The rows at `url`.
-async fn fetch_rows(tester: &mut Tester, url: String) -> DataTableData<Person> {
-    let fetched = tester.fetch_url(url).await;
-    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
-    assert_eq!(fetched.content_type(), Some("application/json"));
-    fetched.json()
+fn keys(tester: &Tester) -> Vec<u32> {
+    keys_of(tester, "people")
 }
 
-fn keys(data: &DataTableData<Person>) -> Vec<u32> {
-    data.rows.iter().map(|row| row.data.id).collect()
+/// The keys of the selected rows of the paged table.
+fn checked(tester: &Tester) -> Vec<u32> {
+    rows(tester)
+        .iter()
+        .filter(|row| row.checked)
+        .map(|row| row.key)
+        .collect()
 }
 
 /// Sends the table the action `action` of the row with `key`, as a click on an element of the row does.
@@ -356,305 +485,51 @@ async fn act_on(tester: &mut Tester, path: &str, action: &str, key: &str) {
         .await;
 }
 
+/// The URL of the link of the table at `path` that sends `action` for the row with `key`, or for none, as the browser
+/// follows it.
+fn link(tester: &Tester, path: &str, action: &str, key: Option<&str>) -> String {
+    try_link(tester, path, action, key).unwrap_or_else(|| panic!("no link {action} {key:?} in {path}"))
+}
+
+fn try_link(tester: &Tester, path: &str, action: &str, key: Option<&str>) -> Option<String> {
+    let html = tester.html();
+    let target = format!("e={path}.{}~", link_event(action, key));
+    html.match_indices("href=\"")
+        .map(|(at, start)| {
+            let rest = &html[at + start.len()..];
+            rest[..rest.find('"').expect("the href ends")].replace("&amp;", "&")
+        })
+        .find(|href| href.contains(&target))
+}
+
 // The tests.
 
 #[tokio::test]
-async fn the_table_writes_its_options_and_the_url_of_its_actions() {
+async fn the_table_writes_its_rows_headers_navigation_and_footer_as_advanced_widgets_draws_them() {
     let mut tester = tester();
 
     tester.start::<PagedPage>(()).await;
 
     tester
-        .assert_attribute("people", "data-antilia", "data-table")
-        .assert_attribute("people", "class", "ant-data-table");
-    let options = options(&tester);
-    assert_eq!(options.id, "bails-people");
-    assert_eq!(options.selection, Selection::Many);
-    assert!(!options.infinite);
-    assert_eq!(
-        options.data_url.as_deref(),
-        Some("/people?r=people.rows"),
-        "without the state's token, which the browser adds"
-    );
-    let action = tester
-        .element("people")
-        .unwrap()
-        .attribute("data-bails-on-action")
-        .map(str::to_owned);
-    assert_eq!(action.as_deref(), Some("/people?e=people.action"));
-}
-
-#[tokio::test]
-async fn the_rows_of_the_page_come_as_json_with_their_keys_numbers_and_data() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    let data = rows(&mut tester, "").await;
-
-    assert_eq!(data.item_count, Some(900));
-    assert_eq!(data.current_page, Some(0));
-    assert_eq!(data.rows.len(), 20);
-    assert_eq!(
-        keys(&data)[..12],
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13],
-        "person 10 is hidden"
-    );
-    let first = &data.rows[0];
-    assert_eq!((first.key.as_str(), first.number, first.selected), ("1", 1, false));
-    assert_eq!(first.data.name, "Person 037");
-    assert_eq!(data.rows[19].number, 20);
-
-    let json: serde_json::Value = tester.fetch_url(rows_url(&tester)).await.json();
-    assert_eq!(
-        json["rows"][0],
-        json!({ "key": "1", "number": 1, "selected": false, "data": { "id": 1, "name": "Person 037" } })
-    );
-    assert_eq!(json["footer"], json!({ "count": 900 }));
-}
-
-#[tokio::test]
-async fn the_rows_are_paged_sorted_and_filtered_as_the_state_asks() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    tester.click("next").await;
-    let data = rows(&mut tester, "").await;
-    assert_eq!(data.current_page, Some(1));
-    assert_eq!(data.rows[0].number, 21);
-    assert_eq!(data.rows[0].data.id, 23);
-
-    tester.click("last").await;
-    let data = rows(&mut tester, "").await;
-    assert_eq!(
-        data.current_page,
-        Some(44),
-        "page 999 is past the last, so the last shows"
-    );
-    assert_eq!((data.rows.len(), data.rows[19].number), (20, 900));
-
-    tester.click("sort").await;
-    let data = rows(&mut tester, "").await;
-    assert_eq!(data.current_page, Some(0), "a new sort starts over");
-    assert_eq!(keys(&data)[..3], [973, 946, 919], "Person 001, 002 and 003");
-
-    tester.click("sort").await;
-    assert_eq!(keys(&rows(&mut tester, "").await)[..2], [27, 54], "Person 999 and 998");
-
-    tester.click("search").await;
-    let data = rows(&mut tester, "").await;
-    // Of the numbers 000 to 999, 271 hold a 7; 19 of them end in 0, the hidden people's.
-    assert_eq!(data.item_count, Some(252));
-    assert_eq!(data.rows[0].data.name, "Person 997", "sorted down still");
-    assert!(data.rows.iter().all(|row| row.data.name.contains('7')));
-}
-
-#[tokio::test]
-async fn an_infinite_table_loads_the_rows_after_those_it_shows() {
-    let mut tester = tester();
-    tester.start::<InfinitePage>(()).await;
-    assert!(options(&tester).infinite);
-
-    let data = rows(&mut tester, "").await;
-    assert_eq!((data.rows.len(), data.rows[24].number), (25, 25));
-
-    let more = rows(&mut tester, "&more=true&first=25").await;
-    assert_eq!(more.item_count, Some(900));
-    assert_eq!(more.rows.len(), 25);
-    assert_eq!((more.rows[0].number, more.rows[0].data.id), (26, 28));
-    assert_eq!(
-        keys(&rows(&mut tester, "&more=true").await),
-        keys(&more),
-        "after the state's page"
-    );
-
-    let end = rows(&mut tester, "&more=true&first=890").await;
-    assert_eq!((end.rows.len(), end.rows[9].number), (10, 900), "the last ten");
-    assert!(rows(&mut tester, "&more=true&first=900").await.rows.is_empty());
-
-    let url = rows_url(&tester);
-    let wrong = tester.fetch_url(format!("{url}&more=true&first=many")).await;
-    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn a_row_action_gets_the_row_its_key_names_and_keeps_the_page() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    act(&mut tester, "greet", "919").await;
-
-    tester.assert_updated("greeted").assert_text("greeted", "Person 003");
-    let answer = tester.ajax_answer().expect("an Ajax answer");
-    assert!(answer.redirect.is_none(), "the page stays");
-}
-
-#[tokio::test]
-async fn a_row_action_is_refused_for_a_row_the_user_may_not_see_or_that_leaves_it_out() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    act(&mut tester, "greet", "10").await;
-    tester.assert_status(StatusCode::NOT_FOUND);
-
-    for (action, key, status) in [
-        ("greet", "4711", StatusCode::NOT_FOUND),
-        ("greet", "nobody", StatusCode::BAD_REQUEST),
-        ("greet", "", StatusCode::BAD_REQUEST),
-        ("wave", "1", StatusCode::NOT_FOUND),
-        ("greet", "995", StatusCode::FORBIDDEN),
-        ("greet", "7", StatusCode::FORBIDDEN),
-        ("greet", "11", StatusCode::FORBIDDEN),
-    ] {
-        tester.start::<PagedPage>(()).await;
-        act(&mut tester, action, key).await;
-        assert_eq!(tester.status(), status, "{action} {key}");
-    }
-}
-
-#[tokio::test]
-async fn the_rows_tell_the_actions_left_out_of_them_and_disabled_on_them() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    let data = rows(&mut tester, "").await;
-    let row = |id: u32| data.rows.iter().find(|row| row.data.id == id).unwrap();
-    assert!(row(1).hidden_actions.is_empty() && row(1).disabled_actions.is_empty());
-    assert_eq!(
-        row(7).disabled_actions.get("greet").map(String::as_str),
-        Some("Busy now")
-    );
-    assert_eq!(row(11).disabled_actions.get("greet").map(String::as_str), Some(""));
-
-    tester.click("last").await;
-    let data = rows(&mut tester, "").await;
-    let last = data.rows.last().unwrap();
-    assert_eq!(
-        (last.data.id, last.hidden_actions.as_slice()),
-        (999, ["greet".to_owned()].as_slice())
-    );
-}
-
-#[tokio::test]
-async fn many_rows_are_selected_by_key_or_a_page_at_a_time_and_kept_in_the_state() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-
-    act(&mut tester, "_antilia-select", "1").await;
-    act(&mut tester, "_antilia-select", "2").await;
-    act(&mut tester, "_antilia-select", "10").await;
-    act(&mut tester, "_antilia-select", "3").await;
-    act(&mut tester, "_antilia-deselect", "1").await;
-    tester.assert_status(StatusCode::OK);
-    tester.reload().await;
-    tester.assert_text("selected", "2");
-    let data = rows(&mut tester, "").await;
-    let selected: Vec<u32> = data
-        .rows
-        .iter()
-        .filter(|row| row.selected)
-        .map(|row| row.data.id)
-        .collect();
-    assert_eq!(selected, [2, 3], "person 10 is hidden, so not selected");
-
-    tester.click("next").await;
-    act(&mut tester, "_antilia-select-page", "").await;
-    tester.reload().await;
-    tester.assert_text("selected", "22");
-    assert!(rows(&mut tester, "").await.rows.iter().all(|row| row.selected));
-
-    act(&mut tester, "_antilia-deselect-page", "").await;
-    tester.reload().await;
-    tester.assert_text("selected", "2");
-}
-
-#[tokio::test]
-async fn one_row_is_selected_at_a_time_and_never_a_page() {
-    let mut tester = tester();
-    tester.start::<OnePage>(()).await;
-
-    act(&mut tester, "_antilia-select", "1").await;
-    act(&mut tester, "_antilia-select", "2").await;
-    act(&mut tester, "_antilia-select-page", "").await;
-    tester.reload().await;
-    tester.assert_text("selected", "1");
-    let data = rows(&mut tester, "").await;
-    let selected: Vec<u32> = data
-        .rows
-        .iter()
-        .filter(|row| row.selected)
-        .map(|row| row.data.id)
-        .collect();
-    assert_eq!(selected, [2]);
-}
-
-#[tokio::test]
-async fn an_infinite_table_selects_the_rows_the_browser_shows() {
-    let mut tester = tester();
-    tester.start::<InfinitePage>(()).await;
-
-    tester
-        .fire_with(
-            "people",
-            ACTION_EVENT,
-            &[("action", "_antilia-select-page"), ("shown", "60")],
-        )
-        .await;
-    tester.reload().await;
-    tester.assert_text("selected", "60");
-    let more = rows(&mut tester, "&more=true&first=50").await;
-    let selected: Vec<bool> = more.rows.iter().map(|row| row.selected).collect();
-    assert_eq!(
-        selected[..11],
-        [true; 10].into_iter().chain([false]).collect::<Vec<_>>()[..]
-    );
-
-    act(&mut tester, "_antilia-deselect-page", "").await;
-    tester.reload().await;
-    // Without `shown`, a page of rows: the first 25 of the 60.
-    tester.assert_text("selected", "35");
-}
-
-#[tokio::test]
-async fn the_table_has_no_other_resources() {
-    let mut tester = tester();
-    tester.start::<PagedPage>(()).await;
-    let url = rows_url(&tester).replace("people.rows", "people.export");
-
-    assert_eq!(tester.fetch_url(url).await.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn the_table_writes_its_columns_from_its_html_and_its_headers_and_navigation_in_the_pages_language() {
-    let mut tester = tester();
-
-    tester.start::<PagedPage>(()).await;
-
-    let columns = options(&tester).columns;
-    let templates: Vec<&str> = columns.iter().map(|column| column.template.as_str()).collect();
-    assert_eq!(
-        templates,
-        [
-            "<input type=\"checkbox\" class=\"ant-data-table-select\" data-dt-action=\"_antilia-select\" \
-             data-dt-action-unchecked=\"_antilia-deselect\" aria-label=\"Select row\">",
-            "{{name}}",
-            "{{id}}",
-            "<button type=\"button\" data-dt-action=\"greet\" title=\"Say &quot;hello&quot; &amp; wave\">Greet \
-             {{name}}</button>",
-        ]
-    );
-    let classes: Vec<Option<&str>> = columns.iter().map(|column| column.css_class.as_deref()).collect();
-    assert_eq!(
-        classes,
-        [Some("ant-data-table-selection"), Some("name"), Some("number"), None]
-    );
-    let footers: Vec<Option<&str>> = columns.iter().map(|column| column.footer_template.as_deref()).collect();
-    assert_eq!(footers, [None, None, Some("{{count}}"), None]);
-
+        .assert_attribute("people", "class", "ant-data-table")
+        .assert_attribute("people", "data-antilia-table", "")
+        .assert_attribute("people", "data-bails-on-action", "/people?e=people.action")
+        .assert_no_attribute("people", "data-antilia")
+        .assert_no_attribute("people", "data-antilia-options")
+        .assert_no_attribute("people", "data-bails-widget");
     tester
         .assert_contains(
+            "<tr id=\"bails-people-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
+             <td class=\"ant-data-table-selection\"><input type=\"checkbox\" class=\"ant-data-table-select\" \
+             data-dt-action=\"_antilia-select\" data-dt-action-unchecked=\"_antilia-deselect\" \
+             aria-label=\"Select row\"></td><td class=\"name\">Person 037</td><td class=\"number\">1</td><td>\
+             <button type=\"button\" data-dt-action=\"greet\" title=\"Say &quot;hello&quot; &amp; wave\">Greet \
+             Person 037</button></td></tr>\
+             <tr id=\"bails-people-row-2\" data-key=\"2\" data-number=\"2\" class=\"odd\">",
+        )
+        .assert_contains(
             "<th class=\"name wicket_orderNone\" aria-sort=\"none\"><div class=\"ant-data-table-header\">\
-             <a class=\"ant-data-table-sort\" href=\"#\" data-dt-action=\"_bails-sort:name\">\
-             <span class=\"ant-data-table-sort-title\">Name</span></a>",
+             <a class=\"ant-data-table-sort\" href=\"",
         )
         .assert_contains(
             "<th class=\"number\"><div class=\"ant-data-table-header\"><span class=\"ant-data-table-sort-title\">\
@@ -665,76 +540,280 @@ async fn the_table_writes_its_columns_from_its_html_and_its_headers_and_navigati
              data-dt-action=\"_antilia-select-page\" data-dt-action-unchecked=\"_antilia-deselect-page\" \
              aria-label=\"Select all rows on this page\"></th>",
         )
-        .assert_contains("<tr class=\"navigation\"><td colspan=\"4\">")
-        .assert_contains("<a class=\"next\" data-dt-action=\"_bails-next\" title=\"Go to next page\" aria-disabled=\"true\">&gt;</a>")
-        .assert_contains("<tbody></tbody><tfoot><tr class=\"ant-data-table-footer\"><td class=\"ant-data-table-selection\"></td><td class=\"name\"></td><td class=\"number\"></td><td></td></tr></tfoot>")
-        .assert_not_contains("bails:id=\"greet\"");
+        .assert_contains(
+            "<tr class=\"navigation\"><td colspan=\"4\"><div class=\"ant-data-table-navigation\">\
+             <div class=\"ant-data-table-paging\"><div class=\"navigatorLabel\">\
+             <div data-bails-navigation=\"label\" role=\"status\">Showing 1 to 20 of 900</div></div>\
+             <div class=\"navigator\"><div><a class=\"first\" data-dt-action=\"_bails-first\" \
+             title=\"Go to first page\" aria-disabled=\"true\">&lt;&lt;</a><a class=\"prev\" \
+             data-dt-action=\"_bails-previous\" title=\"Go to previous page\" aria-disabled=\"true\">&lt;</a>\
+             <a class=\"next\" data-dt-action=\"_bails-next\" title=\"Go to next page\" href=\"",
+        )
+        .assert_contains(
+            "</tbody><tfoot><tr class=\"ant-data-table-footer\"><td class=\"ant-data-table-selection\"></td>\
+             <td class=\"name\"></td><td class=\"number\">900</td><td></td></tr></tfoot>",
+        )
+        .assert_not_contains("bails:id=\"greet\"")
+        .assert_not_contains("ant-data-table-more");
+    assert_eq!(rows(&tester).len(), 20);
+    assert_eq!(
+        keys(&tester)[..12],
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13],
+        "person 10 is hidden"
+    );
+    assert_eq!(rows(&tester)[19].number, 20);
+    let head = tester.head();
     assert!(
-        tester.head().iter().any(|item| item.url.contains("data-table")),
-        "the page loads the table's script"
+        head.iter()
+            .any(|item| item.url.contains("/widgets/modules/data-table-")),
+        "the table's module"
+    );
+    assert!(head.iter().any(|item| item.url.contains("/widgets/styles/data-table-")));
+    assert!(
+        !head.iter().any(|item| item.url.contains("/widgets/assets/data-table")),
+        "no script of Advanced Widgets"
     );
 }
 
 #[tokio::test]
-async fn the_rows_tell_the_navigation_which_rows_and_page_it_shows() {
+async fn the_rows_are_paged_sorted_and_filtered_as_the_state_asks() {
     let mut tester = tester();
     tester.start::<PagedPage>(()).await;
 
-    let navigation = |label: &str, page, pages| Navigation {
-        label: label.into(),
-        page,
-        pages,
-    };
-    assert_eq!(
-        rows(&mut tester, "").await.navigation,
-        Some(navigation("Showing 1 to 20 of 900", 0, 45))
-    );
+    tester.click("next").await;
+    let shown = rows(&tester);
+    assert_eq!((shown[0].number, shown[0].key), (21, 23));
+    tester.assert_contains(">Showing 21 to 40 of 900</div>");
 
     tester.click("last").await;
+    let shown = rows(&tester);
     assert_eq!(
-        rows(&mut tester, "").await.navigation,
-        Some(navigation("Showing 881 to 900 of 900", 44, 45))
+        (shown.len(), shown[19].number),
+        (20, 900),
+        "page 999 is past the last, so the last shows"
+    );
+    tester
+        .assert_contains(">Showing 881 to 900 of 900</div>")
+        .assert_contains("title=\"Go to next page\" aria-disabled=\"true\">&gt;</a>");
+
+    tester.click("sort").await;
+    assert_eq!(
+        keys(&tester)[..3],
+        [973, 946, 919],
+        "Person 001, 002 and 003, from the first page"
     );
 
+    tester.click("sort").await;
+    assert_eq!(keys(&tester)[..2], [27, 54], "Person 999 and 998");
+
+    tester.click("search").await;
+    // Of the numbers 000 to 999, 271 hold a 7; 19 of them end in 0, the hidden people's.
+    tester
+        .assert_contains(">Showing 1 to 20 of 252</div>")
+        .assert_contains("<td class=\"number\">252</td>")
+        .assert_contains("<td class=\"name\">Person 997</td>");
+
     tester.click("nobody").await;
-    let data = rows(&mut tester, "").await;
-    assert!(data.rows.is_empty());
-    assert_eq!(data.navigation, Some(navigation("No Records Found", 0, 0)));
-    assert_eq!(data.footer, Some(json!({ "count": 0 })));
+    assert!(rows(&tester).is_empty());
+    tester
+        .assert_contains("<tbody></tbody>")
+        .assert_contains(">No Records Found</div>")
+        .assert_contains("<td class=\"number\">0</td>");
+    assert!(try_link(&tester, "people", "_bails-next", None).is_none());
 }
 
 #[tokio::test]
-async fn the_navigation_shows_another_page_and_has_the_browser_load_its_rows() {
+async fn a_row_action_gets_the_row_its_key_names_and_keeps_the_page() {
+    let mut tester = tester();
+    tester.start::<PagedPage>(()).await;
+    tester.click("sort").await;
+
+    act(&mut tester, "greet", "919").await;
+
+    tester.assert_updated("greeted").assert_text("greeted", "Person 003");
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert!(answer.redirect.is_none(), "the page stays");
+}
+
+#[tokio::test]
+async fn a_row_action_is_refused_for_a_row_not_shown_or_that_leaves_it_out() {
+    let mut tester = tester();
+
+    for (action, key, status) in [
+        ("greet", "10", StatusCode::NOT_FOUND),
+        ("greet", "23", StatusCode::NOT_FOUND),
+        ("greet", "4711", StatusCode::NOT_FOUND),
+        ("greet", "nobody", StatusCode::NOT_FOUND),
+        ("greet", "", StatusCode::BAD_REQUEST),
+        ("wave", "1", StatusCode::NOT_FOUND),
+        ("_antilia-wave", "1", StatusCode::NOT_FOUND),
+        ("greet", "7", StatusCode::FORBIDDEN),
+        ("greet", "11", StatusCode::FORBIDDEN),
+    ] {
+        tester.start::<PagedPage>(()).await;
+        act(&mut tester, action, key).await;
+        assert_eq!(tester.status(), status, "{action} {key}");
+    }
+    tester.start::<PagedPage>(()).await;
+    tester.click("last").await;
+    let page = tester.url().to_owned();
+    act(&mut tester, "greet", "999").await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+    tester.get(&page).await;
+    tester.assert_text("greeted", "");
+}
+
+#[tokio::test]
+async fn the_rows_leave_out_and_disable_their_actions() {
+    let mut tester = tester();
+    tester.start::<PagedPage>(()).await;
+
+    tester
+        .assert_contains(
+            "<td><button type=\"button\" data-dt-action=\"greet\" class=\"ant-data-table-action-disabled\" \
+             aria-disabled=\"true\" title=\"Busy now\" aria-description=\"Busy now\">Greet Person 259</button></td>",
+        )
+        .assert_contains(
+            "<td><button type=\"button\" data-dt-action=\"greet\" title=\"Say &quot;hello&quot; &amp; wave\" \
+             class=\"ant-data-table-action-disabled\" aria-disabled=\"true\">Greet Person 407</button></td>",
+        );
+
+    tester.click("last").await;
+    tester.assert_contains(
+        "<tr id=\"bails-people-row-999\" data-key=\"999\" data-number=\"900\" class=\"odd\">\
+         <td class=\"ant-data-table-selection\"><input type=\"checkbox\" class=\"ant-data-table-select\" \
+         data-dt-action=\"_antilia-select\" data-dt-action-unchecked=\"_antilia-deselect\" aria-label=\"Select row\">\
+         </td><td class=\"name\">Person 963</td><td class=\"number\">999</td><td></td></tr>",
+    );
+}
+
+#[tokio::test]
+async fn many_rows_are_selected_by_key_or_those_shown_at_once_and_kept_in_the_state() {
+    let mut tester = tester();
+    tester.start::<PagedPage>(()).await;
+
+    for (action, key) in [
+        ("_antilia-select", "1"),
+        ("_antilia-select", "2"),
+        ("_antilia-select", "10"),
+        ("_antilia-select", "23"),
+        ("_antilia-select", "3"),
+        ("_antilia-deselect", "1"),
+    ] {
+        act(&mut tester, action, key).await;
+        tester.assert_status(StatusCode::OK).assert_updated("people");
+    }
+    assert_eq!(
+        checked(&tester),
+        [2, 3],
+        "person 10 is hidden and 23 not shown, so not selected"
+    );
+    tester.reload().await;
+    tester.assert_text("selected", "2");
+    assert_eq!(checked(&tester), [2, 3]);
+    assert_eq!(rows(&tester)[1].class, "odd selected");
+    tester.assert_contains("aria-label=\"Select all rows on this page\" data-dt-indeterminate></th>");
+
+    tester.click("next").await;
+    act(&mut tester, "_antilia-select-page", "").await;
+    tester.assert_updated("people");
+    assert_eq!(checked(&tester).len(), 20);
+    tester.assert_contains("aria-label=\"Select all rows on this page\" checked></th>");
+    tester.reload().await;
+    tester.assert_text("selected", "22");
+
+    act(&mut tester, "_antilia-deselect-page", "").await;
+    assert!(checked(&tester).is_empty());
+    tester.reload().await;
+    tester.assert_text("selected", "2");
+}
+
+#[tokio::test]
+async fn one_row_is_selected_at_a_time_and_never_those_shown_at_once() {
+    let mut tester = tester();
+    tester.start::<OnePage>(()).await;
+    tester
+        .assert_contains("<th class=\"ant-data-table-selection\"></th>")
+        .assert_not_contains("ant-data-table-select-page");
+
+    act(&mut tester, "_antilia-select", "1").await;
+    act(&mut tester, "_antilia-select", "2").await;
+    act(&mut tester, "_antilia-select-page", "").await;
+
+    tester.reload().await;
+    tester.assert_text("selected", "1");
+    assert_eq!(checked(&tester), [2]);
+}
+
+#[tokio::test]
+async fn an_infinite_table_grows_by_a_page_up_to_its_most() {
+    let db = Db::new();
+    let mut tester = tester_with(&db);
+    tester.start::<InfinitePage>(()).await;
+    tester
+        .assert_not_contains("class=\"navigation\"")
+        .assert_contains("<tr class=\"ant-data-table-more\"><td colspan=\"4\"><a href=\"")
+        .assert_contains("data-dt-action=\"_antilia-more\">Show more</a></td></tr></tbody>")
+        .assert_contains("<td class=\"number\">900</td>");
+    assert_eq!(rows(&tester).len(), 25);
+
+    act(&mut tester, "_antilia-more", "").await;
+    tester.assert_updated("people");
+    let shown = rows(&tester);
+    assert_eq!(shown.len(), 50);
+    assert_eq!((shown[25].number, shown[25].key), (26, 28));
+    assert!(tester.calls().is_empty(), "it stays where it is scrolled to");
+
+    act(&mut tester, "_antilia-more", "").await;
+    act(&mut tester, "_antilia-more", "").await;
+    assert_eq!(rows(&tester).len(), 100);
+    tester.assert_not_contains("ant-data-table-more");
+    act(&mut tester, "_antilia-more", "").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(rows(&tester).len(), 100, "a hundred at most");
+
+    // A state that asks for every row still reads a hundred.
+    tester.click("last").await;
+    assert_eq!(rows(&tester).len(), 100);
+    assert_eq!(db.most(), 100, "no query asked for more");
+
+    // The rows shown are selected, whatever the browser says it shows.
+    tester
+        .fire_with(
+            "people",
+            ACTION_EVENT,
+            &[("action", "_antilia-select-page"), ("shown", "900")],
+        )
+        .await;
+    tester.reload().await;
+    tester.assert_text("selected", "100");
+
+    act(&mut tester, "_bails-next", "").await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_navigation_shows_another_page_and_scrolls_the_table_back_into_sight() {
     let mut tester = tester();
     tester.start::<PagedPage>(()).await;
 
     act(&mut tester, "_bails-next", "").await;
 
-    let answer = tester.ajax_answer().expect("an Ajax answer");
-    assert!(answer.updates.is_empty(), "the table stays as it is");
-    let calls: Vec<(&str, &[serde_json::Value])> = answer
-        .calls
-        .iter()
-        .map(|call| (call.name.as_str(), call.args.as_slice()))
-        .collect();
-    assert_eq!(
-        calls,
-        [(
-            "antilia.data-table.reload",
-            [json!("bails-people"), json!({ "top": true })].as_slice()
-        )]
-    );
-    assert_eq!(rows(&mut tester, "").await.current_page, Some(1));
+    tester.assert_updated("people");
+    let calls: Vec<(String, Vec<serde_json::Value>)> =
+        tester.calls().into_iter().map(|call| (call.name, call.args)).collect();
+    assert_eq!(calls, [("antilia-table-top".to_owned(), vec![json!("bails-people")])]);
+    assert_eq!(rows(&tester)[0].number, 21);
 
-    for (action, page) in [
-        ("_bails-last", 44),
-        ("_bails-next", 44),
-        ("_bails-previous", 43),
-        ("_bails-first", 0),
-        ("_bails-previous", 0),
+    for (action, first) in [
+        ("_bails-last", 881),
+        ("_bails-next", 881),
+        ("_bails-previous", 861),
+        ("_bails-first", 1),
+        ("_bails-previous", 1),
     ] {
         act(&mut tester, action, "").await;
-        assert_eq!(rows(&mut tester, "").await.current_page, Some(page), "{action}");
+        assert_eq!(rows(&tester)[0].number, first, "{action}");
     }
 }
 
@@ -743,60 +822,166 @@ async fn a_header_sorts_the_rows_up_then_down_and_renders_the_table_again() {
     let mut tester = tester();
     tester.start::<PagedPage>(()).await;
     tester.click("next").await;
-    let version = tester
-        .element("people")
-        .unwrap()
-        .attribute("data-bails-widget")
-        .unwrap()
-        .to_owned();
-    tester.reload().await;
-    assert_eq!(
-        tester.element("people").unwrap().attribute("data-bails-widget"),
-        Some(version.as_str()),
-        "the same table, though the state's token changed"
-    );
 
     act(&mut tester, "_bails-sort:name", "").await;
 
     tester
         .assert_updated("people")
         .assert_contains("<th class=\"name wicket_orderUp\" aria-sort=\"ascending\">");
-    assert_ne!(
-        tester.element("people").unwrap().attribute("data-bails-widget"),
-        Some(version.as_str()),
-        "another table, which the browser starts anew"
-    );
-    let data = rows(&mut tester, "").await;
-    assert_eq!(data.current_page, Some(0), "a new sort starts over");
-    assert_eq!(keys(&data)[..3], [973, 946, 919], "Person 001, 002 and 003");
+    assert_eq!(rows(&tester)[0].number, 1, "a new sort starts over");
+    assert_eq!(keys(&tester)[..3], [973, 946, 919], "Person 001, 002 and 003");
 
     act(&mut tester, "_bails-sort:name", "").await;
     tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
-    assert_eq!(keys(&rows(&mut tester, "").await)[..2], [27, 54], "Person 999 and 998");
+    assert_eq!(keys(&tester)[..2], [27, 54], "Person 999 and 998");
 }
 
+// Without JavaScript (#131).
+
 #[tokio::test]
-async fn an_infinite_table_has_no_navigation() {
+async fn without_javascript_the_links_turn_sort_grow_and_act() {
     let mut tester = tester();
-    tester.start::<InfinitePage>(()).await;
+    tester.set_javascript(false);
+    tester.start::<PagedPage>(()).await;
 
-    tester.assert_not_contains("class=\"navigation\"");
-    assert_eq!(rows(&mut tester, "").await.navigation, None);
-
-    act(&mut tester, "_bails-next", "").await;
+    tester.get(&link(&tester, "people", "_bails-next", None)).await;
     tester.assert_status(StatusCode::OK);
-    assert!(tester.ajax_answer().unwrap().calls.is_empty());
+    assert_eq!(rows(&tester)[0].number, 21);
+    tester.get(&link(&tester, "people", "_bails-last", None)).await;
+    assert_eq!(rows(&tester)[19].number, 900);
+    tester.get(&link(&tester, "people", "_bails-sort:name", None)).await;
+    assert_eq!(keys(&tester)[..3], [973, 946, 919]);
+
+    tester.start::<InfinitePage>(()).await;
+    tester.get(&link(&tester, "people", "_antilia-more", None)).await;
+    assert_eq!(rows(&tester).len(), 50);
+
+    tester.start::<TwoPage>(()).await;
+    tester.get(&link(&tester, "others", "greet", Some("3"))).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("greeted", "Person 111 in others");
+    tester.assert_contains(
+        "<td><a role=\"button\" data-dt-action=\"greet\" class=\"ant-data-table-action-disabled\" \
+         aria-disabled=\"true\" title=\"Busy now\" aria-description=\"Busy now\">Greet</a></td>",
+    );
+    assert!(
+        try_link(&tester, "people", "greet", Some("2")).is_none(),
+        "a disabled action has no link"
+    );
 }
 
 #[tokio::test]
-async fn one_row_at_a_time_has_no_checkbox_for_the_page() {
+async fn without_javascript_a_link_the_table_did_not_write_is_refused() {
     let mut tester = tester();
+    tester.set_javascript(false);
+    tester.start::<TwoPage>(()).await;
+    let greet = link(&tester, "people", "greet", Some("1"));
+    let next = link(&tester, "people", "_bails-next", None);
 
-    tester.start::<OnePage>(()).await;
+    let forged = [
+        // Another row's key.
+        greet.replace(&link_event("greet", Some("1")), &link_event("greet", Some("3"))),
+        // The disabled action's row.
+        greet.replace(&link_event("greet", Some("1")), &link_event("greet", Some("2"))),
+        // Another action, of the table's own.
+        greet.replace(
+            &link_event("greet", Some("1")),
+            &link_event("_antilia-select", Some("1")),
+        ),
+        next.replace(&link_event("_bails-next", None), &link_event("_bails-last", None)),
+        // A key added to a link without one.
+        next.replace(&link_event("_bails-next", None), &link_event("_bails-next", Some("1"))),
+        // The same link, of the other table.
+        greet.replace("e=people.", "e=others."),
+    ];
+    for forged in forged {
+        assert_ne!(forged, greet);
+        tester.get(&forged).await;
+        tester.assert_status(StatusCode::FORBIDDEN);
+    }
 
+    // A link of this page, followed on another page.
+    let elsewhere = greet.replacen("/two?", "/people?", 1);
+    tester.get(&elsewhere).await;
+    assert_ne!(tester.status(), StatusCode::OK, "{}", tester.html());
+
+    // A key added to the link's query targets no other row: the row is the event's.
+    tester.start::<TwoPage>(()).await;
+    let greet = link(&tester, "people", "greet", Some("1"));
+    tester.get(&format!("{greet}&key=3")).await;
     tester
-        .assert_contains("<th class=\"ant-data-table-selection\"></th>")
-        .assert_not_contains("ant-data-table-select-page");
+        .assert_status(StatusCode::OK)
+        .assert_text("greeted", "Person 037 in people");
+}
+
+/// Sends the table at `path` the action `action` as a browser without the client's script (#131) is made to: a form
+/// posted to the table's `data-bails-on-action` with the page's tokens, not by Ajax. The answer's status; a redirect,
+/// to the page's new version, is followed. The application reads the people of `db`.
+async fn post_action(tester: &mut Tester, db: &Db, path: &str, action: &str) -> StatusCode {
+    let url = tester
+        .element(path)
+        .and_then(|table| table.attribute("data-bails-on-action").map(str::to_owned))
+        .expect("the table takes actions");
+    let token = {
+        const META: &str = "<meta name=\"bails-token\" content=\"";
+        let html = tester.html();
+        let start = html.find(META).expect("the page has its request token") + META.len();
+        html[start..].split('"').next().unwrap().replace("&amp;", "&")
+    };
+    let state = {
+        const META: &str = "<meta name=\"bails-state\" content=\"";
+        let html = tester.html();
+        let start = html.find(META).expect("the page has its state") + META.len();
+        html[start..].split('"').next().unwrap().to_owned()
+    };
+    let cookies = ["bails-session", "bails-session-data"]
+        .iter()
+        .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
+        .collect::<Vec<_>>()
+        .join("; ");
+    let body = form_body(&[
+        ("bails-state", &state),
+        ("bails-token", &token),
+        ("action", action),
+        ("key", ""),
+    ]);
+    let mut request = Request::post(&url)
+        .header("host", "bails.test")
+        .header("origin", "http://bails.test")
+        .header("cookie", cookies)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    request.extensions_mut().insert(db.clone());
+    let mut app = tester.app().clone();
+    poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(&mut app, cx))
+        .await
+        .unwrap();
+    let answer = app.call(request).await.unwrap();
+    let status = answer.status();
+    if status == StatusCode::SEE_OTHER {
+        let location = answer.headers()["location"].to_str().unwrap().to_owned();
+        tester.get(&location).await;
+    }
+    status
+}
+
+/// `fields` as a form's body, `application/x-www-form-urlencoded`.
+fn form_body(fields: &[(&str, &str)]) -> String {
+    fn encoded(text: &str) -> String {
+        text.bytes()
+            .map(|byte| match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+                _ => format!("%{byte:02X}"),
+            })
+            .collect()
+    }
+    fields
+        .iter()
+        .map(|(name, value)| format!("{}={}", encoded(name), encoded(value)))
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 // One state for both tables (#135): a page keeps the core's `TableState`, or the widgets', and shows either table.
@@ -825,22 +1010,32 @@ fn kept<T: From<CoreState>>() -> Kept<T> {
 #[template("templates/kept.html")]
 struct KeptView;
 
-/// The browser's table, over the core's state.
-struct BrowserOverCore;
+type CoreView = Loaded<CoreKept, TableData<Person>>;
+type WidgetsView = Loaded<WidgetsKept, TableData<Person>>;
 
-impl Page for BrowserOverCore {
+/// The widgets' table, over the core's state.
+struct WidgetsOverCore;
+
+impl DataPage for WidgetsOverCore {
     type Params = ();
     type State = CoreKept;
+    type Data = TableData<Person>;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<CoreKept> {
         Ok(kept())
     }
 
-    fn build(_kept: &CoreKept) -> Box<dyn Component<CoreKept>> {
+    async fn load(kept: &CoreKept, cx: &PageContext<'_>) -> Result<TableData<Person>> {
+        Reading::new().sortable(["name"]).load(&People, &kept.people, cx).await
+    }
+
+    fn build(_page: &CoreView) -> Box<dyn Component<CoreView>> {
         Box::new(KeptView {
-            people: AntiliaTable::new(People, lens!(CoreKept => people)).columns(kept_view::People {
-                name: Column::new(fields!(Person: name)).sortable("name"),
-            }),
+            people: AntiliaTable::new(InState(lens!(CoreKept => people)), |page: &CoreView| page.data()).columns(
+                kept_view::People {
+                    name: Column::new(fields!(Person: name)).sortable("name"),
+                },
+            ),
         })
     }
 }
@@ -848,17 +1043,22 @@ impl Page for BrowserOverCore {
 /// The same, whose rows may be selected: the core's state cannot keep them.
 struct SelectingOverCore;
 
-impl Page for SelectingOverCore {
+impl DataPage for SelectingOverCore {
     type Params = ();
     type State = CoreKept;
+    type Data = TableData<Person>;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<CoreKept> {
         Ok(kept())
     }
 
-    fn build(_kept: &CoreKept) -> Box<dyn Component<CoreKept>> {
+    async fn load(kept: &CoreKept, cx: &PageContext<'_>) -> Result<TableData<Person>> {
+        Reading::new().load(&People, &kept.people, cx).await
+    }
+
+    fn build(_page: &CoreView) -> Box<dyn Component<CoreView>> {
         Box::new(KeptView {
-            people: AntiliaTable::new(People, lens!(CoreKept => people))
+            people: AntiliaTable::new(InState(lens!(CoreKept => people)), |page: &CoreView| page.data())
                 .columns(kept_view::People {
                     name: Column::new(fields!(Person: name)),
                 })
@@ -867,20 +1067,25 @@ impl Page for SelectingOverCore {
     }
 }
 
-/// The browser's table, over the widgets' state.
-struct BrowserOverWidgets;
+/// The widgets' table, over the widgets' state.
+struct WidgetsOverWidgets;
 
-impl Page for BrowserOverWidgets {
+impl DataPage for WidgetsOverWidgets {
     type Params = ();
     type State = WidgetsKept;
+    type Data = TableData<Person>;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<WidgetsKept> {
         Ok(kept())
     }
 
-    fn build(_kept: &WidgetsKept) -> Box<dyn Component<WidgetsKept>> {
+    async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<TableData<Person>> {
+        Reading::new().sortable(["name"]).load(&People, &kept.people, cx).await
+    }
+
+    fn build(_page: &WidgetsView) -> Box<dyn Component<WidgetsView>> {
         Box::new(KeptView {
-            people: AntiliaTable::new(People, lens!(WidgetsKept => people))
+            people: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &WidgetsView| page.data())
                 .columns(kept_view::People {
                     name: Column::new(fields!(Person: name)).sortable("name"),
                 })
@@ -892,7 +1097,7 @@ impl Page for BrowserOverWidgets {
 #[template("templates/kept_server.html")]
 struct KeptServerView;
 
-/// Bails' own table, rendered on the server, over the widgets' state: through its core's part, `people.table`.
+/// Bails' own table, over the widgets' state: through its core's part, `people.table`.
 struct ServerOverWidgets;
 
 impl DataPage for ServerOverWidgets {
@@ -928,19 +1133,14 @@ fn kept_tester() -> Tester {
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<BrowserOverCore>("/core")
+        .mount::<WidgetsOverCore>("/core")
         .mount::<SelectingOverCore>("/selecting")
-        .mount::<BrowserOverWidgets>("/widgets")
+        .mount::<WidgetsOverWidgets>("/widgets")
         .mount::<ServerOverWidgets>("/server")
         .texts(texts)
         .mode(Mode::Development)
         .build();
     Tester::new(app).with_extension(Db::new())
-}
-
-/// The keys of the rows Bails' own table shows, in their order.
-fn rendered(tester: &Tester) -> Vec<u32> {
-    rendered_of(tester, "people")
 }
 
 /// The keys of the rows Bails' own table at `path` shows, in their order.
@@ -961,49 +1161,38 @@ async fn both_tables_show_the_same_rows_for_the_same_state() {
 
     tester.start::<ServerOverWidgets>(()).await;
     tester.assert_status(StatusCode::OK);
-    let server = rendered(&tester);
+    let server = rendered_of(&tester, "people");
     assert_eq!(server.len(), 20);
 
-    tester.start::<BrowserOverWidgets>(()).await;
-    let widgets = rows(&mut tester, "").await;
-    assert_eq!(widgets.current_page, Some(2));
-    assert_eq!(keys(&widgets), server, "the widgets' state, in either table");
+    tester.start::<WidgetsOverWidgets>(()).await;
+    assert_eq!(rows(&tester)[0].number, 41, "the third page");
+    assert_eq!(keys(&tester), server, "the widgets' state, in either table");
     tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
 
-    tester.start::<BrowserOverCore>(()).await;
-    let core = rows(&mut tester, "").await;
-    assert_eq!(keys(&core), server, "the core's state, in the browser's table");
-    assert!(core.rows.iter().all(|row| !row.selected));
+    tester.start::<WidgetsOverCore>(()).await;
+    assert_eq!(keys(&tester), server, "the core's state, in the widgets' table");
+    assert!(checked(&tester).is_empty());
 }
 
 #[tokio::test]
-async fn the_browsers_table_turns_and_sorts_the_cores_state() {
+async fn the_widgets_table_turns_and_sorts_the_cores_state() {
     let mut tester = kept_tester();
-    tester.start::<BrowserOverCore>(()).await;
-    let count = rows(&mut tester, "")
-        .await
-        .item_count
-        .expect("the rows tell their count");
+    tester.start::<WidgetsOverCore>(()).await;
 
     act(&mut tester, "_bails-last", "").await;
-    let last = bails::table::last_page(count, 20);
-    assert_eq!(rows(&mut tester, "").await.current_page, Some(last));
+    let last = rows(&tester);
     act(&mut tester, "_bails-next", "").await;
-    assert_eq!(
-        rows(&mut tester, "").await.current_page,
-        Some(last),
-        "never past the last page"
-    );
+    assert_eq!(rows(&tester), last, "never past the last page");
 
     act(&mut tester, "_bails-sort:name", "").await;
-    let sorted = rows(&mut tester, "").await;
-    assert_eq!(sorted.current_page, Some(0), "a new sort starts over");
-    assert_eq!(sorted.rows[0].data.name, "Person 007", "up by name, the filter kept");
+    let sorted = rows(&tester);
+    assert_eq!(sorted[0].number, 1, "a new sort starts over");
+    tester.assert_contains("<td class=\"name\">Person 007</td>");
 
     act(&mut tester, "_antilia-select", "7").await;
     tester.assert_status(StatusCode::OK);
     assert!(
-        rows(&mut tester, "").await.rows.iter().all(|row| !row.selected),
+        checked(&tester).is_empty(),
         "a table whose rows may not be selected selects none"
     );
 }
@@ -1022,23 +1211,29 @@ async fn the_cores_state_keeps_no_selection() {
     );
 }
 
-// The sort keys (#151): the browser's table takes from the browser only its own columns' keys, and reads the rows in
+// The sort keys (#151): the widgets' table takes from the browser only its own columns' keys, and reads the rows in
 // its provider's order when the state it shares with Bails' own table sorts by a key that none of its columns has.
 
-type Both = Loaded<WidgetsKept, TableRows<Person>>;
+/// The rows of both tables.
+struct BothData {
+    browser: TableData<Person>,
+    server: TableRows<Person>,
+}
+
+type Both = Loaded<WidgetsKept, BothData>;
 
 // <table bails:id="browser"><td bails:id="name">…</td><td bails:id="id">…</td></table> <table bails:id="server">
 #[template("templates/both.html")]
 struct BothView;
 
-/// Both tables over one state: the browser's, whose numbers sort the rows, by a key its provider does not know, and
+/// Both tables over one state: the widgets', whose numbers sort the rows, by a key its provider does not know, and
 /// Bails' own, whose names do.
 struct BothPage;
 
 impl DataPage for BothPage {
     type Params = ();
     type State = WidgetsKept;
-    type Data = TableRows<Person>;
+    type Data = BothData;
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<WidgetsKept> {
         Ok(Kept {
@@ -1046,88 +1241,36 @@ impl DataPage for BothPage {
         })
     }
 
-    async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<TableRows<Person>> {
-        TableRows::load(&People, &kept.people, 20, cx).await
+    async fn load(kept: &WidgetsKept, cx: &PageContext<'_>) -> Result<BothData> {
+        Ok(BothData {
+            browser: Reading::new()
+                .sortable(["number"])
+                .load(&People, &kept.people, cx)
+                .await?,
+            server: TableRows::load(&People, &kept.people, 20, cx).await?,
+        })
     }
 
     fn build(_page: &Both) -> Box<dyn Component<Both>> {
         Box::new(BothView {
-            browser: AntiliaTable::new(People, InState(lens!(WidgetsKept => people))).columns(both_view::Browser {
+            browser: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &Both| {
+                &page.data().browser
+            })
+            .columns(both_view::Browser {
                 name: Column::new(fields!(Person: name)),
                 id: Column::new(fields!(Person: id)).header("number").sortable("number"),
             }),
-            server: DataTable::new(InState(lens!(WidgetsKept => people.table)), |page: &Both| page.data())
-                .column(PropertyColumn::new("name", lens!(Person => name)).sortable("name"))
-                .column(PropertyColumn::new("number", |person: &Person| person.id)),
+            server: DataTable::new(InState(lens!(WidgetsKept => people.table)), |page: &Both| {
+                &page.data().server
+            })
+            .column(PropertyColumn::new("name", lens!(Person => name)).sortable("name"))
+            .column(PropertyColumn::new("number", |person: &Person| person.id)),
         })
     }
 }
 
-/// `fields` as a form's body, `application/x-www-form-urlencoded`.
-fn form_body(fields: &[(&str, &str)]) -> String {
-    fn encoded(text: &str) -> String {
-        text.bytes()
-            .map(|byte| match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
-                _ => format!("%{byte:02X}"),
-            })
-            .collect()
-    }
-    fields
-        .iter()
-        .map(|(name, value)| format!("{}={}", encoded(name), encoded(value)))
-        .collect::<Vec<_>>()
-        .join("&")
-}
-
-/// Sends the table at `path` the action `action` as a browser without the client's script (#131) is made to: a form
-/// posted to the table's `data-bails-on-action` with the page's tokens, not by Ajax. The answer's status; a redirect,
-/// to the page's new version, is followed. The application reads the people of `db`.
-async fn post_action(tester: &mut Tester, db: &Db, path: &str, action: &str) -> StatusCode {
-    let url = tester
-        .element(path)
-        .and_then(|table| table.attribute("data-bails-on-action").map(str::to_owned))
-        .expect("the table takes actions");
-    let token = {
-        const META: &str = "<meta name=\"bails-token\" content=\"";
-        let html = tester.html();
-        let start = html.find(META).expect("the page has its request token") + META.len();
-        html[start..].split('"').next().unwrap().replace("&amp;", "&")
-    };
-    let cookies = ["bails-session", "bails-session-data"]
-        .iter()
-        .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
-        .collect::<Vec<_>>()
-        .join("; ");
-    let body = form_body(&[
-        ("bails-state", &state(tester)),
-        ("bails-token", &token),
-        ("action", action),
-        ("key", ""),
-    ]);
-    let mut request = Request::post(&url)
-        .header("host", "bails.test")
-        .header("origin", "http://bails.test")
-        .header("cookie", cookies)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(Body::from(body))
-        .unwrap();
-    request.extensions_mut().insert(db.clone());
-    let mut app = tester.app().clone();
-    poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(&mut app, cx))
-        .await
-        .unwrap();
-    let answer = app.call(request).await.unwrap();
-    let status = answer.status();
-    if status == StatusCode::SEE_OTHER {
-        let location = answer.headers()["location"].to_str().unwrap().to_owned();
-        tester.get(&location).await;
-    }
-    status
-}
-
-/// Keys that none of the browser's table's columns sorts by: no column's; the id of its column that sorts by `number`;
-/// Bails' own table's, whose column in the browser's table does not sort; none; and one written to break into SQL.
+/// Keys that none of the widgets' table's columns sorts by: no column's; the id of its column that sorts by `number`;
+/// Bails' own table's, whose column in the widgets' table does not sort; none; and one written to break into SQL.
 const UNKNOWN_KEYS: [&str; 5] = ["nonsense", "id", "name", "", "name; DROP TABLE people"];
 
 #[tokio::test]
@@ -1137,13 +1280,14 @@ async fn a_key_none_of_the_tables_columns_sorts_by_is_refused_and_reaches_no_pro
 
     for key in UNKNOWN_KEYS {
         tester.start::<BothPage>(()).await;
-        let url = rows_url_of(&tester, "browser");
+        let page = tester.url().to_owned();
 
         act_on(&mut tester, "browser", &format!("_bails-sort:{key}"), "").await;
 
         assert_eq!(tester.status(), StatusCode::NOT_FOUND, "`{key}`: {}", tester.html());
+        tester.get(&page).await;
         assert_eq!(
-            keys(&fetch_rows(&mut tester, url).await)[..3],
+            keys_of(&tester, "browser")[..3],
             [1, 2, 3],
             "`{key}`: the provider's order"
         );
@@ -1175,26 +1319,16 @@ async fn a_state_sorted_by_a_key_none_of_the_tables_columns_has_reads_the_rows_i
     tester.start::<StalePage>(()).await;
 
     tester.assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">");
-    let data = rows(&mut tester, "").await;
-    assert_eq!(keys(&data)[..3], [1, 2, 3], "the provider's order");
+    assert_eq!(keys(&tester)[..3], [1, 2, 3], "the provider's order");
     act(&mut tester, "_antilia-select-page", "").await;
-    assert_eq!(
-        rows(&mut tester, "")
-            .await
-            .rows
-            .iter()
-            .filter(|row| row.selected)
-            .count(),
-        20,
-        "the rows of the page shown"
-    );
-    let more = rows(&mut tester, "&more=true&first=20").await;
-    assert_eq!(more.rows[0].data.id, 23, "the next rows, in the provider's order");
+    assert_eq!(checked(&tester).len(), 20, "the rows of the page shown");
+    act(&mut tester, "_bails-next", "").await;
+    assert_eq!(keys(&tester)[0], 23, "the next rows, in the provider's order");
     assert!(db.sorted_by().is_empty(), "{:?}", db.sorted_by());
 
     act(&mut tester, "_bails-sort:name", "").await;
     tester.assert_contains("<th class=\"name wicket_orderUp\" aria-sort=\"ascending\">");
-    assert_eq!(keys(&rows(&mut tester, "").await)[..3], [973, 946, 919], "by name");
+    assert_eq!(keys(&tester)[..3], [973, 946, 919], "by name");
     assert_eq!(db.sorted_by(), ["name"]);
 }
 
@@ -1204,15 +1338,11 @@ async fn both_tables_sort_the_state_they_share_and_each_shows_the_order_of_its_o
     let mut tester = tester_with(&db);
     tester.start::<BothPage>(()).await;
 
-    // The browser's table sorts by a key only it has, which its provider does not know.
+    // The widgets' table sorts by a key only it has, which its provider does not know.
     act_on(&mut tester, "browser", "_bails-sort:number", "").await;
     act_on(&mut tester, "browser", "_bails-sort:number", "").await;
     tester.assert_contains("<th class=\"number wicket_orderDown\" aria-sort=\"descending\">");
-    assert_eq!(
-        keys(&rows_of(&mut tester, "browser").await)[..3],
-        [1, 2, 3],
-        "the provider's order"
-    );
+    assert_eq!(keys_of(&tester, "browser")[..3], [1, 2, 3], "the provider's order");
 
     // Bails' own table reads its rows for the same state: its provider gets the key, which it does not know.
     tester.reload().await;
@@ -1220,20 +1350,10 @@ async fn both_tables_sort_the_state_they_share_and_each_shows_the_order_of_its_o
     tester.assert_contains("<th class=\"wicket_orderNone\" aria-sort=\"none\">");
     assert_eq!(db.sorted_by(), ["number"]);
 
-    // Bails' own table sorts by a key only it has: the browser's reads its rows in the provider's order.
+    // Bails' own table sorts by a key only it has: the widgets' reads its rows in the provider's order.
     tester.click("server:top:headers:name").await;
     assert_eq!(rendered_of(&tester, "server")[..3], [973, 946, 919], "by name");
-    assert_eq!(
-        keys(&rows_of(&mut tester, "browser").await)[..3],
-        [1, 2, 3],
-        "the provider's order"
-    );
     tester.reload().await;
+    assert_eq!(keys_of(&tester, "browser")[..3], [1, 2, 3], "the provider's order");
     tester.assert_contains("<th class=\"number wicket_orderNone\" aria-sort=\"none\">");
-}
-
-/// The rows of the table at `path`, as [`rows`].
-async fn rows_of(tester: &mut Tester, path: &str) -> DataTableData<Person> {
-    let url = rows_url_of(tester, path);
-    fetch_rows(tester, url).await
 }

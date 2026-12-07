@@ -5,11 +5,8 @@
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     style CHIPS_CSS "chips.css";
-    chunk CHUNK_KYC3D7QW_JS "chunk-KYC3D7QW.js";
-    chunk CHUNK_LVIFA4J2_JS "chunk-LVIFA4J2.js";
     style CLIPBOARD_CSS "clipboard.css";
     style DATA_TABLE_CSS "data-table.css";
-    script DATA_TABLE_JS "data-table.js";
     style DATE_PICKER_CSS "date-picker.css";
     style DIALOG_CSS "dialog.css";
     style DROPDOWN_CSS "dropdown.css";

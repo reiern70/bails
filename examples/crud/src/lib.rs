@@ -27,12 +27,12 @@
 pub mod product;
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
-use antilia_widgets::table::Column;
+use antilia_widgets::table::{Column, TableData};
 use antilia_widgets::{DatePicker, Dropdown, Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::asset::Asset;
 use bails::data::InRequest;
 use bails::form::{Range, ValidationError};
-use bails::table::{TableRows, TableTextsExt};
+use bails::table::TableTextsExt;
 use bails::{
     App, AppBuilder, Args, Component, ComponentExt, Container, DataPage, Head, InState, Language, Link, Loaded, Markup,
     Mode, PageContext, RenderContext, Result, TextField, Texts, lens, template,
@@ -123,7 +123,7 @@ impl Component<View> for ChangesLine {
 /// What the page loads for each request: the page of products its table shows.
 pub struct Shown {
     /// The products of the page shown.
-    pub products: TableRows<Product>,
+    pub products: TableData<Product>,
 }
 
 /// What the page's tree reads: its state, with the products loaded for it.
