@@ -73,6 +73,10 @@ formats = [
 ]
 # The `Pattern` validator of form fields, with a regular expression (#9).
 regex = ["dep:regex"]
+# Every template of the build that does not say otherwise strips its comments, as `#[template("…", comments = "strip")]`
+# does (#322); a template keeps them with `comments = "keep"`. Features add up across the crates a build holds: any of
+# them that turns this on strips the comments of every template, those of the crates it depends on too.
+strip-comments = ["bails-macros/strip-comments"]
 
 [dev-dependencies]
 bails-test.workspace = true

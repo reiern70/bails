@@ -354,6 +354,16 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   takes no value and is never written. `#[template("page.html", whitespace = "keep")]` keeps a template's white space,
   and that of the layouts it extends, as written; `whitespace = "compress"` is the default. A rendered page's text can
   differ from before in its white space only.
+- **Templates' comments stripped** (#322), as Wicket's `stripComments`: `#[template("page.html", comments = "strip")]`
+  leaves a template's comments, and those of the layouts it extends, out of the page, when the crate compiles and when
+  development reads the template again; `comments = "keep"` is the default. The `strip-comments` feature of `bails`
+  makes `strip` the default of every template in the build: features add up across a build's crates, so any crate that
+  turns it on strips the comments of all, and a template keeps its own with `comments = "keep"`. The comments inside
+  `<script>`, `<style>`, `<textarea>`, `<title>`, `<pre>`, `<listing>`, `<xmp>`, `<plaintext>`, `<iframe>`,
+  `<noembed>`, `<noframes>`, `<noscript>` and an element with `bails:keep-comments` stay, as do conditional comments,
+  CDATA sections, attributes, and a comment whose leaving out would join a `<` or a character reference to what follows
+  it; `bails:keep-comments` takes no value and is never written. The text on both sides of a comment keeps its white
+  space, compressed as one run when the template compresses it.
 - **The development aids** (#184), as Wicket's Ajax debug mode and its debug bar, in `Mode::Development` only:
   `AppBuilder::client_log(true)` logs each Ajax call in the browser's console, as it goes and as its answer comes,
   every token cut to its first 4 characters and password fields hidden; `AppBuilder::debug_bar(true)` shows at the
@@ -845,6 +855,12 @@ Changes to interfaces that were on `main` before this release, for applications 
   `.max_length(n)`, and its page a larger `AppBuilder::state_limit` when the text goes into the state. A field of the
   application's own that wraps another forwards `Field::max_length` to it, as it forwards `update`. A message's
   `$input` shows at most the first 256 characters of the input, then `…`.
+
+- A template's comment written `<!-->` or `<!--->`, or holding `--!>`, does not compile (#322), whatever the template
+  does with its comments: a browser ends the comment there and shows what follows, where Bails read on to the next
+  `-->`, so a `bails:id` in what the browser shows was hidden from the template. An empty comment is `<!---->`, and a
+  comment ends with `-->`. `bails_template::template::read_with` and `layouts::Read::new` take `Settings`, the white
+  space and the comments, and `Read::settings` holds what `Read::whitespace` held.
 
 ### Known limitations
 

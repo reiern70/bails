@@ -1,0 +1,11 @@
+<bails:extend layout="layout.html">
+  <!-- The page: a note for the team. -->
+  <bails:head><meta name="robots" content="noindex"><!-- A note in the head. --></bails:head>
+  <p title="<!-- not a comment -->" data-note='<!-- nor this -->'>One <!-- two --> three, word<!-- x -->word.</p>
+  <p>Joined: a <<!-- x -->p>, &am<!-- y -->p;</p>
+  <pre> <!-- kept in pre --> </pre>
+  <textarea><!-- kept in a text area --></textarea>
+  <div bails:keep-comments><!-- kept by the element --></div>
+  <!--[if !IE]><!--><p>New browsers</p><!--<![endif]-->
+  <span bails:id="name"><!-- a component's note -->Name</span>
+</bails:extend>

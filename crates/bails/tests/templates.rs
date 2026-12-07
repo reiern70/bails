@@ -110,6 +110,64 @@ fn a_template_keeps_its_white_space_when_it_says_so() {
     }
 }
 
+#[template("templates/comments/page.html", comments = "strip")]
+struct StrippedPage;
+
+#[template("templates/comments/page.html")]
+struct CommentedPage;
+
+/// The page of `templates/comments/page.html` and its layout without their comments, but where a browser does not read
+/// them as comments, or would join what is around them (#322). The white space on both sides of one is compressed as one
+/// run, and that on both sides of the page's `<bails:head>` is the page's.
+const STRIPPED: &str = "<!DOCTYPE html>\n\
+     <html>\n\
+     <head><title>Notes <!-- the title's text --></title><script>if (a <!-- b) { c(\"<!-- d -->\"); } // -->\n\
+     </script><style>/* <!-- */ p::after { content: \"<!-- e -->\" } /* --> */</style>\
+     <!--[if IE]><link rel=\"stylesheet\" href=\"old.css\"><![endif]--></head>\n\
+     <body>\n\n\n\
+     <p title=\"<!-- not a comment -->\" data-note='<!-- nor this -->'>One three, wordword.</p>\n\
+     <p>Joined: a <<!-- x -->p>, &am<!-- y -->p;</p>\n\
+     <pre> <!-- kept in pre --> </pre>\n\
+     <textarea><!-- kept in a text area --></textarea>\n\
+     <div><!-- kept by the element --></div>\n\
+     <!--[if !IE]><!--><p>New browsers</p><!--<![endif]-->\n\
+     <span>Ana</span>\n\n\
+     </body>\n\
+     </html>\n";
+
+#[test]
+fn a_template_strips_its_comments_when_it_says_so() {
+    let page = StrippedPage {
+        name: Label::new(Constant("Ana")),
+    };
+
+    assert_eq!(render(&page, &(), Mode::Production), STRIPPED);
+    // Development writes the bails: attributes, and the same text.
+    let development = render(&page, &(), Mode::Development);
+    assert_eq!(
+        development.replace(" bails:id=\"name\" bails:path=\"name\"", ""),
+        STRIPPED
+    );
+}
+
+#[test]
+fn a_template_keeps_its_comments_by_default() {
+    let page = CommentedPage {
+        name: Label::new(Constant("Ana")),
+    };
+    let html = render(&page, &(), Mode::Production);
+
+    for note in [
+        "<!-- The layout: a note for the team. -->\n",
+        "<!-- The page: a note for the team. -->\n",
+        "One <!-- two --> three, word<!-- x -->word.",
+        "<div><!-- kept by the element --></div>",
+    ] {
+        assert!(html.contains(note), "{html}");
+    }
+    assert!(!html.contains("bails:keep-comments"), "{html}");
+}
+
 struct Directory {
     title: String,
     people: Vec<Resident>,
