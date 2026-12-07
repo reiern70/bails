@@ -3,8 +3,10 @@
 //! address bar, without loading the page; a handler in a panel updates it; and the page opens at the tab its URL
 //! names. On a page of their own: a select the server refuses, or a page whose state expired, chooses the tab shown
 //! before again; the menu of all tabs shows while the tabs overflow, an update of the tabs included, and opens and is
-//! moved through by the pointer and the keys; and Home and End choose the first and the last tab.
+//! moved through by the pointer and the keys; and Home and End choose the first and the last tab. The page the module
+//! leaves keeps the states of the contract of `@antilia/rendered` (#400).
 
+use antilia_widgets::tabs::{Design, Orientation};
 use antilia_widgets::{Tabs, WidgetTextsExt, WidgetsExt};
 use axum::Router;
 use bails::{
@@ -16,6 +18,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
+use crate::markup_contract;
 
 /// The JavaScript expression of the element of the panel of tab `key`.
 fn panel(key: &str) -> String {
@@ -354,4 +357,173 @@ async fn home_and_end_choose_the_first_and_the_last_tab() {
     settled(&tab, "history").await;
     tab.press("ArrowRight").await;
     settled(&tab, "profile").await;
+}
+
+// The contract of `@antilia/rendered`: the pages of the crate's own test, whose markup is that of its fixtures.
+
+#[template("tabs_settings.html")]
+struct SettingsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Settings {
+    tab: String,
+    plan: String,
+}
+
+struct SettingsPage;
+
+impl Page for SettingsPage {
+    type Params = ();
+    type State = Settings;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Settings> {
+        Ok(Settings {
+            tab: String::new(),
+            plan: "Free".into(),
+        })
+    }
+
+    fn build(_settings: &Settings) -> Box<dyn Component<Settings>> {
+        Box::new(SettingsView {
+            tabs: Tabs::new("tab", lens!(Settings => tab)).with_children(settings_view::Tabs {
+                profile: Container::new(settings_view::tabs::Profile {
+                    name: Label::new(|_: &Settings| "Ana"),
+                }),
+                billing: Container::new(settings_view::tabs::Billing {
+                    plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
+                    upgrade: Link::new(|settings: &mut Settings, cx| {
+                        settings.plan = "Pro".into();
+                        cx.add("tabs:billing:plan");
+                    }),
+                }),
+            }),
+        })
+    }
+}
+
+#[template("tabs_reports.html")]
+struct ReportsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Reports {
+    report: String,
+}
+
+struct ReportsPage;
+
+impl Page for ReportsPage {
+    type Params = ();
+    type State = Reports;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Reports> {
+        Ok(Reports { report: "sales".into() })
+    }
+
+    fn build(_reports: &Reports) -> Box<dyn Component<Reports>> {
+        Box::new(ReportsView {
+            reports: Tabs::new("report", lens!(Reports => report))
+                .lazy()
+                .orientation(Orientation::Vertical)
+                .design(Design::Pills)
+                .with_children(reports_view::Reports {
+                    sales: Container::new(reports_view::reports::Sales {
+                        total: Label::new(|_: &Reports| 1200),
+                    }),
+                    stock: Container::new(reports_view::reports::Stock {
+                        items: Label::new(|_: &Reports| 40),
+                    }),
+                    staff: Container::new(reports_view::reports::Staff {
+                        people: Label::new(|_: &Reports| 7),
+                    }),
+                }),
+        })
+    }
+}
+
+/// The application of the settings and the reports.
+fn contract_app() -> Router {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "profile = Your profile\nbilling = Billing\nsales = Sales\nstock = Stock\nstaff = Staff\n",
+        )
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    Router::new().bails(
+        App::builder()
+            .mount::<SettingsPage>("/settings")
+            .mount::<ReportsPage>("/reports")
+            .widgets()
+            .texts(texts)
+            .mode(Mode::Development)
+            .build(),
+    )
+}
+
+/// The JavaScript expression of the page as the contract checks it: its markup, without the style attributes the module
+/// sets through the CSSOM, which a strict Content Security Policy lets it set.
+const MARKUP: &str = "(() => { const copy = document.documentElement.cloneNode(true); \
+                      copy.querySelectorAll('[style]').forEach((element) => element.removeAttribute('style')); \
+                      return copy.outerHTML; })()";
+
+/// What in the page `html` breaks the contract's `state`, whose fixture `fixture` its tabs should be.
+fn broken(html: &str, state: &str, fixture: &str) -> Vec<String> {
+    markup_contract::check(
+        &markup_contract::contract("tabs"),
+        state,
+        fixture,
+        html,
+        "[data-antilia-tabs]",
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced_widgets() {
+    let server = Server::start(contract_app()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/settings")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+
+    // Overflowing: narrower than its tabs, the list shows the menu's button.
+    tab.run("document.body.style.width = '9em'").await;
+    tab.wait_for("!document.getElementById('bails-tabs-all').hidden").await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "overflowing", "overflowing.html"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Menu open: the button opens the menu of all tabs.
+    tab.click(&by_id("bails-tabs-all-button")).await;
+    tab.wait_for("!document.getElementById('bails-tabs-all-menu').hidden")
+        .await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(
+        broken(&html, "menu-open", "menu-open.html"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // Loading: a lazy tab chosen, its panel busy until the answer brings it.
+    let tab = browser.open(&server.url("/reports")).await;
+    tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
+    tab.run(&format!(
+        "window.loading = null; \
+         new MutationObserver((_, observer) => {{ \
+             if (document.querySelector('.antilia-tabs-panel[aria-busy]')) {{ \
+                 window.loading = {MARKUP}; observer.disconnect(); }} }}) \
+             .observe(document.body, {{ subtree: true, attributes: true, attributeFilter: ['aria-busy'] }}); \
+         document.getElementById('reports-tab-stock').click()"
+    ))
+    .await;
+    tab.wait_for("window.loading !== null").await;
+    let html: String = tab.eval("window.loading").await;
+    assert_eq!(broken(&html, "loading", "loading.html"), Vec::<String>::new(), "{html}");
+    tab.wait_for("byPath('reports:stock').textContent === '40'").await;
+    browser.close().await;
 }

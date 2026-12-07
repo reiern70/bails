@@ -1,75 +1,95 @@
-/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const HOST='data-antilia-tabs';const SELECT='select';const EVENT='data-bails-on-select';const LIST='antilia-tabs-list';const TAB='antilia-tab';const BUTTON='antilia-tab-button';const PANELS='antilia-tabs-panels';const PANEL='antilia-tabs-panel';const OVERFLOW='antilia-tabs-overflow';const OVERFLOW_BUTTON='antilia-tabs-overflow-button';const SUBMENU='antilia-menu-submenu';const ENTRY='antilia-menu-submenu-link';const CURRENT_CLASSES='data-current-classes';const LOAD='data-load';const MENU_X='--antilia-menu-x';const MENU_Y='--antilia-menu-y';const MENU_MAX_HEIGHT='--antilia-menu-max-height';const MARGIN=4;const choosing=new WeakMap();const taken=new WeakSet();let open=null;const looked=new Set();let looking=false;function rootOf(node){return node instanceof Element?node.closest(`[${HOST}]`):null;}
+/* The browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC18.tgz by widgets/scripts/build.mjs. Apache-2.0. */
+const{bailsAdapter}=(()=>{var CALL_NAME=/^[a-z][a-z0-9.-]*$/;var noServer=Object.freeze({name:"none",fire:()=>false,takes:()=>false,onNodeAdded:()=>()=>void 0,onNodeRemoving:()=>()=>void 0,onCall:()=>()=>void 0,register:(name)=>{checkCallName(name);return()=>void 0;},resourceUrl:()=>null,token:()=>null});var EVENT=/^[a-z][a-z0-9-]*$/;function fieldsOf(fields={}){const list=[];for(const[name,value]of Object.entries(fields)){const values=Array.isArray(value)?value:[value];for(const each of values){if(each!==null&&each!==void 0){list.push({name,value:String(each)});}}}
+return list;}
+function routeOf(element,prefix,event){return EVENT.test(event)?element.closest(`[${prefix}${event}]`):null;}
+function checkCallName(name){if(typeof name!=="string"||!CALL_NAME.test(name)){throw new TypeError(`@antilia/rendered: "${String(name)}" is no name of a function an answer calls`);}}
+function sameOrigin(url,document2){if(url===null||url.trim()===""){return null;}
+try{const resolved=new URL(url,document2.baseURI);const page=new URL(document2.URL);return(resolved.protocol==="http:"||resolved.protocol==="https:")&&resolved.origin===page.origin?url:null;}catch{return null;}}
+function withQuery(url,fields={}){const pairs=fieldsOf(fields).map(({name,value})=>`${encodeURIComponent(name)}=${encodeURIComponent(value)}`);if(pairs.length===0){return url;}
+const hash=url.indexOf("#");const path=hash<0?url:url.slice(0,hash);const fragment=hash<0?"":url.slice(hash);const joint=!path.includes("?")?"?":path.endsWith("?")||path.endsWith("&")?"":"&";return`${path}${joint}${pairs.join("&")}${fragment}`;}
+function fieldsFrom(sent){const pairs=Array.isArray(sent)?sent.flatMap((each)=>{const{name,value}=each??{};return typeof name==="string"?[[name,value]]:[];}):typeof sent==="object"&&sent!==null?Object.entries(sent):[];const fields={};for(const[name,value]of pairs){const values=(Array.isArray(value)?value:[value]).filter((each)=>["string","number","boolean"].includes(typeof each));for(const each of values){const before=fields[name];fields[name]=before===void 0?each:[...Array.isArray(before)?before:[before],each];}}
+for(const value of Object.values(fields)){if(Array.isArray(value)){Object.freeze(value);}}
+return Object.freeze(fields);}
+var calls=new WeakMap();function callOf(kept,read){if(typeof kept!=="object"||kept===null){return null;}
+let call=calls.get(kept);if(!call){const made=read(kept);if(!made){return null;}
+call=Object.freeze({element:made.element,event:made.event,fields:made.fields});calls.set(kept,call);}
+return call;}
+var BAILS_EVENT_PREFIX="data-bails-on-";var BAILS_TOKEN="bails-token";var BAILS_STATE="bails-state";var BAILS_STATE_PARAM="s";var CALL_TOPICS=[["start","AJAX_CALL_INIT","/ajax/call/init"],["success","AJAX_CALL_SUCCESS","/ajax/call/success"],["done","AJAX_CALL_DONE","/ajax/call/done"]];var registered=new WeakMap();function pageClient(){return window.Bails;}
+function meta(name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute("content")||null;}
+function readCall(kept){const{element,e,ep}=kept;return element instanceof Element&&typeof e==="string"?{element,event:e,fields:fieldsFrom(ep)}:null;}
+function bailsAdapter(client=pageClient){return{name:"bails",fire(element,event,fields){const bails=client();return!!bails&&routeOf(element,BAILS_EVENT_PREFIX,event)!==null&&bails.fire(element,event,fields);},takes(element,event){return!!client()&&routeOf(element,BAILS_EVENT_PREFIX,event)===element;},onNodeAdded(listener){return client()?.onNodeAdded(listener)??(()=>void 0);},onNodeRemoving(listener){return client()?.onNodeRemoving?.(listener)??(()=>void 0);},onCall(listener){const events=client()?.Event;if(!events?.subscribe){return()=>void 0;}
+const stops=CALL_TOPICS.map(([phase,key,topic])=>events.subscribe(events.Topic?.[key]??topic,(_event,kept)=>{const call=callOf(kept,readCall);if(call){listener(call,phase);}}));return()=>stops.forEach((stop)=>stop());},register(name,fn){checkCallName(name);const bails=client();if(!bails?.register){return()=>void 0;}
+const names=registered.get(bails)??new Set();registered.set(bails,names);if(names.has(name)){throw new Error(`@antilia/rendered: a function is registered as "${name}" already`);}
+names.add(name);let live=true;bails.register(name,(args)=>{if(live){fn(args);}});return()=>{if(live){live=false;names.delete(name);}};},resourceUrl(url,fields={}){const own=sameOrigin(url,document);const state=meta(BAILS_STATE);return own===null?null:withQuery(own,state===null?fields:{...fields,[BAILS_STATE_PARAM]:state});},token(){return meta(BAILS_TOKEN);}};}
+return{bailsAdapter};})();const{startTabs}=(()=>{var HOST="data-antilia-tabs";var SELECT="select";var LIST="antilia-tabs-list";var TAB="antilia-tab";var BUTTON="antilia-tab-button";var PANELS="antilia-tabs-panels";var PANEL="antilia-tabs-panel";var OVERFLOW="antilia-tabs-overflow";var OVERFLOW_BUTTON="antilia-tabs-overflow-button";var SUBMENU="antilia-menu-submenu";var ENTRY="antilia-menu-submenu-link";var CURRENT_CLASSES="data-current-classes";var LOAD="data-load";var MENU_X="--antilia-menu-x";var MENU_Y="--antilia-menu-y";var MENU_MAX_HEIGHT="--antilia-menu-max-height";var MARGIN=4;var choosing=new WeakMap();var taken=new WeakSet();var started=new WeakMap();function rootOf(node){return node instanceof Element?node.closest(`[${HOST}]`):null;}
 function listOf(root){return root.querySelector(`:scope > .${LIST}`);}
 function linksOf(root){return Array.from(root.querySelectorAll(`:scope > .${LIST} > .${TAB} > a.${BUTTON}`));}
-function keyOf(link){return link.parentElement?.getAttribute('data-tab')??'';}
+function keyOf(link){return link.parentElement?.getAttribute("data-tab")??"";}
 function linkOf(root,key){return linksOf(root).find((link)=>keyOf(link)===key);}
-function shownOf(root){const link=linksOf(root).find((each)=>each.getAttribute('aria-selected')==='true');return link?keyOf(link):'';}
+function shownOf(root){const link=linksOf(root).find((each)=>each.getAttribute("aria-selected")==="true");return link?keyOf(link):"";}
 function panelsOf(root){return Array.from(root.querySelectorAll(`:scope > .${PANELS} > .${PANEL}`));}
+function panelOf(link){return link.ownerDocument.getElementById(link.getAttribute("aria-controls")??"");}
 function menuOf(root){const container=root.querySelector(`:scope > .${LIST} > .${OVERFLOW}`);const button=container?.querySelector(`.${OVERFLOW_BUTTON}`);const menu=container?.querySelector(`.${SUBMENU}`);return container&&button&&menu?{container,button,menu}:null;}
 function entriesOf(menu){return Array.from(menu.querySelectorAll(`a.${ENTRY}`));}
-function vertical(root){return listOf(root)?.getAttribute('aria-orientation')==='vertical';}
-function show(root,key){for(const link of linksOf(root)){const chosen=keyOf(link)===key;link.setAttribute('aria-selected',String(chosen));link.tabIndex=chosen?0:-1;link.parentElement?.toggleAttribute('data-selected',chosen);const panel=document.getElementById(link.getAttribute('aria-controls')??'');if(panel){panel.hidden=!chosen;}}
-const parts=menuOf(root);if(parts){const current=(parts.container.getAttribute(CURRENT_CLASSES)??'').split(/\s+/).filter(Boolean);for(const entry of entriesOf(parts.menu)){const chosen=entry.getAttribute('data-tab')===key;for(const name of current){entry.classList.toggle(name,chosen);}
-if(chosen){entry.setAttribute('aria-current','true');}else{entry.removeAttribute('aria-current');}}}}
-function reveal(root,link){const list=listOf(root);const tab=link.parentElement;if(!list||!tab){return;}
-const container=menuOf(root)?.container;const end=container&&!container.hidden?container.getBoundingClientRect():null;const box=list.getBoundingClientRect();const at=tab.getBoundingClientRect();if(vertical(root)){const bottom=end?end.top:box.bottom;if(at.top<box.top){list.scrollTop-=box.top-at.top;}else if(at.bottom>bottom){list.scrollTop+=at.bottom-bottom;}}else if(getComputedStyle(list).direction==='rtl'){const left=end?end.right:box.left;if(at.right>box.right){list.scrollLeft+=at.right-box.right;}else if(at.left<left){list.scrollLeft-=left-at.left;}}else{const right=end?end.left:box.right;if(at.left<box.left){list.scrollLeft-=box.left-at.left;}else if(at.right>right){list.scrollLeft+=at.right-right;}}}
-function choose(root,key,focus){const link=linkOf(root,key);if(!link){return;}
+function vertical(root){return listOf(root)?.getAttribute("aria-orientation")==="vertical";}
+function show(root,key){for(const link of linksOf(root)){const chosen=keyOf(link)===key;link.setAttribute("aria-selected",String(chosen));link.tabIndex=chosen?0:-1;link.parentElement?.toggleAttribute("data-selected",chosen);const panel=panelOf(link);if(panel){panel.hidden=!chosen;}}
+const parts=menuOf(root);if(parts){const current=(parts.container.getAttribute(CURRENT_CLASSES)??"").split(/\s+/).filter(Boolean);for(const entry of entriesOf(parts.menu)){const chosen=entry.getAttribute("data-tab")===key;for(const name of current){entry.classList.toggle(name,chosen);}
+if(chosen){entry.setAttribute("aria-current","true");}else{entry.removeAttribute("aria-current");}}}}
+function reveal(page,root,link){const list=listOf(root);const tab=link.parentElement;if(!list||!tab){return;}
+const container=menuOf(root)?.container;const end=container&&!container.hidden?container.getBoundingClientRect():null;const box=list.getBoundingClientRect();const at=tab.getBoundingClientRect();if(vertical(root)){const bottom=end?end.top:box.bottom;if(at.top<box.top){list.scrollTop-=box.top-at.top;}else if(at.bottom>bottom){list.scrollTop+=at.bottom-bottom;}}else if(page.view.getComputedStyle(list).direction==="rtl"){const left=end?end.right:box.left;if(at.right>box.right){list.scrollLeft+=at.right-box.right;}else if(at.left<left){list.scrollLeft-=left-at.left;}}else{const right=end?end.left:box.right;if(at.left<box.left){list.scrollLeft-=box.left-at.left;}else if(at.right>right){list.scrollLeft+=at.right-right;}}}
+function choose(page,root,key,focus){const link=linkOf(root,key);if(!link){return;}
 const from=shownOf(root);if(focus){link.focus({preventScroll:true});}
-reveal(root,link);if(key===from){return;}
-show(root,key);const panel=document.getElementById(link.getAttribute('aria-controls')??'');if(panel?.hasAttribute(LOAD)){panel.setAttribute('aria-busy','true');}
+reveal(page,root,link);if(key===from){return;}
+show(root,key);const panel=panelOf(link);if(panel?.hasAttribute(LOAD)){panel.setAttribute("aria-busy","true");}
 const state=choosing.get(root)??{pending:0,back:from,refused:false};if(state.pending===0){state.back=from;state.refused=false;}
-state.pending+=1;choosing.set(root,state);if(!window.Bails?.fire(root,SELECT,{tab:key,from})){state.pending-=1;state.refused=true;settle(root,state);}}
-function settle(root,state){if(state.pending>0||!state.refused){return;}
-state.refused=false;const refused=linksOf(root).find((link)=>link===document.activeElement);const menu=menuOf(root);const inMenu=menu!==null&&menu.container.contains(document.activeElement);show(root,state.back);for(const panel of panelsOf(root)){panel.removeAttribute('aria-busy');}
+state.pending+=1;choosing.set(root,state);if(!page.adapter.fire(root,SELECT,{tab:key,from})){state.pending-=1;state.refused=true;settle(page,root,state);}}
+function settle(page,root,state){if(state.pending>0||!state.refused){return;}
+state.refused=false;const active=root.ownerDocument.activeElement;const refused=linksOf(root).find((link)=>link===active);const menu=menuOf(root);const inMenu=menu!==null&&menu.container.contains(active);show(root,state.back);for(const panel of panelsOf(root)){panel.removeAttribute("aria-busy");}
 const back=linkOf(root,state.back);if(back){if(refused||inMenu){back.focus({preventScroll:true});}
-reveal(root,back);}}
-function field(call,name){const found=call.ep.find((each)=>each.name===name);return found===undefined?'':String(found.value);}
-function taking(_event,call){if(call?.e===SELECT&&call.element instanceof Element&&call.element.hasAttribute(HOST)){taken.add(call);const state=choosing.get(call.element);if(state){state.back=field(call,'tab');}}}
-function done(_event,call){if(call?.e!==SELECT||!(call.element instanceof HTMLElement)||!call.element.hasAttribute(HOST)){return;}
-const state=choosing.get(call.element);if(!state){return;}
-state.pending=Math.max(0,state.pending-1);if(!taken.has(call)){state.refused=true;}
-settle(call.element,state);}
-function openMenu(root,at){const parts=menuOf(root);if(!parts){return;}
-if(open&&open.menu!==parts.menu){closeMenu(false);}
-const{button,menu}=parts;menu.hidden=false;button.setAttribute('aria-expanded','true');open={root,menu};place(button,menu);const entries=entriesOf(menu);const current=entries.find((entry)=>entry.getAttribute('aria-current')==='true');const targets={none:undefined,first:entries[0],last:entries.at(-1),current:current??entries[0]};targets[at]?.focus();}
-function place(button,menu){const around=button.getBoundingClientRect();menu.style.setProperty(MENU_MAX_HEIGHT,'none');const width=menu.offsetWidth;const height=menu.offsetHeight;const below=window.innerHeight-around.bottom-MARGIN;const above=around.top-MARGIN;const x=Math.max(MARGIN,around.left+width>window.innerWidth-MARGIN?around.right-width:around.left);let y=around.bottom;let room=below;if(height>below&&above>below){room=above;y=Math.max(MARGIN,around.top-height);}
+reveal(page,root,back);}}
+function selecting(call){return call.event===SELECT&&call.element instanceof HTMLElement&&call.element.hasAttribute(HOST)?call.element:null;}
+function onCall(page,call,phase){const root=selecting(call);const state=root?choosing.get(root):void 0;if(!root||!state){return;}
+if(phase==="success"){taken.add(call);const tab=call.fields.tab;state.back=tab===void 0||tab===null?"":String(tab);}else if(phase==="done"){state.pending=Math.max(0,state.pending-1);if(!taken.has(call)){state.refused=true;}
+settle(page,root,state);}}
+function openMenu(page,root,at){const parts=menuOf(root);if(!parts){return;}
+if(page.open&&page.open.menu!==parts.menu){closeMenu(page,false);}
+const{button,menu}=parts;menu.hidden=false;button.setAttribute("aria-expanded","true");page.open={root,menu};place(page,button,menu);const entries=entriesOf(menu);const current=entries.find((entry)=>entry.getAttribute("aria-current")==="true");const targets={none:void 0,first:entries[0],last:entries.at(-1),current:current??entries[0]};targets[at]?.focus();}
+function place(page,button,menu){const around=button.getBoundingClientRect();menu.style.setProperty(MENU_MAX_HEIGHT,"none");const width=menu.offsetWidth;const height=menu.offsetHeight;const below=page.view.innerHeight-around.bottom-MARGIN;const above=around.top-MARGIN;const x=Math.max(MARGIN,around.left+width>page.view.innerWidth-MARGIN?around.right-width:around.left);let y=around.bottom;let room=below;if(height>below&&above>below){room=above;y=Math.max(MARGIN,around.top-height);}
 menu.style.setProperty(MENU_X,`${Math.round(x)}px`);menu.style.setProperty(MENU_Y,`${Math.round(y)}px`);menu.style.setProperty(MENU_MAX_HEIGHT,`${Math.max(0, Math.floor(room))}px`);}
-function closeMenu(focus){if(!open){return;}
-const{root,menu}=open;open=null;menu.hidden=true;const button=menuOf(root)?.button;button?.setAttribute('aria-expanded','false');if(focus){button?.focus();}}
-function measure(root){const list=listOf(root);const container=menuOf(root)?.container;if(!list||!container||!root.isConnected){return;}
-const{scrollLeft,scrollTop}=list;container.hidden=true;const overflows=vertical(root)
-?list.scrollHeight>list.clientHeight+1
-:list.scrollWidth>list.clientWidth+1;container.hidden=!overflows;list.scrollLeft=scrollLeft;list.scrollTop=scrollTop;if(!overflows&&open?.root===root){closeMenu(false);}}
-function look(root){looked.add(root);if(!looking){looking=true;requestAnimationFrame(()=>{looking=false;const roots=Array.from(looked);looked.clear();roots.forEach(measure);});}}
-const sizes=typeof ResizeObserver==='function'
-?new ResizeObserver((entries)=>{for(const entry of entries){const root=rootOf(entry.target);if(root){look(root);}}})
-:null;function start(root){const list=listOf(root);if(!list){return;}
-if(sizes){sizes.observe(list);for(const tab of list.querySelectorAll(`:scope > .${TAB}, :scope > .${OVERFLOW}`)){sizes.observe(tab);}}
-measure(root);const shown=linkOf(root,shownOf(root));if(shown){reveal(root,shown);}}
-function added(element){const around=rootOf(element);const roots=new Set(around?[around]:[]);for(const root of element.querySelectorAll(`[${HOST}]`)){roots.add(root);}
-roots.forEach(start);}
-function removing(element){if(open&&element.contains(open.menu)){open=null;}
-if(!sizes){return;}
-const roots=element.hasAttribute(HOST)
-?[element]
-:Array.from(element.querySelectorAll(`[${HOST}]`));for(const root of roots){for(const watched of root.querySelectorAll(`:scope > .${LIST}, :scope > .${LIST} > *`)){sizes.unobserve(watched);}}}
+function closeMenu(page,focus){if(!page.open){return;}
+const{root,menu}=page.open;page.open=null;menu.hidden=true;const button=menuOf(root)?.button;button?.setAttribute("aria-expanded","false");if(focus){button?.focus();}}
+function measure(page,root){const list=listOf(root);const container=menuOf(root)?.container;if(!list||!container||!root.isConnected){return;}
+const{scrollLeft,scrollTop}=list;container.hidden=true;const overflows=vertical(root)?list.scrollHeight>list.clientHeight+1:list.scrollWidth>list.clientWidth+1;container.hidden=!overflows;list.scrollLeft=scrollLeft;list.scrollTop=scrollTop;if(!overflows&&page.open?.root===root){closeMenu(page,false);}}
+function look(page,root){page.looked.add(root);if(!page.looking){page.looking=true;page.view.requestAnimationFrame(()=>{page.looking=false;const roots=Array.from(page.looked);page.looked.clear();roots.forEach((each)=>measure(page,each));});}}
+function start(page,root){const list=listOf(root);if(!list){return;}
+if(page.sizes){page.sizes.observe(list);for(const tab of list.querySelectorAll(`:scope > .${TAB}, :scope > .${OVERFLOW}`)){page.sizes.observe(tab);}}
+measure(page,root);const shown=linkOf(root,shownOf(root));if(shown){reveal(page,root,shown);}}
+function added(page,element){const around=rootOf(element);const roots=new Set(around?[around]:[]);for(const root of element.querySelectorAll(`[${HOST}]`)){roots.add(root);}
+roots.forEach((root)=>start(page,root));}
+function removing(page,element){if(page.open&&element.contains(page.open.menu)){page.open=null;}
+if(!page.sizes){return;}
+const roots=element.hasAttribute(HOST)?[element]:Array.from(element.querySelectorAll(`[${HOST}]`));for(const root of roots){for(const watched of root.querySelectorAll(`:scope > .${LIST}, :scope > .${LIST} > *`)){page.sizes.unobserve(watched);}}}
 function plain(event){return event.button===0&&!event.metaKey&&!event.ctrlKey&&!event.shiftKey&&!event.altKey;}
-document.addEventListener('click',(event)=>{const target=event.target instanceof Element?event.target:null;if(open&&!open.menu.contains(target)&&!menuOf(open.root)?.button.contains(target)){closeMenu(false);}
+function onClick(page,event){const target=event.target instanceof Element?event.target:null;if(page.open&&!page.open.menu.contains(target)&&!menuOf(page.open.root)?.button.contains(target)){closeMenu(page,false);}
 const root=rootOf(target);if(!root||event.defaultPrevented){return;}
-const parts=menuOf(root);if(parts&&parts.button.contains(target)){event.preventDefault();if(open?.menu===parts.menu){closeMenu(true);}else{openMenu(root,event.detail===0?'current':'none');}
+const parts=menuOf(root);if(parts&&parts.button.contains(target)){event.preventDefault();if(page.open?.menu===parts.menu){closeMenu(page,true);}else{openMenu(page,root,event.detail===0?"current":"none");}
 return;}
-const link=target?.closest(`a.${BUTTON}, a.${ENTRY}`);if(!link||!root.hasAttribute(EVENT)||!plain(event)||rootOf(link)!==root){return;}
-const key=link.classList.contains(ENTRY)?(link.getAttribute('data-tab')??''):keyOf(link);if(!linkOf(root,key)){return;}
-event.preventDefault();if(link.classList.contains(ENTRY)){closeMenu(false);}
-choose(root,key,true);});document.addEventListener('keydown',(event)=>{const target=event.target instanceof HTMLElement?event.target:null;const root=rootOf(target);if(!root||!target||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey){return;}
-const parts=menuOf(root);if(parts&&target===parts.button){if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();openMenu(root,event.key==='ArrowDown'?'first':'last');}else if(event.key==='Escape'&&open?.menu===parts.menu){event.preventDefault();closeMenu(true);}
+const link=target?.closest(`a.${BUTTON}, a.${ENTRY}`);if(!link||!page.adapter.takes(root,SELECT)||!plain(event)||rootOf(link)!==root){return;}
+const key=link.classList.contains(ENTRY)?link.getAttribute("data-tab")??"":keyOf(link);if(!linkOf(root,key)){return;}
+event.preventDefault();if(link.classList.contains(ENTRY)){closeMenu(page,false);}
+choose(page,root,key,true);}
+function onKey(page,event){const target=event.target instanceof HTMLElement?event.target:null;const root=rootOf(target);if(!root||!target||event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey){return;}
+const parts=menuOf(root);if(parts&&target===parts.button){if(event.key==="ArrowDown"||event.key==="ArrowUp"){event.preventDefault();openMenu(page,root,event.key==="ArrowDown"?"first":"last");}else if(event.key==="Escape"&&page.open?.menu===parts.menu){event.preventDefault();closeMenu(page,true);}
 return;}
-if(parts&&target.classList.contains(ENTRY)&&parts.menu.contains(target)){const entries=entriesOf(parts.menu);const at=entries.indexOf(target);const to={ArrowDown:(at+1)%entries.length,ArrowUp:(at-1+entries.length)%entries.length,Home:0,End:entries.length-1};if(event.key in to){event.preventDefault();entries[to[event.key]]?.focus();}else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMenu(true);}else if(event.key==='Tab'){closeMenu(false);}else if(event.key===' '){event.preventDefault();target.click();}
+if(parts&&target.classList.contains(ENTRY)&&parts.menu.contains(target)){const entries=entriesOf(parts.menu);const at2=entries.indexOf(target);const to2={ArrowDown:(at2+1)%entries.length,ArrowUp:(at2-1+entries.length)%entries.length,Home:0,End:entries.length-1};if(event.key in to2){event.preventDefault();entries[to2[event.key]]?.focus();}else if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeMenu(page,true);}else if(event.key==="Tab"){closeMenu(page,false);}else if(event.key===" "){event.preventDefault();target.click();}
 return;}
-if(!target.classList.contains(BUTTON)||target.getAttribute('role')!=='tab'){return;}
+if(!target.classList.contains(BUTTON)||target.getAttribute("role")!=="tab"){return;}
 const links=linksOf(root);const at=links.indexOf(target);if(at<0){return;}
-const down=vertical(root);const rtl=!down&&getComputedStyle(target).direction==='rtl';const next=down?'ArrowDown':rtl?'ArrowLeft':'ArrowRight';const previous=down?'ArrowUp':rtl?'ArrowRight':'ArrowLeft';let to=-1;if(event.key===next){to=(at+1)%links.length;}else if(event.key===previous){to=(at-1+links.length)%links.length;}else if(event.key==='Home'){to=0;}else if(event.key==='End'){to=links.length-1;}
+const down=vertical(root);const rtl=!down&&page.view.getComputedStyle(target).direction==="rtl";const next=down?"ArrowDown":rtl?"ArrowLeft":"ArrowRight";const previous=down?"ArrowUp":rtl?"ArrowRight":"ArrowLeft";let to=-1;if(event.key===next){to=(at+1)%links.length;}else if(event.key===previous){to=(at-1+links.length)%links.length;}else if(event.key==="Home"){to=0;}else if(event.key==="End"){to=links.length-1;}
 const link=links[to];if(!link){return;}
-event.preventDefault();if(root.hasAttribute(EVENT)){choose(root,keyOf(link),true);}else{link.focus();}});window.addEventListener('scroll',(event)=>{if(open&&!(event.target instanceof Node&&open.menu.contains(event.target))){closeMenu(false);}},true);window.addEventListener('resize',()=>closeMenu(false));const client=window.Bails;if(client){const{Topic}=client.Event;client.Event.subscribe(Topic.AJAX_CALL_SUCCESS,taking);client.Event.subscribe(Topic.AJAX_CALL_DONE,done);client.onNodeAdded(added);client.onNodeRemoving(removing);}
-for(const root of document.querySelectorAll(`[${HOST}]`)){start(root);}
+event.preventDefault();if(page.adapter.takes(root,SELECT)){choose(page,root,keyOf(link),true);}else{link.focus();}}
+function startTabs(adapter,document=window.document){const running=started.get(document);if(running){return running;}
+const view=document.defaultView??window;const page={adapter,view,open:null,looked:new Set(),looking:false,sizes:null};if(typeof view.ResizeObserver==="function"){page.sizes=new view.ResizeObserver((entries)=>{for(const entry of entries){const root=rootOf(entry.target);if(root){look(page,root);}}});}
+const listening=new AbortController();const options={signal:listening.signal};document.addEventListener("click",(event)=>onClick(page,event),options);document.addEventListener("keydown",(event)=>onKey(page,event),options);view.addEventListener("scroll",(event)=>{if(page.open&&!(event.target instanceof Node&&page.open.menu.contains(event.target))){closeMenu(page,false);}},{capture:true,signal:listening.signal});view.addEventListener("resize",()=>closeMenu(page,false),options);const unsubscribe=[adapter.onCall((call,phase)=>onCall(page,call,phase)),adapter.onNodeAdded((element)=>added(page,element)),adapter.onNodeRemoving((element)=>removing(page,element))];for(const root of document.querySelectorAll(`[${HOST}]`)){start(page,root);}
+const stop=()=>{if(started.get(document)===stop){started.delete(document);listening.abort();page.sizes?.disconnect();unsubscribe.forEach((each)=>each());}};started.set(document,stop);return stop;}
+return{startTabs};})();startTabs(bailsAdapter());
