@@ -392,3 +392,69 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
     .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_dialog() {
+    let (_server, browser, tab) = page("/looks").await;
+
+    tab.click(&by_path("daisyui_link")).await;
+    tab.wait_for("location.search.includes('framework=daisyui')").await;
+    started(&tab).await;
+    tab.wait_for(
+        "byPath('framework')?.dataset.antiliaLook === 'daisyui' && \
+         [...document.styleSheets].some((sheet) => sheet.href?.includes('/_bails/frameworks/daisyui-')) && \
+         ![...document.styleSheets].some((sheet) => sheet.href?.includes('/_bails/frameworks/bootstrap'))",
+    )
+    .await;
+
+    tab.click(&by_path("framework:sample:primary")).await;
+    notified(&tab, "info", "Clicked: Save").await;
+    tab.click(&by_path("mixed:sample:open_dialog")).await;
+    tab.wait_for(&opened("mixed:sample:dialog")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notifications_work() {
+    let (_server, browser, tab) = page("/theme-editor").await;
+
+    tab.click("[data-tab=\"json_grid\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('preview:tabs:json_grid')?.checkVisibility() === true")
+        .await;
+    tab.type_into(&by_path("preview:tabs:json_grid:filter"), "zimmer").await;
+    tab.wait_for(
+        "byPath('preview:tabs:json_grid:users')?.textContent.includes('Zimmermann') === true && \
+         !byPath('preview:tabs:json_grid:users').textContent.includes('of 1000')",
+    )
+    .await;
+
+    tab.click("[data-tab=\"panels\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('preview:tabs:panels')?.checkVisibility() === true")
+        .await;
+    tab.click(&by_path("preview:tabs:panels:open_dialog")).await;
+    tab.wait_for(&opened("preview:tabs:panels:dialog")).await;
+    tab.run("byPath('preview:tabs:panels:dialog').querySelector('[data-modal-close]').click()")
+        .await;
+    tab.wait_for(&format!("!({})", opened("preview:tabs:panels:dialog")))
+        .await;
+
+    tab.click("[data-tab=\"notifications_tab\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('preview:tabs:notifications_tab')?.checkVisibility() === true")
+        .await;
+    tab.click(&by_path("preview:tabs:notifications_tab:again")).await;
+    for level in ["info", "warning", "error", "success"] {
+        notified(&tab, level, &format!("--antilia-theme-{level} color")).await;
+    }
+
+    let primary = by_path("editor:form:properties:primary:value");
+    tab.run(&format!("document.querySelector({primary:?}).value = ''"))
+        .await;
+    tab.type_into(&primary, "#1f2a5c").await;
+    tab.wait_for(
+        "getComputedStyle(byPath('preview')).getPropertyValue('--antilia-theme-primary').trim() === '#1f2a5c'",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}

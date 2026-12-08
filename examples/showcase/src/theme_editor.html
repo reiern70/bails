@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ThemeEditorPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="theme-editor-settings"><div bails:id="editor"></div></div>
+<div bails:id="preview" class="theme-editor-preview">
+<div bails:id="tabs">
+<div bails:id="progress_tab">
+<div class="theme-preview-progress">
+<h3><bails:message key="progress-running">Running</bails:message></h3>
+<div bails:id="running"></div>
+<h3><bails:message key="progress-finished">Finished</bails:message></h3>
+<div bails:id="finished"></div>
+<h3><bails:message key="progress-unknown">Unknown progress</bails:message></h3>
+<div bails:id="unknown"></div>
+</div>
+</div>
+<div bails:id="json_grid">
+<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
+<table bails:id="users" class="ant-dataview">
+<td bails:id="first_name">{{first_name}}</td>
+<td bails:id="last_name">{{last_name}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+</table>
+</div>
+<div bails:id="bean_grid">
+<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
+<table bails:id="users" class="ant-dataview">
+<td bails:id="first_name">{{first_name}}</td>
+<td bails:id="last_name">{{last_name}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+</table>
+</div>
+<div bails:id="panels">
+<div class="theme-preview-panels">
+<section>
+<h3><bails:message key="tabs-section">Tabs</bails:message></h3>
+<div bails:id="pills">
+<div bails:id="first"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="first">First</bails:message></p></div>
+<div bails:id="second"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="second">Second</bails:message></p></div>
+<div bails:id="third"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="third">Third</bails:message></p></div>
+</div>
+</section>
+<section>
+<h3><bails:message key="dialog-section">Modal dialog</bails:message></h3>
+<p><a href="#" bails:id="open_dialog"><bails:message key="open-dialog">Open a modal dialog</bails:message></a></p>
+<div bails:id="dialog">
+<div class="modal-dialog-header">
+<h1 class="modal-dialog-title"><bails:message key="dialog-title">A themed dialog</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p><bails:message key="dialog-body">The dialog follows the colors of the preview.</bails:message></p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button></div>
+</div>
+</section>
+</div>
+</div>
+<div bails:id="notifications_tab">
+<div class="theme-preview-notifications">
+<div bails:id="stack"></div>
+<button bails:id="again"></button>
+</div>
+</div>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

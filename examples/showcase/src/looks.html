@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/LooksPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<p class="looks__intro"><bails:message key="intro">The same components in the looks of Antilia Widgets, in the theme chosen in the top bar.</bails:message></p>
+<nav class="looks__frameworks" bails:message-aria-label="frameworks">
+<a class="looks__framework" bails:id="bootstrap_link" href="?framework=bootstrap">Bootstrap</a>
+<a class="looks__framework" bails:id="daisyui_link" href="?framework=daisyui">daisyUI</a>
+</nav>
+<div class="looks">
+<section class="looks__column" bails:id="antilia">
+<h2 class="looks__title"><bails:message key="antilia">Antilia look</bails:message></h2>
+<p class="looks__help"><bails:message key="antilia-help">The components' own style sheets, here on a page that has the framework's too.</bails:message></p>
+<div bails:id="sample"></div>
+</section>
+<section class="looks__column" bails:id="framework">
+<h2 class="looks__title" bails:id="title"></h2>
+<p class="looks__help" bails:id="help"></p>
+<div bails:id="sample"></div>
+</section>
+<section class="looks__column" bails:id="mixed">
+<h2 class="looks__title" bails:id="title"></h2>
+<p class="looks__help" bails:id="help"></p>
+<div bails:id="sample"></div>
+</section>
+<section class="looks__column looks__native" bails:id="native">
+<h2 class="looks__title" bails:id="title"></h2>
+<p class="looks__help" bails:id="help"></p>
+<div bails:id="markup"></div>
+</section>
+</div>
+<bails:fragment name="sample">
+<div class="looks__group">
+<h3 class="looks__label"><bails:message key="buttons">Buttons</bails:message></h3>
+<div class="ant-button-bar">
+<button bails:id="primary"></button>
+<button bails:id="secondary"></button>
+<button bails:id="ghost"></button>
+<button bails:id="danger"></button>
+</div>
+<div class="ant-button-bar looks__small">
+<button bails:id="small_save"></button>
+<button bails:id="small_settings"></button>
+<button bails:id="small_delete"></button>
+</div>
+</div>
+<form bails:id="form" class="looks__group looks__fields">
+<label><span class="looks__label"><bails:message key="fruit">Fruit</bails:message></span> <select bails:id="fruit"></select></label>
+<label><span class="looks__label"><bails:message key="date">Date</bails:message></span> <input type="date" bails:id="date"></label>
+</form>
+<div class="looks__group">
+<h3 class="looks__label"><bails:message key="progress">Progress</bails:message></h3>
+<div bails:id="progress"></div>
+</div>
+<div class="looks__group">
+<h3 class="looks__label"><bails:message key="tabs">Tabs</bails:message></h3>
+<div bails:id="tabs">
+<div bails:id="general"><bails:message key="tab-general-text">In the Bootstrap look the tabs are a Bootstrap nav, here nav-tabs; in the daisyUI look they are daisyUI's tabs, here tabs-lift.</bails:message></div>
+<div bails:id="notes"><bails:message key="tab-notes-text">Close a tab with its ×.</bails:message></div>
+<div bails:id="history"><bails:message key="tab-history-text">Every design of the tabs works in every look.</bails:message></div>
+</div>
+</div>
+<div class="looks__group">
+<h3 class="looks__label"><bails:message key="menu">Menu</bails:message></h3>
+<nav bails:id="menu"></nav>
+</div>
+<div class="looks__group">
+<button bails:id="open_dialog"></button>
+<div bails:id="dialog">
+<div class="modal-dialog-header">
+<h1 class="modal-dialog-title"><bails:message key="dialog-title">A modal dialog</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p><bails:message key="dialog-body">In the Bootstrap look its header is that of a Bootstrap modal, in the daisyUI look it is daisyUI's modal-box.</bails:message></p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button></div>
+</div>
+</div>
+</bails:fragment>
+<bails:fragment name="bootstrap">
+<div class="looks__group">
+<div class="alert alert-primary" role="alert"><bails:message key="native-alert">An alert of Bootstrap, in the colors of the theme.</bails:message></div>
+</div>
+<div class="looks__group">
+<div class="btn-group" role="group" bails:message-aria-label="native-view">
+<button type="button" class="btn btn-primary"><bails:message key="native-day">Day</bails:message></button>
+<button type="button" class="btn btn-secondary"><bails:message key="native-week">Week</bails:message></button>
+<button type="button" class="btn btn-secondary"><bails:message key="native-month">Month</bails:message></button>
+</div>
+</div>
+<div class="looks__group">
+<label class="form-label" for="looks-native-email"><bails:message key="native-email">Email</bails:message></label>
+<input type="email" class="form-control" id="looks-native-email" placeholder="you@example.com">
+<div class="form-check mt-2">
+<input class="form-check-input" type="checkbox" id="looks-native-check" checked>
+<label class="form-check-label" for="looks-native-check"><bails:message key="native-remember">Remember me</bails:message></label>
+</div>
+</div>
+<div class="looks__group">
+<ul class="nav nav-tabs">
+<li class="nav-item"><a class="nav-link active" aria-current="page" href="#"><bails:message key="native-overview">Overview</bails:message></a></li>
+<li class="nav-item"><a class="nav-link" href="#"><bails:message key="native-details">Details</bails:message></a></li>
+</ul>
+</div>
+<div class="looks__group">
+<div class="card">
+<div class="card-header"><bails:message key="native-card">A card</bails:message></div>
+<ul class="list-group list-group-flush">
+<li class="list-group-item active"><bails:message key="native-first">The active item</bails:message></li>
+<li class="list-group-item"><bails:message key="native-second">Another item</bails:message></li>
+</ul>
+</div>
+</div>
+<div class="looks__group">
+<div class="progress" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100" bails:message-aria-label="progress"><div class="progress-bar looks__native-progress"></div></div>
+</div>
+</bails:fragment>
+<bails:fragment name="daisyui">
+<div class="looks__group">
+<div class="alert alert-info" role="alert"><span><bails:message key="daisyui-native-alert">An alert of daisyUI, in the colors of the theme.</bails:message></span></div>
+</div>
+<div class="looks__group">
+<div class="join" role="group" bails:message-aria-label="native-view">
+<button type="button" class="btn btn-primary join-item"><bails:message key="native-day">Day</bails:message></button>
+<button type="button" class="btn join-item"><bails:message key="native-week">Week</bails:message></button>
+<button type="button" class="btn join-item"><bails:message key="native-month">Month</bails:message></button>
+</div>
+</div>
+<div class="looks__group">
+<fieldset class="fieldset">
+<legend class="fieldset-legend"><bails:message key="native-email">Email</bails:message></legend>
+<input type="email" class="input" id="looks-daisyui-email" placeholder="you@example.com" bails:message-aria-label="native-email">
+<label class="label"><input class="checkbox checkbox-primary" type="checkbox" checked> <bails:message key="native-remember">Remember me</bails:message></label>
+</fieldset>
+</div>
+<div class="looks__group">
+<div class="tabs tabs-lift" role="tablist">
+<a class="tab tab-active" role="tab" aria-selected="true" href="#"><bails:message key="native-overview">Overview</bails:message></a>
+<a class="tab" role="tab" aria-selected="false" href="#"><bails:message key="native-details">Details</bails:message></a>
+</div>
+</div>
+<div class="looks__group">
+<div class="card card-border bg-base-100">
+<div class="card-body">
+<h3 class="card-title"><bails:message key="native-card">A card</bails:message></h3>
+<ul class="menu looks__native-menu">
+<li><a class="menu-active" href="#"><bails:message key="native-first">The active item</bails:message></a></li>
+<li><a href="#"><bails:message key="native-second">Another item</bails:message></a></li>
+</ul>
+</div>
+</div>
+</div>
+<div class="looks__group">
+<progress class="progress progress-primary" value="62" max="100" bails:message-aria-label="progress"></progress>
+</div>
+</bails:fragment>
+</bails:extend>
+</body>
+</html>

@@ -1,0 +1,111 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* the looks side by side, one under the other on a narrow screen */
+.looks {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+	gap: 1.25rem;
+	align-items: start;
+	margin-top: 1rem;
+}
+
+.looks__column {
+	min-width: 0;
+	padding: 1rem;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: var(--antilia-look-radius, 0.5em);
+	background: var(--antilia-theme-surface);
+	color: var(--antilia-theme-text);
+}
+
+.looks__title {
+	margin: 0 0 0.25rem;
+	font-size: 1.15rem;
+}
+
+.looks__help {
+	margin: 0 0 1rem;
+	font-size: 0.875rem;
+	opacity: 0.8;
+}
+
+.looks__group {
+	margin-bottom: 1rem;
+}
+
+.looks__label {
+	display: block;
+	margin: 0 0 0.35rem;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	opacity: 0.75;
+}
+
+.looks__small {
+	margin-top: 0.5rem;
+}
+
+.looks__fields {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.looks__fields label {
+	display: block;
+}
+
+/* the bar of Bootstrap's own progress bar, its width without inline style */
+.looks__native-progress {
+	width: 62%;
+}
+
+/* the links choosing the framework of the looks shown, the one shown marked */
+.looks__frameworks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.75rem;
+}
+
+.looks__framework {
+	padding: 0.3rem 0.85rem;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: 999px;
+	color: var(--antilia-theme-text);
+	text-decoration: none;
+}
+
+.looks__framework:hover {
+	background: var(--antilia-theme-hover);
+}
+
+.looks__framework[aria-current="page"] {
+	border-color: var(--antilia-theme-primary);
+	background: var(--antilia-theme-primary);
+	color: var(--antilia-theme-on-primary);
+}
+
+/* daisyUI's own links, tabs and items of a menu, in its colors rather than those of the page's links */
+.looks__native.antilia-look-daisyui a {
+	color: revert-layer;
+}
+
+/* the list of daisyUI's own card as wide as the card */
+.looks__native-menu {
+	width: 100%;
+	padding: 0;
+}
