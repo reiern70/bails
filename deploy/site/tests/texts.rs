@@ -12,7 +12,7 @@ use axum::Router;
 use axum::body::Body;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_site::{EXAMPLES, Settings, site};
+use bails_site::{EXAMPLES, SHOWCASE, Settings, site};
 use http::Request;
 use http::header::{ACCEPT_LANGUAGE, HOST};
 use http_body_util::BodyExt;
@@ -159,12 +159,14 @@ async fn every_examples_page_carries_the_language_it_was_asked_in() {
     let site = site(Settings::default()).await.unwrap();
     let mut problems = Vec::new();
     for name in names() {
-        let on_site = EXAMPLES.iter().any(|(example, _, _)| *example == name);
+        let on_site = name == SHOWCASE || EXAMPLES.contains(&name.as_str());
         if !on_site && !OFF_SITE.contains(&name.as_str()) {
             problems.push(format!("{name} is neither on the site nor in OFF_SITE"));
             continue;
         }
-        let (router, host) = if on_site {
+        let (router, host) = if name == SHOWCASE {
+            (site.clone(), "bails.example.com".to_owned())
+        } else if on_site {
             (site.clone(), format!("{name}.bails.example.com"))
         } else {
             (off_site(&name), "localhost".to_owned())
@@ -186,10 +188,7 @@ fn off_site_names_examples_the_site_does_not_serve() {
     let names = names();
     for name in OFF_SITE {
         assert!(names.iter().any(|example| example == name), "{name} is no example");
-        assert!(
-            EXAMPLES.iter().all(|(example, _, _)| *example != name),
-            "{name} is on the site"
-        );
+        assert!(name != SHOWCASE && !EXAMPLES.contains(&name), "{name} is on the site");
     }
 }
 

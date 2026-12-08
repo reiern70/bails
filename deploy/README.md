@@ -1,7 +1,7 @@
 # The examples online
 
 Bails' examples run on the Amazon Lightsail instance of Advanced Widgets' demo site, beside it and at no extra cost
-(#175): the index at `https://bails.<domain>`, each example at a host of its own, `https://crud.bails.<domain>` and the
+(#175): the showcase at `https://bails.<domain>` (#505), linking the others, each example at a host of its own, `https://crud.bails.<domain>` and the
 others. The site's Caddy serves them over HTTPS and passes their requests to one container of Bails, `deploy/site`,
 through an internal Docker network. Advanced Widgets' `deploy/` (its issue #208) has Caddy import a folder of site
 files and join that network; this folder deploys the rest.
@@ -53,21 +53,13 @@ Deploying is the owner's: nothing here was created or deployed. On the instance 
    ```
 
    The first time it makes `/opt/bails` (with `sudo`) and `.env` from `.env.example`, and stops: fill in
-   `BAILS_SITE_DOMAIN` in `/opt/bails/.env` with the index's host, `bails.<domain>` as in `bails.caddy`, and run it
+   `BAILS_SITE_DOMAIN` in `/opt/bails/.env` with the site's own host, `bails.<domain>` as in `bails.caddy`, and run it
    again. `start.sh` refuses to start while it is empty. An `.env` made before #222 lacks the line: add it.
 5. Open `https://bails.<domain>`: Caddy gets a certificate for each of the thirteen hosts from Let's Encrypt within a
    minute of their first request, by itself.
 
 Each later deployment is step 4 again. Logs, which hold only the site's warnings and errors, never a request:
 `ssh ubuntu@<ip> 'cd /opt/bails && docker compose logs -f site'`.
-
-**The previews.** The index shows a picture of each example in a light and a dark theme, `site/previews/*.webp`. After
-a change to how an example looks, take them again from the site running here, with Playwright, and commit them:
-
-```sh
-BAILS_ADDR=127.0.0.1:3123 BAILS_SITE_DOMAIN=localhost:3123 cargo run -p bails-site &
-node deploy/site/scripts/previews.mjs http://localhost:3123
-```
 
 **Going back.** `start.sh` keeps the image that ran before as `bails-site:previous`:
 
@@ -143,20 +135,17 @@ are on disk, see [Files](#files).
   topic of the list its own request brought. A page keeps a connection open for them, server-sent events: 4 at once a
   session, the oldest ending past them, and 256 in all, a new one past them answered `503` and tried again later. The
   last 256 pushes are kept, for a page that connects again, each some hundred bytes.
-- **The theme and the look** a visitor chose in the bar on top of the examples or on the index, in the cookie
+- **The theme and the look** a visitor chose in the bar on top of the examples or in the showcase, in the cookie
   `bails-look` (#222): `<theme>.<look>`, each from a fixed list, anything else read as the default; on the domain of
-  `BAILS_SITE_DOMAIN`, never one a request names, so that it holds on the index and every example; `HttpOnly`,
+  `BAILS_SITE_DOMAIN`, never one a request names, so that it holds on the showcase and every example; `HttpOnly`,
   `Secure`, `SameSite=Lax`, for 180 days. Only a choice writes it.
-- **The language** a visitor chose in the bar or on the index, in the cookie `bails-lang` (#224): one of `en`, `es`,
+- **The language** a visitor chose in the bar or in the showcase, in the cookie `bails-lang` (#224): one of `en`, `es`,
   `fr` and `de` exactly, anything else read as no choice, so the browser's `Accept-Language` chooses; with the same
   domain and rules as `bails-look`. Only a choice writes it.
-- **Choices from another site are refused.** The index's `POST /choose` answers `403` unless the browser's
-  `Sec-Fetch-Site` is `same-origin` or `same-site`, or its `Origin` is the index's or one of its examples', at
-  `BAILS_SITE_DOMAIN`; a request with neither header, as from an older browser, is taken.
 - **Pages and sessions.** Each example keeps 256 page instances (10 a session, 5 versions each) and 1000 sessions;
   the ones used least recently go first, and a page whose state went shows Bails' "page expired" page.
-- **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions; the index
-  allows them.
+- **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions, the
+  showcase's too.
 - **No access log**, neither Caddy's nor the site's: nothing records who visited. The site writes only Bails'
   warnings and errors, which hold no URL, session or address.
 

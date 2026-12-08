@@ -144,7 +144,7 @@ copy of its own of the guestbook and of the products (#175):
 cargo run -p bails-site
 ```
 
-Then open <http://localhost:3000/>, the index, whose links lead to each example.
+Then open <http://localhost:3000/>, the showcase, whose home links each example.
 
 [`favicon`](favicon/) is not an example: it serves Bails' favicon, from [`docs/logo/`](../docs/logo/), which every
 example's router starts from and the examples' layout links.
@@ -160,7 +160,7 @@ their npm tarballs, whose integrity it pins, and `--check`, which CI runs, fails
 `<div bails:id="site_bar">` in a template and one field in `build()`, with `.site_bar()` on the builder. It chooses the
 theme and the look of the whole page, which it writes on `<html>` and keeps in the cookie `bails-look`, and asks for
 the framework's style sheet they need. An example that chooses its own, as booking does, keeps them in its state with
-`.keeps(theme, look)`, and the bar shows and changes those. On the examples' site it also leads back to the index. Its
+`.keeps(theme, look)`, and the bar shows and changes those. On the examples' site it also leads back to the showcase. Its
 last choice is the language, `LanguageChoice` (#224), one of English, Spanish, French and German, which the
 application keeps with `set_language`, and the site in the cookie `bails-lang`; it shows in an application that adds
 the bar's texts to its own with `site_bar_texts`, as every example does, and `.language(component)` puts another

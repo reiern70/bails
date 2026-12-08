@@ -1,5 +1,5 @@
 //! Bails' examples online (#175): one process that serves each example at a host of its own, `crud.bails.<domain>`,
-//! and an index of them at every other host, `bails.<domain>`.
+//! and the showcase, whose home links them, at every other host, `bails.<domain>` (#505).
 //!
 //! A host per example, rather than a path, because a Bails application writes its URLs from the site's root (its
 //! assets and the client's paths under `/_bails/`, its cookies at `Path=/`): until it can run under a base path
@@ -20,7 +20,6 @@
 //! too (#200).
 
 pub mod files;
-pub mod index;
 pub mod limits;
 pub mod visitors;
 
@@ -39,205 +38,39 @@ use axum::routing::get;
 use bails::state::MemoryStoreLimits;
 use bails::{AppBuilder, MemorySessionStore, MemoryStore, Mode};
 use bails_axum::RouterExt;
-use http::HeaderValue;
-use http::header::{CONTENT_TYPE, HOST, X_CONTENT_TYPE_OPTIONS};
+use http::header::{CONTENT_TYPE, HOST, LOCATION, X_CONTENT_TYPE_OPTIONS};
+use http::{HeaderValue, StatusCode};
 use tokio::sync::Semaphore;
 use tower::ServiceExt;
 
 use files::{BoundedStore, Root, Visit, VisitorFolders, gate};
 use limits::{Allowance, Limits};
-use site_bar::SiteIndex;
+use site_bar::{SiteExamples, SiteIndex};
 use visitors::{Visitors, visit};
 
-/// Each example the site serves: its host's first label, its category on the index, and the widgets it shows (#397).
-pub const EXAMPLES: [(&str, Category, &[Feature]); 14] = [
-    (
-        "showcase",
-        Category::Widgets,
-        &[
-            Feature::Dropdown,
-            Feature::DatePicker,
-            Feature::Dialog,
-            Feature::Notifications,
-            Feature::Themes,
-        ],
-    ),
-    (
-        "crud",
-        Category::Data,
-        &[
-            Feature::CrudPanel,
-            Feature::DataTable,
-            Feature::Dialog,
-            Feature::Dropdown,
-            Feature::DatePicker,
-            Feature::Notifications,
-        ],
-    ),
-    ("people", Category::Data, &[Feature::DataTable]),
-    ("guestbook", Category::Forms, &[Feature::Forms]),
-    (
-        "booking",
-        Category::Forms,
-        &[
-            Feature::Dropdown,
-            Feature::Autocomplete,
-            Feature::Chips,
-            Feature::DatePicker,
-            Feature::Themes,
-            Feature::Looks,
-        ],
-    ),
-    ("coupons", Category::Forms, &[Feature::Clipboard, Feature::Themes]),
-    ("album", Category::Forms, &[Feature::Uploader]),
-    ("claims", Category::Forms, &[Feature::FileFields]),
-    ("contacts", Category::Layout, &[Feature::Dialog, Feature::Notifications]),
-    ("account", Category::Layout, &[Feature::Tabs, Feature::Wizard]),
-    ("notes", Category::Layout, &[Feature::Menu]),
-    (
-        "themes",
-        Category::Layout,
-        &[Feature::ThemeEditor, Feature::Tabs, Feature::Dropdown],
-    ),
-    ("counter", Category::Ajax, &[Feature::Ajax]),
-    ("tasks", Category::Ajax, &[Feature::Push, Feature::Notifications]),
+/// The site's own host, `bails.<domain>`, serves the showcase (#505); its old host's first label, which leads there.
+pub const SHOWCASE: &str = "showcase";
+
+/// The other examples the site serves, each at a host of its own and linked from the showcase's home (#505), by their
+/// hosts' first labels.
+pub const EXAMPLES: [&str; 13] = [
+    "crud",
+    "people",
+    "guestbook",
+    "booking",
+    "coupons",
+    "album",
+    "claims",
+    "contacts",
+    "account",
+    "notes",
+    "themes",
+    "counter",
+    "tasks",
 ];
 
-/// A widget or a feature an example shows, a tag of it on the index (#397).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feature {
-    /// Antilia Widgets' tabs.
-    Tabs,
-    /// Antilia Widgets' wizard.
-    Wizard,
-    /// Antilia Widgets' menu.
-    Menu,
-    /// Antilia Widgets' dialog.
-    Dialog,
-    /// Antilia Widgets' notifications.
-    Notifications,
-    /// Antilia Widgets' drop-down.
-    Dropdown,
-    /// Antilia Widgets' auto-complete.
-    Autocomplete,
-    /// Antilia Widgets' chips.
-    Chips,
-    /// Antilia Widgets' date picker.
-    DatePicker,
-    /// Antilia Widgets' button that copies to the clipboard.
-    Clipboard,
-    /// The page's theme, chosen on the page.
-    Themes,
-    /// The widgets' look, chosen on the page.
-    Looks,
-    /// Antilia Widgets' resumable uploader.
-    Uploader,
-    /// Antilia Widgets' data table.
-    DataTable,
-    /// Antilia Widgets' CRUD panel.
-    CrudPanel,
-    /// What the server pushes to the pages open.
-    Push,
-    /// Bails' own file fields.
-    FileFields,
-    /// Bails' forms.
-    Forms,
-    /// What changes by Ajax.
-    Ajax,
-    /// Antilia Widgets' theme editor.
-    ThemeEditor,
-}
-
-impl Feature {
-    /// The feature's key: `date-picker`; its text on the index is `feature-date-picker`.
-    pub fn key(self) -> &'static str {
-        match self {
-            Feature::Tabs => "tabs",
-            Feature::Wizard => "wizard",
-            Feature::Menu => "menu",
-            Feature::Dialog => "dialog",
-            Feature::Notifications => "notifications",
-            Feature::Dropdown => "dropdown",
-            Feature::Autocomplete => "autocomplete",
-            Feature::Chips => "chips",
-            Feature::DatePicker => "date-picker",
-            Feature::Clipboard => "clipboard",
-            Feature::Themes => "themes",
-            Feature::Looks => "looks",
-            Feature::Uploader => "uploader",
-            Feature::DataTable => "data-table",
-            Feature::CrudPanel => "crud-panel",
-            Feature::Push => "push",
-            Feature::FileFields => "file-fields",
-            Feature::Forms => "forms",
-            Feature::Ajax => "ajax",
-            Feature::ThemeEditor => "theme-editor",
-        }
-    }
-
-    /// What an example's code holds when it shows the feature, one of them at least: `Tabs::new(`.
-    pub fn evidence(self) -> &'static [&'static str] {
-        match self {
-            Feature::Tabs => &["Tabs::new("],
-            Feature::Wizard => &["Wizard::new("],
-            Feature::Menu => &["Menu::new("],
-            Feature::Dialog => &["Dialog::new(", "Crud::new("],
-            Feature::Notifications => &["Notifications::new("],
-            Feature::Dropdown => &["Dropdown::new("],
-            Feature::Autocomplete => &["Autocomplete::new("],
-            Feature::Chips => &["Chips::new("],
-            Feature::DatePicker => &["DatePicker::new("],
-            Feature::Clipboard => &["Clipboard::copying("],
-            Feature::Themes => &["ThemeChoice::", "Theme::DARK"],
-            Feature::Looks => &["LookChoice::"],
-            Feature::Uploader => &["UploadField::new("],
-            Feature::DataTable => &["AntiliaTable::new(", "Crud::new("],
-            Feature::CrudPanel => &["Crud::new("],
-            Feature::Push => &["Push::new("],
-            Feature::FileFields => &["FileField::new("],
-            Feature::Forms => &["Form::new("],
-            Feature::Ajax => &["cx.add("],
-            Feature::ThemeEditor => &["ThemeEditor::new("],
-        }
-    }
-}
-
-/// The categories of the examples on the index (#222).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Category {
-    /// The widgets, each on a page of its own (#449).
-    Widgets,
-    /// Data from a store, in tables.
-    Data,
-    /// Forms that convert and check.
-    Forms,
-    /// Pages of panels, dialogs, tabs and menus.
-    Layout,
-    /// What changes by Ajax.
-    Ajax,
-}
-
-impl Category {
-    /// Every category, in the order the index shows them.
-    pub const ALL: [Category; 5] = [
-        Category::Widgets,
-        Category::Data,
-        Category::Forms,
-        Category::Layout,
-        Category::Ajax,
-    ];
-
-    /// The category's key: `data`; its text on the index is `category-data`.
-    pub fn key(self) -> &'static str {
-        match self {
-            Category::Widgets => "widgets",
-            Category::Data => "data",
-            Category::Forms => "forms",
-            Category::Layout => "layout",
-            Category::Ajax => "ajax",
-        }
-    }
-}
+/// The most bytes of the path and query a redirect from the showcase's old host keeps; past them, it leads to `/`.
+const REDIRECTED_PATH: usize = 2048;
 
 /// How much the site keeps, and where; [`Settings::default`] fits a container of 128 MB.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,14 +89,15 @@ pub struct Settings {
     pub pages: usize,
     /// Sessions each example keeps.
     pub sessions: usize,
-    /// Where the index is, `bails.<domain>`, each example at a host under it (#222): the examples' links and their
-    /// bar's, and the domain of the cookie of the look a visitor chose, come from it, never from a request.
+    /// The site's own host, `bails.<domain>`, the showcase's (#505), each example at a host under it (#222): the
+    /// examples' links and their bar's, and the domain of the cookie of the look a visitor chose, come from it, never
+    /// from a request.
     pub index: SiteIndex,
 }
 
 impl Default for Settings {
     /// The [default allowance](Allowance::default); 48 visitors' copies, and 8 visitors' folders; 256 pages and 1000
-    /// sessions an example; the files in a temporary folder; the index at `localhost:3000`.
+    /// sessions an example; the files in a temporary folder; the site's own host `localhost:3000`.
     fn default() -> Self {
         Self {
             allowance: Allowance::default(),
@@ -281,7 +115,8 @@ impl Settings {
     /// The default settings, changed by the environment's `BAILS_SITE_BURST`, `BAILS_SITE_PER_SECOND`,
     /// `BAILS_SITE_NEW_VISITORS` (in 10 minutes), `BAILS_SITE_VISITORS`, `BAILS_SITE_FILE_VISITORS`,
     /// `BAILS_SITE_PAGES`, `BAILS_SITE_SESSIONS`, `BAILS_SITE_FILES`, the folder of the files (#200), and
-    /// `BAILS_SITE_DOMAIN`, the index's host (#222); a value that is no number, or no host, is an error that names it.
+    /// `BAILS_SITE_DOMAIN`, the site's own host (#222); a value that is no number, or no host, is an error that names
+    /// it.
     pub fn from_env() -> Result<Self, String> {
         fn read<T: std::str::FromStr>(name: &str, default: T) -> Result<T, String> {
             match std::env::var(name) {
@@ -308,7 +143,7 @@ impl Settings {
             sessions: read("BAILS_SITE_SESSIONS", default.sessions)?,
             index: match std::env::var("BAILS_SITE_DOMAIN") {
                 Ok(domain) if !domain.trim().is_empty() => SiteIndex::new(domain.trim()).ok_or_else(|| {
-                    "BAILS_SITE_DOMAIN must be the index's host, such as bails.example.com, with an optional port"
+                    "BAILS_SITE_DOMAIN must be the site's own host, such as bails.example.com, with an optional port"
                         .to_owned()
                 })?,
                 _ => default.index,
@@ -317,7 +152,7 @@ impl Settings {
     }
 }
 
-/// The index's host when `BAILS_SITE_DOMAIN` names none: a developer's computer, `cargo run -p bails-site`.
+/// The site's own host when `BAILS_SITE_DOMAIN` names none: a developer's computer, `cargo run -p bails-site`.
 pub const DEFAULT_DOMAIN: &str = "localhost:3000";
 
 /// How many entries each visitor's guestbook keeps.
@@ -369,8 +204,8 @@ pub const ALBUM_SPOOL: (u64, u64) = (2 * ALBUM_FILES, ALBUM_FILES);
 /// (#307): two claims' files whole, and one.
 pub const CLAIMS_SPOOL: (u64, u64) = (2 * CLAIMS_FILES.0, CLAIMS_FILES.0);
 
-/// The site: the examples, each at its host, the index at the others, behind the limits of each address. An error when
-/// the folder of the files cannot be made ready.
+/// The site: the examples, each at its host, the showcase at the others, behind the limits of each address. An error
+/// when the folder of the files cannot be made ready.
 pub async fn site(settings: Settings) -> io::Result<Router> {
     let limits = Arc::new(Limits::new(settings.allowance));
     let root = Arc::new(match &settings.files {
@@ -386,10 +221,10 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
                 versions_per_page: 5,
             }))
             .session_store(MemorySessionStore::with_limit(settings.sessions))
-            // Where the index is, for the bar on top of the example, and the domain of the cookie of the look a
+            // The site's own host, for the bar on top of the example, and the domain of the cookie of the look a
             // visitor chose (#222).
             .extension(settings.index.clone())
-            // The language a visitor chose, in the bar or on the index, kept on the same domain (#224).
+            // The language a visitor chose, in the bar or on the showcase, kept on the same domain (#224).
             .language_cookie(settings.index.language_cookie());
         match settings.index.cookie_domain() {
             Some(domain) => builder.cookie_domain(domain),
@@ -399,10 +234,6 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
     };
 
     let mut hosts = HashMap::new();
-    hosts.insert(
-        "showcase",
-        example(Router::new().bails(bounded(showcase::builder(Mode::Production)))),
-    );
     hosts.insert(
         "counter",
         example(Router::new().bails(bounded(counter::builder(Mode::Production)))),
@@ -574,7 +405,10 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
 
     let sites = Arc::new(Sites {
         hosts,
-        index: index::router(settings.index.clone()),
+        showcase: example(Router::new().bails(bounded(
+            showcase::builder(Mode::Production).extension(SiteExamples(&EXAMPLES)),
+        ))),
+        domain: settings.index.domain().to_owned(),
     });
     Ok(Router::new()
         .fallback(dispatch)
@@ -602,20 +436,39 @@ fn example(app: Router) -> Router {
         .fallback_service(app)
 }
 
-/// The examples' routers by their hosts' first labels, and the index's.
+/// The examples' routers by their hosts' first labels, the showcase's, and the site's own host.
 struct Sites {
     hosts: HashMap<&'static str, Router>,
-    index: Router,
+    showcase: Router,
+    domain: String,
 }
 
-/// Passes the request to its example's router, by the first label of its host, or to the index's.
+/// Passes the request to its example's router, by the first label of its host, or to the showcase's; the showcase's
+/// old host leads to the site's own, with the same path, for good.
 async fn dispatch(State(sites): State<Arc<Sites>>, request: Request) -> Response {
     let label = host(&request).and_then(|host| host.split('.').next().map(str::to_ascii_lowercase));
+    if label.as_deref() == Some(SHOWCASE) {
+        return moved(&sites.domain, &request);
+    }
     let router = label
         .and_then(|label| sites.hosts.get(label.as_str()))
-        .unwrap_or(&sites.index)
+        .unwrap_or(&sites.showcase)
         .clone();
     router.oneshot(request).await.unwrap_or_else(|never| match never {})
+}
+
+/// A permanent redirect to the same path and query at `domain`, the one the site was configured with, never one the
+/// request names.
+fn moved(domain: &str, request: &Request) -> Response {
+    let path = request
+        .uri()
+        .path_and_query()
+        .map_or("/", |path| path.as_str())
+        .trim_start_matches('/');
+    let path = if path.len() > REDIRECTED_PATH { "" } else { path };
+    let location =
+        HeaderValue::from_str(&format!("//{domain}/{path}")).unwrap_or_else(|_| HeaderValue::from_static("/"));
+    (StatusCode::MOVED_PERMANENTLY, [(LOCATION, location)]).into_response()
 }
 
 /// The request's host, without its port: from `Host`, else from the URI, as HTTP/2 has it.

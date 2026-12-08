@@ -25,7 +25,7 @@ grep -q '^import /etc/caddy/sites/\*\.caddy' "$AW/Caddyfile" \
 	|| fail "the Caddyfile in $AW does not import the folder sites: deploy Advanced Widgets' site of AW #208 first"
 
 # .env, readable by its owner alone from the start: made from the example the first time; its empty values keep the
-# defaults, but the index's host, BAILS_SITE_DOMAIN, which must be filled in (#222): the site writes its links and the
+# defaults, but the site's own host, BAILS_SITE_DOMAIN, which must be filled in (#222): the site writes its links and the
 # domain of its cookie from it alone. Its value is not printed.
 if [ ! -f .env ]; then
 	install -m 600 .env.example .env
@@ -34,7 +34,7 @@ fi
 chmod 600 .env
 domain=$(sed -n 's/^BAILS_SITE_DOMAIN=[[:space:]]*//p' .env | tail -n 1 | tr -d "[:space:]\"'")
 [ -n "$domain" ] \
-	|| fail "BAILS_SITE_DOMAIN is empty in $(pwd)/.env: fill in the index's host, bails.<domain>, as in bails.caddy"
+	|| fail "BAILS_SITE_DOMAIN is empty in $(pwd)/.env: fill in the site's own host, bails.<domain>, as in bails.caddy"
 
 # the network Caddy reaches the other sites on, internal, as Advanced Widgets' start.sh makes it
 docker network inspect caddy-sites > /dev/null 2>&1 || docker network create --internal caddy-sites > /dev/null

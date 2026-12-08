@@ -1,8 +1,9 @@
 # Bails' examples (#175), served by the Caddy of Advanced Widgets' site, which imports this file from its folder sites
 # (/opt/antilia-widgets/sites on the instance, /etc/caddy/sites in Caddy). Bails' deploy/start.sh copies it there, has
-# Caddy validate it, and puts the previous one back when Caddy refuses it. The index at bails.{$DOMAIN}, each example
-# at a host of its own: an application of Bails writes its URLs from the root of its host (#199). Each host gets its
-# certificate from Let's Encrypt by itself; DNS has bails and *.bails.
+# Caddy validate it, and puts the previous one back when Caddy refuses it. The showcase at bails.{$DOMAIN}, which the
+# site redirects showcase.bails.{$DOMAIN} to (#505), each example at a host of its own: an application of Bails writes
+# its URLs from the root of its host (#199). Each host gets its certificate from Let's Encrypt by itself; DNS has bails
+# and *.bails.
 #
 # The same headers as Advanced Widgets' site (common: HSTS with the subdomains, nosniff, Referrer-Policy,
 # X-Frame-Options, Permissions-Policy, no Server), compression, no access log. Compressed pages give away none of
