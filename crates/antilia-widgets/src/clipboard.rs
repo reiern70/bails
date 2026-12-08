@@ -152,16 +152,22 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        head.script(modules::CLIPBOARD_JS.url());
-        for style in [
-            &assets::THEMES_CSS,
-            &assets::LOOK_CSS,
-            &assets::CLIPBOARD_CSS,
-            &assets::SERVER_CLIPBOARD_CSS,
-        ] {
-            head.style(style.url());
-        }
+        copying(head);
         Ok(())
+    }
+}
+
+/// Asks for the module and the style sheets that copy any element with `data-antilia-copy`: what a page asks for
+/// whose cells of a table's template copy, without a [`Clipboard`] of its own.
+pub fn copying(head: &mut Head<'_>) {
+    head.script(modules::CLIPBOARD_JS.url());
+    for style in [
+        &assets::THEMES_CSS,
+        &assets::LOOK_CSS,
+        &assets::CLIPBOARD_CSS,
+        &assets::SERVER_CLIPBOARD_CSS,
+    ] {
+        head.style(style.url());
     }
 }
 

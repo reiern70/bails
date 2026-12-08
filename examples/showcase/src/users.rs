@@ -1,10 +1,15 @@
 //! The users of the grids.
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use bails::data::{DataProvider, Query, Sort, SortOrder};
-use bails::{Keyed, PageContext, Result};
+use antilia_widgets::table::Footer;
+use bails::data::{DataProvider, KeyOf, Query, Records, Sort, SortOrder, Versioned, Written};
+use bails::{Args, Error, ErrorKind, Keyed, PageContext, Result};
+use chrono::{DateTime, NaiveDate};
+use serde_json::{Value, json};
 
+use crate::frame::text_with;
 use crate::names;
 use serde::{Deserialize, Serialize};
 
@@ -56,11 +61,37 @@ const CITIES: [(&str, &str); 12] = [
     ("UY", "Salto"),
 ];
 
+const STREETS: [&str; 10] = [
+    "Linden Street",
+    "Harbour Road",
+    "Mill Lane",
+    "Church Street",
+    "Station Road",
+    "Park Avenue",
+    "High Street",
+    "River Walk",
+    "Garden Row",
+    "Market Square",
+];
+
 /// How many users there are.
 pub const COUNT: u32 = 1000;
 
+/// How many users the grids hold at most, those added included.
+pub const MOST: usize = 2000;
+
+/// The longest text of a user's field.
+pub const MAX_LENGTH: usize = 60;
+
+/// The countries of the users, by code.
+pub fn countries() -> Vec<String> {
+    let mut codes: Vec<String> = CITIES.iter().map(|(code, _)| (*code).to_owned()).collect();
+    codes.sort();
+    codes
+}
+
 /// A user.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     pub id: u32,
     pub first_name: String,
@@ -69,6 +100,54 @@ pub struct User {
     pub country: String,
     #[serde(default)]
     pub country_name: String,
+    #[serde(default)]
+    pub born: Option<NaiveDate>,
+    #[serde(default)]
+    pub address: String,
+    #[serde(default)]
+    pub home_phone: String,
+    #[serde(default)]
+    pub cell_phone: String,
+}
+
+impl User {
+    /// Whether a text of the user is longer than [`MAX_LENGTH`].
+    pub fn too_long(&self) -> Option<&'static str> {
+        [
+            ("first_name", &self.first_name),
+            ("last_name", &self.last_name),
+            ("city", &self.city),
+            ("address", &self.address),
+            ("home_phone", &self.home_phone),
+            ("cell_phone", &self.cell_phone),
+        ]
+        .into_iter()
+        .find(|(_, text)| text.chars().count() > MAX_LENGTH)
+        .map(|(field, _)| field)
+    }
+
+    /// The user's age on `day`.
+    pub fn age(&self, day: NaiveDate) -> Option<u32> {
+        self.born.and_then(|born| day.years_since(born))
+    }
+
+    fn with_details(self) -> Self {
+        let id = self.id;
+        let spread = |prime: u32, count: u32| (id.wrapping_mul(prime) ^ (id >> 3)) % count;
+        let born = NaiveDate::from_ymd_opt(
+            1950 + i32::try_from(spread(7919, 56)).unwrap_or_default(),
+            1 + spread(104_729, 12),
+            1 + spread(1_299_709, 28),
+        );
+        let street = STREETS[usize::try_from(spread(31, 10)).unwrap_or_default()];
+        Self {
+            born,
+            address: format!("{} {street}", 1 + spread(613, 180)),
+            home_phone: format!("555-{:04}", spread(9973, 10_000)),
+            cell_phone: format!("655-{:04}", spread(7907, 10_000)),
+            ..self
+        }
+    }
 }
 
 impl Keyed for User {
@@ -100,7 +179,9 @@ static USERS: LazyLock<Vec<User>> = LazyLock::new(|| {
                 city: city.to_owned(),
                 country: country.to_owned(),
                 country_name: String::new(),
+                ..User::default()
             }
+            .with_details()
         })
         .collect()
 });
@@ -147,6 +228,205 @@ impl DataProvider for Users {
 
     async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<User>> {
         Ok(user(*id))
+    }
+}
+
+/// Whether `user`'s first or last name holds `filter`, lower case and trimmed.
+fn named_as(user: &User, filter: &str) -> bool {
+    user.first_name.to_lowercase().contains(filter) || user.last_name.to_lowercase().contains(filter)
+}
+
+/// The users of the grids, which they create, edit and delete: the same thousand at every start, shared by every
+/// visitor as Advanced Widgets' demo shares its database, at most [`MOST`]. Each with its version, which each write
+/// changes.
+#[derive(Clone)]
+pub struct UserRecords(Arc<Mutex<Store>>);
+
+struct Store {
+    last: u32,
+    held: Vec<Versioned<User>>,
+}
+
+static RECORDS: LazyLock<UserRecords> = LazyLock::new(|| {
+    UserRecords(Arc::new(Mutex::new(Store {
+        last: COUNT,
+        held: USERS
+            .iter()
+            .cloned()
+            .map(|record| Versioned { record, version: 1 })
+            .collect(),
+    })))
+});
+
+impl UserRecords {
+    /// The users of the grids.
+    pub fn shared() -> UserRecords {
+        RECORDS.clone()
+    }
+
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the grids hold as many users as they may.
+    pub fn full(&self) -> bool {
+        self.store().held.len() >= MOST
+    }
+
+    /// The users whose name holds `filter`, in `sort`'s order, by first name else.
+    pub fn found(&self, filter: &str, sort: Option<&Sort>) -> Vec<User> {
+        let filter = filter.trim().to_lowercase();
+        let mut found: Vec<User> = self
+            .store()
+            .held
+            .iter()
+            .filter(|versioned| named_as(&versioned.record, &filter))
+            .map(|versioned| versioned.record.clone())
+            .collect();
+        match sort.map(|sort| sort.key.as_str()) {
+            Some("last_name") => found.sort_by_key(|user| (user.last_name.to_lowercase(), user.id)),
+            Some("born") => found.sort_by_key(|user| (user.born, user.id)),
+            Some("id") => found.sort_by_key(|user| user.id),
+            _ => found.sort_by_key(|user| (user.first_name.to_lowercase(), user.id)),
+        }
+        if sort.is_some_and(|sort| sort.order == SortOrder::Descending) {
+            found.reverse();
+        }
+        found
+    }
+
+    /// The user `id`, with the name of their country and their version.
+    pub fn read(&self, id: u32) -> Option<Versioned<User>> {
+        self.store()
+            .held
+            .iter()
+            .find(|versioned| versioned.record.id == id)
+            .map(|versioned| Versioned {
+                record: named(versioned.record.clone()),
+                version: versioned.version,
+            })
+    }
+
+    /// Adds `user` with a key of its own; `None` when the grids are full or a text is too long.
+    pub fn add(&self, user: &User) -> Option<u32> {
+        let mut store = self.store();
+        if store.held.len() >= MOST || user.too_long().is_some() {
+            return None;
+        }
+        store.last += 1;
+        let id = store.last;
+        store.held.push(Versioned {
+            record: User {
+                id,
+                country_name: String::new(),
+                ..user.clone()
+            },
+            version: 1,
+        });
+        Some(id)
+    }
+
+    /// Writes `user` over the user `id` at `version`.
+    pub fn save(&self, id: u32, version: u64, user: &User) -> Written {
+        let mut store = self.store();
+        let Some(held) = store.held.iter_mut().find(|versioned| versioned.record.id == id) else {
+            return Written::Gone;
+        };
+        if held.version != version || user.too_long().is_some() {
+            return Written::Changed;
+        }
+        held.record = User {
+            id,
+            country_name: String::new(),
+            ..user.clone()
+        };
+        held.version += 1;
+        Written::Done
+    }
+
+    /// Deletes the user `id` at `version`.
+    pub fn remove(&self, id: u32, version: u64) -> Written {
+        let mut store = self.store();
+        match store.held.iter().position(|versioned| versioned.record.id == id) {
+            None => Written::Gone,
+            Some(at) if store.held[at].version != version => Written::Changed,
+            Some(at) => {
+                store.held.remove(at);
+                Written::Done
+            }
+        }
+    }
+
+    /// The users whose name holds `filter`.
+    fn kept(&self, filter: &str) -> Vec<User> {
+        let filter = filter.trim().to_lowercase();
+        self.store()
+            .held
+            .iter()
+            .filter(|versioned| named_as(&versioned.record, &filter))
+            .map(|versioned| versioned.record.clone())
+            .collect()
+    }
+}
+
+impl DataProvider for UserRecords {
+    type Row = User;
+    type Filter = String;
+
+    async fn count(&self, filter: &String, _cx: &PageContext<'_>) -> Result<u64> {
+        Ok(self.kept(filter).len() as u64)
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<User>> {
+        let found = self.found(query.filter, query.sort);
+        Ok(query.slice(&found).iter().cloned().map(named).collect())
+    }
+
+    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<User>> {
+        Ok(self.read(*id).map(|versioned| versioned.record))
+    }
+}
+
+impl Records for UserRecords {
+    async fn get(&self, key: &KeyOf<Self>, _cx: &PageContext<'_>) -> Result<Option<Versioned<User>>> {
+        Ok(self.read(*key))
+    }
+
+    async fn insert(&self, user: &User, _cx: &PageContext<'_>) -> Result<u32> {
+        self.add(user)
+            .ok_or_else(|| Error::new(ErrorKind::TooLarge, "the grids hold no more users"))
+    }
+
+    async fn update(&self, key: &u32, version: u64, user: &User, _cx: &PageContext<'_>) -> Result<Written> {
+        Ok(self.save(*key, version, user))
+    }
+
+    async fn delete(&self, key: &u32, version: u64, _cx: &PageContext<'_>) -> Result<Written> {
+        Ok(self.remove(*key, version))
+    }
+}
+
+/// The footer of the grids: how many users the filter keeps and their average age.
+pub struct UsersFooter;
+
+impl Footer<String> for UsersFooter {
+    async fn footer(&self, filter: &String, count: u64, _cx: &PageContext<'_>) -> Result<Value> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let today = DateTime::from_timestamp(i64::try_from(now).unwrap_or_default(), 0)
+            .unwrap_or_default()
+            .date_naive();
+        let ages: Vec<u32> = RECORDS.kept(filter).iter().filter_map(|user| user.age(today)).collect();
+        let average = if ages.is_empty() {
+            0
+        } else {
+            ages.iter().map(|age| u64::from(*age)).sum::<u64>() / ages.len() as u64
+        };
+        Ok(json!({
+            "users": text_with("grid-footer-users", &Args::new().with("count", count)),
+            "age": text_with("grid-footer-age", &Args::new().with("age", average)),
+        }))
     }
 }
 

@@ -1,6 +1,7 @@
 //! The showcase of antilia-widgets, as Advanced Widgets' demo (#449).
 
 mod autocomplete;
+mod bean_grid;
 pub mod catalog;
 mod date_picker;
 mod double_submit;
@@ -11,6 +12,7 @@ mod forms;
 mod frame;
 mod home;
 mod icons;
+mod json_grid;
 mod labels;
 mod links;
 mod lists;
@@ -40,12 +42,14 @@ use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
 pub use autocomplete::AutocompletePage;
+pub use bean_grid::BeanGridPage;
 pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use forms::FormsPage;
 pub use home::HomePage;
+pub use json_grid::JsonGridPage;
 pub use labels::LabelsPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
@@ -178,6 +182,14 @@ pub fn texts() -> Texts {
         .add_template("panels", "de", include_str!("../texts/de/panels.ftl"))
         .add_template("panels", "es", include_str!("../texts/es/panels.ftl"))
         .add_template("panels", "fr", include_str!("../texts/fr/panels.ftl"))
+        .add_template("json_grid", "en", include_str!("../texts/en/json_grid.ftl"))
+        .add_template("json_grid", "de", include_str!("../texts/de/json_grid.ftl"))
+        .add_template("json_grid", "es", include_str!("../texts/es/json_grid.ftl"))
+        .add_template("json_grid", "fr", include_str!("../texts/fr/json_grid.ftl"))
+        .add_template("bean_grid", "en", include_str!("../texts/en/bean_grid.ftl"))
+        .add_template("bean_grid", "de", include_str!("../texts/de/bean_grid.ftl"))
+        .add_template("bean_grid", "es", include_str!("../texts/es/bean_grid.ftl"))
+        .add_template("bean_grid", "fr", include_str!("../texts/fr/bean_grid.ftl"))
         .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
         .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
         .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
@@ -197,6 +209,8 @@ pub fn texts() -> Texts {
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
+        .mount::<JsonGridPage>("/dynamic-data-table")
+        .mount::<BeanGridPage>("/bean-dynamic-data-table")
         .mount::<WizardPage>("/wizard")
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")

@@ -603,3 +603,53 @@ async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_al
         .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.run(
+        "Object.defineProperty(navigator.clipboard, 'writeText', \
+         { configurable: true, value: async (text) => void (window.copied ??= []).push(text) })",
+    )
+    .await;
+    tab.double_click("[data-antilia-copy^='555-']").await;
+    tab.wait_for("window.copied?.length === 1 && window.copied[0].startsWith('555-')")
+        .await;
+
+    tab.click("th a[data-dt-action='_bails-sort:last_name']").await;
+    tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
+        .await;
+
+    tab.click(&by_path("users:toolbar:new")).await;
+    tab.wait_for(&opened("users:edit")).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
+        .await;
+    tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
+        .await;
+    choose(&tab, "users:edit:form:fields:country", "Norway").await;
+    tab.type_into(&by_path("users:edit:form:fields:city"), "Bergen").await;
+    tab.type_into(&by_path("users:edit:form:fields:address"), "2 Harbour Road")
+        .await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
+        .await;
+    tab.wait_for(&format!("!({})", opened("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    tab.click("[bails\\:path$=':last_name:link']").await;
+    tab.wait_for(&opened("user_dialog")).await;
+    tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
+    tab.click(&by_path("user_dialog:user_form:save")).await;
+    tab.wait_for(&format!(
+        "!({}) && document.body.textContent.includes(' Nord, ')",
+        opened("user_dialog")
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
