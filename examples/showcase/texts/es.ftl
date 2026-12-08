@@ -185,6 +185,14 @@ demo-autocomplete-explanation-2 = Los valores elegidos son chips en los colores 
 demo-autocomplete-explanation-3 = Deshabilitado, un autocompletado muestra sus valores en gris, sin la x de los chips, y no se puede escribir en él; un formulario que lo envía deja sus valores como estaban.
 demo-date-picker-explanation-1 = El DatePicker de antilia-widgets toma una fecha, o una fecha con hora, de un calendario o escrita en su campo. El campo escribe la fecha como lo hace el idioma de la página, y la lee escrita así; el calendario nombra los meses y los días en ese idioma y empieza la semana por el primer día de la región; la hora tiene el reloj de la región, de 24 horas o de 12 con a. m. y p. m. El campo guarda el valor como texto ISO, que el formulario envía y el servidor convierte en un NaiveDate o un NaiveDateTime, comprobando los límites que el calendario respeta.
 demo-date-picker-explanation-2 = Abra el calendario con su botón. Las flechas mueven un día o una semana, Re Pág y Av Pág un mes, con Mayús un año, Intro elige y Escape cierra; el título muestra los meses del año, y luego los años. Elija otra configuración regional abajo para ver cómo los calendarios cambian su primer día de la semana y su reloj: el idioma de la página se mantiene. El texto que no es una fecha lo indica el servidor, y el texto bajo el formulario sigue cada cambio por Ajax.
+demo-labels-explanation-1 = Un Label muestra un valor del estado de la página en lugar del contenido de su elemento, siempre escapado: escriba un mensaje con etiquetas y muéstrelo, y las etiquetas son texto. El modelo de un Label es una clausura sobre el estado, así que sigue cada cambio; «Mostrar» lo actualiza vía Ajax, y sin JavaScript la página se carga de nuevo con él.
+demo-labels-explanation-2 = Un Label de un Text muestra un texto de los paquetes en el idioma de la página, con argumentos, su plural según las reglas del idioma; uno de un Number, un Date o un DateTime lo escribe como lo hace la configuración regional de la página: cambie el idioma arriba. Sus atributos también siguen al estado: el estado de la incidencia fija su clase y su descripción emergente.
+demo-links-explanation-1 = Un Link ejecuta un manejador en el servidor cuando se pulsa. Un manejador que nombra los componentes a actualizar actualiza solo esos vía Ajax, como «Contar vía Ajax»; uno que no nombra ninguno, «Contar cargando la página», hace que el navegador cargue entera la nueva versión de la página. Sin JavaScript ambos se siguen como enlaces simples a la versión de la página, y la página se carga con la cuenta.
+demo-links-explanation-2 = Un enlace a una página por su tipo y sus parámetros escribe su URL para guardar, los estilos en daisyUI; un manejador envía el navegador a una página con cx.redirect, las pestañas de los meses, o a otro sitio con cx.redirect_to_site, solo de un origen que la aplicación lista: aquí github.com, así que el sitio no listado se rechaza. Un enlace desactivado no tiene dirección, y el servidor no ejecuta ningún manejador suyo.
+demo-forms-explanation-1 = Un Form envía sus campos, con JavaScript vía Ajax o sin él como lo hace el navegador, y el servidor los procesa en el orden de Wicket: cada campo lee su entrada y la convierte al tipo de su lugar en el estado, un String, un Option<u32>, un NaiveDate, un Decimal leído como lo escribe la configuración regional de la página, un bool, una opción de una lista o varias, un UploadedFile; luego se ejecuta el manejador del botón. Aquí guarda lo enviado, que la página muestra abajo.
+demo-forms-explanation-2 = Una entrada que no se convierte, una edad de «abc», se rechaza: el estado queda como estaba, el campo muestra lo escrito, marcado como no válido, y el mensaje dice por qué, aquí en una notificación. «Restablecer» se salta los campos: su manejador se ejecuta sin leerlos. El formulario envía un archivo como multipart, y el servidor lo guarda mientras la página lo usa.
+demo-validation-explanation-1 = Un campo comprueba su entrada en el servidor una vez convertida: obligatorio, un Length, un Range, un Pattern, o cualquier función del valor, como aquí los nombres de usuario ocupados; los validadores propios de un Form comprueban el estado con la entrada de todos los campos escrita en él, como los dos correos, que deben coincidir. Un error es un texto de los paquetes, primero el del campo, form-username-no-match, luego el general, no-match, en el idioma de la página.
+demo-validation-explanation-2 = El formulario comprueba sus campos mientras escribe, con Form::validating: cada pausa los envía, el servidor los convierte y comprueba sin guardar nada, y el formulario se dibuja de nuevo con sus errores, cada uno en el FeedbackPanel de su campo, y los campos marcados como no válidos. Enviado, un formulario rechazado conserva lo escrito y muestra sus errores; uno aceptado registra al usuario. Sin JavaScript el formulario se comprueba al enviarlo.
 
 # Los mensajes de las comprobaciones de los formularios.
 required = '{ $label }' es obligatorio.
@@ -510,3 +518,112 @@ autocomplete-team-placeholder = Añada usuarios por su nombre
 autocomplete-countries-placeholder = Escriba un país
 autocomplete-nobody = nadie
 autocomplete-choices = Responsable: { $owner }; equipo: { $team }; países: { $countries }.
+
+# Las etiquetas.
+labels-escaped-title = Texto del estado
+labels-escaped-hint = Lo que se escribe se muestra escapado: sus etiquetas aparecen como texto.
+labels-escaped-typed = Mensaje
+labels-escaped-show = Mostrar
+labels-texts-title = Textos en el idioma de la página
+labels-texts-hint = Un texto de los paquetes con sus argumentos, su plural elegido por el idioma.
+labels-messages = { $count ->
+    [0] Ningún mensaje nuevo
+    [one] Un mensaje nuevo
+   *[other] { $count } mensajes nuevos
+}
+labels-texts-fewer = Uno menos
+labels-texts-more = Uno más
+labels-locale-title = Números y fechas en la configuración regional
+labels-locale-hint = Escritos como los escriben el idioma y la región de la página.
+labels-locale-number = Un número
+labels-locale-amount = Un importe
+labels-locale-amount-code = Con el código de su moneda
+labels-locale-share = Una proporción
+labels-locale-date = Una fecha
+labels-locale-short-date = Corta
+labels-locale-date-time = Con hora
+labels-attributes-title = Atributos del estado
+labels-attributes-hint = La clase y la descripción emergente de la etiqueta también siguen al estado.
+labels-attributes-ticket = Incidencia #42:
+labels-open = Abierta
+labels-closed = Cerrada
+labels-open-title = Esperando una respuesta
+labels-closed-title = Respondida y cerrada
+labels-close = Cerrarla
+labels-reopen = Abrirla de nuevo
+
+# Los enlaces.
+links-handlers-title = Manejadores en el servidor
+links-handlers-hint = Un enlace ejecuta su manejador en el servidor: uno actualiza la cuenta vía Ajax, el otro vuelve a cargar la página.
+links-by-ajax = Contar vía Ajax
+links-by-page = Contar cargando la página
+links-counts = { $ajax } vía Ajax, { $page } cargando la página.
+links-pages-title = Enlaces a páginas
+links-pages-hint = A una página por su tipo y sus parámetros: una URL para guardar, o una a la que el servidor envía el navegador.
+links-to-looks = Los estilos en daisyUI
+links-to-tabs = Las pestañas de los meses, vía el servidor
+links-out-title = Enlaces hacia fuera
+links-out-hint = A otro sitio: directo, o vía el servidor, que solo envía el navegador a los orígenes que la aplicación lista.
+links-repository = Bails en GitHub, en una pestaña nueva
+links-through-server = GitHub, vía el servidor
+links-elsewhere = Un sitio no listado
+links-refused = El servidor no envía el navegador a ningún sitio que la aplicación no liste.
+links-failed = El enlace no lleva a ninguna parte.
+links-enabled-title = Activado o no
+links-enabled-hint = Un enlace desactivado no tiene dirección y no ejecuta nada, se envíe lo que se envíe.
+links-guarded = Saludar
+links-guarded-clicked = ¡Hola desde el servidor!
+links-disable = Desactivarlo
+links-enable = Activarlo
+
+# Los formularios y campos.
+forms-profile-title = Un perfil
+forms-profile-hint = Cada campo convierte su entrada en el servidor en un valor del estado de la página: texto, un número, una fecha, un importe como lo escribe la configuración regional de la página, una opción o varias, sí o no, un archivo.
+forms-name = Nombre
+forms-age = Edad
+forms-born = Nacimiento
+forms-budget = Presupuesto en euros
+forms-country = País
+forms-choose = Elija uno
+forms-about = Sobre usted
+forms-about-sample = Escribo programas para máquinas.
+forms-plan = Plan
+forms-plan-free = Gratuito
+forms-plan-pro = Pro
+forms-plan-team = Equipo
+forms-interests = Intereses
+forms-interest-rust = Rust
+forms-interest-web = La web
+forms-interest-databases = Bases de datos
+forms-interest-design = Diseño
+forms-newsletter = Envíenme el boletín
+forms-newsletter-short = Boletín
+forms-attachment = Un adjunto, de 1 MB como mucho
+forms-attachment-short = Adjunto
+forms-save = Guardar
+forms-reset = Restablecer
+forms-saved-title = Lo que tomó el servidor
+forms-nothing = Nada guardado aún: cambie los campos y guarde.
+forms-yes = Sí
+forms-no = No
+forms-none = ninguno
+forms-date = { DATETIME($date, dateStyle: "long") }
+forms-money = { NUMBER($amount, style: "currency", currency: "EUR") }
+forms-file = { $name }, { NUMBER($size) } bytes
+
+# La validación.
+length-out-of-range = '{ $label }' debe tener entre { $min } y { $max } caracteres.
+validation-signup-title = Registrarse
+validation-signup-hint = El servidor comprueba cada campo mientras escribe y de nuevo al enviar el formulario; cada error aparece en su campo.
+validation-username = Nombre de usuario
+validation-username-hint = De 3 a 20 minúsculas, dígitos o _; admin, root y bails están ocupados.
+validation-email = Correo
+validation-repeat = Correo otra vez
+validation-age = Edad, de 18 a 120
+validation-terms = Acepto las condiciones
+validation-sign-up = Registrarse
+validation-taken = '{ $input }' está ocupado.
+validation-emails-differ = Los dos correos no coinciden.
+validation-welcome = ¡Bienvenido, { $name }!
+validation-members-title = Registrados
+validation-members-none = Nadie aún.

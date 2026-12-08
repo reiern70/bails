@@ -7,9 +7,12 @@ mod double_submit;
 mod downloads;
 mod dropdown;
 mod errors;
+mod forms;
 mod frame;
 mod home;
 mod icons;
+mod labels;
+mod links;
 mod looks;
 mod menus;
 mod modal_dialog;
@@ -23,6 +26,7 @@ mod theme_editor;
 mod units;
 mod upload;
 mod users;
+mod validation;
 mod wizard;
 
 use antilia_widgets::upload::UploadsExt;
@@ -36,7 +40,10 @@ pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
+pub use forms::FormsPage;
 pub use home::HomePage;
+pub use labels::LabelsPage;
+pub use links::LinksPage;
 pub use looks::{LooksPage, LooksParams};
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
@@ -45,6 +52,7 @@ pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
 pub use upload::UploadPage;
+pub use validation::ValidationPage;
 pub use wizard::WizardPage;
 
 /// The languages.
@@ -139,6 +147,22 @@ pub fn texts() -> Texts {
         .add_template("date_picker", "de", include_str!("../texts/de/date_picker.ftl"))
         .add_template("date_picker", "es", include_str!("../texts/es/date_picker.ftl"))
         .add_template("date_picker", "fr", include_str!("../texts/fr/date_picker.ftl"))
+        .add_template("labels", "en", include_str!("../texts/en/labels.ftl"))
+        .add_template("labels", "de", include_str!("../texts/de/labels.ftl"))
+        .add_template("labels", "es", include_str!("../texts/es/labels.ftl"))
+        .add_template("labels", "fr", include_str!("../texts/fr/labels.ftl"))
+        .add_template("links", "en", include_str!("../texts/en/links.ftl"))
+        .add_template("links", "de", include_str!("../texts/de/links.ftl"))
+        .add_template("links", "es", include_str!("../texts/es/links.ftl"))
+        .add_template("links", "fr", include_str!("../texts/fr/links.ftl"))
+        .add_template("forms", "en", include_str!("../texts/en/forms.ftl"))
+        .add_template("forms", "de", include_str!("../texts/de/forms.ftl"))
+        .add_template("forms", "es", include_str!("../texts/es/forms.ftl"))
+        .add_template("forms", "fr", include_str!("../texts/fr/forms.ftl"))
+        .add_template("validation", "en", include_str!("../texts/en/validation.ftl"))
+        .add_template("validation", "de", include_str!("../texts/de/validation.ftl"))
+        .add_template("validation", "es", include_str!("../texts/es/validation.ftl"))
+        .add_template("validation", "fr", include_str!("../texts/fr/validation.ftl"))
         .widget_texts(&LANGUAGES)
         .default_language("en")
         .build()
@@ -169,6 +193,11 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<DropdownPage>("/dropdown")
         .mount::<AutocompletePage>("/autocomplete")
         .mount::<DatePickerPage>("/date-picker")
+        .mount::<LabelsPage>("/labels")
+        .mount::<LinksPage>("/links")
+        .mount::<FormsPage>("/forms")
+        .mount::<ValidationPage>("/validation")
+        .redirect_origins([links::GITHUB])
         .home::<HomePage>()
         .texts(texts())
         .widgets()

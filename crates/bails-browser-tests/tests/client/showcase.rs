@@ -521,3 +521,56 @@ async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_r
     );
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_link_counts_via_ajax_or_loading_the_page_and_a_disabled_one_runs_nothing() {
+    let (_server, browser, tab) = page("/links").await;
+
+    tab.click(&by_path("by_ajax")).await;
+    tab.wait_for("byPath('counts')?.textContent === '1 via Ajax, 0 loading the page.'")
+        .await;
+    tab.click(&by_path("by_page")).await;
+    tab.wait_for(
+        "location.search.includes('s=') && byPath('counts')?.textContent === '1 via Ajax, 1 loading the page.'",
+    )
+    .await;
+    started(&tab).await;
+    tab.click(&by_path("switch")).await;
+    tab.wait_for(
+        "byPath('guarded')?.getAttribute('aria-disabled') === 'true' && !byPath('guarded').hasAttribute('href')",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_field_is_checked_as_it_is_typed_keeping_the_focus_and_a_member_signs_up() {
+    let (_server, browser, tab) = page("/validation").await;
+
+    tab.type_into(&by_path("form:username"), "Admin").await;
+    tab.wait_for("byPath('form:username_feedback')?.textContent.includes('lowercase letters') === true")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("document.activeElement.getAttribute('bails:path')")
+            .await,
+        "form:username"
+    );
+    assert_eq!(tab.eval::<String>("byPath('form:username').value").await, "Admin");
+    assert_eq!(
+        tab.eval::<String>("byPath('form:username').getAttribute('aria-invalid')")
+            .await,
+        "true"
+    );
+
+    tab.run(
+        "byPath('form:username').value = 'ada_l'; byPath('form:email').value = 'ada@example.com'; \
+         byPath('form:repeat').value = 'ada@example.com'; byPath('form:terms').checked = true;",
+    )
+    .await;
+    tab.click(&by_path("form:sign_up")).await;
+    tab.wait_for("byPath('members')?.textContent.includes('ada@example.com') === true")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="forms-profile-title">A profile</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="forms-profile-hint">Each field converts its input on the server into a value of the page's state: text, a number, a date, an amount as the page's locale writes it, one choice or several, yes or no, a file.</bails:message></p>
+<form bails:id="form" class="forms-demo__form">
+<label class="basics-demo__field"><bails:message key="forms-name">Name</bails:message> <input type="text" bails:id="name"></label>
+<label class="basics-demo__field"><bails:message key="forms-age">Age</bails:message> <input type="number" min="0" max="150" bails:id="age"></label>
+<label class="basics-demo__field"><bails:message key="forms-born">Born</bails:message> <input type="date" bails:id="born"></label>
+<label class="basics-demo__field"><bails:message key="forms-budget">Budget in euros</bails:message> <input type="text" inputmode="decimal" bails:id="budget"></label>
+<label class="basics-demo__field"><bails:message key="forms-country">Country</bails:message> <select bails:id="country"></select></label>
+<label class="basics-demo__field forms-demo__wide"><bails:message key="forms-about">About you</bails:message> <textarea rows="3" bails:id="about"></textarea></label>
+<fieldset class="basics-demo__checks"><legend><bails:message key="forms-plan">Plan</bails:message></legend><div bails:id="plan"></div></fieldset>
+<fieldset class="basics-demo__checks"><legend><bails:message key="forms-interests">Interests</bails:message></legend><div bails:id="interests"></div></fieldset>
+<label class="forms-demo__check"><input type="checkbox" bails:id="newsletter"> <bails:message key="forms-newsletter">Send me the newsletter</bails:message></label>
+<label class="basics-demo__field"><bails:message key="forms-attachment">An attachment, at most 1 MB</bails:message> <input type="file" bails:id="attachment"></label>
+<p class="basics-demo__row forms-demo__wide">
+<button class="ant-button ant-button--primary" bails:id="save"><bails:message key="forms-save">Save</bails:message></button>
+<button class="ant-button" bails:id="reset"><bails:message key="forms-reset">Reset</bails:message></button>
+</p>
+</form>
+</section>
+<section class="basics-demo__card basics-demo__card--wide" bails:id="saved">
+<h3><bails:message key="forms-saved-title">What the server took</bails:message></h3>
+<p class="basics-demo__hint" bails:id="nothing"><bails:message key="forms-nothing">Nothing saved yet: change the fields and save.</bails:message></p>
+<dl class="basics-demo__values" bails:id="values">
+<dt><bails:message key="forms-name">Name</bails:message></dt><dd bails:id="saved_name">Ada Lovelace</dd>
+<dt><bails:message key="forms-age">Age</bails:message></dt><dd bails:id="saved_age">36</dd>
+<dt><bails:message key="forms-born">Born</bails:message></dt><dd bails:id="saved_born">December 10, 1815</dd>
+<dt><bails:message key="forms-budget">Budget in euros</bails:message></dt><dd bails:id="saved_budget">€1,250.50</dd>
+<dt><bails:message key="forms-country">Country</bails:message></dt><dd bails:id="saved_country">United Kingdom</dd>
+<dt><bails:message key="forms-about">About you</bails:message></dt><dd bails:id="saved_about">I write programs for engines.</dd>
+<dt><bails:message key="forms-plan">Plan</bails:message></dt><dd bails:id="saved_plan">Pro</dd>
+<dt><bails:message key="forms-interests">Interests</bails:message></dt><dd bails:id="saved_interests">Rust, The web</dd>
+<dt><bails:message key="forms-newsletter-short">Newsletter</bails:message></dt><dd bails:id="saved_newsletter">Yes</dd>
+<dt><bails:message key="forms-attachment-short">Attachment</bails:message></dt><dd bails:id="saved_attachment">none</dd>
+</dl>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

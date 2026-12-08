@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card">
+<h3><bails:message key="links-handlers-title">Handlers on the server</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="links-handlers-hint">A link runs its handler on the server: one updates the count via Ajax, the other loads the page again.</bails:message></p>
+<p class="basics-demo__row">
+<a class="ant-button ant-button--primary" bails:id="by_ajax"><bails:message key="links-by-ajax">Count via Ajax</bails:message></a>
+<a class="ant-button" bails:id="by_page"><bails:message key="links-by-page">Count, loading the page</bails:message></a>
+</p>
+<p class="basics-demo__output" bails:id="counts">0 via Ajax, 0 loading the page.</p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="links-pages-title">Links to pages</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="links-pages-hint">To a page by its type and parameters: a URL to bookmark, or one the server sends the browser to.</bails:message></p>
+<p class="basics-demo__row">
+<a class="ant-button" bails:id="to_looks"><bails:message key="links-to-looks">The looks in daisyUI</bails:message></a>
+<a class="ant-button" bails:id="to_tabs"><bails:message key="links-to-tabs">The months' tabs, via the server</bails:message></a>
+</p>
+<p class="basics-demo__output"><code bails:id="looks_url">/looks?framework=daisyui</code></p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="links-out-title">Links out</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="links-out-hint">To another site: straight, or via the server, which sends the browser only to the origins the application lists.</bails:message></p>
+<p class="basics-demo__row">
+<a class="ant-button" bails:id="repository" target="_blank" rel="noopener noreferrer"><bails:message key="links-repository">Bails on GitHub, in a new tab</bails:message></a>
+<a class="ant-button" bails:id="through_server"><bails:message key="links-through-server">GitHub, via the server</bails:message></a>
+<a class="ant-button" bails:id="elsewhere"><bails:message key="links-elsewhere">A site not listed</bails:message></a>
+</p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="links-enabled-title">Enabled or not</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="links-enabled-hint">A disabled link has no address and runs nothing, whatever is sent.</bails:message></p>
+<p class="basics-demo__row">
+<a class="ant-button ant-button--primary" bails:id="guarded"><bails:message key="links-guarded">Say hello</bails:message></a>
+<a class="ant-button" bails:id="switch"><span bails:id="switch_text">Disable it</span></a>
+</p>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>
