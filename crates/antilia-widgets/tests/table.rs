@@ -13,6 +13,7 @@ mod markup_contract;
 use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
 use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, BodyHeight, Column, Footer, PLUS, Place, ROWS_PER_PAGE_ACTION, Reading, RowActions,
@@ -22,8 +23,8 @@ use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode,
-    PageContext, Result, Texts, lens, template,
+    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link, Loaded,
+    Mode, PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -1620,6 +1621,25 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
                     page.greeted = Some("a new one".to_owned());
                     cx.add("greeted");
                 })
+                .waiting_toolbar_action(
+                    ToolbarAction::new("wait", "add", PLUS),
+                    |page: &mut View, cx: &mut EventContext<'_>| {
+                        Box::pin(async move {
+                            let mut waited = false;
+                            poll_fn(|context| {
+                                if waited {
+                                    return Poll::Ready(());
+                                }
+                                waited = true;
+                                context.waker().wake_by_ref();
+                                Poll::Pending
+                            })
+                            .await;
+                            page.greeted = Some("waited".to_owned());
+                            cx.add("greeted");
+                        })
+                    },
+                )
                 .on_selection(|page: &mut View, cx| {
                     page.greeted = Some(format!("{} selected", page.people.selected_count(900)));
                     cx.add("greeted");
@@ -1810,5 +1830,19 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
 
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "add", &first).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    tester.assert_contains("data-dt-action=\"wait\"");
+    act(&mut tester, "wait", "").await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">waited</span>");
+
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "wait", &first).await;
     tester.assert_status(StatusCode::NOT_FOUND);
 }

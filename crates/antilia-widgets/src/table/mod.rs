@@ -771,9 +771,46 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     ///
     /// When the action's name is empty, or starts with [`RESERVED_ACTION_PREFIX`], the table's own: a mistake of the
     /// code.
-    pub fn toolbar_action<H>(mut self, action: ToolbarAction, handler: H) -> Self
+    pub fn toolbar_action<H>(self, action: ToolbarAction, handler: H) -> Self
     where
         H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.waiting_toolbar_action(action, move |state: &mut S, cx: &mut EventContext<'_>| {
+            handler(state, cx);
+            Box::pin(ready(()))
+        })
+    }
+
+    /// Adds `action` to the table's navigation, which runs `handler` with the state and the event's context and waits
+    /// for the future it gives: for an action that reads or writes a store, or takes a while.
+    ///
+    /// ```
+    /// # use bails::{EventContext, InState, Loaded, lens};
+    /// # use antilia_widgets::table::{AntiliaTable, PLUS, TableData, TableState, ToolbarAction};
+    /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
+    /// # impl bails::Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Shown { orders: TableState }
+    /// # struct Data { orders: TableData<Order> }
+    /// # type View = Loaded<Shown, Data>;
+    /// # async fn archived() -> u64 { 3 }
+    /// let archive = ToolbarAction::new("archive", "orders-archive", PLUS);
+    /// let table = AntiliaTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
+    ///     .waiting_toolbar_action(archive, |_: &mut View, cx: &mut EventContext<'_>| {
+    ///         Box::pin(async move {
+    ///             let orders = archived().await;
+    ///             cx.info(format!("{orders} orders archived"));
+    ///         })
+    ///     });
+    /// # let _: &dyn bails::Component<View> = &table;
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the action's name is empty, or starts with [`RESERVED_ACTION_PREFIX`], the table's own: a mistake of the
+    /// code.
+    pub fn waiting_toolbar_action<H>(mut self, action: ToolbarAction, handler: H) -> Self
+    where
+        H: for<'a, 'c> Fn(&'a mut S, &'a mut EventContext<'c>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
     {
         let name = action.name();
         assert!(
@@ -1022,7 +1059,7 @@ where
             }
             _ if key.is_none() && self.navigating.toolbar.iter().any(|(own, _)| own.name() == action) => {
                 if let Some((_, handler)) = self.navigating.toolbar.iter().find(|(own, _)| own.name() == action) {
-                    handler(state, cx);
+                    handler(state, cx).await;
                 }
             }
             _ => {

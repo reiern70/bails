@@ -4,12 +4,14 @@
 
 use std::borrow::Cow;
 
-use bails::EventContext;
+use bails::{BoxFuture, EventContext};
+use serde::{Deserialize, Serialize};
 
 use crate::icon::Icon;
 
 /// Where a table shows a bar of its own: its navigation, or the bar of its selection.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Place {
     /// Above the headers.
     #[default]
@@ -106,15 +108,19 @@ pub(super) const CLEAR: Icon = Icon::svg(
      M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6\"></path></svg>",
 );
 
-/// The handler of an action of the whole table, or of a change of its selection.
+/// The handler of a change of a table's selection.
 pub(super) type TableHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
+
+/// The handler of an action of the whole table, which may wait for what it does.
+pub(super) type ToolbarHandler<S> =
+    dyn for<'a, 'c> Fn(&'a mut S, &'a mut EventContext<'c>) -> BoxFuture<'a, ()> + Send + Sync;
 
 /// How a table navigates and selects beyond its first page and its rows: see the [module](self).
 pub(super) struct Navigating<S> {
     /// The rows a page may show, which the user chooses among; none for no choice.
     pub(super) choices: Vec<u64>,
     pub(super) place: Place,
-    pub(super) toolbar: Vec<(ToolbarAction, Box<TableHandler<S>>)>,
+    pub(super) toolbar: Vec<(ToolbarAction, Box<ToolbarHandler<S>>)>,
     /// Whether the navigation says how many rows are selected.
     pub(super) count: bool,
     /// Whether the selection is cleared when the table shows another page.
