@@ -9,7 +9,7 @@
 			"attributes": {
 				"data-antilia-autocomplete": { "required": true, "values": [""] },
 				"data-active-class": { "required": true },
-				"data-url": { "required": false },
+				"data-url": { "required": false, "server": "url" },
 				"data-written": { "required": false, "values": [""] },
 				"data-free": { "required": false, "values": [""] },
 				"data-min-length": { "required": false },
@@ -20,7 +20,10 @@
 				"data-no-match": { "required": false },
 				"data-remove": { "required": false },
 				"data-multiple": { "required": false, "values": [""] },
-				"data-highlight": { "required": false, "values": [""] }
+				"data-highlight": { "required": false, "values": [""] },
+				"data-pick": { "required": false, "values": [""] },
+				"data-text": { "required": false, "values": [""] },
+				"data-submit": { "required": false, "values": [""] }
 			}
 		},
 		{
@@ -31,7 +34,8 @@
 			"attributes": {
 				"type": { "required": true, "values": ["text"] },
 				"id": { "required": true },
-				"name": { "required": true }
+				"name": { "required": true },
+				"value": { "required": false, "server": "value" }
 			}
 		},
 		{
@@ -165,6 +169,27 @@
 			"classes": ["antilia-autocomplete-match"]
 		},
 		{
+			"name": "option-content",
+			"in": "option",
+			"selector": ":scope > .antilia-autocomplete-content",
+			"look": "autocomplete-content",
+			"classes": ["antilia-autocomplete-content"]
+		},
+		{
+			"name": "option-action",
+			"in": "option",
+			"selector": ":scope > .antilia-autocomplete-actions > button.antilia-autocomplete-action",
+			"look": "autocomplete-action",
+			"classes": ["antilia-autocomplete-action"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"data-action": { "required": true },
+				"aria-label": { "required": false },
+				"title": { "required": false }
+			}
+		},
+		{
 			"name": "status",
 			"in": "menu",
 			"selector": ":scope > .antilia-autocomplete-status",
@@ -178,6 +203,22 @@
 			"name": "shown-status",
 			"in": "menu",
 			"selector": ":scope > .antilia-autocomplete-status:not([hidden])"
+		},
+		{
+			"name": "tooltip",
+			"in": "menu",
+			"selector": ":scope > .antilia-autocomplete-tooltip[role=\"tooltip\"]",
+			"look": "autocomplete-tooltip",
+			"classes": ["antilia-autocomplete-tooltip"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["tooltip"] }
+			}
+		},
+		{
+			"name": "shown-tooltip",
+			"in": "menu",
+			"selector": ":scope > .antilia-autocomplete-tooltip[role=\"tooltip\"]:not([hidden])"
 		},
 		{
 			"name": "template",
@@ -214,6 +255,51 @@
 			"name": "suggestions",
 			"in": "template",
 			"selector": "ul[data-suggestions]"
+		},
+		{
+			"name": "template-field",
+			"in": "template",
+			"selector": "[data-antilia-field]",
+			"attributes": {
+				"data-antilia-field": { "required": true }
+			}
+		},
+		{
+			"name": "template-content",
+			"in": "template-option",
+			"selector": ":scope > .antilia-autocomplete-content",
+			"look": "autocomplete-content",
+			"classes": ["antilia-autocomplete-content"]
+		},
+		{
+			"name": "template-actions",
+			"in": "template-option",
+			"selector": ":scope > .antilia-autocomplete-actions",
+			"look": "autocomplete-actions",
+			"classes": ["antilia-autocomplete-actions"]
+		},
+		{
+			"name": "template-action",
+			"in": "template-actions",
+			"selector": ":scope > button.antilia-autocomplete-action[data-action]",
+			"look": "autocomplete-action",
+			"classes": ["antilia-autocomplete-action"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"data-action": { "required": true },
+				"data-label": { "required": false }
+			}
+		},
+		{
+			"name": "template-tooltip",
+			"in": "template",
+			"selector": "div.antilia-autocomplete-tooltip[data-action]",
+			"look": "autocomplete-tooltip",
+			"classes": ["antilia-autocomplete-tooltip"],
+			"attributes": {
+				"data-action": { "required": true }
+			}
 		}
 	],
 	"states": {
@@ -294,6 +380,63 @@
 			"classes": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] },
 			"texts": { "active-option": "a" }
 		},
+		"templated": {
+			"fixtures": ["templated.html"],
+			"required": false,
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "tooltip", "template",
+				"template-option", "template-match", "template-chip", "template-field", "template-content",
+				"template-actions", "template-action", "template-tooltip", "shown-text"],
+			"absent": ["disabled-native", "chip", "expanded-text", "disabled-text", "shown-menu", "option",
+				"shown-status", "shown-tooltip", "suggestions"],
+			"lacks": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] }
+		},
+		"templated-open": {
+			"fixtures": ["templated-open.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "tooltip", "template",
+				"template-option", "template-field", "template-content", "template-actions", "template-action",
+				"template-tooltip", "shown-text", "expanded-text", "shown-menu", "option", "active-option",
+				"option-content", "option-action"],
+			"absent": ["shown-status", "shown-tooltip"],
+			"classes": { "root": ["antilia-autocomplete-open"] },
+			"texts": { "option-content": "Ana Pérez Panamá" }
+		},
+		"tooltip": {
+			"fixtures": ["tooltip.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "tooltip", "template",
+				"template-option", "template-tooltip", "shown-text", "expanded-text", "shown-menu", "option",
+				"active-option", "option-content", "option-action", "shown-tooltip"],
+			"absent": ["shown-status"],
+			"classes": { "root": ["antilia-autocomplete-open"] },
+			"texts": { "shown-tooltip": "Ana Pérez customer1@example.com" }
+		},
+		"pick": {
+			"fixtures": ["pick.html"],
+			"required": false,
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text"],
+			"absent": ["disabled-native", "chip", "expanded-text", "disabled-text", "shown-menu", "option",
+				"shown-status", "suggestions"],
+			"classes": { "root": ["antilia-autocomplete-pick"] },
+			"lacks": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] }
+		},
+		"search": {
+			"fixtures": ["search.html"],
+			"required": false,
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text"],
+			"absent": ["disabled-native", "chip", "expanded-text", "disabled-text", "shown-menu", "option",
+				"shown-status", "suggestions"],
+			"classes": { "root": ["antilia-autocomplete-free-text"] },
+			"lacks": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-multiple"] }
+		},
+		"search-open": {
+			"fixtures": ["search-open.html"],
+			"parts": ["root", "native", "field", "chips", "text", "menu", "list", "status", "template",
+				"template-option", "template-match", "template-chip", "shown-text", "expanded-text", "shown-menu",
+				"option", "match"],
+			"absent": ["chip", "active-option", "shown-status"],
+			"classes": { "root": ["antilia-autocomplete-open", "antilia-autocomplete-free-text"] }
+		},
 		"no-script": {
 			"fixtures": ["no-script.html"],
 			"parts": ["root", "native", "field", "menu", "template"],
@@ -314,5 +457,9 @@
 			]
 		}
 	},
-	"events": []
+	"events": [
+		{ "name": "action", "part": "root", "fields": ["action", "id"] },
+		{ "name": "antilia-autocomplete-action", "part": "native", "fields": ["action", "id", "label"], "dom": true },
+		{ "name": "antilia-autocomplete-choose", "part": "native", "fields": ["id", "label"], "dom": true }
+	]
 }
