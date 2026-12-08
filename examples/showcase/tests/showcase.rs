@@ -1,14 +1,19 @@
 //! The showcase, driven with the tester.
 
-use bails::Mode;
+use std::future::poll_fn;
+
+use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
-use http::header::ACCEPT_LANGUAGE;
+use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
+use http::{Method, Request};
+use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    DatePickerPage, DoubleSubmitPage, DropdownPage, HomePage, LANGUAGES, MenusPage, ModalDialogPage, NotificationsPage,
-    Place, TabsPage, WizardPage, app, texts,
+    DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, MenusPage, ModalDialogPage,
+    NotificationsPage, Place, ResumableUploadPage, TabsPage, UploadPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
+use tower_service::Service;
 
 fn showcase() -> Tester {
     Tester::new(app(Mode::Development))
@@ -127,6 +132,9 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "notifications",
             "dropdown",
             "date-picker",
+            "downloads",
+            "upload",
+            "resumable-upload",
             "wizard",
             "double-submit",
             "tabs",
@@ -164,7 +172,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "8")
+        .assert_text("demo_count", "11")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -343,8 +351,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester
         .assert_attribute("previous", "href", "/dropdown")
         .assert_text("previous", "‹ Dropdown")
-        .assert_attribute("next", "href", "/wizard")
-        .assert_text("next", "Wizard ›");
+        .assert_attribute("next", "href", "/downloads")
+        .assert_text("next", "Downloads ›");
 
     let tester = toasts().await;
     tester.assert_not_contains("bails:path=\"previous\"");
@@ -849,4 +857,549 @@ async fn the_image_card_is_described_or_given_a_text() {
         notifications(&tester)
     );
     tester.assert_text("card:form:title", "What to do with the picture");
+}
+
+/// Whether a notification shown by the last step says `text`.
+fn told(tester: &Tester, text: &str) -> bool {
+    shown(tester).iter().any(|shown| shown.contains(text))
+}
+
+#[tokio::test]
+async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
+    let mut tester = showcase();
+    tester.start::<DownloadsPage>(()).await;
+    tester
+        .assert_text("cases:ajax_case:blob", "Into the browser")
+        .assert_text("cases:ajax_case:samewindow", "In the same window");
+
+    tester.click("cases:ajax_case:blob").await;
+    let file = tester.downloaded().expect("the file");
+    assert_eq!(file.status(), StatusCode::OK);
+    assert_eq!(file.file_name().as_deref(), Some("countries.csv"));
+    assert!(
+        file.text()
+            .starts_with("\"Code\",\"Name\"\r\n\"AF\",\"Afghanistan\"\r\n"),
+        "{}",
+        file.text()
+    );
+    assert!(
+        told(&tester, "countries.csv: Into the browser."),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester
+        .fire_with("cases:ajax_case:file", "change", &[("cases:ajax_case:file", "json")])
+        .await;
+    tester.click("cases:ajax_case:newwindow").await;
+    let file = tester.downloaded().expect("the file");
+    assert_eq!(file.content_type(), Some("application/json; charset=utf-8"));
+    assert_eq!(
+        file.header(CONTENT_DISPOSITION),
+        Some("inline; filename=\"countries.json\"")
+    );
+    assert!(
+        file.text().contains("\"title\": \"Countries of the world\""),
+        "{}",
+        file.text()
+    );
+    assert!(told(&tester, "countries.json: In a new tab."), "{:?}", shown(&tester));
+
+    tester
+        .fire_with(
+            "cases:ajax_case:answer",
+            "change",
+            &[("cases:ajax_case:answer", "fails")],
+        )
+        .await;
+    tester.click("cases:ajax_case:iframe").await;
+    assert_eq!(
+        tester.downloaded().expect("the failure").status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert!(
+        told(
+            &tester,
+            "The server could not send countries.json: Through a hidden iframe."
+        ),
+        "{:?}",
+        shown(&tester)
+    );
+}
+
+#[tokio::test]
+async fn the_links_lead_to_the_files() {
+    let mut tester = showcase();
+    tester.start::<DownloadsPage>(()).await;
+    tester
+        .assert_attribute("cases:links_case:mounted_link", "href", "/files/countries.json")
+        .assert_text("cases:links_case:mounted_url", "/files/countries.json")
+        .assert_attribute("cases:links_case:open_link", "href", "/files/countries.pdf?open=true")
+        .assert_attribute("cases:links_case:static_link", "download", "downloads.png");
+
+    tester.click("cases:links_case:file_link").await;
+    let file = tester.downloaded().expect("the file");
+    assert_eq!(file.file_name().as_deref(), Some("countries.txt"));
+    assert!(
+        file.text()
+            .starts_with("Countries of the world\n======================\n\nCode  Name\nAF    Afghanistan\n")
+    );
+
+    let element = |tester: &Tester, path: &str| {
+        let element = tester.element(path).expect("the link");
+        element.attribute("href").expect("its URL").to_owned()
+    };
+    let csv = element(&tester, "cases:links_case:resource_link");
+    let file = tester.fetch_url(csv).await;
+    assert_eq!(file.file_name().as_deref(), Some("countries.csv"));
+
+    let file = tester.fetch_url("/files/countries.pdf?open=true").await;
+    assert_eq!(file.content_type(), Some("application/pdf"));
+    assert_eq!(
+        file.header(CONTENT_DISPOSITION),
+        Some("inline; filename=\"countries.pdf\"")
+    );
+    assert!(file.bytes().starts_with(b"%PDF-1.4\n"));
+    let file = tester.fetch_url("/files/countries.zip").await;
+    assert_eq!(file.file_name().as_deref(), Some("countries.zip"));
+    assert!(file.bytes().starts_with(b"PK\x03\x04"));
+    assert_eq!(
+        tester.fetch_url("/files/countries.exe").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        tester.fetch_url("/files/report.csv").await.status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let picture = element(&tester, "cases:links_case:static_link");
+    assert_eq!(tester.fetch_url(picture).await.content_type(), Some("image/png"));
+
+    tester.set_javascript(false);
+    tester.click("cases:links_case:file_link").await;
+    assert_eq!(
+        tester.downloaded().expect("the file").file_name().as_deref(),
+        Some("countries.txt")
+    );
+}
+
+#[tokio::test]
+async fn the_report_a_form_describes_is_downloaded_once_it_is_valid() {
+    let mut tester = showcase();
+    tester.start::<DownloadsPage>(()).await;
+    tester
+        .assert_value("cases:form_case:report:title", "Countries of the world")
+        .assert_value("cases:form_case:report:rows", "25");
+
+    tester
+        .form("cases:form_case:report")
+        .fill("title", "")
+        .fill("rows", "400")
+        .submit_with("download")
+        .await;
+    assert!(tester.downloaded().is_none());
+    assert!(
+        notifications(&tester).contains("'Title' is required."),
+        "{}",
+        notifications(&tester)
+    );
+    assert!(
+        notifications(&tester).contains("'Countries' must be between 1 and 249."),
+        "{}",
+        notifications(&tester)
+    );
+
+    tester
+        .form("cases:form_case:report")
+        .fill("title", "Países del mundo")
+        .select("format", "csv")
+        .fill("rows", "3")
+        .submit_with("download")
+        .await;
+    let file = tester.downloaded().expect("the report");
+    assert_eq!(file.file_name().as_deref(), Some("paises-del-mundo.csv"));
+    assert_eq!(file.text().lines().count(), 4, "{}", file.text());
+    assert!(
+        told(&tester, "paises-del-mundo.csv: Into the browser."),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester.form("cases:form_case:report").submit_with("open").await;
+    let file = tester.downloaded().expect("the report");
+    assert_eq!(
+        file.header(CONTENT_DISPOSITION),
+        Some("inline; filename=\"paises-del-mundo.csv\"")
+    );
+    assert!(
+        told(&tester, "paises-del-mundo.csv: In a new tab."),
+        "{:?}",
+        shown(&tester)
+    );
+}
+
+#[tokio::test]
+async fn the_files_speak_the_language_of_the_page() {
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<DownloadsPage>(()).await;
+    tester.form("cases:form_case:report").submit_with("download").await;
+    let file = tester.downloaded().expect("the report");
+    assert_eq!(file.file_name().as_deref(), Some("paises-del-mundo.pdf"));
+    assert!(
+        told(&tester, "paises-del-mundo.pdf: En el navegador."),
+        "{:?}",
+        shown(&tester)
+    );
+
+    let file = tester.fetch_url("/files/countries.txt").await;
+    assert!(
+        file.text()
+            .starts_with("Países del mundo\n================\n\nCódigo  Nombre\n"),
+        "{}",
+        file.text()
+    );
+}
+
+/// The first bytes of a PNG image, and a few more.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
+
+#[tokio::test]
+async fn the_files_of_a_form_sent_via_ajax_are_listed_and_the_form_emptied() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .assert_text(
+            "cases:form_case:form:limits",
+            "Up to 10 files of 10 MB each, 20 MB in all.",
+        )
+        .assert_contains("Nothing yet: the files the server receives are listed here.");
+
+    tester
+        .form("cases:form_case:form")
+        .fill("description", "Holidays")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .attach("files", "beach.png", "image/png", PNG)
+        .submit_with("ajax_submit")
+        .await;
+    assert!(told(&tester, "Files received: 2."), "{:?}", shown(&tester));
+    tester
+        .assert_value("cases:form_case:form:description", "")
+        .assert_text("received:table:files:1:name", "notes.txt")
+        .assert_text("received:table:files:1:size", "6 byte")
+        .assert_text("received:table:files:1:kind", "text/plain")
+        .assert_text("received:table:files:1:way", "Form, via Ajax")
+        .assert_text("received:table:files:2:name", "beach.png")
+        .assert_text("received:table:files:2:size", "33 byte");
+
+    tester.form("cases:form_case:form").submit_with("ajax_submit").await;
+    assert!(told(&tester, "No file was sent."), "{:?}", shown(&tester));
+}
+
+#[tokio::test]
+async fn a_file_too_large_is_refused_and_one_file_is_taken_when_asked() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .form("cases:form_case:form")
+        .attach("files", "film.mp4", "video/mp4", vec![0; 10 * 1024 * 1024 + 1])
+        .submit_with("ajax_submit")
+        .await;
+    assert!(
+        notifications(&tester).contains("Files takes files of at most 10 MB: film.mp4 is larger."),
+        "{}",
+        notifications(&tester)
+    );
+    tester.assert_contains("Nothing yet: the files the server receives are listed here.");
+
+    let multiple = |tester: &Tester| {
+        let files = tester.element("cases:form_case:form:files").expect("the file input");
+        files.attribute("multiple").is_some()
+    };
+    assert!(multiple(&tester));
+    tester.fire_with("cases:form_case:form:several", "change", &[]).await;
+    assert!(!multiple(&tester));
+    tester
+        .form("cases:form_case:form")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("ajax_submit")
+        .await;
+    tester.assert_text("received:table:files:1:name", "notes.txt");
+}
+
+#[tokio::test]
+async fn a_form_posted_loads_the_page_with_its_files_listed() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .form("cases:form_case:form")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("submit")
+        .await;
+    tester
+        .assert_text("received:table:files:1:name", "notes.txt")
+        .assert_text("received:table:files:1:way", "Form, posted");
+}
+
+#[tokio::test]
+async fn the_images_dropped_into_a_form_are_sent_with_it() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    let mut uploader = Uploader::of(&tester, "cases:drop_case:drop_form:images");
+    let beach = uploader.upload("beach.png", PNG).await;
+    let notes = uploader.started(6, "notes.txt").await;
+    let refused = uploader.patch(&notes, 0, b"Sunny.").await;
+    assert_eq!(
+        refused.status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "the field takes images only"
+    );
+
+    tester
+        .fire_with(
+            "cases:drop_case:drop_form",
+            "submit",
+            &[("images", &beach), ("send", "")],
+        )
+        .await;
+    assert!(told(&tester, "Files received: 1."), "{:?}", shown(&tester));
+    tester
+        .assert_text("received:table:files:1:name", "beach.png")
+        .assert_text("received:table:files:1:kind", "image/png")
+        .assert_text("received:table:files:1:way", "Dropped into a form");
+    assert_eq!(
+        uploader.head(&format!("/resumable-uploads/{beach}")).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
+    let mut tester = showcase();
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.assert_text(
+        "limits",
+        "Files of 100 MB at most, sent in chunks of 8 MB, 5 at once at most. The server deletes what it got 30 \
+         minutes after the last chunk.",
+    );
+    let mut uploader = Uploader::of(&tester, "form:uploads");
+    let url = uploader.started(11, "hello.txt").await;
+    assert_eq!(uploader.patch(&url, 0, b"hello ").await.status, StatusCode::NO_CONTENT);
+    assert_eq!(uploader.patch(&url, 6, b"world").await.status, StatusCode::NO_CONTENT);
+
+    tester
+        .fire_with("form:uploads", "uploaded", &[("id", &id_of(&url))])
+        .await;
+    tester
+        .assert_text("received:table:files:1:name", "hello.txt")
+        .assert_text("received:table:files:1:size", "11 bytes")
+        .assert_text(
+            "received:table:files:1:sha256",
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
+        );
+    assert_eq!(
+        uploader.head(&url).await.status,
+        StatusCode::NOT_FOUND,
+        "the page deleted it"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_left_unfinished_is_listed_until_discarded() {
+    let mut tester = showcase();
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.assert_text("tracked:none", "None.");
+    let mut uploader = Uploader::of(&tester, "form:uploads");
+    let url = uploader.started(11, "hello.txt").await;
+    assert_eq!(uploader.patch(&url, 0, b"hello ").await.status, StatusCode::NO_CONTENT);
+
+    tester.start::<ResumableUploadPage>(()).await;
+    let id = id_of(&url);
+    tester
+        .assert_text(&format!("tracked:uploads:{id}:name"), "hello.txt")
+        .assert_text(&format!("tracked:uploads:{id}:progress"), "6 bytes of 11 bytes");
+
+    tester.click(&format!("tracked:uploads:{id}:discard")).await;
+    tester.assert_text("tracked:none", "None.");
+    assert_eq!(uploader.head(&url).await.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_chunk_broken_off_is_sent_again_from_where_the_server_got() {
+    let mut tester = showcase();
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.fire_with("breaking", "change", &[("breaking", "on")]).await;
+    let mut uploader = Uploader::of(&tester, "form:uploads");
+    let chunk = vec![7; 256 * 1024];
+    let length = 4 * chunk.len() as u64;
+    let url = uploader.started(length, "large.bin").await;
+    let mut offset = 0;
+    for _ in 0..2 {
+        assert_eq!(
+            uploader.patch(&url, offset, &chunk).await.status,
+            StatusCode::NO_CONTENT
+        );
+        offset += chunk.len() as u64;
+    }
+    assert_eq!(
+        uploader.patch(&url, offset, &chunk).await.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let told = uploader.head(&url).await;
+    assert_eq!(told.header("upload-offset"), Some(offset.to_string().as_str()));
+    for _ in 0..2 {
+        assert_eq!(
+            uploader.patch(&url, offset, &chunk).await.status,
+            StatusCode::NO_CONTENT
+        );
+        offset += chunk.len() as u64;
+    }
+
+    let checked = |tester: &Tester| {
+        let breaking = tester.element("breaking").expect("the check box");
+        breaking.attribute("checked").is_some()
+    };
+    tester.start::<ResumableUploadPage>(()).await;
+    assert!(checked(&tester), "the session's chunks still break off");
+    tester.fire_with("breaking", "change", &[]).await;
+    tester.start::<ResumableUploadPage>(()).await;
+    assert!(!checked(&tester));
+}
+
+/// What the uploader of an upload field sends with: the page's cookies, its request token and the field's grant.
+struct Uploader {
+    app: App,
+    cookies: String,
+    token: String,
+    grant: String,
+}
+
+/// An answer of the server of the uploads.
+struct Answered {
+    status: StatusCode,
+    headers: http::HeaderMap,
+}
+
+impl Answered {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+}
+
+impl Uploader {
+    fn of(tester: &Tester, path: &str) -> Self {
+        let cookies = ["bails-session", "bails-session-data"]
+            .iter()
+            .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        let token = after(tester.html(), "<meta name=\"bails-token\" content=\"").replace("&amp;", "&");
+        let name = path.rsplit(':').next().expect("a path");
+        let grant = after(
+            tester.html(),
+            &format!("<input type=\"hidden\" name=\"{name}.grant\" value=\""),
+        );
+        Self {
+            app: tester.app().clone(),
+            cookies,
+            token,
+            grant,
+        }
+    }
+
+    async fn send(&mut self, method: Method, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Answered {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(url)
+            .header("host", "bails.test")
+            .header("origin", "http://bails.test")
+            .header("cookie", &self.cookies)
+            .header("bails-token", &self.token)
+            .header("tus-resumable", "1.0.0");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::from(body.to_vec())).expect("a request");
+        let app = &mut self.app;
+        poll_fn(|cx| <App as Service<Request<Body>>>::poll_ready(app, cx))
+            .await
+            .expect("the app is ready");
+        let (parts, body) = app.call(request).await.expect("an answer").into_parts();
+        body.collect().await.expect("the body");
+        Answered {
+            status: parts.status,
+            headers: parts.headers,
+        }
+    }
+
+    async fn start(&mut self, length: u64, name: &str) -> Answered {
+        let url = format!("/resumable-uploads?grant={}", self.grant);
+        let metadata = format!(
+            "filename {},filetype {}",
+            base64(name),
+            base64("application/octet-stream")
+        );
+        let length = length.to_string();
+        self.send(
+            Method::POST,
+            &url,
+            &[("upload-length", &length), ("upload-metadata", &metadata)],
+            b"",
+        )
+        .await
+    }
+
+    async fn started(&mut self, length: u64, name: &str) -> String {
+        let answer = self.start(length, name).await;
+        assert_eq!(answer.status, StatusCode::CREATED);
+        answer.header("location").expect("the upload's URL").to_owned()
+    }
+
+    async fn patch(&mut self, url: &str, offset: u64, bytes: &[u8]) -> Answered {
+        let offset = offset.to_string();
+        let headers = [
+            ("content-type", "application/offset+octet-stream"),
+            ("upload-offset", offset.as_str()),
+        ];
+        self.send(Method::PATCH, url, &headers, bytes).await
+    }
+
+    async fn upload(&mut self, name: &str, bytes: &[u8]) -> String {
+        let url = self.started(bytes.len() as u64, name).await;
+        assert_eq!(self.patch(&url, 0, bytes).await.status, StatusCode::NO_CONTENT);
+        id_of(&url)
+    }
+
+    async fn head(&mut self, url: &str) -> Answered {
+        self.send(Method::HEAD, url, &[], b"").await
+    }
+}
+
+/// What `html` holds after `start`, up to the next quote.
+fn after(html: &str, start: &str) -> String {
+    let at = html.find(start).unwrap_or_else(|| panic!("the page holds {start}")) + start.len();
+    html[at..].split('"').next().unwrap_or_default().to_owned()
+}
+
+fn base64(text: &str) -> String {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in text.as_bytes().chunks(3) {
+        let bits = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |bits, (at, byte)| bits | u32::from(*byte) << (16 - 8 * at));
+        for at in 0..4 {
+            out.push(if at <= chunk.len() {
+                DIGITS[(bits >> (18 - 6 * at) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+fn id_of(url: &str) -> String {
+    url.rsplit('/').next().unwrap_or_default().to_owned()
 }

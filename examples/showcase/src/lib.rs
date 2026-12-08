@@ -3,6 +3,7 @@
 pub mod catalog;
 mod date_picker;
 mod double_submit;
+mod downloads;
 mod dropdown;
 mod errors;
 mod frame;
@@ -12,23 +13,31 @@ mod menus;
 mod modal_dialog;
 mod names;
 mod notifications;
+mod report;
+mod resumable_upload;
 mod style;
 mod tabs;
 mod units;
+mod upload;
 mod wizard;
 
+use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use bails::form::FileTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
 pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
+pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use home::HomePage;
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
+pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
+pub use upload::UploadPage;
 pub use wizard::WizardPage;
 
 /// The languages.
@@ -42,6 +51,7 @@ pub fn app(mode: Mode) -> App {
 /// The texts in English, German, Spanish and French.
 pub fn texts() -> Texts {
     Texts::builder()
+        .file_texts(&LANGUAGES)
         .add("en", include_str!("../texts/en.ftl"))
         .add("de", include_str!("../texts/de.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
@@ -58,6 +68,34 @@ pub fn texts() -> Texts {
         .add_template("modal_dialog", "de", include_str!("../texts/de/modal_dialog.ftl"))
         .add_template("modal_dialog", "es", include_str!("../texts/es/modal_dialog.ftl"))
         .add_template("modal_dialog", "fr", include_str!("../texts/fr/modal_dialog.ftl"))
+        .add_template("downloads", "en", include_str!("../texts/en/downloads.ftl"))
+        .add_template("downloads", "de", include_str!("../texts/de/downloads.ftl"))
+        .add_template("downloads", "es", include_str!("../texts/es/downloads.ftl"))
+        .add_template("downloads", "fr", include_str!("../texts/fr/downloads.ftl"))
+        .add_template("upload", "en", include_str!("../texts/en/upload.ftl"))
+        .add_template("upload", "de", include_str!("../texts/de/upload.ftl"))
+        .add_template("upload", "es", include_str!("../texts/es/upload.ftl"))
+        .add_template("upload", "fr", include_str!("../texts/fr/upload.ftl"))
+        .add_template(
+            "resumable_upload",
+            "en",
+            include_str!("../texts/en/resumable_upload.ftl"),
+        )
+        .add_template(
+            "resumable_upload",
+            "de",
+            include_str!("../texts/de/resumable_upload.ftl"),
+        )
+        .add_template(
+            "resumable_upload",
+            "es",
+            include_str!("../texts/es/resumable_upload.ftl"),
+        )
+        .add_template(
+            "resumable_upload",
+            "fr",
+            include_str!("../texts/fr/resumable_upload.ftl"),
+        )
         .add_template("menus", "en", include_str!("../texts/en/menus.ftl"))
         .add_template("menus", "de", include_str!("../texts/de/menus.ftl"))
         .add_template("menus", "es", include_str!("../texts/es/menus.ftl"))
@@ -98,6 +136,15 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<NotificationsPage>("/notifications")
         .mount::<TabsPage>("/tabs")
         .mount::<MenusPage>("/menus")
+        .mount::<DownloadsPage>("/downloads")
+        .mount_resource::<downloads::CountriesFile>("/files/{file}")
+        .mount::<UploadPage>("/upload")
+        .mount::<ResumableUploadPage>("/resumable-upload")
+        .uploads(
+            "/resumable-uploads",
+            resumable_upload::uploads().expect("the folder of the showcase's uploads"),
+        )
+        .body_limit(usize::try_from(resumable_upload::CHUNK_SIZE).unwrap_or(usize::MAX) + 64 * 1024)
         .mount::<DropdownPage>("/dropdown")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()
@@ -107,6 +154,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .frameworks()
         .head_decorator(frame::frameworks_first)
         .assets(style::ALL)
+        .assets([&style::DOWNLOADS_PNG])
         .error_pages(errors::ShowcaseErrors)
         .mode(mode)
 }

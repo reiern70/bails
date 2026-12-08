@@ -1,0 +1,11 @@
+page-title = Fortsetzbarer Upload · Antilia Widgets
+hint = Wählen oder ziehen Sie große Dateien: halten Sie sie an, setzen Sie sie fort, laden Sie die Seite neu und machen Sie mit ihnen weiter.
+breaking = Der Server bricht ab und zu ein Stück ab
+received = Was der Server erhielt
+received-name = Datei
+received-size = Größe
+received-sha256 = SHA-256
+received-none = Noch nichts: der Server listet hier jede Datei, die er ganz erhielt, und löscht sie dann.
+tracked = Unfertige Uploads, die der Server für Sie behält
+tracked-none = Keine.
+tracked-discard = Verwerfen

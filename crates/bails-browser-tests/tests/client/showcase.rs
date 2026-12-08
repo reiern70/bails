@@ -3,7 +3,9 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, saved};
+
+use crate::file_fields::{PNG, choose as chosen};
 
 async fn page(path: &str) -> (Server, Browser, Tab) {
     let server = Server::start(Router::new().bails(showcase::app(Mode::Development))).await;
@@ -294,5 +296,99 @@ async fn the_key_of_mosquitoes_leads_to_a_mosquito_by_the_answers() {
     tab.click(&by_path("key:form:next")).await;
     tab.wait_for("byPath('key:form:title').textContent === 'Couplet 2'")
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+/// Waits until a notification of `level` says `text`.
+async fn notified(tab: &Tab, level: &str, text: &str) {
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('.antilia-notification-{level} .antilia-notification-body')]\
+         .some((body) => body.textContent.includes({text:?}))"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_file_and_a_report_are_saved_and_told() {
+    let (_server, browser, tab) = page("/downloads").await;
+    let folder = browser.allow_downloads().await;
+
+    tab.click(&by_path("cases:ajax_case:blob")).await;
+    let file = saved(&folder, "countries.csv").await;
+    assert!(file.starts_with(b"\"Code\",\"Name\"\r\n"));
+    notified(&tab, "success", "countries.csv: Into the browser.").await;
+
+    tab.click("[data-tab=\"form_case\"] > [role=\"tab\"]").await;
+    tab.run("byPath('cases:form_case:report:title').value = ''").await;
+    tab.click(&by_path("cases:form_case:report:download")).await;
+    notified(&tab, "error", "'Title' is required.").await;
+    tab.type_into(&by_path("cases:form_case:report:title"), "Seas").await;
+    tab.click(&by_path("cases:form_case:report:download")).await;
+    let file = saved(&folder, "seas.pdf").await;
+    assert!(file.starts_with(b"%PDF-1.4\n"));
+    notified(&tab, "success", "seas.pdf: Into the browser.").await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_files_chosen_and_the_images_dropped_are_received() {
+    let (_server, browser, tab) = page("/upload").await;
+
+    chosen(
+        &tab,
+        &format!("{} input[type=file]", by_path("cases:form_case")),
+        &[
+            ("notes.txt", "text/plain", b"Sunny.".to_vec()),
+            ("beach.png", "image/png", PNG.to_vec()),
+        ],
+    )
+    .await;
+    tab.click(&by_path("cases:form_case:form:ajax_submit")).await;
+    notified(&tab, "info", "Files received: 2.").await;
+    tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 2")
+        .await;
+
+    tab.click("[data-tab=\"drop_case\"] > [role=\"tab\"]").await;
+    chosen(
+        &tab,
+        &format!("{} input[type=file]", by_path("cases:drop_case:drop_form:images")),
+        &[("sea.png", "image/png", PNG.to_vec())],
+    )
+    .await;
+    let done = format!("{} [data-state=\"done\"]", by_path("cases:drop_case:drop_form:images"));
+    tab.wait_for(&format!("document.querySelector({done:?}) !== null"))
+        .await;
+    tab.click(&by_path("cases:drop_case:drop_form:send")).await;
+    notified(&tab, "info", "Files received: 1.").await;
+    tab.wait_for(
+        "[...byPath('received').querySelectorAll('tbody tr')].some((row) => row.textContent.includes('Dropped into a form'))",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
+    let (_server, browser, tab) = page("/resumable-upload").await;
+
+    tab.run(&format!(
+        "(() => {{
+            const chosen = new DataTransfer();
+            chosen.items.add(new File([new Uint8Array(300000).fill(97)], 'large.txt', {{ type: 'text/plain' }}));
+            const input = document.querySelector({:?});
+            input.files = chosen.files;
+            input.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }})()",
+        format!("{} input[type=file]", by_path("form:uploads"))
+    ))
+    .await;
+    tab.wait_for(
+        "byPath('received').querySelector('tbody tr')?.textContent.includes(\
+         '12e1b9b179b29a4f7e5889b185d7ac71bff0ad1f49a7b391d0911b737a0f5381') === true",
+    )
+    .await;
     assert!(browser.take_violations().is_empty());
 }

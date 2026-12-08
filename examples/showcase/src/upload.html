@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/UploadPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="upload-demo">
+<div bails:id="cases">
+<section bails:id="form_case">
+<section class="upload-demo__case">
+<p class="upload-demo__hint"><bails:message key="form-hint">A form with a text and files, sent via Ajax with a bar of what went.</bails:message></p>
+<form bails:id="form" class="upload-demo__form">
+<div class="upload-demo__field">
+<label for="upload-description"><bails:message key="description">Description</bails:message></label>
+<input type="text" id="upload-description" bails:id="description" class="upload-demo__text">
+</div>
+<div class="upload-demo__field">
+<label for="upload-files"><bails:message key="files">Files</bails:message></label>
+<input type="file" id="upload-files" bails:id="files">
+<p bails:id="limits" class="upload-demo__hint">Up to 10 files of 10 MB each, 20 MB in all.</p>
+<label class="upload-demo__check"><input type="checkbox" bails:id="several"> <bails:message key="several">Several files</bails:message></label>
+</div>
+<progress bails:id="progress" bails:message-aria-label="sending"></progress>
+<div class="ant-button-bar">
+<button bails:id="submit" class="ant-button ant-button--primary ant-button--medium"><bails:message key="form-submit">Post</bails:message></button>
+<button bails:id="ajax_submit" class="ant-button ant-button--secondary ant-button--medium"><bails:message key="form-ajax-submit">Send via Ajax</bails:message></button>
+</div>
+</form>
+</section>
+</section>
+<section bails:id="drop_case">
+<div class="upload-demo__columns">
+<section class="upload-demo__case">
+<h3><bails:message key="drop-form">Dropped into a form</bails:message></h3>
+<p class="upload-demo__hint"><bails:message key="drop-form-hint">Drop images on the zone, then send the form via Ajax. Other files stay out.</bails:message></p>
+<label class="upload-demo__check"><input type="checkbox" bails:id="several_images"> <bails:message key="several">Several files</bails:message></label>
+<form bails:id="drop_form" class="upload-demo__form">
+<div bails:id="images"></div>
+<div class="ant-button-bar">
+<button bails:id="send" class="ant-button ant-button--primary ant-button--medium"><bails:message key="drop-send">Send</bails:message></button>
+</div>
+</form>
+</section>
+</div>
+</section>
+</div>
+<section bails:id="received" class="upload-demo__received">
+<h3><bails:message key="received">What the server received</bails:message></h3>
+<table bails:id="table" class="upload-demo__table">
+<thead>
+<tr>
+<th><bails:message key="received-name">File</bails:message></th>
+<th><bails:message key="received-size">Size</bails:message></th>
+<th><bails:message key="received-type">Type</bails:message></th>
+<th><bails:message key="received-way">How</bails:message></th>
+</tr>
+</thead>
+<tbody>
+<tr bails:id="files">
+<td bails:id="name">notes.txt</td>
+<td bails:id="size" class="upload-demo__number">1 kB</td>
+<td bails:id="kind">text/plain</td>
+<td bails:id="way">Form, via Ajax</td>
+</tr>
+</tbody>
+</table>
+<p bails:id="none" class="upload-demo__hint"><bails:message key="received-none">Nothing yet: the files the server receives are listed here.</bails:message></p>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

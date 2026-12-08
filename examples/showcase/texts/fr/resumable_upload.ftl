@@ -1,0 +1,11 @@
+page-title = Envoi reprenable · Antilia Widgets
+hint = Choisissez ou déposez de gros fichiers : mettez-les en pause, reprenez-les, rechargez la page et continuez avec eux.
+breaking = Le serveur coupe un morceau de temps en temps
+received = Ce que le serveur a reçu
+received-name = Fichier
+received-size = Taille
+received-sha256 = SHA-256
+received-none = Rien encore : le serveur liste ici chaque fichier reçu entier, puis le supprime.
+tracked = Envois inachevés que le serveur garde pour vous
+tracked-none = Aucun.
+tracked-discard = Abandonner
