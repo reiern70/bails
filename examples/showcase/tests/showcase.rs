@@ -11,10 +11,10 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage,
-    JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
-    ModalDialogPage, NotificationsPage, PanelsPage, PartialUpdatesPage, Place, ResumableUploadPage, TabsPage,
-    ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
+    FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
+    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PanelsPage, PartialUpdatesPage, Place,
+    ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -133,6 +133,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     assert_eq!(
         shown,
         [
+            "address-book",
             "json-grid",
             "bean-grid",
             "master-detail",
@@ -189,7 +190,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "24")
+        .assert_text("demo_count", "25")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -2390,4 +2391,107 @@ async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
         "class",
         "master-detail__tables master-detail--sideBySide master-detail--content",
     );
+}
+
+const COUNTRY_DE: &str = "filters:facets:country:collapsible:values:DE:chosen";
+
+async fn tick(tester: &mut Tester, path: &str, checked: bool) {
+    let name = path.strip_prefix("filters:facets:").expect("a check box of the facets");
+    let fields: &[(&str, &str)] = if checked { &[(name, "on")] } else { &[] };
+    tester.fire_with(path, "change", fields).await;
+}
+
+#[tokio::test]
+async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_text("filters:facets:country:collapsible:values:DE:count", "285")
+        .assert_text("filters:facets:country:collapsible:more", "12 more: find them above")
+        .assert_contains("May 21, 1973")
+        .assert_not_contains("bails:path=\"summary:chips:");
+    assert_eq!(row_keys(&tester, "table").len(), 25);
+
+    tick(&mut tester, COUNTRY_DE, true).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:count", "285 of 2,500 contacts")
+        .assert_text("filters:facets:country:collapsible:values:US:count", "262")
+        .assert_text("summary:chips:0-DE:value", "Germany")
+        .assert_attribute("summary:chips:0-DE:remove", "aria-label", "Remove Germany")
+        .assert_contains("Country (1)");
+
+    tester.click("summary:chips:0-DE:remove").await;
+    tester
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_not_contains("bails:path=\"summary:chips:");
+}
+
+#[tokio::test]
+async fn a_value_found_is_chosen_and_the_eraser_and_clear_all_clear_the_filters() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    let find = "filters:facets:profession:collapsible:find";
+    tester
+        .fire_with(find, "change", &[("profession:collapsible:find", "PILOT")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:chips:2-PILOT:value", "Pilot")
+        .assert_contains("Profession (1)");
+    tester
+        .fire_with(find, "change", &[("profession:collapsible:find", "ASTRONAUT")])
+        .await;
+    tester.assert_not_contains("summary:chips:2-ASTRONAUT");
+
+    tick(&mut tester, COUNTRY_DE, true).await;
+    tester.assert_contains("Country (1)");
+    tester.click("filters:facets:country:collapsible:actions:clear").await;
+    tester
+        .assert_not_contains("Country (1)")
+        .assert_contains("Profession (1)");
+    tester.click("filters:clear_all").await;
+    tester
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_not_contains("Profession (1)");
+}
+
+#[tokio::test]
+async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .fire_with("search:text", "input", &[("text", "dario.alvarez102")])
+        .await;
+    tester.assert_text("summary:count", "1 of 2,500 contacts");
+    assert_eq!(row_keys(&tester, "table"), [102]);
+
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "102")])
+        .await;
+    tester
+        .assert_text("card_dialog:card_title", "Dario Alvarez")
+        .assert_text("card_dialog:lives", "Leipzig, Germany")
+        .assert_attribute("card_dialog:email", "href", "mailto:dario.alvarez102@example.com")
+        .assert_attribute("card_dialog:phone", "href", "tel:+89-525-5681");
+
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "vcard"), ("key", "102")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "103")])
+        .await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "_bails-sort:born"), ("key", "")])
+        .await;
+    tester
+        .assert_contains(", 1955 <small")
+        .assert_contains("Showing 1 to 25 of 2500");
 }

@@ -1,8 +1,10 @@
 //! The showcase of antilia-widgets, as Advanced Widgets' demo (#449).
 
+mod address_book;
 mod autocomplete;
 mod bean_grid;
 pub mod catalog;
+mod contacts;
 mod date_picker;
 mod double_submit;
 mod downloads;
@@ -42,6 +44,7 @@ use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
+pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
 pub use date_picker::DatePickerPage;
@@ -196,6 +199,10 @@ pub fn texts() -> Texts {
         .add_template("master_detail", "de", include_str!("../texts/de/master_detail.ftl"))
         .add_template("master_detail", "es", include_str!("../texts/es/master_detail.ftl"))
         .add_template("master_detail", "fr", include_str!("../texts/fr/master_detail.ftl"))
+        .add_template("address_book", "en", include_str!("../texts/en/address_book.ftl"))
+        .add_template("address_book", "de", include_str!("../texts/de/address_book.ftl"))
+        .add_template("address_book", "es", include_str!("../texts/es/address_book.ftl"))
+        .add_template("address_book", "fr", include_str!("../texts/fr/address_book.ftl"))
         .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
         .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
         .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
@@ -215,6 +222,7 @@ pub fn texts() -> Texts {
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
+        .mount::<AddressBookPage>("/address-book")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
         .mount::<MasterDetailPage>("/master-detail")
