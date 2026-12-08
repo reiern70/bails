@@ -2970,7 +2970,7 @@ impl Inner {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
             let (stored, render) = match spent {
-                Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent)),
+                Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent, spent.token)),
                 None => {
                     let token = brought
                         .as_deref()

@@ -43,8 +43,8 @@ use bails::push::Timer;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::SESSION_COOKIE;
 use bails::state::{
-    InstanceId, RenderKey, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
-    StoredState, render_id,
+    InstanceId, RENDER_SLOTS, RenderKey, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
+    StateToken, StoredState, render_id,
 };
 use bails::{
     App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, EventContext, Label, Link, Loaded, Mode, Page,
@@ -436,8 +436,8 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
     /// same version, as after the back button or in a second tab, takes a higher one; so does a render of the version
     /// it made, made in the same millisecond (#388). Renders are kept apart by session. Spends at once of one render, as
     /// a double click on two servers, find one first and the others spent, with its number; spends at once of many
-    /// renders of one version take a number each. An ended session's renders are forgotten, by a store that keeps the
-    /// states on the server.
+    /// renders of one version take a number each; renders of versions that share an id are spent once each (#390). An
+    /// ended session's renders are forgotten, by a store that keeps the states on the server.
     pub async fn renders(&self) {
         const CHECK: &str = "renders";
         if !self.store.spends_renders() {
@@ -459,6 +459,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
                 );
             }
             Spend::First { .. } => panic!("{CHECK}: a render was spent twice"),
+            Spend::Clashed => clashed(CHECK),
         }
 
         let other_tab = self
@@ -499,6 +500,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             .filter_map(|spend| match spend {
                 Spend::First { version } => Some(*version),
                 Spend::Spent { .. } => None,
+                Spend::Clashed => clashed(CHECK),
             })
             .collect();
         assert_eq!(
@@ -524,6 +526,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             .map(|spend| match spend {
                 Spend::First { version } => version,
                 Spend::Spent { .. } => panic!("{CHECK}: a render spent at once with others was found spent"),
+                Spend::Clashed => clashed(CHECK),
             })
             .collect();
         versions.sort_unstable();
@@ -569,7 +572,101 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
                 Spend::First { .. } => {
                     panic!("{CHECK}: a render made in the same millisecond as another was spent twice")
                 }
+                Spend::Clashed => clashed(CHECK),
             }
+        }
+
+        // Renders of different versions that share an id, as two servers may make in one millisecond (#390).
+        let twins = SessionId::generate();
+        self.save(CHECK, &key(&twins, 5, 0), state("zero"), HOUR).await;
+        let older = RenderKey {
+            render: render_id(now_millis(), 3),
+            ..render(&twins, 5, 0, 0)
+        };
+        let made = self.first(CHECK, &older, "a render").await;
+        self.save(CHECK, &key(&twins, 5, made), state("made"), HOUR).await;
+        let newer = RenderKey {
+            version: made,
+            ..older.clone()
+        };
+        let spends = (0..16).map(|_| self.store.spend(&newer, HOUR)).collect();
+        let spends = self.all(
+            CHECK,
+            "spending a render whose id a render of another version holds",
+            join_all(spends).await,
+        );
+        let firsts: Vec<u32> = spends
+            .iter()
+            .filter_map(|spend| match spend {
+                Spend::First { version } => Some(*version),
+                Spend::Spent { version, .. } if *version == made => panic!(
+                    "{CHECK}: a render was found spent with what the render of another version that shares its id made"
+                ),
+                Spend::Spent { .. } => None,
+                Spend::Clashed => clashed(CHECK),
+            })
+            .collect();
+        assert_eq!(
+            firsts.len(),
+            1,
+            "{CHECK}: 16 spends at once of a render whose id a render of another version holds found it unspent {} \
+             times",
+            firsts.len()
+        );
+        let next = firsts[0];
+        assert!(
+            next > made,
+            "{CHECK}: a render of version {made} took version {next}, not higher"
+        );
+        let third = RenderKey {
+            version: next,
+            ..older.clone()
+        };
+        let last = self
+            .first(CHECK, &third, "a render of a third version with the id of two others")
+            .await;
+        for (render, version) in [(&older, made), (&newer, next), (&third, last)] {
+            match self.spend(CHECK, render).await {
+                Spend::Spent { version: named, .. } => assert_eq!(
+                    named, version,
+                    "{CHECK}: a render whose id renders of other versions hold, spent again, names the version {named}, \
+                     not the {version} its own first spend took"
+                ),
+                Spend::First { .. } => {
+                    panic!("{CHECK}: a render whose id renders of other versions hold was spent twice")
+                }
+                Spend::Clashed => clashed(CHECK),
+            }
+        }
+        match self.spend(CHECK, &older).await {
+            Spend::Spent { token, .. } => assert_eq!(
+                self.state(CHECK, &twins, &token).await.as_deref(),
+                Some(&b"made"[..]),
+                "{CHECK}: the token of a spent render's version does not find it once a render of another version with \
+                 its id was spent"
+            ),
+            spend => panic!("{CHECK}: a render spent before is {spend:?}"),
+        }
+
+        // Every slot of a render's id held by other versions' renders (#390): clashed or first, never spent.
+        let crowded = SessionId::generate();
+        let render_of = |version| RenderKey {
+            render: render_id(1_780_000_000_000, 9),
+            ..render(&crowded, 6, version, 0)
+        };
+        for slot in 0..RENDER_SLOTS {
+            let holder = RenderKey {
+                render: render_of(1).slot(slot),
+                ..render_of(100 + slot)
+            };
+            self.first(CHECK, &holder, "a render in a slot of another's id").await;
+        }
+        match self.spend(CHECK, &render_of(1)).await {
+            Spend::First { .. } | Spend::Clashed => {}
+            Spend::Spent { version, .. } => panic!(
+                "{CHECK}: a render whose id's slots renders of other versions hold was found spent, with version \
+                 {version}"
+            ),
         }
 
         if self.on_the_server {
@@ -613,6 +710,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             Ok(Spend::First { .. }) => panic!(
                 "{CHECK}: a render forgotten for the number spent since was spent anew; it is refused as expired"
             ),
+            Ok(Spend::Clashed) => clashed(CHECK),
             spend => refused("a render forgotten for the number spent since", spend),
         }
         refused(
@@ -632,15 +730,17 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         match self.spend(CHECK, &made(1, start + RENDERS - 1, RENDERS - 1)).await {
             Spend::Spent { .. } => {}
             Spend::First { .. } => panic!("{CHECK}: the last render spent was spent again"),
+            Spend::Clashed => clashed(CHECK),
         }
         self.first(CHECK, &made(2, start, 0), "a render of another page").await;
     }
 
     /// A store that [keeps versions](Self::keeps_versions) keeps one an event left as it was (#218). A store on the
     /// server gives a token that finds it, and a store that spends renders finds the render spent with that version
-    /// from then on, while the number the render took is never given again; the version is the newest of its page and
-    /// its page the newest of its session, for the limits; a version gone is not kept. A store in the page gives a token
-    /// that finds the version, for a fresh token, and none for one near its end, which is sealed anew.
+    /// from then on, while the number the render took is never given again, and a render of another version with the
+    /// same id keeps its own (#390); the version is the newest of its page and its page the newest of its session, for
+    /// the limits; a version gone is not kept. A store in the page gives a token that finds the version, for a fresh
+    /// token, and none for one near its end, which is sealed anew.
     pub async fn kept_versions(&self) {
         const CHECK: &str = "kept versions";
         if !self.keeps {
@@ -695,6 +795,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
                     );
                 }
                 Spend::First { .. } => panic!("{CHECK}: a render whose event kept its version was spent again"),
+                Spend::Clashed => clashed(CHECK),
             }
             let next = self.first(CHECK, &render(&session, 1, 0, 2), "another render").await;
             assert!(
@@ -715,6 +816,59 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
                     "{CHECK}: a render whose version was not kept names another than the one it took"
                 ),
                 Spend::First { .. } => panic!("{CHECK}: a render was spent twice"),
+                Spend::Clashed => clashed(CHECK),
+            }
+
+            // Two renders of different versions of a page with one id (#390): each keeps its own version.
+            let twins = SessionId::generate();
+            let zero = self.save(CHECK, &key(&twins, 1, 0), state("zero"), HOUR).await;
+            let five = self.save(CHECK, &key(&twins, 1, 5), state("five"), HOUR).await;
+            let older = RenderKey {
+                render: render_id(now_millis(), 5),
+                ..render(&twins, 1, 0, 0)
+            };
+            let newer = RenderKey {
+                version: 5,
+                ..older.clone()
+            };
+            self.first(CHECK, &older, "a render").await;
+            assert!(
+                self.kept(CHECK, &older, &zero, HOUR).await.is_some(),
+                "{CHECK}: a version there was not kept"
+            );
+            let took = self
+                .first(CHECK, &newer, "a render whose id a render of another version holds")
+                .await;
+            for (render, version) in [(&older, 0), (&newer, took)] {
+                match self.spend(CHECK, render).await {
+                    Spend::Spent { version: named, .. } => assert_eq!(
+                        named, version,
+                        "{CHECK}: a render whose id a render of another version holds names version {named}, not \
+                         {version}, once one of them kept its version"
+                    ),
+                    spend => panic!("{CHECK}: a render spent before is {spend:?}"),
+                }
+            }
+            assert!(
+                self.kept(CHECK, &newer, &five, HOUR).await.is_some(),
+                "{CHECK}: a version there was not kept"
+            );
+            for (render, version, state) in [(&older, 0, "zero"), (&newer, 5, "five")] {
+                match self.spend(CHECK, render).await {
+                    Spend::Spent { version: named, token } => {
+                        assert_eq!(
+                            named, version,
+                            "{CHECK}: of two renders of different versions with one id, each of whose events kept its \
+                             version, one names version {named}, not {version}"
+                        );
+                        assert_eq!(
+                            self.state(CHECK, &twins, &token).await.as_deref(),
+                            Some(state.as_bytes()),
+                            "{CHECK}: the token of a kept version does not find it"
+                        );
+                    }
+                    spend => panic!("{CHECK}: a render spent before is {spend:?}"),
+                }
             }
         }
 
@@ -867,6 +1021,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         match self.spend(check, render).await {
             Spend::First { version } => version,
             Spend::Spent { .. } => panic!("{check}: {what} was found spent"),
+            Spend::Clashed => panic!("{check}: {what} clashed with renders of other versions in every slot of its id"),
         }
     }
 
@@ -1756,6 +1911,11 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
 }
 
 /// An error and its causes, each after a colon, as the application logs them: a store's failure says what the
+/// The panic of a check whose render a store took as [clashed](Spend::Clashed) where no other render holds its id.
+fn clashed(check: &str) -> ! {
+    panic!("{check}: a render whose id no render of another version holds clashed with renders of other versions")
+}
+
 /// database answered, such as SQLite's «database is locked» (#254), and not only what the store was doing.
 pub fn causes(error: &bails::Error) -> String {
     let mut text = error.to_string();
@@ -1924,6 +2084,63 @@ mod tests {
     #[should_panic(expected = "renders: a render was spent twice")]
     async fn a_store_that_spends_a_render_twice_fails() {
         StoreSuite::new(&Forgetful::default()).renders().await;
+    }
+
+    /// A [`MemoryStore`] that matches a spent render by its id alone, as Bails did before #390.
+    #[derive(Default)]
+    struct ById {
+        inner: MemoryStore,
+        first: std::sync::Mutex<std::collections::HashMap<(SessionId, InstanceId, u64), u32>>,
+    }
+
+    impl ById {
+        /// `render`, as of the version of the first render of its id.
+        fn first_of(&self, render: &RenderKey) -> RenderKey {
+            let mut first = self.first.lock().unwrap();
+            let version = *first
+                .entry((render.session.clone(), render.instance, render.render))
+                .or_insert(render.version);
+            RenderKey {
+                version,
+                ..render.clone()
+            }
+        }
+    }
+
+    impl StateStore for ById {
+        fn save<'a>(
+            &'a self,
+            key: &'a StateKey,
+            state: Bytes,
+            ttl: Duration,
+        ) -> BoxFuture<'a, bails::Result<StateToken>> {
+            self.inner.save(key, state, ttl)
+        }
+
+        fn load<'a>(
+            &'a self,
+            session: &'a SessionId,
+            token: &'a StateToken,
+        ) -> BoxFuture<'a, bails::Result<Option<StoredState>>> {
+            self.inner.load(session, token)
+        }
+
+        fn spends_renders(&self) -> bool {
+            true
+        }
+
+        fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, bails::Result<Spend>> {
+            let first = self.first_of(render);
+            Box::pin(async move { self.inner.spend(&first, ttl).await })
+        }
+    }
+
+    #[tokio::test]
+    #[should_panic(
+        expected = "renders: a render was found spent with what the render of another version that shares its id made"
+    )]
+    async fn a_store_that_matches_spent_renders_by_their_id_alone_fails() {
+        StoreSuite::new(&ById::default()).renders().await;
     }
 
     /// A [`MemoryStore`] that spends anew, as another render, a render it refuses as forgotten.

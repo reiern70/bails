@@ -165,9 +165,9 @@ pub struct StoredState {
 ///
 /// A server never gives two of its renders made in the same millisecond the same id: it draws the random bits again
 /// when they are those of another (#388). Renders of one page that two servers make in the same millisecond share an
-/// id with a chance of 1 in 2²⁰ for each pair: the second is then taken for a render spent already, and its event goes
-/// to what the first one's made, without running (#390). The id needs no more randomness: the signature that binds it
-/// to its session and its version keeps anyone from making one.
+/// id with a chance of 1 in 2²⁰ for each pair, so a store matches a spent render by its version and its id (#390). The
+/// id needs no more randomness: the signature that binds it to its session and its version keeps anyone from making
+/// one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RenderKey {
     /// The session the page belongs to.
@@ -186,6 +186,26 @@ impl RenderKey {
     pub fn minted(&self) -> u64 {
         self.render >> RENDER_RANDOM_BITS
     }
+
+    /// The render's id in slot `n` of a store that keeps one spent render for each id (#390): the id itself, or its
+    /// time with `mix(id ^ mix((version << 32) | n))` for the random bits; fixed, so every server finds the same slots.
+    pub fn slot(&self, n: u32) -> u64 {
+        if n == 0 {
+            return self.render;
+        }
+        let salt = mix((u64::from(self.version) << 32) | u64::from(n));
+        render_id(self.minted(), mix(self.render ^ salt))
+    }
+}
+
+/// How many [slots](RenderKey::slot) a store that keeps one spent render for each id tries for a render (#390).
+pub const RENDER_SLOTS: u32 = 4;
+
+/// The finalizer of SplitMix64, which [`RenderKey::slot`] mixes the bits of a render's slots with.
+const fn mix(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 /// How many bits of a render's id tell when it was made (#218), in milliseconds since the Unix epoch: enough until
@@ -282,6 +302,8 @@ pub enum Spend {
         /// The token of that version.
         token: StateToken,
     },
+    /// Every [slot](RenderKey::slot) of the render's id holds a render of another version (#390): nothing was spent.
+    Clashed,
 }
 
 /// Keeps the versions of pages' states between requests.
@@ -321,6 +343,8 @@ pub trait StateStore: Send + Sync {
 
     /// Spends `render` and takes the number of the version its event makes, in one atomic step (#176), for a store that
     /// [`spends_renders`](Self::spends_renders); the application calls it once for each event, before its handler runs.
+    ///
+    /// Two renders of different versions that share an id are two renders, each spent once (#390).
     ///
     /// The first call for a render is [`Spend::First`], with a number higher than that of every version of the instance
     /// the store keeps, the rendered one's included, and than every number it gave the instance that it still
@@ -462,6 +486,69 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.as_str().len(), 32);
         assert_ne!(InstanceId::generate(), InstanceId::generate());
+    }
+
+    #[test]
+    fn a_renders_slots_are_a_fixed_function_of_its_id_and_its_version() {
+        // The same on every server and in every version of Bails (#390), worked out apart from this code.
+        let render = |version| RenderKey {
+            session: SessionId::new("a"),
+            instance: InstanceId(1),
+            version,
+            render: render_id(1_780_000_000_000, 0x5_a5a5),
+        };
+        let slots = |version| (0..RENDER_SLOTS).map(|n| render(version).slot(n)).collect::<Vec<_>>();
+        assert_eq!(
+            slots(7),
+            [
+                0x19e7_0448_8005_a5a5,
+                0x19e7_0448_8005_06b0,
+                0x19e7_0448_8009_12d2,
+                0x19e7_0448_800f_b038
+            ]
+        );
+        assert_eq!(
+            slots(8),
+            [
+                0x19e7_0448_8005_a5a5,
+                0x19e7_0448_800d_3c6a,
+                0x19e7_0448_800c_45cf,
+                0x19e7_0448_8009_39b4
+            ]
+        );
+        // The session and the page are the store's to tell apart: the slots do not hang on them.
+        let elsewhere = RenderKey {
+            session: SessionId::generate(),
+            instance: InstanceId(9),
+            ..render(7)
+        };
+        assert_eq!(
+            (0..RENDER_SLOTS).map(|n| elsewhere.slot(n)).collect::<Vec<_>>(),
+            slots(7)
+        );
+    }
+
+    #[test]
+    fn a_renders_slots_keep_when_it_was_made_and_differ_for_each_version() {
+        let mut seen = std::collections::HashSet::new();
+        for version in 0..1_000 {
+            let render = RenderKey {
+                session: SessionId::new("a"),
+                instance: InstanceId(1),
+                version,
+                render: render_id(1_780_000_000_123, 42),
+            };
+            for n in 1..RENDER_SLOTS {
+                let slot = RenderKey {
+                    render: render.slot(n),
+                    ..render.clone()
+                };
+                assert_eq!(slot.minted(), render.minted(), "slot {n} of version {version}");
+                seen.insert(slot.render);
+            }
+        }
+        // 3,000 slots in 2²⁰ random values: a few may meet by chance, as two renders' ids may.
+        assert!(seen.len() > 2_990, "only {} distinct slots", seen.len());
     }
 
     #[test]

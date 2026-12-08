@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use bails::ErrorKind;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{
-    CachedStore, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
-    render_id,
+    CachedStore, InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
+    StateToken, render_id,
 };
 use bails_redis::{RedisStore, RedisStoreLimits};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
@@ -265,6 +265,7 @@ async fn the_keys_carry_the_prefix_and_the_session_as_their_hash_tag() {
         [
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:2",
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:renders",
+            "shop-keys:{0123456789abcdef0123456789abcdef}:7:spent",
             "shop-keys:{0123456789abcdef0123456789abcdef}:7:versions",
             "shop-keys:{0123456789abcdef0123456789abcdef}:pages",
         ]
@@ -394,6 +395,160 @@ async fn a_render_an_older_bails_noted_in_decimal_digits_refuses_no_render_once_
     );
     let refused = store.spend(&made(now - 1, 999), HOUR).await.unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::Expired, "a new render forgotten does");
+}
+
+/// The render `id` of `version` of page 1 of `session`.
+fn of(session: &SessionId, version: u32, id: u64) -> RenderKey {
+    RenderKey {
+        session: session.clone(),
+        instance: InstanceId(1),
+        version,
+        render: id,
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_render_whose_id_a_render_of_another_version_holds_takes_the_next_slot() {
+    let server = Server::start().await;
+    let store = server.store().await.prefix("slots");
+    let session = SessionId::new("0123456789abcdef0123456789abcdef");
+    store.remove_session(&session).await.unwrap();
+    let id = render_id(1_780_000_000_000, 9);
+    let (older, newer) = (of(&session, 3, id), of(&session, 8, id));
+
+    assert_eq!(store.spend(&older, HOUR).await.unwrap(), Spend::First { version: 4 });
+    assert_eq!(store.spend(&newer, HOUR).await.unwrap(), Spend::First { version: 9 });
+
+    let client = redis::Client::open(server.url.as_str()).unwrap();
+    let mut connection = ConnectionManager::new(client).await.unwrap();
+    let page = "slots:{0123456789abcdef0123456789abcdef}:1";
+    let members: Vec<String> = connection.zrange(format!("{page}:renders"), 0, -1).await.unwrap();
+    let slots = [format!("{:016x}", older.slot(0)), format!("{:016x}", newer.slot(1))];
+    assert_eq!(members, slots);
+    let mut of_versions = Vec::new();
+    for slot in &slots {
+        let version: Option<u32> = connection
+            .hget(format!("{page}:spent"), format!("of:{slot}"))
+            .await
+            .unwrap();
+        of_versions.push(version);
+    }
+    assert_eq!(of_versions, [Some(3), Some(8)]);
+    for (render, version) in [(&older, 4), (&newer, 9)] {
+        assert!(matches!(
+            store.spend(render, HOUR).await.unwrap(),
+            Spend::Spent { version: named, .. } if named == version
+        ));
+    }
+
+    // The newer one's event kept its version: its render in the second slot notes it, the older one's is left.
+    store.save(&key(&session, 1, 8), Bytes::new(), HOUR).await.unwrap();
+    let token = StateToken::new("1.8");
+    assert_eq!(store.keep(&newer, &token, HOUR).await.unwrap(), Some(token));
+    assert!(matches!(
+        store.spend(&newer, HOUR).await.unwrap(),
+        Spend::Spent { version: 8, .. }
+    ));
+    assert!(matches!(
+        store.spend(&older, HOUR).await.unwrap(),
+        Spend::Spent { version: 4, .. }
+    ));
+    store.remove_session(&session).await.unwrap();
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_render_whose_every_slot_renders_of_other_versions_hold_clashes_and_spends_nothing() {
+    let server = Server::start().await;
+    let store = server.store().await;
+    let session = SessionId::generate();
+    let crowded = of(&session, 1, render_id(1_780_000_000_000, 9));
+    for slot in 0..RENDER_SLOTS {
+        let holder = of(&session, 100 + slot, crowded.slot(slot));
+        assert!(matches!(store.spend(&holder, HOUR).await.unwrap(), Spend::First { .. }));
+    }
+
+    assert_eq!(store.spend(&crowded, HOUR).await.unwrap(), Spend::Clashed);
+    assert_eq!(store.spend(&crowded, HOUR).await.unwrap(), Spend::Clashed, "still");
+    assert!(matches!(
+        store.spend(&of(&session, 100, crowded.slot(0)), HOUR).await.unwrap(),
+        Spend::Spent { version: 101, .. }
+    ));
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_render_an_older_bails_spent_without_its_version_is_taken_as_any_versions() {
+    // In a rolling deploy, a server of the version before spends a render without `of:` (#390).
+    let server = Server::start().await;
+    let store = server.store().await.prefix("old-spends");
+    let session = SessionId::new("0123456789abcdef0123456789abcdef");
+    store.remove_session(&session).await.unwrap();
+    let id = render_id(1_780_000_000_000, 9);
+    let client = redis::Client::open(server.url.as_str()).unwrap();
+    let mut connection = ConnectionManager::new(client).await.unwrap();
+    let _: () = connection
+        .zadd(
+            "old-spends:{0123456789abcdef0123456789abcdef}:1:renders",
+            format!("{id:016x}"),
+            7,
+        )
+        .await
+        .unwrap();
+
+    for version in [3, 6] {
+        assert!(
+            matches!(
+                store.spend(&of(&session, version, id), HOUR).await.unwrap(),
+                Spend::Spent { version: 7, .. }
+            ),
+            "a render of version {version}"
+        );
+    }
+    assert_eq!(
+        store.spend(&of(&session, 6, id + 1), HOUR).await.unwrap(),
+        Spend::First { version: 8 }
+    );
+    store.remove_session(&session).await.unwrap();
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn a_render_forgotten_past_the_64_takes_its_version_with_it() {
+    let server = Server::start().await;
+    let store = server.store().await.prefix("forgotten-of");
+    let session = SessionId::new("0123456789abcdef0123456789abcdef");
+    store.remove_session(&session).await.unwrap();
+    let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    for id in 0..=64 {
+        store
+            .spend(&of(&session, 0, render_id(now + id, id)), HOUR)
+            .await
+            .unwrap();
+    }
+
+    let client = redis::Client::open(server.url.as_str()).unwrap();
+    let mut connection = ConnectionManager::new(client).await.unwrap();
+    let fields: Vec<String> = connection
+        .hkeys("forgotten-of:{0123456789abcdef0123456789abcdef}:1:spent")
+        .await
+        .unwrap();
+    assert_eq!(fields.iter().filter(|field| field.starts_with("of:")).count(), 64);
+    assert!(!fields.contains(&format!("of:{:016x}", render_id(now, 0))));
+    store.remove_session(&session).await.unwrap();
 }
 
 #[tokio::test]

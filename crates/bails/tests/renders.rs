@@ -14,6 +14,8 @@
 //! does not, whose renders the application spends in its memory; and a [`SealedStore`] whose renders the application
 //! spends in a [`SpentSet`] (#198), which two servers share, so a double submit whose requests reach both runs once.
 
+mod capture;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1374,4 +1376,223 @@ async fn an_event_whose_render_the_spent_set_cannot_spend_runs_no_handler_and_te
     let added = browser.fire(&page, "add.click").await;
     assert_eq!(browser.count(added.location()).await, 1);
     assert_eq!(runs.count(), 1);
+}
+
+// Renders of two versions of a page that share an id, as two servers may make in one millisecond (#390).
+
+/// A store that spends renders itself, in a [`MemoryStore`], and takes some renders for others: as a store that
+/// matches spent renders by their id alone takes a render whose id a render of another version spent first; or finds
+/// every slot of a render's id held by renders of other versions.
+#[derive(Clone, Default)]
+struct Twins {
+    store: Arc<MemoryStore>,
+    /// For a render's id, the render it is taken for: its id and its version.
+    taken: Arc<Mutex<HashMap<u64, (u64, u32)>>>,
+    /// The ids of the renders whose every slot is held.
+    clashed: Arc<Mutex<Vec<u64>>>,
+}
+
+impl Twins {
+    /// Takes the render of `page` for the render of `other`, of `version`.
+    fn take(&self, page: &Answer, other: &Answer, version: u32) {
+        let (id, other) = (
+            render_id(&page.meta("bails-state")),
+            render_id(&other.meta("bails-state")),
+        );
+        self.taken.lock().unwrap().insert(id, (other, version));
+    }
+
+    /// Finds every slot of the id of the render of `page` held.
+    fn clash(&self, page: &Answer) {
+        self.clashed.lock().unwrap().push(render_id(&page.meta("bails-state")));
+    }
+
+    fn taken(&self, render: &RenderKey) -> RenderKey {
+        let mut taken = render.clone();
+        if let Some(&(id, version)) = self.taken.lock().unwrap().get(&render.render) {
+            (taken.render, taken.version) = (id, version);
+        }
+        taken
+    }
+}
+
+impl StateStore for Twins {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
+        self.store.save(key, state, ttl)
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        Box::pin(async move { self.store.keep(&self.taken(render), token, ttl).await })
+    }
+
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
+        self.store.load(session, token)
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        Box::pin(async move {
+            if self.clashed.lock().unwrap().contains(&render.render) {
+                return Ok(Spend::Clashed);
+            }
+            self.store.spend(&self.taken(render), ttl).await
+        })
+    }
+}
+
+fn twins() -> (Browser, Runs, Twins) {
+    let runs = Runs::default();
+    let twins = Twins::default();
+    let app = builder(&runs, WAIT, Mode::Development).store(twins.clone()).build();
+    (Browser::new(app), runs, twins)
+}
+
+/// The warnings of `tracing`'s events.
+#[derive(Clone, Default)]
+struct Warnings(Arc<Mutex<Vec<String>>>);
+
+impl Warnings {
+    fn any(&self, start: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|warning| warning.starts_with(start))
+    }
+}
+
+impl tracing::Subscriber for Warnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() == tracing::Level::WARN
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Message(String);
+        impl tracing::field::Visit for Message {
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "message" {
+                    self.0 = format!("{value:?}");
+                }
+            }
+        }
+        let mut message = Message(String::new());
+        event.record(&mut message);
+        self.0.lock().unwrap().push(message.0);
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn an_ajax_event_whose_render_shares_its_id_with_a_spent_render_of_another_version_runs_from_its_own() {
+    let (browser, runs, twins) = twins();
+    let page = browser.get("/renders").await;
+    let first = browser.fire(&page, "add.click").await;
+    let next = browser.get(first.location()).await;
+    let state = next.meta("bails-state");
+    // The render of version 1 shares its id with the render of version 0, which is spent.
+    twins.take(&next, &page, 1);
+
+    let bumped = browser.fire_with(&next, &state, "bump.click", true).await;
+    let again = browser.fire_with(&next, &state, "bump.click", true).await;
+
+    assert_eq!(bumped.status, StatusCode::OK, "{}", bumped.body);
+    let answer: serde_json::Value = serde_json::from_str(&bumped.body).expect("JSON");
+    assert!(
+        answer["updates"][0]["html"]
+            .as_str()
+            .is_some_and(|html| html.contains(">2<")),
+        "{answer}"
+    );
+    let made = format!(
+        "/renders?s={}",
+        without_renders(answer["state"].as_str().expect("a state token"))
+    );
+    assert_eq!(browser.count(&made).await, 2);
+    assert_eq!(browser.count(&again.ajax_redirect()).await, 2);
+    assert_eq!(runs.count(), 2);
+}
+
+#[tokio::test]
+async fn an_event_whose_render_a_store_takes_for_a_spent_render_of_an_older_version_runs_nothing_and_goes_to_its_own() {
+    // What the older render's event made, whether it ran or failed, is never the newer's: the newer is not sent there,
+    // nor run as the try again of the failed one.
+    for event in ["add.click", "fail.click"] {
+        let warnings = Warnings::default();
+        let _guard = capture::set_default(warnings.clone());
+        let (browser, runs, twins) = twins();
+        let page = browser.get("/renders").await;
+        browser.get(&page.link(event)).await;
+        let version = without_renders(&page.meta("bails-state"));
+        let tab = browser.get(&format!("/renders?s={version}")).await;
+        let added = browser.fire(&tab, "add.click").await;
+        let newer = browser.get(added.location()).await;
+        let own = without_renders(&newer.meta("bails-state"));
+        // A store that matches spent renders by their id alone takes the render of version 2 for that of version 0.
+        twins.take(&newer, &page, 0);
+
+        let link = browser.fire(&newer, "add.click").await;
+        let ajax = browser
+            .fire_with(&newer, &newer.meta("bails-state"), "add.click", true)
+            .await;
+
+        assert_eq!(link.status, StatusCode::SEE_OTHER, "{event}: {}", link.body);
+        assert!(
+            link.location().ends_with(&format!("s={own}")),
+            "{event}: {}",
+            link.location()
+        );
+        assert!(
+            ajax.ajax_redirect().ends_with(&format!("s={own}")),
+            "{event}: {}",
+            ajax.body
+        );
+        assert_eq!(browser.count(link.location()).await, 1, "{event}");
+        assert_eq!(runs.count(), 2, "{event}: the older's event and the tab's");
+        assert!(
+            warnings.any("an event's render was found spent with what a render of an older version made"),
+            "{event}: {:?}",
+            warnings.0.lock().unwrap()
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_event_whose_render_finds_every_slot_of_its_id_held_runs_nothing_and_goes_to_its_own_version() {
+    let warnings = Warnings::default();
+    let _guard = capture::set_default(warnings.clone());
+    let (browser, runs, twins) = twins();
+    let page = browser.get("/renders").await;
+    let own = without_renders(&page.meta("bails-state"));
+    twins.clash(&page);
+
+    let link = browser.fire(&page, "add.click").await;
+    let ajax = browser
+        .fire_with(&page, &page.meta("bails-state"), "bump.click", true)
+        .await;
+
+    assert_eq!(link.status, StatusCode::SEE_OTHER, "{}", link.body);
+    assert!(link.location().ends_with(&format!("s={own}")), "{}", link.location());
+    assert!(ajax.ajax_redirect().ends_with(&format!("s={own}")), "{}", ajax.body);
+    assert_eq!(browser.count(link.location()).await, 0);
+    assert_eq!(runs.count(), 0);
+    assert!(
+        warnings.any("a render's id, in each of its slots, is held by spent renders of other versions"),
+        "{:?}",
+        warnings.0.lock().unwrap()
+    );
 }

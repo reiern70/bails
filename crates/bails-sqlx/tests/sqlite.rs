@@ -4,11 +4,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{
-    CachedStore, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
+    CachedStore, InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
+    StateToken, render_id,
 };
 use bails_sqlx::sqlx::Connection;
 use bails_sqlx::sqlx::sqlite::{
@@ -312,6 +313,128 @@ async fn a_pages_spent_renders_go_with_it_and_with_its_session() {
         0,
         "Bea's session went, with its render"
     );
+}
+
+/// The render `id` of `version` of page 1 of `session`.
+fn of(session: &SessionId, version: u32, id: u64) -> RenderKey {
+    RenderKey {
+        version,
+        ..render(session, 1, id)
+    }
+}
+
+/// The version rendered that the renders' row of the id `id` keeps, if there is one (#390).
+async fn rendered(database: &Database, id: u64) -> Option<Option<i64>> {
+    bails_sqlx::sqlx::query_scalar("SELECT rendered FROM bails_render WHERE render_id = ?")
+        .bind(i64::from_ne_bytes(id.to_ne_bytes()))
+        .fetch_optional(&database.pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_render_whose_id_a_render_of_another_version_holds_takes_the_next_slot() {
+    let database = Database::new().await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    let id = render_id(1_780_000_000_000, 9);
+    let (older, newer) = (of(&session, 3, id), of(&session, 8, id));
+
+    assert_eq!(store.spend(&older, HOUR).await.unwrap(), Spend::First { version: 4 });
+    assert_eq!(store.spend(&newer, HOUR).await.unwrap(), Spend::First { version: 9 });
+
+    assert_eq!(rendered(&database, older.slot(0)).await, Some(Some(3)));
+    assert_eq!(rendered(&database, newer.slot(1)).await, Some(Some(8)));
+    assert_eq!(database.rows("bails_render").await, 2);
+    for (render, version) in [(&older, 4), (&newer, 9)] {
+        assert!(matches!(
+            store.spend(render, HOUR).await.unwrap(),
+            Spend::Spent { version: named, .. } if named == version
+        ));
+    }
+
+    // The newer one's event kept its version: its row in the second slot notes it, the older one's is left.
+    store.save(&key(&session, 1, 8), Bytes::new(), HOUR).await.unwrap();
+    let kept = store.keep(&newer, &StateToken::new("1.8"), HOUR).await.unwrap();
+    assert_eq!(kept.map(|token| token.as_str().to_owned()).as_deref(), Some("1.8"));
+    assert!(matches!(
+        store.spend(&newer, HOUR).await.unwrap(),
+        Spend::Spent { version: 8, .. }
+    ));
+    assert!(matches!(
+        store.spend(&older, HOUR).await.unwrap(),
+        Spend::Spent { version: 4, .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_render_whose_every_slot_renders_of_other_versions_hold_clashes_and_spends_nothing() {
+    let database = Database::new().await;
+    let store = database.store().await;
+    let session = SessionId::generate();
+    let crowded = of(&session, 1, render_id(1_780_000_000_000, 9));
+    for slot in 0..RENDER_SLOTS {
+        let holder = of(&session, 100 + slot, crowded.slot(slot));
+        assert!(matches!(store.spend(&holder, HOUR).await.unwrap(), Spend::First { .. }));
+    }
+
+    assert_eq!(store.spend(&crowded, HOUR).await.unwrap(), Spend::Clashed);
+    assert_eq!(store.spend(&crowded, HOUR).await.unwrap(), Spend::Clashed, "still");
+    assert_eq!(
+        database.rows("bails_render").await,
+        i64::from(RENDER_SLOTS),
+        "a row went in"
+    );
+    // The holders are as they were.
+    assert!(matches!(
+        store.spend(&of(&session, 100, crowded.slot(0)), HOUR).await.unwrap(),
+        Spend::Spent { version: 101, .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_renders_row_without_its_version_as_an_older_bails_wrote_it_is_taken_as_any_versions() {
+    // In a rolling deploy, after `ALTER TABLE bails_render ADD COLUMN rendered BIGINT` and before every server runs
+    // the new version: a server of the version before spends a render without `rendered` (#390).
+    let database = Database::new().await;
+    let session = SessionId::generate();
+    bails_sqlx::sqlx::query(
+        "CREATE TABLE bails_render (session_id VARCHAR(64) NOT NULL, instance BIGINT NOT NULL, \
+         render_id BIGINT NOT NULL, version BIGINT NOT NULL, expires_at BIGINT NOT NULL, kept BIGINT, \
+         PRIMARY KEY (session_id, instance, render_id), UNIQUE (session_id, instance, version))",
+    )
+    .execute(&database.pool)
+    .await
+    .unwrap();
+    let id = render_id(1_780_000_000_000, 9);
+    let expires = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap() + 60_000;
+    bails_sqlx::sqlx::query(
+        "INSERT INTO bails_render (session_id, instance, render_id, version, expires_at) VALUES (?, 1, ?, 7, ?)",
+    )
+    .bind(session.as_str())
+    .bind(i64::from_ne_bytes(id.to_ne_bytes()))
+    .bind(expires)
+    .execute(&database.pool)
+    .await
+    .unwrap();
+    bails_sqlx::sqlx::query("ALTER TABLE bails_render ADD COLUMN rendered BIGINT")
+        .execute(&database.pool)
+        .await
+        .unwrap();
+    let store = database.store().await;
+
+    for version in [3, 6] {
+        assert!(
+            matches!(
+                store.spend(&of(&session, version, id), HOUR).await.unwrap(),
+                Spend::Spent { version: 7, .. }
+            ),
+            "a render of version {version}"
+        );
+    }
+    let next = store.spend(&of(&session, 6, id + 1), HOUR).await.unwrap();
+    assert_eq!(next, Spend::First { version: 8 });
+    assert_eq!(rendered(&database, id + 1).await, Some(Some(6)));
 }
 
 #[tokio::test]
@@ -711,6 +834,7 @@ async fn stress_round(journal: SqliteJournalMode, busy: Duration, found: &mut Fo
         match spent {
             Ok(Spend::First { version }) => firsts.entry(page).or_default().push(version),
             Ok(Spend::Spent { .. }) => {}
+            Ok(Spend::Clashed) => panic!("renders of distinct ids clashed"),
             Err(error) => found.failed(journal, &error),
         }
     }
