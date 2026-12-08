@@ -1641,6 +1641,19 @@ async fn a_button_of_a_look_tells_its_click_and_each_column_opens_its_own_dialog
     tester.assert_updated("mixed:sample:dialog");
     assert!(open(&tester, "mixed:sample:dialog"));
     assert!(!open(&tester, "antilia:sample:dialog"));
+
+    tester.click("antilia:sample:menu:menu-phones").await;
+    tester
+        .assert_updated("antilia:sample:menu")
+        .assert_not_updated("framework:sample:menu");
+    assert_eq!(
+        current_item(&tester, "antilia:sample:menu").as_deref(),
+        Some("menu-phones")
+    );
+    assert_eq!(
+        current_item(&tester, "framework:sample:menu").as_deref(),
+        Some("menu-home")
+    );
 }
 
 async fn studio() -> Tester {
